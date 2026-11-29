@@ -1,17 +1,24 @@
-import type { DeletionRecords, DocumentVault } from '../../src/shared/documents/document-vault.js';
+import type { DocumentTrash, DocumentVault } from '../../src/shared/documents/document-vault.js';
 
 export async function unusedVaultWrite(): Promise<never> {
   throw new Error('this test does not change documents');
 }
 
-export const NO_DELETIONS: DeletionRecords = {
-  get: async () => null,
-  record: unusedVaultWrite,
-  clear: unusedVaultWrite,
+/** A trash that holds nothing and refuses every change. */
+export const EMPTY_TRASH: DocumentTrash = {
+  put: unusedVaultWrite,
+  restore: unusedVaultWrite,
+  purge: unusedVaultWrite,
+  list: async () => [],
+  read: async () => null,
+  deletedAt: async () => null,
+  forget: unusedVaultWrite,
+  retentionDays: async () => 30,
+  setRetentionDays: unusedVaultWrite,
 };
 
 export function withoutDocumentChanges(
   now: () => Date = () => new Date(),
-): Pick<DocumentVault, 'remove' | 'writeStatus' | 'deletions' | 'now'> {
-  return { remove: unusedVaultWrite, writeStatus: unusedVaultWrite, deletions: NO_DELETIONS, now };
+): Pick<DocumentVault, 'writeStatus' | 'trash' | 'now'> {
+  return { writeStatus: unusedVaultWrite, trash: EMPTY_TRASH, now };
 }

@@ -139,6 +139,14 @@ export function collectedShortLabel(collectedAt: string): string {
   return `收集 ${localDate(new Date(collectedAt)).slice(5)}`;
 }
 
+export function deletedShortLabel(deletedAt: string): string {
+  return `刪除日期 ${localDate(new Date(deletedAt)).slice(5)}`;
+}
+
+export function deletedLabel(deletedAt: string): string {
+  return `刪除日期 ${localDate(new Date(deletedAt))}`;
+}
+
 export function collectedLabel(collectedAt: string): string {
   const date = new Date(collectedAt);
   return `收集 ${localDate(date)} ${pad(date.getHours())}:${pad(date.getMinutes())}`;

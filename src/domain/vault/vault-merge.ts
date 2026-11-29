@@ -5,13 +5,17 @@ import type { SourceRegistry } from '../../shared/sources/source-registry.js';
 import type { ExchangedSubscriptions, SubscriptionFileExchange } from '../../shared/subscriptions/subscription-exchange.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import type { ChangeCounts, ImportMode } from '../../shared/vault/vault-types.js';
-import type { DeletionRecord } from '../../shared/documents/document-types.js';
+import type { PurgedRecord } from '../../shared/documents/document-types.js';
 import { documentId } from '../../shared/documents/document-id.js';
-import { DELETIONS_FILE, deletionsFromJson, deletionsToJson } from './deleted-documents.js';
-import { documentIdFromPath, documentPathFromId } from './document-paths.js';
+import { PURGED_FILE, purgedFromJson, purgedToJson } from './purged-documents.js';
+import { documentIdFromPath, documentKeyFromId, documentPath, trashPath } from './document-paths.js';
+import { editDocumentText } from './document-edit.js';
 
-export interface FileSource {
+export interface FileSource extends LocalFiles {
   paths(): Iterable<string>;
+}
+
+export interface LocalFiles {
   has(file: string): boolean;
   read(file: string): Promise<Buffer>;
 }
@@ -47,7 +51,7 @@ function documentState(bytes: Buffer, file: string): ItemState {
   return { state: 'present', digest: digest(`${canonicalJson(metadata)}\n${match[2]!.trim()}`), at: at === null ? null : structuredClone(at) };
 }
 
-async function json(files: FileSource, file: string): Promise<unknown> {
+async function json(files: LocalFiles, file: string): Promise<unknown> {
   return files.has(file) ? JSON.parse((await files.read(file)).toString()) as unknown : undefined;
 }
 
@@ -58,13 +62,13 @@ interface TypeSubscriptions extends ExchangedSubscriptions {
 
 interface Settings {
   subscriptions: Map<string, TypeSubscriptions>;
-  records: Map<string, DeletionRecord>;
-  deletionsTop: Record<string, unknown>;
+  purged: Map<string, PurgedRecord>;
+  purgedTop: Record<string, unknown>;
 }
 
 const top = (value: unknown) => (value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {});
 
-async function settingsOf(sources: SourceRegistry, files: FileSource): Promise<Settings> {
+async function settingsOf(sources: SourceRegistry, files: LocalFiles): Promise<Settings> {
   const subscriptions = new Map<string, TypeSubscriptions>();
   for (const exchange of sources.exchange.files()) {
     const value = await json(files, exchange.file);
@@ -76,11 +80,11 @@ async function settingsOf(sources: SourceRegistry, files: FileSource): Promise<S
     }
     subscriptions.set(exchange.type, { ...read, exchange, value });
   }
-  const deletions = await json(files, DELETIONS_FILE);
+  const purged = await json(files, PURGED_FILE);
   return {
     subscriptions,
-    records: new Map(deletionsFromJson(deletions, sources).map((record) => [documentId(record), record])),
-    deletionsTop: top(deletions),
+    purged: new Map(purgedFromJson(purged, sources).map((record) => [documentId(record), record])),
+    purgedTop: top(purged),
   };
 }
 
@@ -95,9 +99,9 @@ export async function itemStates(sources: SourceRegistry, files: FileSource): Pr
     if (id) states.set(`document:${id}`, documentState(await files.read(file), file));
   }
   const settings = await settingsOf(sources, files);
-  for (const [id, record] of settings.records) {
+  for (const [id, record] of settings.purged) {
     const key = `document:${id}`;
-    if (!states.has(key)) states.set(key, { state: 'deleted', digest: null, at: record.deletedAt });
+    if (!states.has(key)) states.set(key, { state: 'deleted', digest: null, at: record.purgedAt });
   }
   for (const [type, { subscriptions, removals }] of settings.subscriptions) {
     for (const { id, content, at } of subscriptions) {
@@ -153,7 +157,7 @@ export function compareItems(local: ItemStates, incoming: ItemStates): Compariso
   for (const key of [...new Set([...local.keys(), ...incoming.keys()])].sort()) {
     const left = local.get(key);
     const right = incoming.get(key);
-    if (same(left, right)) continue;
+    if (same(left, right) || keptDeletion(key, left, right)) continue;
     comparison.replaceKeys.push(key);
     count(comparison.replace, key, left, right);
     if (takesIncoming(left, right)) {
@@ -166,38 +170,50 @@ export function compareItems(local: ItemStates, incoming: ItemStates): Compariso
   return comparison;
 }
 
+function keptDeletion(key: string, local: ItemState | undefined, incoming: ItemState | undefined): boolean {
+  return key.startsWith('document:') && local?.state === 'deleted' && !incoming;
+}
+
 export function chosenKeys(comparison: Comparison, mode: ImportMode): string[] {
   return mode === 'replace' ? comparison.replaceKeys : comparison.mergeKeys;
 }
 
-export interface DisplacedDocument { id: string; path: string; reason: 'replaced' | 'deleted' }
-
-export interface ImportPlan {
-  changes: FileChanges;
-  displaced: DisplacedDocument[];
-}
-
 export async function planChanges(
-  sources: SourceRegistry, local: FileSource, incoming: FileSource, keys: readonly string[], localStates: ItemStates,
-): Promise<ImportPlan> {
+  sources: SourceRegistry, local: LocalFiles, incoming: FileSource, keys: readonly string[], now: string,
+): Promise<FileChanges> {
   const changes: FileChanges = new Map();
-  const displaced: DisplacedDocument[] = [];
   const mine = await settingsOf(sources, local);
   const theirs = await settingsOf(sources, incoming);
-  let recordsChanged = false;
+  let purgedChanged = false;
   const subscriptionsTaken = new Map<string, string[]>();
+  const stamped = async (file: string, deletedAt: string): Promise<FileChange> => {
+    const text = editDocumentText((await local.read(file)).toString('utf8'), { deletedAt });
+    if (text === null) throw new CollectorError('vault_invalid', `知識庫文件無法讀取，請修正或移除這個檔案後再試：${file}`);
+    return { bytes: Buffer.from(text) };
+  };
   for (const key of keys) {
     if (key.startsWith('document:')) {
       const id = key.slice('document:'.length);
-      const file = documentPathFromId(sources, id);
-      if (!file) throw new Error(`Not a document ID: ${id}`);
-      const arriving = incoming.has(file);
-      if (localStates.get(key)?.state === 'present') displaced.push({ id, path: file, reason: arriving ? 'replaced' : 'deleted' });
-      changes.set(file, arriving ? { incoming: file } : null);
-      const record = theirs.records.get(id);
-      if (record) mine.records.set(id, record);
-      else mine.records.delete(id);
-      recordsChanged = true;
+      const documentKey = documentKeyFromId(sources, id);
+      if (!documentKey) throw new Error(`Not a document ID: ${id}`);
+      const file = documentPath(documentKey);
+      const trash = trashPath(documentKey);
+      if (incoming.has(file)) {
+        changes.set(file, { incoming: file });
+        if (local.has(trash)) changes.set(trash, null);
+        if (mine.purged.delete(id)) purgedChanged = true;
+        continue;
+      }
+      const deletedAt = theirs.purged.get(id)?.purgedAt ?? now;
+      if (local.has(file)) {
+        changes.set(trash, await stamped(file, deletedAt));
+        changes.set(file, null);
+      } else if (local.has(trash)) {
+        changes.set(trash, await stamped(trash, deletedAt));
+      } else {
+        mine.purged.set(id, { ...documentKey, purgedAt: deletedAt });
+        purgedChanged = true;
+      }
     } else {
       const rest = key.slice('subscription:'.length);
       const type = rest.slice(0, rest.indexOf(':'));
@@ -213,6 +229,6 @@ export async function planChanges(
     const { exchange, value } = mine.subscriptions.get(type)!;
     await rewrite(exchange.file, exchange.take(value, theirs.subscriptions.get(type)!.value, ids));
   }
-  if (recordsChanged) await rewrite(DELETIONS_FILE, { ...mine.deletionsTop, ...deletionsToJson([...mine.records.values()]) });
-  return { changes, displaced };
+  if (purgedChanged) await rewrite(PURGED_FILE, { ...mine.purgedTop, ...purgedToJson([...mine.purged.values()]) });
+  return changes;
 }

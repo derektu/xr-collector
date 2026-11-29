@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Collector } from '../../../src/domain/vault/collector.js';
 import type { DocumentVault } from '../../../src/shared/documents/document-vault.js';
-import { NO_DELETIONS, unusedVaultWrite } from '../../support/document-vault-stubs.js';
+import { EMPTY_TRASH, unusedVaultWrite } from '../../support/document-vault-stubs.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import type { CollectionJob } from '../../../src/shared/jobs/job-types.js';
 import type { DocumentSummary, SavedDocument } from '../../../src/shared/documents/document-types.js';
@@ -64,9 +64,8 @@ class MemoryVault implements DocumentVault {
   }
   async list(): Promise<DocumentSummary[]> { return []; }
   async read(id: string) { return [...this.documents.values()].find((document) => document.id === id) ?? null; }
-  readonly remove = unusedVaultWrite;
   readonly writeStatus = unusedVaultWrite;
-  readonly deletions = NO_DELETIONS;
+  readonly trash = EMPTY_TRASH;
   readonly now = () => new Date();
 }
 

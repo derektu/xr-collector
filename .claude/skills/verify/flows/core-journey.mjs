@@ -5,7 +5,7 @@
 // Unit and HTTP tests hold each step's rule; only the screen shows the steps composing: a
 // subscription made in the dialog filling the list, the Documents page and the Reader, and pausing
 // and deleting from the screen reaching the data.
-import { apiIds, deletedIds, indexIds, sameIds, vaultIds } from './lib/document-ids.mjs';
+import { apiIds, indexIds, sameIds, trashedIds, vaultIds } from './lib/document-ids.mjs';
 import { recordRequests } from './lib/requests.mjs';
 
 export const name = 'core-journey';
@@ -199,8 +199,8 @@ export async function run({ instance, page, record, waitFor }) {
     const state = await settledOn(remaining, 'only the target removed from API, Vault and index').catch(async () => instance.state());
     expect(sameIds(apiIds(state), remaining) && sameIds(vaultIds(state), remaining) && sameIds(indexIds(state), remaining),
       'API、Vault 與索引只少了刪除的文件', { id: 'delete.data', expected: remaining, actual: { api: apiIds(state), vault: vaultIds(state), index: indexIds(state) } });
-    const ledger = deletedIds(state);
-    expect(ledger?.includes(targetId) === true, '刪除紀錄有這份文件', { id: 'delete.ledger', expected: [targetId], actual: ledger });
+    const trashed = trashedIds(state);
+    expect(sameIds(trashed, [targetId]), '刪除的文件在 Vault 的垃圾桶', { id: 'delete.trash', expected: [targetId], actual: trashed });
     await shot('deleted');
   });
 }

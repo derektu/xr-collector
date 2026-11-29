@@ -11,13 +11,14 @@ import type { AddMode } from './adding/add-menu.js';
 import { api } from './api/api-client.js';
 import { logPageProblem } from './api/page-log.js';
 import {
-  createBrowserThemeStore, createElectronThemeStore, defaultThemePreference, navigation, offlineCheckedLabel, pathForRoute, resolveTheme, routeForPath, serializeThemeWrites, settingsNavigation, jobsBadge,
+  createBrowserThemeStore, createElectronThemeStore, defaultThemePreference, navigation, offlineCheckedLabel, pathForRoute, resolveTheme, routeForPath, serializeThemeWrites, settingsNavigation, trashNavigation, jobsBadge,
   type NavigationItem, type ShellPage, type ThemePreference, type ThemeStore,
 } from './shell/app-shell.js';
 import { Documents } from './documents/Documents.js';
 import { handleDesktopNavigation } from './shell/desktop-navigation.js';
-import { backTarget, openedFromSource, readAppHistoryState, type AppHistoryState } from './shell/history-navigation.js';
+import { backTarget, readAppHistoryState, readerOrigin, trashBackTarget, type AppHistoryState, type BackTarget, type ReaderOrigin } from './shell/history-navigation.js';
 import { listStateSearch, parseListState, readerIdForPath, readerPath, sameSource, type DocumentListState } from './documents/document-presentation.js';
+import { TrashPage } from './documents/Trash.js';
 import { Icon } from './shell/icons.js';
 import { Reader } from './documents/Reader.js';
 import { Settings } from './settings/Settings.js';
@@ -42,6 +43,7 @@ const NOTICE_MS = 5000;
 const DARK_SCHEME_QUERY = '(prefers-color-scheme: dark)';
 const UPDATE_PANEL_ID = 'software-update';
 const NO_SOURCE_TYPES: SourceTypeInfo[] = [];
+const READER_BACK_LABELS: Record<ReaderOrigin, string> = { documents: '文件', source: '訂閱', trash: '垃圾桶' };
 
 export default function App() {
   const declarations = useSourceDeclarations();
@@ -81,6 +83,7 @@ export default function App() {
   const vaultLoadError = vaultRead.error && !vaultRead.pending
     ? (vaultRead.error instanceof Error ? vaultRead.error.message : '無法連線到 Collector 服務。') : undefined;
   const [adding, setAdding] = useState<AddMode | null>(null);
+  const [trashedReader, setTrashedReader] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ tone: 'ok' | 'error'; text: string; key: number } | null>(null);
   const [update, setUpdate] = useState<DeviceUpdateStatus | null>(null);
   const stopRevealingUpdate = useRef<(() => void) | null>(null);
@@ -125,9 +128,15 @@ export default function App() {
     content.current?.scrollTo({ top: 0 });
   }
   function back(fallback: string, replace = false): void {
-    const target = backTarget(readAppHistoryState(window.history.state), fallback, replace);
+    follow(backTarget(readAppHistoryState(window.history.state), fallback, replace));
+  }
+  function follow(target: BackTarget): void {
     if (target.kind === 'history') window.history.back();
     else go(target.path, '', {}, target.replace);
+  }
+  function leaveReader(toTrash: boolean, replace = false): void {
+    if (toTrash) follow(trashBackTarget(readAppHistoryState(window.history.state), pathForRoute('trash'), replace));
+    else back('/documents', replace);
   }
   function navigate(next: ShellPage): void { go(pathForRoute(next)); }
   function openUpdate(): void {
@@ -183,17 +192,19 @@ export default function App() {
   const connectivity = status.schedule?.connectivity;
   const offline = connectivity?.state === 'offline';
   const badge = jobsBadge(active.length);
-  const navItem = (item: NavigationItem) => <button key={item.page} type="button" className={page === item.page ? 'nav-item active' : 'nav-item'}
-    aria-current={page === item.page ? 'page' : undefined} title={item.label} onClick={() => navigate(item.page)} data-testid={`nav-${item.page}`}>
+  const origin = readerId ? readerOrigin(readAppHistoryState(window.history.state), trashedReader === readerId) : null;
+  const activePage: ShellPage = origin === 'trash' ? 'trash' : page;
+  const navItem = (item: NavigationItem) => <button key={item.page} type="button" className={activePage === item.page ? 'nav-item active' : 'nav-item'}
+    aria-current={activePage === item.page ? 'page' : undefined} title={item.label} onClick={() => navigate(item.page)} data-testid={`nav-${item.page}`}>
     <Icon name={item.icon} size={17} /><span className="nav-label">{item.label}</span>
     {item.page === 'jobs' && badge ? <span className="nav-badge" aria-label={`${badge} 項未完成`} data-testid="jobs-badge">{badge}</span> : null}
   </button>;
 
   let body;
-  if (readerId) {
-    const fromSource = openedFromSource(readAppHistoryState(window.history.state));
-    body = <Reader key={readerId} id={readerId} backLabel={fromSource ? '訂閱' : '文件'} onBack={() => back('/documents')} onOpenSource={openSource}
-      onDeleted={(message) => { announce(message); back('/documents', true); }} />;
+  if (readerId && origin) {
+    body = <Reader key={readerId} id={readerId} backLabel={READER_BACK_LABELS[origin]}
+      onBack={() => leaveReader(origin === 'trash')} onTrashed={(trashed) => setTrashedReader(trashed ? readerId : null)} onOpenSource={openSource}
+      onLeft={(message, toTrash) => { announce(message); leaveReader(toTrash, true); }} />;
   } else if (sourceRoute) {
     body = <SourceDetail key={`${sourceRoute.type}:${sourceRoute.id}`} type={sourceRoute.type} id={sourceRoute.id} sourceTypes={sourceTypes} schedule={status.schedule}
       onBack={() => back('/')} onOpenDocument={(id) => openDocument(id, 'source')} onNotice={announce}
@@ -205,6 +216,8 @@ export default function App() {
     body = <Documents state={listState} offline={offline} scroller={scroller} onState={onListState} onOpen={openDocument} onNavigate={navigate} onAdd={setAdding} onNotice={announce} />;
   } else if (page === 'jobs') {
     body = <Jobs offline={offline} onNotice={announce} />;
+  } else if (page === 'trash') {
+    body = <TrashPage onOpen={(id) => openDocument(id, 'trash')} onNotice={announce} />;
   } else if (page === 'activity') {
     body = <Activity search={location.search} onState={onActivityState}
       onOpenDocument={(id) => openDocument(id)} onOpenSource={openSource} onNotice={announce} />;
@@ -220,8 +233,9 @@ export default function App() {
       <nav>
         {navigation.map(navItem)}
         <span className="nav-spacer" />
-        {update ? <button type="button" className="sidebar-update" onClick={openUpdate}
-          data-testid="sidebar-update" data-phase={updateLabel ? update.phase : 'none'}><span className="nav-label">v{update.currentVersion}{updateLabel ? ` · ${updateLabel}` : ''}</span></button> : null}
+        {update && updateLabel ? <button type="button" className="nav-item nav-update" title={updateLabel} onClick={openUpdate}
+          data-testid="sidebar-update" data-phase={update.phase}><Icon name="download" size={17} /><span className="nav-label">{updateLabel}</span></button> : null}
+        {navItem(trashNavigation)}
         {navItem(settingsNavigation)}
       </nav>
     </aside>

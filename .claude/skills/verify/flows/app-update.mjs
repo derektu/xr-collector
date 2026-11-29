@@ -133,7 +133,7 @@ export async function run({ instance, page, record, waitFor }) {
     await page.getByTestId('software-update').waitFor();
     await waitFor(() => panelIsInViewport(page), 'sidebar update panel in viewport').catch(() => undefined);
     const sidebar = { path: new URL(page.url()).pathname, inView: await panelIsInViewport(page) };
-    expect(sidebar.path === '/settings' && sidebar.inView, '側欄版本狀態打開設定並把 App 更新區帶進可視範圍',
+    expect(sidebar.path === '/settings' && sidebar.inView, '側欄的更新入口打開設定並把 App 更新區帶進可視範圍',
       { id: 'u36.sidebar-update-navigation', expected: { path: '/settings', inView: true }, actual: sidebar });
 
     await page.getByTestId('nav-documents').click();
@@ -171,6 +171,11 @@ export async function run({ instance, page, record, waitFor }) {
     await waitFor(async () => (await update()).ready?.version === '0.1.2', '0.1.2 downloaded');
     expect(await sidebarShows('ready', 'sidebar ready') === 'ready', '下載完成後側欄顯示可安裝',
       { id: 'u36.sidebar-ready', expected: 'ready', actual: await sidebarPhase() });
+    const entry = await page.getByTestId('sidebar-update').evaluate((element) => ({
+      navItem: element.classList.contains('nav-item'), next: element.nextElementSibling?.getAttribute('data-testid') ?? null, phase: element.getAttribute('data-phase'),
+    }));
+    expect(entry.navItem && entry.next === 'nav-trash' && entry.phase === 'ready', '更新入口與其他入口同樣排版，位在「垃圾桶」上方，帶出目前的更新階段',
+      { id: 'u36.sidebar-entry', expected: { navItem: true, next: 'nav-trash', phase: 'ready' }, actual: entry });
     await shot('sidebar-ready');
 
     await page.getByTestId('update-apply').click();
@@ -187,6 +192,10 @@ export async function run({ instance, page, record, waitFor }) {
     const installed = await update();
     expect(installed.currentVersion === '0.1.2' && installed.lastAttempt?.outcome === 'installed' && installed.lastAttempt.version === '0.1.2',
       '以 0.1.2 重新啟動後，安裝結果記為已安裝', { id: 'u36.installed', actual: { currentVersion: installed.currentVersion, lastAttempt: installed.lastAttempt } });
+    await page.getByTestId('nav-trash').waitFor();
+    const idle = { entry: await page.getByTestId('sidebar-update').count(), version: (await page.locator('.sidebar').innerText()).includes('0.1.2') };
+    expect(idle.entry === 0 && !idle.version, '沒有更新時側欄沒有更新入口，也不顯示版本', { id: 'u36.sidebar-idle', expected: { entry: 0, version: false }, actual: idle });
+    await shot('sidebar-idle');
     note('native-boundary', 'Web 只記錄安裝請求；原生 A→B 由兩平台的打包驗收證明。');
   });
 }

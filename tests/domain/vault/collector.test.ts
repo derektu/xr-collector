@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { Collector } from '../../../src/domain/vault/collector.js';
 import type { DocumentVault } from '../../../src/shared/documents/document-vault.js';
-import { NO_DELETIONS, unusedVaultWrite } from '../../support/document-vault-stubs.js';
+import { EMPTY_TRASH, unusedVaultWrite } from '../../support/document-vault-stubs.js';
 import type { DocumentMetadata, SavedDocument } from '../../../src/shared/documents/document-types.js';
 import type { CapturedDocument } from '../../../src/shared/sources/source-contract.js';
 import type { CapturedTranscript } from '../../../src/domain/sources/youtube/adapter.js';
@@ -58,9 +58,8 @@ class MemoryVault implements DocumentVault {
     return this.document;
   }
 
-  readonly remove = unusedVaultWrite;
   readonly writeStatus = unusedVaultWrite;
-  readonly deletions = NO_DELETIONS;
+  readonly trash = EMPTY_TRASH;
   readonly now = () => new Date();
 }
 

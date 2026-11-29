@@ -7,6 +7,7 @@ import { useLiveRead } from '../infra/use-changes.js';
 import { useRead } from '../infra/use-read.js';
 import { fileName, relocationPhase, revealLabel, switchesVault, transferRunning } from './transfer-presentation.js';
 import { failureNotInPreview, NewVaultFields, useNewVaultCheck } from './NewVaultFields.js';
+import { TrashRetention } from './TrashRetention.js';
 
 type Open = { kind: 'create' } | { kind: 'open'; source?: string };
 
@@ -68,6 +69,7 @@ export function VaultLocationSection({ vaultPath, counts, onNotice }: {
     {running && !open && status ? <p className="transfer-progress vault-switching" role="status" data-testid="vault-switching">
       <span className="spinner" aria-hidden="true" />{status.message}</p> : null}
     {problem ? <p className="add-problem" role="alert">{problem}</p> : null}
+    {current ? <TrashRetention key={current} /> : null}
     {open?.kind === 'open' && current ? <OpenOtherDialog ref={chosenVault} {...(open.source ? { source: open.source } : {})} onClose={close} /> : null}
     {open?.kind === 'create' && current ? <CreateDialog onClose={close} /> : null}
   </section>;

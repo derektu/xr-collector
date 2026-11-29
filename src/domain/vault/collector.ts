@@ -9,19 +9,25 @@ import type {
   DocumentSources,
   DocumentStatus,
   DocumentStatusCounts,
+  DocumentPurge,
   SavedDocument,
+  TrashedDocument,
+  TrashedDocumentMetadata,
 } from '../../shared/documents/document-types.js';
+import type { TrashRetentionDays } from '../../shared/documents/trash-retention.js';
 import type { SubscriptionRecord } from '../../shared/subscriptions/subscription-types.js';
 import type { TranscriptSearch } from '../../shared/api/search-types.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import { documentExcerpt } from '../../shared/documents/document-text.js';
 import type { CapturedDocument } from '../../shared/sources/source-contract.js';
-import { collectedBeforeDeletion } from '../../shared/documents/deletion-rule.js';
 import { documentId } from '../../shared/documents/document-id.js';
 import type { NewJobEvent } from '../../shared/activity/activity-types.js';
 import { NO_PUBLISHER_ID, type DocumentVault } from '../../shared/documents/document-vault.js';
 import type { DocumentCollector, IndexOutcome, SaveIntent } from '../../shared/documents/document-collector.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
+import type { Timers } from '../../shared/lib/time.js';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 export interface TypeSubscriptions {
   subscriptions: SubscriptionRecord[];
@@ -49,31 +55,31 @@ export class Collector implements DocumentCollector {
 
   async isKnown(key: DocumentKey): Promise<boolean> {
     if (await this.vault.getByKey(key)) return true;
-    return (await this.vault.deletions.get(documentId(key))) != null;
+    return (await this.vault.trash.deletedAt(documentId(key))) !== null;
   }
 
   async isDeletedFor(key: DocumentKey, intent: Pick<SaveIntent, 'explicitAt'>): Promise<boolean> {
-    const deletion = await this.vault.deletions.get(documentId(key));
-    return deletion != null && !explicitAfter(intent, deletion.deletedAt);
+    const deletedAt = await this.vault.trash.deletedAt(documentId(key));
+    return deletedAt !== null && !explicitAfter(intent, deletedAt);
   }
 
   save(captured: CapturedDocument, intent: SaveIntent = { explicitAt: null, status: 'published' }): Promise<{ document: SavedDocument }> {
     const id = documentId({ sourceType: captured.sourceType, sourceId: captured.key });
     return this.exclusive(id, async () => {
-      const deletion = await this.vault.deletions.get(id);
-      if (!deletion) {
+      const deletedAt = await this.vault.trash.deletedAt(id);
+      if (deletedAt === null) {
         const document = await this.vault.add(captured, { status: intent.status });
         this.noted(id);
         return { document };
       }
-      if (!explicitAfter(intent, deletion.deletedAt)) {
+      if (!explicitAfter(intent, deletedAt)) {
         const target = this.vault.sources.get(captured.sourceType)?.subscription?.targetNoun ?? '訂閱';
         throw new CollectorError('document_deleted', `這份文件已刪除，自動與${target}收集會略過。`);
       }
       const now = this.vault.now();
-      const after = new Date(Date.parse(deletion.deletedAt) + 1);
+      const after = new Date(Date.parse(deletedAt) + 1);
       const document = await this.vault.add(captured, { status: intent.status, collectedAt: now > after ? now : after });
-      await this.vault.deletions.clear(id);
+      await this.vault.trash.forget(id);
       this.noted(id);
       return { document };
     });
@@ -97,26 +103,11 @@ export class Collector implements DocumentCollector {
 
   delete(id: string): Promise<DocumentDeletion> {
     return this.exclusive(id, async () => {
-      const { deletions } = this.vault;
       const document = await this.vault.read(id);
-      if (!document) {
-        if (await deletions.get(id)) throw new CollectorError('document_deleted', '這份文件已刪除。');
-        throw new CollectorError('document_not_found', '找不到這份文件。');
-      }
-      const record = await deletions.record({
-        sourceType: document.sourceType, sourceId: document.sourceId, sourceUrl: document.sourceUrl, title: document.title,
-        publisherId: document.publisher.id, publisherName: document.publisher.name,
-      });
-      const event = { documentId: id, sourceId: document.sourceId, sourceTitle: document.title, namesSource: true as const };
-      try {
-        await this.vault.remove(id);
-      } catch (error) {
-        this.options.log.write({ level: 'error', source: 'vault', message: 'Document file removal failed', error });
-        this.options.recordEvent?.({
-          eventType: 'document.delete_failed', ...event,
-          message: `「${document.title}」已標記為刪除，但檔案無法移除。`,
-        });
-      }
+      if (!document) throw await this.missing(id);
+      const deletedAt = this.vault.now().toISOString();
+      await this.vault.trash.put(id, deletedAt);
+      const event = subjectOf(document);
       let indexed = true;
       let indexMessage: string | undefined;
       if (!this.search?.remove) {
@@ -134,11 +125,112 @@ export class Collector implements DocumentCollector {
       this.noted(id);
       this.options.recordEvent?.({ eventType: 'document.deleted', message: `已刪除「${document.title}」。`, ...event });
       return {
-        deleted: { id, sourceType: record.sourceType, sourceId: record.sourceId, title: record.title, deletedAt: record.deletedAt },
+        deleted: { id, sourceType: document.sourceType, sourceId: document.sourceId, title: document.title, deletedAt },
         indexed,
         ...(indexMessage ? { indexMessage } : {}),
       };
     });
+  }
+
+  /** Every trashed document, the most recently deleted first. */
+  listTrash(): Promise<TrashedDocumentMetadata[]> {
+    return this.vault.trash.list();
+  }
+
+  async readTrashed(id: string): Promise<TrashedDocument> {
+    const document = await this.vault.trash.read(id);
+    if (!document) throw new CollectorError('document_not_found', '垃圾桶裡沒有這份文件。');
+    return document;
+  }
+
+  restore(id: string): Promise<SavedDocument> {
+    return this.exclusive(id, async () => {
+      const document = await this.vault.trash.restore(id, this.vault.now().toISOString());
+      if (!document) throw new CollectorError('document_not_found', '垃圾桶裡沒有這份文件。');
+      await this.indexChanged(document, `「${document.title}」已還原，搜尋索引更新失敗，可稍後重建索引。`);
+      this.noted(id);
+      this.options.recordEvent?.({ eventType: 'document.restored', message: `已還原「${document.title}」。`, ...subjectOf(document) });
+      return document;
+    });
+  }
+
+  purge(id: string): Promise<DocumentPurge> {
+    return this.exclusive(id, async () => {
+      const purged = await this.purgeOne(id);
+      if (!purged) throw new CollectorError('document_not_found', '垃圾桶裡沒有這份文件。');
+      this.options.recordEvent?.({ eventType: 'document.purged', message: `已永久刪除「${purged.title}」。`, ...subjectOf(purged) });
+      return { purged: { id, sourceType: purged.sourceType, sourceId: purged.sourceId, title: purged.title, purgedAt: purged.purgedAt } };
+    });
+  }
+
+  /** Purges every trashed document; returns how many. */
+  async emptyTrash(): Promise<{ purged: number }> {
+    let purged = 0;
+    for (const document of await this.vault.trash.list()) {
+      if (await this.exclusive(document.id, () => this.purgeOne(document.id))) purged += 1;
+    }
+    if (purged > 0) this.options.recordEvent?.({ eventType: 'trash.emptied', message: `已清空垃圾桶（${purged} 份文件）。` });
+    return { purged };
+  }
+
+  /** Purges the documents that stayed in the trash longer than the Vault's retention; returns how many. */
+  async purgeExpired(): Promise<number> {
+    const days = await this.vault.trash.retentionDays();
+    const cutoff = this.vault.now().getTime() - days * DAY_MS;
+    let purged = 0;
+    for (const document of await this.vault.trash.list()) {
+      if (!(Date.parse(document.deletedAt) < cutoff)) continue;
+      const expired = await this.exclusive(document.id, async () => {
+        const current = await this.vault.trash.read(document.id);
+        return current && Date.parse(current.deletedAt) < cutoff ? this.purgeOne(document.id) : null;
+      });
+      if (expired) purged += 1;
+    }
+    if (purged > 0) this.options.recordEvent?.({ eventType: 'trash.expired', message: `已清除垃圾桶中超過 ${days} 天的 ${purged} 份文件。` });
+    return purged;
+  }
+
+  /** Purges expired documents now and then once a day, until the returned function is called. */
+  purgeEveryDay(timers: Timers): () => void {
+    const run = () => {
+      void this.purgeExpired().catch((error: unknown) => {
+        this.options.log.write({ level: 'error', source: 'vault', message: 'Purging expired trash failed', error });
+      });
+    };
+    run();
+    return timers.every(DAY_MS, run);
+  }
+
+  retentionDays(): Promise<TrashRetentionDays> {
+    return this.vault.trash.retentionDays();
+  }
+
+  setRetentionDays(days: TrashRetentionDays): Promise<void> {
+    return this.vault.trash.setRetentionDays(days);
+  }
+
+  private async purgeOne(id: string): Promise<(TrashedDocument & { purgedAt: string }) | null> {
+    const document = await this.vault.trash.read(id);
+    if (!document) return null;
+    const purgedAt = this.vault.now().toISOString();
+    await this.vault.trash.purge(id, purgedAt);
+    this.noted(id);
+    return { ...document, purgedAt };
+  }
+
+  private async indexChanged(document: SavedDocument, failure: string): Promise<void> {
+    if (!this.search) return;
+    try {
+      await this.search.index(document);
+    } catch (error) {
+      this.options.log.write({ level: 'error', source: 'vault', message: 'Search index update failed', error });
+      this.options.recordEvent?.({ eventType: 'document.index_failed', ...subjectOf(document), message: failure });
+    }
+  }
+
+  private async missing(id: string): Promise<CollectorError> {
+    if ((await this.vault.trash.deletedAt(id)) !== null) return new CollectorError('document_deleted', '這份文件已刪除。');
+    return new CollectorError('document_not_found', '找不到這份文件。');
   }
 
   setStatus(id: string, status: DocumentStatus): Promise<SavedDocument> {
@@ -146,21 +238,10 @@ export class Collector implements DocumentCollector {
       const current = await this.read(id);
       if (current.status === status) return current;
       const document = await this.vault.writeStatus(id, status);
-      const event = { documentId: id, sourceId: document.sourceId, sourceTitle: document.title, namesSource: true as const };
-      if (this.search) {
-        try {
-          await this.search.index(document);
-        } catch (error) {
-          this.options.log.write({ level: 'error', source: 'vault', message: 'Search index update failed', error });
-          this.options.recordEvent?.({
-            eventType: 'document.index_failed', ...event,
-            message: `「${document.title}」的狀態已變更，搜尋索引更新失敗，可稍後重建索引。`,
-          });
-        }
-      }
+      await this.indexChanged(document, `「${document.title}」的狀態已變更，搜尋索引更新失敗，可稍後重建索引。`);
       this.noted(id);
       this.options.recordEvent?.({
-        eventType: 'document.status_changed', detail: status, ...event,
+        eventType: 'document.status_changed', detail: status, ...subjectOf(document),
         message: status === 'published' ? `已發布「${document.title}」。` : `已將「${document.title}」改回草稿。`,
       });
       return document;
@@ -246,16 +327,17 @@ export class Collector implements DocumentCollector {
 
   async read(id: string): Promise<SavedDocument> {
     const document = await this.vault.read(id);
-    if (!document) {
-      if (await this.vault.deletions.get(id)) throw new CollectorError('document_deleted', '這份文件已刪除。');
-      throw new CollectorError('document_not_found', '找不到這份文件。');
-    }
+    if (!document) throw await this.missing(id);
     return document;
   }
 }
 
+function subjectOf(document: SavedDocument): { documentId: string; sourceId: string; sourceTitle: string; namesSource: true } {
+  return { documentId: document.id, sourceId: document.sourceId, sourceTitle: document.title, namesSource: true };
+}
+
 function explicitAfter(intent: Pick<SaveIntent, 'explicitAt'>, deletedAt: string): boolean {
-  return intent.explicitAt !== null && !collectedBeforeDeletion(intent.explicitAt, deletedAt);
+  return intent.explicitAt !== null && Date.parse(intent.explicitAt) > Date.parse(deletedAt);
 }
 
 function matchesFilter(document: DocumentMetadata, filter: Omit<DocumentFilter, 'status'>): boolean {

@@ -1,6 +1,6 @@
 # App 更新
 
-設定頁、側欄、原生選單、系統匣圖示與授權 Agent 共用同一份裝置更新狀態。側欄平常只顯示版本；有新版本、下載中、可安裝與安裝中才顯示對應的短動作。三處對同一階段都用「有新版本」「下載中 n%」「可安裝」「安裝中」，選單與系統匣前面加「App 更新：」。檢查讀 electron-updater 的 `latest-mac.yml`／`latest.yml` feed；下載固定使用者選定的版本，由 electron-updater 以 feed 的 sha512 驗證，下載完成後才可明確重新啟動安裝。關窗不安裝，未建立 Vault 也能檢查與下載。檢查失敗時設定頁的狀態行（`update-message`）以錯誤色顯示「無法檢查更新，請稍後再試。」，下載失敗顯示「下載失敗，請重新下載。」；electron-updater 的原文在 API 的 `detail` 與記錄。上次安裝未完成時，原因只以 `update-attempt-problem` 顯示一次。完整安裝紀錄由 Agent API 與活動紀錄提供。
+設定頁、側欄、原生選單、系統匣圖示與授權 Agent 共用同一份裝置更新狀態。側欄不顯示版本，目前版本在設定頁；有新版本、下載中、可安裝與安裝中時，「垃圾桶」上方出現與其他入口同樣排版的更新入口 `sidebar-update`（下載圖示、強調色），寫出對應的短動作，沒有更新時不顯示。三處對同一階段都用「有新版本」「下載中 n%」「可安裝」「安裝中」，選單與系統匣前面加「App 更新：」。檢查讀 electron-updater 的 `latest-mac.yml`／`latest.yml` feed；下載固定使用者選定的版本，由 electron-updater 以 feed 的 sha512 驗證，下載完成後才可明確重新啟動安裝。關窗不安裝，未建立 Vault 也能檢查與下載。檢查失敗時設定頁的狀態行（`update-message`）以錯誤色顯示「無法檢查更新，請稍後再試。」，下載失敗顯示「下載失敗，請重新下載。」；electron-updater 的原文在 API 的 `detail` 與記錄。上次安裝未完成時，原因只以 `update-attempt-problem` 顯示一次。完整安裝紀錄由 Agent API 與活動紀錄提供。
 
 版本可用、下載完成及安裝中都不發作業系統通知；狀態只出現在設定頁、側欄、選單、系統匣圖示及授權 Agent API。Windows 第一次關閉視窗的「仍在系統匣執行」提示屬於關窗行為，不是版本更新通知。
 
@@ -12,11 +12,11 @@
 - `update-install`：ready 由使用者再次確認後進 installing，走一般的結束流程再交給安裝程式；installing 不提供任何更新操作，下次啟動依執行中的版本記為 `installed` 或 `incomplete`。
 - `update-agent`：授權 Agent 與 UI 使用同一組查詢、檢查、下載、套用及取消 API，selection 只接受 `{version}`。
 - `update-no-vault`：更新是裝置資料，Onboarding／Vault 不可用時仍可從 App 設定與 Agent 操作。
-- `update-navigation`：側欄版本狀態與原生選單入口開啟設定後，等待更新面板掛載並將它帶入可視範圍。
+- `update-navigation`：側欄的更新入口與原生選單入口開啟設定後，等待更新面板掛載並將它帶入可視範圍。
 
 ## How to get to it (user POV)
 
-- 已進入主畫面：側欄版本狀態或「設定」→「關於 XR Collector」→ App 更新。
+- 已進入主畫面：有更新時側欄的更新入口，或「設定」→「關於 XR Collector」→ App 更新。
 - 尚未建立 Vault：直接開啟 App 設定頁的「App 更新」。
 - macOS 選單列／Windows 系統匣：「檢查 App 更新」或目前更新階段（下載中附百分比）；點擊時若階段是閒置、已是最新或錯誤，先送出一次檢查，再開啟同一個設定位置。
 - 授權 Agent：`GET /api/device/updates`，再依使用者明確要求使用 check、download、apply 或 cancel。
@@ -29,8 +29,8 @@ Preconditions: 共用狀態用 Web 合成 instance、`vault: 'none'`；verificat
 2. 將 payload 停在 62%，點「下載更新」；下載中只顯示「取消下載」，Agent 同時要求 apply 回 409 `update_not_ready`。取消後回到 `available`，沒有 ready。
 3. feed 改送 sha512 不符的 payload；下載後進 `error`（`update_download_failed`）、ready 為 null、沒有 `update-apply`，`update-message` 的 `data-phase` 為 `error` 且文字等於 API 的 `message`（「下載失敗，請重新下載。」），原文只在 `detail`；同一版本可直接重新下載。恢復原 bytes 並重新下載後才顯示「重新啟動以安裝」。
 4. feed 改為 `0.1.2` 並檢查，確認 ready `0.1.1` 與「下載 0.1.2」並存。
-5. 以已開啟 Vault 的 instance 從文件頁點側欄版本狀態，再送出原生 `update` 導覽訊號；兩者都等「關於」內的更新面板掛載後才捲入可視範圍，普通「設定」入口仍停在頁首。
-6. 側欄 `data-phase` 依序為 downloading、ready、installing（「下載中 n%／可安裝／安裝中」，available 為「有新版本」）；錯誤狀態只顯示版本。點套用後進 installing，畫面沒有任何更新按鈕；再以 `0.1.2` 重新啟動，`lastAttempt` 記為 `installed`。
+5. 以已開啟 Vault 的 instance 從文件頁點側欄的更新入口，再送出原生 `update` 導覽訊號；兩者都等「關於」內的更新面板掛載後才捲入可視範圍，普通「設定」入口仍停在頁首。
+6. 側欄 `data-phase` 依序為 downloading、ready、installing（「下載中 n%／可安裝／安裝中」，available 為「有新版本」）；可安裝時更新入口是 `nav-item`、緊接在 `nav-trash` 上方。點套用後進 installing，畫面沒有任何更新按鈕；再以 `0.1.2` 重新啟動，`lastAttempt` 記為 `installed`，沒有更新的側欄沒有更新入口也不顯示版本。錯誤狀態不顯示更新入口。
 7. 打包驗收以私有固定 feed、獨立 appId／profile／Vault／port 驗 `0.1.0 → 0.1.1`：Mac ARM64 與 Windows x64 各驗中文精簡與官方引擎、A 工作安全停止、B 回報版本/buildId、原 profile/Vault 保留。這是原生證據，不能由 Web fixture 取代。系統匣角標與選單文字見 [tray.md](tray.md) 的 `tray-menu`；自動檢查排程由 update-check-scheduler 單元測試保護，打包時確認。打包方式見 [docs/update-source.md](../../../../docs/update-source.md) 的「驗收身分」。
 
 ## Gotchas
@@ -49,6 +49,6 @@ Preconditions: 共用狀態用 Web 合成 instance、`vault: 'none'`；verificat
 
 ## Backlog
 
-- `update-navigation`：錯誤狀態的側欄只顯示版本、不顯示更新階段。
+- `update-navigation`：錯誤狀態的側欄不顯示更新入口。
 - `update-auto-check`：啟動 30 秒後與每 24 小時的自動檢查；排程邏輯由 update-check-scheduler 單元測試保護，Web 流程跑不到，打包驗收時確認。
 - `update-download`：已有 ready 時開始下載較新版本再取消，ready 變成 null、phase 為 `available`、畫面沒有 `update-apply`。

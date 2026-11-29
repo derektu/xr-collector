@@ -14,8 +14,22 @@ export function documentPath(key: DocumentKey): string {
   return `documents/${key.sourceType}/${key.sourceId}.md`;
 }
 
+export const TRASH_FOLDER = '.trash';
+
+export function trashPath(key: DocumentKey): string {
+  return `${TRASH_FOLDER}/${key.sourceType}/${key.sourceId}.md`;
+}
+
 export function documentKeyFromPath(sources: SourceDeclarations, relative: string): DocumentKey | null {
-  const match = /^documents\/([^/]+)\/([^/]+)\.md$/u.exec(relative);
+  return keyIn(sources, /^documents\/([^/]+)\/([^/]+)\.md$/u, relative);
+}
+
+export function documentKeyFromTrashPath(sources: SourceDeclarations, relative: string): DocumentKey | null {
+  return keyIn(sources, /^\.trash\/([^/]+)\/([^/]+)\.md$/u, relative);
+}
+
+function keyIn(sources: SourceDeclarations, pattern: RegExp, relative: string): DocumentKey | null {
+  const match = pattern.exec(relative);
   if (!match) return null;
   const [, sourceType = '', sourceId = ''] = match;
   if (!isSourceType(sources, sourceType) || !isSourceId(sources, sourceType, sourceId)) return null;

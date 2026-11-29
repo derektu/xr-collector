@@ -68,7 +68,7 @@ export async function run({ instance, page, record, waitFor }) {
     expect(resumed !== null && resumed !== 'paused', '恢復並檢查完後詳情不再顯示已暫停', { id: 'live.resumed', expected: '不是 paused', actual: resumed });
   });
 
-  await record.scenario('LIVE-3', '文件頁、閱讀頁與設定開著，Agent 刪除文件：總數、已刪除狀態、知識庫與搜尋計數都與 API 相同', async ({ expect, shot }) => {
+  await record.scenario('LIVE-3', '文件頁、閱讀頁與設定開著，Agent 刪除文件：總數、垃圾桶狀態、知識庫與搜尋計數都與 API 相同', async ({ expect, shot }) => {
     await by('nav-documents').click();
     await by('document-list').waitFor();
     const before = await documentsTotal();
@@ -83,10 +83,10 @@ export async function run({ instance, page, record, waitFor }) {
     await page.goto(`${instance.url}/documents/${encodeURIComponent(second.id)}`);
     await page.locator('.reader-title').first().waitFor();
     await agent(`/api/documents/${encodeURIComponent(second.id)}`, { method: 'DELETE' });
-    await shown(async () => await by('reader-deleted').count() === 1, 'reader shows the document deleted');
-    const deleted = await by('reader-deleted').count();
-    expect(deleted === 1, '開著的閱讀頁顯示這份文件已刪除', { id: 'live.reader-deleted', expected: 1, actual: deleted });
-    await shot('reader-deleted');
+    await shown(async () => await by('reader-restore').count() === 1, 'reader shows the document in the trash');
+    const trashed = await by('reader-restore').count();
+    expect(trashed === 1, '開著的閱讀頁顯示這份文件在垃圾桶', { id: 'live.reader-trashed', expected: 1, actual: trashed });
+    await shot('reader-trashed');
 
     await by('nav-settings').click();
     await by('vault-counts').waitFor();

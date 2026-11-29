@@ -22,7 +22,7 @@ import { forwardingPort, JobManager, JobStore, type JobLimits, type RetryPolicy,
 import type { Pacing } from '../../domain/pacing/index.js';
 import type { CollectionPause } from '../../shared/jobs/collection-pause.js';
 import type { SourcePlugin } from '../../shared/sources/source-contract.js';
-import type { Timers } from '../../shared/lib/time.js';
+import { backgroundTimers, type Timers } from '../../shared/lib/time.js';
 import { ActivityLog } from '../../domain/activity/index.js';
 import { startSearchRuntime, type SearchRuntime } from '../../domain/search/index.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
@@ -34,6 +34,7 @@ interface Bundle {
   jobs: JobManager;
   schedule: CollectionScheduler;
   runtime: SearchRuntime;
+  stopPurging?: () => void;
 }
 export interface WorkspaceOptions {
   root: string;
@@ -57,6 +58,7 @@ export interface WorkspaceOptions {
   connectivity?: Connectivity;
   jobRetry?: Partial<RetryPolicy>;
   jobTimers?: Timers;
+  trashTimers?: Timers;
   scheduleTimer?: SchedulerOptions['setTimer'];
   fixedLocation?: boolean;
   noteChange?: NoteChange;
@@ -132,6 +134,7 @@ export class VaultWorkspace {
     try {
       await workspace.current.jobs.resume();
       await workspace.current.schedule.start();
+      workspace.startPurging();
     } catch (error) {
       await workspace.current.jobs.close().catch(() => undefined);
       await workspace.current.runtime.close().catch(() => undefined);
@@ -168,13 +171,19 @@ export class VaultWorkspace {
     };
   }
 
+  private startPurging(): void {
+    this.current.stopPurging = this.current.collector.purgeEveryDay(this.options.trashTimers ?? backgroundTimers);
+  }
+
   private async switchFrom(previous: Bundle, reason: string): Promise<{ interruptedJobs: number; resumedJobs: number }> {
+    previous.stopPurging?.();
     const interruptedJobs = previous.jobs.unfinishedCount();
     await this.step('Previous schedule shutdown failed', () => previous.schedule.close());
     await this.step('Previous jobs shutdown failed', () => previous.jobs.close(reason, 'vault_switch'));
     await this.step('Previous search shutdown failed', () => previous.runtime.close());
     await this.step('Resuming jobs failed', () => this.current.jobs.resume());
     await this.step('Schedule start failed', () => this.current.schedule.start());
+    this.startPurging();
     return { interruptedJobs, resumedJobs: this.current.jobs.unfinishedCount() };
   }
 
@@ -252,6 +261,7 @@ export class VaultWorkspace {
   async close(): Promise<void> {
     await this.step('Data exchange shutdown failed', () => this.operations.finished());
     this.operations.dropPreview();
+    this.current.stopPurging?.();
     const drained = await Promise.allSettled([
       this.current.schedule.close(),
       this.current.jobs.close(),

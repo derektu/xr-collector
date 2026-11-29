@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import type { SavedDocument } from '../../../shared/documents/document-types.js';
+import type { SavedDocument, TrashedDocument } from '../../../shared/documents/document-types.js';
 import { api } from '../api/api-client.js';
 import { ApiError } from '../api/api-error.js';
 import { ConfirmDeleteDocument } from './ConfirmDeleteDocument.js';
-import { collectedLabel, publishedLabel, sourceUrlOfDocumentId, subtitleLabel } from './document-presentation.js';
+import { ConfirmPurge } from './ConfirmPurge.js';
+import { collectedLabel, deletedLabel, publishedLabel, sourceUrlOfDocumentId, subtitleLabel } from './document-presentation.js';
 import { Icon } from '../shell/icons.js';
 import { MarkdownBody } from './MarkdownBody.js';
 import { sourcePath } from '../sources/source-presentation.js';
@@ -15,6 +16,7 @@ import { useSourceDeclarations } from '../sources/source-declarations.js';
 type ReaderState =
   | { kind: 'loading' }
   | { kind: 'ready'; document: SavedDocument }
+  | { kind: 'trashed'; document: TrashedDocument }
   | { kind: 'missing' }
   | { kind: 'deleted' }
   | { kind: 'error'; message: string };
@@ -23,17 +25,20 @@ type Recollect = { kind: 'idle' } | { kind: 'running' } | { kind: 'failed'; mess
 
 type StatusChange = { kind: 'idle' } | { kind: 'running' } | { kind: 'failed'; message: string };
 
-export function Reader({ id, backLabel, onBack, onOpenSource, onDeleted }: {
+export function Reader({ id, backLabel, onBack, onTrashed, onOpenSource, onLeft }: {
   id: string;
   backLabel: string;
   onBack: () => void;
+  onTrashed: (trashed: boolean) => void;
   onOpenSource: (type: string, id: string) => void;
-  onDeleted: (message: string) => void;
+  onLeft: (message: string, toTrash: boolean) => void;
 }) {
   const declarations = useSourceDeclarations();
   const [state, setState] = useState<ReaderState>({ kind: 'loading' });
   const [subscribed, setSubscribed] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
+  const [purging, setPurging] = useState(false);
+  const [restoring, setRestoring] = useState<{ failed: string | null; running: boolean }>({ failed: null, running: false });
   const [recollect, setRecollect] = useState<Recollect>({ kind: 'idle' });
   const [statusChange, setStatusChange] = useState<StatusChange>({ kind: 'idle' });
   const untilUnmount = useUnmountSignal();
@@ -44,13 +49,19 @@ export function Reader({ id, backLabel, onBack, onOpenSource, onDeleted }: {
     if ('value' in outcome) setSubscribed(new Set(outcome.value.subscriptions.map((source) => `${source.type}:${source.id}`)));
   });
 
-  useChangeRead(documentChanges, [id], (signal) => api.readDocument(id, signal), (outcome) => {
-    if ('value' in outcome) { setState({ kind: 'ready', document: outcome.value }); return; }
+  useChangeRead(documentChanges, [id], (signal) => readEither(id, signal), (outcome) => {
+    if ('value' in outcome) { setState(outcome.value); onTrashed(outcome.value.kind === 'trashed'); return; }
     const { error } = outcome;
     if (error instanceof ApiError && error.code === 'document_not_found') setState({ kind: 'missing' });
-    else if (error instanceof ApiError && error.code === 'document_deleted') setState({ kind: 'deleted' });
     else setState({ kind: 'error', message: error instanceof Error ? error.message : '無法讀取這份文件。' });
   });
+
+  function restore(document: TrashedDocument): void {
+    setRestoring({ failed: null, running: true });
+    api.restoreDocument(document.id).then(() => onLeft(`已還原「${document.title}」。`, true), (error: unknown) => {
+      setRestoring({ failed: error instanceof Error ? error.message : '無法還原，請稍後再試。', running: false });
+    });
+  }
 
   function recollectDocument(): void {
     setRecollect({ kind: 'running' });
@@ -81,15 +92,19 @@ export function Reader({ id, backLabel, onBack, onOpenSource, onDeleted }: {
 
   return <div className="reader" data-testid="reader">
     <div className="reader-bar">
-      <button type="button" className="button" onClick={onBack}><Icon name="back" size={15} />{backLabel}</button>
+      <button type="button" className="button" onClick={onBack} data-testid="reader-back">
+        <Icon name="back" size={15} />{backLabel}</button>
       <span className="spacer" />
       {state.kind === 'ready' ? <button type="button" className={state.document.status === 'draft' ? 'button primary' : 'button'} disabled={statusChange.kind === 'running'}
         onClick={() => changeStatus(state.document)} data-testid="reader-status">{state.document.status === 'draft' ? '發布' : '改回草稿'}</button> : null}
       {state.kind === 'ready' ? <a className="button" href={state.document.sourceUrl} target="_blank" rel="noopener noreferrer" data-testid="reader-source-link">
         <Icon name="external" size={15} />{declarations.get(state.document.sourceType)?.item.openOriginalLabel ?? '開啟原始內容'}
       </a> : null}
-      <button type="button" className="button icon" aria-label="刪除文件" title="刪除文件" disabled={state.kind !== 'ready'}
-        onClick={() => setDeleting(true)} data-testid="reader-delete"><Icon name="trash" size={15} /></button>
+      {state.kind === 'trashed' ? <>
+        <button type="button" className="button primary" disabled={restoring.running} onClick={() => restore(state.document)} data-testid="reader-restore">還原</button>
+        <button type="button" className="button danger-outline" onClick={() => setPurging(true)} data-testid="reader-purge">永久刪除</button>
+      </> : <button type="button" className="button icon" aria-label="刪除文件" title="刪除文件" disabled={state.kind !== 'ready'}
+        onClick={() => setDeleting(true)} data-testid="reader-delete"><Icon name="trash" size={15} /></button>}
     </div>
     <article className="reader-article">
       {state.kind === 'loading' ? <p className="loading" role="status">正在載入文件…</p> : null}
@@ -105,14 +120,36 @@ export function Reader({ id, backLabel, onBack, onOpenSource, onDeleted }: {
       </section> : null}
       {state.kind === 'error' ? <p className="documents-error" role="alert">{state.message}</p> : null}
       {state.kind === 'ready' && statusChange.kind === 'failed' ? <p className="add-problem" role="alert" data-testid="reader-status-problem">{statusChange.message}</p> : null}
-      {state.kind === 'ready' ? <ReaderDocument document={state.document} subscribed={subscribed.has(`${state.document.sourceType}:${state.document.publisher.id}`)} onOpenSource={onOpenSource} /> : null}
+      {state.kind === 'trashed' && restoring.failed ? <p className="add-problem" role="alert">{restoring.failed}</p> : null}
+      {state.kind === 'ready' || state.kind === 'trashed' ? <ReaderDocument document={state.document}
+        subscribed={subscribed.has(`${state.document.sourceType}:${state.document.publisher.id}`)} onOpenSource={onOpenSource} /> : null}
     </article>
     {deleting && state.kind === 'ready' ? <ConfirmDeleteDocument document={state.document} onCancel={() => setDeleting(false)}
-      onDeleted={(message) => { setDeleting(false); onDeleted(message); }} /> : null}
+      onDeleted={(message) => { setDeleting(false); onLeft(message, false); }} /> : null}
+    {purging && state.kind === 'trashed' ? <ConfirmPurge purge={{ kind: 'document', document: state.document }} onCancel={() => setPurging(false)}
+      onPurged={(message) => { setPurging(false); onLeft(message, true); }} /> : null}
   </div>;
 }
 
-function ReaderDocument({ document, subscribed, onOpenSource }: { document: SavedDocument; subscribed: boolean; onOpenSource: (type: string, id: string) => void }) {
+async function readEither(id: string, signal: AbortSignal): Promise<ReaderState> {
+  try {
+    return { kind: 'ready', document: await api.readDocument(id, signal) };
+  } catch (error) {
+    if (!(error instanceof ApiError && error.code === 'document_deleted')) throw error;
+  }
+  try {
+    return { kind: 'trashed', document: await api.readTrashed(id, signal) };
+  } catch (error) {
+    if (error instanceof ApiError && error.code === 'document_not_found') return { kind: 'deleted' };
+    throw error;
+  }
+}
+
+function ReaderDocument({ document, subscribed, onOpenSource }: {
+  document: SavedDocument | TrashedDocument;
+  subscribed: boolean;
+  onOpenSource: (type: string, id: string) => void;
+}) {
   const declarations = useSourceDeclarations();
   const subtitle = subtitleLabel(declarations, document);
   const publisherId = document.publisher.id;
@@ -131,6 +168,7 @@ function ReaderDocument({ document, subscribed, onOpenSource }: { document: Save
         <span className={document.publishedAt ? undefined : 'unknown'}>{publishedLabel(document.publishedAt)}</span>
         <span>{collectedLabel(document.collectedAt)}</span>
         {subtitle ? <span>{subtitle}</span> : null}
+        {'deletedAt' in document ? <span className="reader-deleted-at" data-testid="reader-deleted-at">{deletedLabel(document.deletedAt)}</span> : null}
       </p>
     </header>
     <div className="reader-body" data-testid="reader-body"><MarkdownBody markdown={document.bodyMarkdown} /></div>

@@ -1,8 +1,8 @@
 import type { SourceRegistry } from '../sources/source-registry.js';
 
 /**
- * Every write to a file the Vault registers (a document, the subscriptions file of a source type,
- * the schedule file and the deletion file) goes through this. Paths are relative to the Vault root
+ * Every write to a file the Vault registers (a document, a trashed document, the subscriptions file of
+ * a source type, the schedule file, the purged-documents file and the trash settings) goes through this. Paths are relative to the Vault root
  * with `/` separators; any other path is refused.
  */
 export interface VaultFiles {

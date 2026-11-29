@@ -179,22 +179,18 @@ export async function run({ instance, page, record, waitFor }) {
     expect(stored.includes(feed.id), 'RSS 訂閱確實寫入 Vault');
   });
 
-  await scenario('CONTENT-5', '已刪除的 RSS 不提供重新收集，最後一頁刪除後回到前一頁', async ({ expect, shot }) => {
+  await scenario('CONTENT-5', '已清除的 RSS 不提供重新收集，最後一頁刪除後回到前一頁', async ({ expect, shot }) => {
     const rss = (await docs()).find((x) => x.publisher.id === feed.id);
     await read(rss.id);
     await by('reader-delete').click();
     await by('confirm-delete-document').getByRole('button', { name: '刪除', exact: true }).click();
     await by('page-documents').waitFor();
-    const removed = JSON.parse(
-      await readFile(path.join(instance.runDir, 'vault/settings/deleted-documents.json'), 'utf8')
-    );
-    expect(
-      removed.deleted.some((x) => x.sourceType === 'rss' && `rss:${x.sourceId}` === rss.id),
-      '磁碟刪除紀錄包含 RSS 文件'
-    );
+    const trashed = await readFile(path.join(instance.runDir, 'vault/.trash/rss', `${rss.id.slice('rss:'.length)}.md`), 'utf8').catch(() => null);
+    expect(trashed?.includes('deleted_at: ') === true, '刪除的 RSS 文件在 Vault 的垃圾桶');
+    await instance.api(`/api/trash/${encodeURIComponent(rss.id)}`, { method: 'DELETE' });
     await go('/documents/' + encodeURIComponent(rss.id));
     await by('reader-deleted').waitFor();
-    expect((await by('reader-recollect').count()) === 0, '已刪除 RSS 不提供無法還原網址的重新收集');
+    expect((await by('reader-recollect').count()) === 0, '已清除 RSS 不提供無法還原網址的重新收集');
     await shot('deleted-rss-reader');
     await go('/documents');
     await by('documents-source').selectOption('rss:' + feed.id);

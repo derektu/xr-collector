@@ -6,7 +6,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { transcriptDocument } from '../../../src/domain/sources/youtube/server.js';
-import { withDocumentStatus } from '../../../src/domain/vault/document-status-edit.js';
+import { editFrontmatter } from '../../../src/domain/vault/document-edit.js';
 import { MarkdownVault } from '../../../src/domain/vault/markdown-vault.js';
 import { VaultFileWriter } from '../../../src/domain/vault/vault-files.js';
 import { video } from '../../support/exchange-fixtures.js';
@@ -101,17 +101,17 @@ describe('a status change in the document file', () => {
 
   it('replaces existing values in place, keeping their comments, and writes an empty value without a second key', () => {
     const existing = 'type: Transcript\nstatus: published  # 狀態\ncollector:\n  id: youtube:x\n  updated_at: "2026-01-01T00:00:00.000Z"\n  note: n';
-    expect(withDocumentStatus(existing, 'draft', '2026-11-01T00:00:00.000Z'))
+    expect(editFrontmatter(existing, { status: 'draft', updatedAt: '2026-11-01T00:00:00.000Z' }))
       .toBe('type: Transcript\nstatus: draft  # 狀態\ncollector:\n  id: youtube:x\n  updated_at: 2026-11-01T00:00:00.000Z\n  note: n');
     const empty = 'type: Transcript\nstatus:\ncollector:\n  id: youtube:x\n  collected_at: 2026-01-01T00:00:00.000Z';
-    expect(parse(withDocumentStatus(empty, 'draft', '2026-11-01T00:00:00.000Z'))).toEqual({
+    expect(parse(editFrontmatter(empty, { status: 'draft', updatedAt: '2026-11-01T00:00:00.000Z' }))).toEqual({
       type: 'Transcript', status: 'draft', collector: { id: 'youtube:x', collected_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-11-01T00:00:00.000Z' },
     });
   });
 
   it('writes the same values into frontmatter in flow style', () => {
     const flow = '{ type: Transcript, title: t, collector: { id: "youtube:x", collected_at: "2026-01-01T00:00:00.000Z" } }';
-    expect(parse(withDocumentStatus(flow, 'draft', '2026-11-01T00:00:00.000Z'))).toEqual({
+    expect(parse(editFrontmatter(flow, { status: 'draft', updatedAt: '2026-11-01T00:00:00.000Z' }))).toEqual({
       type: 'Transcript', title: 't', status: 'draft',
       collector: { id: 'youtube:x', collected_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-11-01T00:00:00.000Z' },
     });

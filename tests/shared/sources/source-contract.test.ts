@@ -16,7 +16,6 @@ import { PacingGate } from '../../../src/domain/pacing/pacing-gate.js';
 import { CollectionScheduler, type ScheduleStore, type StoredSchedule } from '../../../src/domain/subscriptions/scheduler.js';
 import { SubscriptionService, SubscriptionServices } from '../../../src/domain/subscriptions/subscription-service.js';
 import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
-import { DELETIONS_FILE } from '../../../src/domain/vault/deleted-documents.js';
 import { MarkdownVault } from '../../../src/domain/vault/markdown-vault.js';
 import { importNewVault } from '../../../src/domain/vault/vault-import.js';
 import { itemStates } from '../../../src/domain/vault/vault-merge.js';
@@ -274,7 +273,7 @@ describe('subscriptions of a type the core does not name (P-T2)', () => {
     await w.close();
   });
 
-  it('removes a subscription with its documents; an item still capturing saves nothing and leaves no deletion record', async () => {
+  it('removes a subscription with its documents into the trash; an item still capturing saves nothing and nothing of it reaches the trash', async () => {
     const w = await world();
     const keys = w.sources.fake.addFeed('leaving', w.clock.now, [1]);
     await w.subscribe('fake', 'leaving');
@@ -290,8 +289,8 @@ describe('subscriptions of a type the core does not name (P-T2)', () => {
     expect(done.items).toEqual([expect.objectContaining({ sourceId: 'leaving-late', skipReason: 'subscription_removed' })]);
     expect(await w.collector.list()).toEqual([]);
     expect(await w.stores.fake.list()).toEqual([]);
-    const ledger = JSON.parse(await readFile(path.join(w.root, DELETIONS_FILE), 'utf8')) as { deleted: Array<{ sourceType: string; sourceId: string }> };
-    expect(ledger.deleted.map((entry) => `${entry.sourceType}:${entry.sourceId}`)).toEqual([`fake:${keys[0]}`]);
+    expect((await w.collector.listTrash()).map((document) => document.id)).toEqual([`fake:${keys[0]}`]);
+    expect(await readFile(path.join(w.root, '.trash', 'fake', `${keys[0]}.md`), 'utf8')).toContain('deleted_at: ');
     await w.close();
   });
 

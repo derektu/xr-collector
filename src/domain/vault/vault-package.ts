@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { createReadStream, createWriteStream } from 'node:fs';
+import { createReadStream, createWriteStream, existsSync } from 'node:fs';
 import { lstat, mkdir, open, readFile, rm } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import path from 'node:path';
@@ -9,20 +9,21 @@ import yauzl from 'yauzl';
 import yazl from 'yazl';
 import type { SourceRegistry } from '../../shared/sources/source-registry.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
-import { DELETIONS_FILE, deletionsFromJson, deletionsToJson } from './deleted-documents.js';
+import { PURGED_FILE, purgedFromJson, purgedToJson } from './purged-documents.js';
+import type { PurgedRecord } from '../../shared/documents/document-types.js';
 import { documentId } from '../../shared/documents/document-id.js';
 import { documentKeyFromPath, documentPath, documentPathFromId } from './document-paths.js';
 import { MarkdownVault, parseDocument } from './markdown-vault.js';
 import { FORMAT_VERSION } from './vault-directory.js';
 import { VaultFileWriter } from './vault-files.js';
-import type { FileSource } from './vault-merge.js';
+import type { FileSource, LocalFiles } from './vault-merge.js';
 import { errorCode } from './errno.js';
 
 export const PACKAGE_FORMAT = 'xr-collector-package';
 export const MANIFEST = 'manifest.json';
 
 function settingsFiles(sources: SourceRegistry): string[] {
-  return [...sources.subscriptionDefinitions.map((definition) => definition.storage!.subscriptionsFile), sources.schedule.file, DELETIONS_FILE];
+  return [...sources.subscriptionDefinitions.map((definition) => definition.storage!.subscriptionsFile), sources.schedule.file, PURGED_FILE];
 }
 
 export interface PackageSummary { documents: number; subscriptions: number; deletions: number }
@@ -61,7 +62,7 @@ export interface RegisteredFiles {
 export async function registeredFiles(root: string, sources: SourceRegistry): Promise<RegisteredFiles> {
   const vault = new MarkdownVault(new VaultFileWriter(root, sources));
   const documents = await vault.list();
-  const portable = await vault.portableDeletions();
+  const deletions = await portableDeletions(vault, root, sources, new Set(documents.map((document) => document.id)));
   const files: RegisteredFile[] = [];
   for (const document of documents) {
     const file = documentPathFromId(sources, document.id)!;
@@ -71,22 +72,36 @@ export async function registeredFiles(root: string, sources: SourceRegistry): Pr
   let subscriptions: number | null = null;
   const subscriptionFiles = new Map(sources.exchange.files().map((exchange) => [exchange.file, exchange]));
   for (const file of settingsFiles(sources)) {
+    if (file === PURGED_FILE) {
+      if (deletions.length) files.push({ path: file, bytes: Buffer.from(`${JSON.stringify(purgedToJson(deletions), null, 2)}\n`) });
+      continue;
+    }
     const absolute = await regularFile(root, file);
     if (!absolute) continue;
-    if (file === DELETIONS_FILE) {
-      const stored = deletionsFromJson(JSON.parse(await readFile(absolute, 'utf8')), sources);
-      files.push(stored.length === portable.length ? { path: file, absolute }
-        : { path: file, bytes: Buffer.from(`${JSON.stringify(deletionsToJson(portable), null, 2)}\n`) });
-    } else {
-      const exchange = subscriptionFiles.get(file);
-      if (exchange) subscriptions = (subscriptions ?? 0) + exchange.read(JSON.parse(await readFile(absolute, 'utf8'))).subscriptions.length;
-      files.push({ path: file, absolute });
-    }
+    const exchange = subscriptionFiles.get(file);
+    if (exchange) subscriptions = (subscriptions ?? 0) + exchange.read(JSON.parse(await readFile(absolute, 'utf8'))).subscriptions.length;
+    files.push({ path: file, absolute });
   }
   return {
     files,
-    summary: { documents: documents.length, subscriptions: subscriptions ?? 0, deletions: portable.length },
+    summary: { documents: documents.length, subscriptions: subscriptions ?? 0, deletions: deletions.length },
   };
+}
+
+async function portableDeletions(vault: MarkdownVault, root: string, sources: SourceRegistry, present: Set<string>): Promise<PurgedRecord[]> {
+  const records = new Map<string, PurgedRecord>();
+  const purgedFile = await regularFile(root, PURGED_FILE);
+  const purged = purgedFile ? purgedFromJson(JSON.parse(await readFile(purgedFile, 'utf8')), sources) : [];
+  for (const record of purged) records.set(documentId(record), record);
+  for (const document of await vault.trash.list()) {
+    records.set(document.id, { sourceType: document.sourceType, sourceId: document.sourceId, purgedAt: document.deletedAt });
+  }
+  return [...records].filter(([id]) => !present.has(id)).map(([, record]) => record);
+}
+
+export function vaultFiles(root: string): LocalFiles {
+  const absolute = (file: string) => path.join(root, ...file.split('/'));
+  return { has: (file) => existsSync(absolute(file)), read: (file) => readFile(absolute(file)) };
 }
 
 async function regularFile(root: string, relative: string): Promise<string | null> {
@@ -286,7 +301,7 @@ function parseManifest(bytes: Buffer, sources: SourceRegistry): PackageManifest 
 export async function checkPackageContent(reader: PackageReader, sources: SourceRegistry): Promise<void> {
   const json = async (file: string) => (reader.has(file) ? JSON.parse((await reader.read(file)).toString('utf8')) as unknown : undefined);
   let records;
-  try { records = deletionsFromJson(await json(DELETIONS_FILE), sources); } catch (error) {
+  try { records = purgedFromJson(await json(PURGED_FILE), sources); } catch (error) {
     if (error instanceof CollectorError) throw error;
     invalid('匯出檔中的刪除紀錄格式無效。');
   }
