@@ -20,9 +20,9 @@ import {
 import { backupFileName, checkExportFile, checkPackageFile, exportFileName, isSameFolder } from './transfer-files.js';
 import { inspectVaultDirectory, notAVault } from './vault-directory.js';
 import { stageImport } from './vault-import.js';
-import { chosenKeys, compareItems, itemStates, planChanges, type Comparison, type FileSource, type ItemStates } from './vault-merge.js';
+import { chosenKeys, compareItems, itemStates, planChanges, type Comparison } from './vault-merge.js';
 import {
-  checkPackageContent, machineName, openPackage, registeredFiles, registeredSource, writePackage, type PackageReader,
+  checkPackageContent, machineName, openPackage, registeredFiles, registeredSource, vaultFiles, writePackage, type PackageReader,
 } from './vault-package.js';
 import type { VaultSelection } from './vault-selection.js';
 import { errorCode } from './errno.js';
@@ -158,7 +158,7 @@ export class VaultOperations {
       try {
         await checkPackageContent(reader, this.options.sources);
         reporter.progress('validating', '正在比對…');
-        const { comparison } = await this.compare(reader);
+        const comparison = await this.compare(reader);
         const { exportedAt, source: from } = reader.manifest;
         const value: ImportPreview = {
           id: randomUUID(),
@@ -173,11 +173,10 @@ export class VaultOperations {
     });
   }
 
-  private async compare(reader: PackageReader): Promise<{ comparison: Comparison; local: FileSource; localStates: ItemStates }> {
+  private async compare(reader: PackageReader): Promise<Comparison> {
     const sources = this.options.sources;
     const local = registeredSource(await registeredFiles(this.host.current().vault.root, sources));
-    const localStates = await itemStates(sources, local);
-    return { comparison: compareItems(localStates, await itemStates(sources, reader)), local, localStates };
+    return compareItems(await itemStates(sources, local), await itemStates(sources, reader));
   }
 
   dropPreview(): void {
@@ -224,13 +223,13 @@ export class VaultOperations {
     reporter.progress('validating', '正在檢查本機資料…');
     const reader = await openPackage(preview.file, this.options.sources);
     try {
-      const { comparison, local, localStates } = await this.compare(reader);
-      const plan = await planChanges(this.options.sources, local, reader, chosenKeys(comparison, mode), localStates);
+      const comparison = await this.compare(reader);
+      const changes = await planChanges(this.options.sources, vaultFiles(root), reader, chosenKeys(comparison, mode), new Date().toISOString());
       const counts = mode === 'replace' ? comparison.replace : comparison.merge;
       reporter.progress('exporting', '正在匯出目前的內容…');
       const backup = await this.backUp(reporter);
-      reporter.progress('extracting', '正在套用匯入的內容…', { completed: 0, total: plan.changes.size });
-      const staged = await stageImport(root, this.options.sources, reader, plan.changes, this.options.log);
+      reporter.progress('extracting', '正在套用匯入的內容…', { completed: 0, total: changes.size });
+      const staged = await stageImport(root, this.options.sources, reader, changes, this.options.log);
       try {
         await staged.place((done, total) => reporter.files(done, total));
       } catch (error) {
@@ -239,7 +238,7 @@ export class VaultOperations {
       }
       reporter.progress('indexing', '正在更新搜尋索引…');
       try {
-        await this.indexChanged(plan.changes);
+        await this.indexChanged(changes);
       } catch (error) {
         this.options.log.write({ level: 'error', source: 'vault', message: 'Updating the search index after an import failed', error });
       }
@@ -255,7 +254,7 @@ export class VaultOperations {
       this.record('info', 'vault.imported', `${how}（${file}）：${summary}。匯入前的內容已備份到 ${backup}`);
       return {
         value: undefined, message: `${how}：${summary}。匯入前的內容已備份到 ${backup}`,
-        result: { importMode: mode, imported: counts, writtenFiles: plan.changes.size, backupPath: backup },
+        result: { importMode: mode, imported: counts, writtenFiles: changes.size, backupPath: backup },
       };
     } finally {
       reader.close();

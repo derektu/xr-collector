@@ -12,6 +12,7 @@ import path from 'node:path';
 import { channel, channelUrl, collect, idle, launchWeb, subscribe, waitFor as settle } from '../scripts/lib/index.mjs';
 import { editJson } from './lib/files.mjs';
 import { recordRequests } from './lib/requests.mjs';
+import { trashedIds, vaultIds } from './lib/document-ids.mjs';
 
 export const name = 'vault-transfer';
 export const title = '知識庫匯出、匯入與切換';
@@ -76,7 +77,7 @@ export async function run({ instance, page, openPage, record, waitFor }) {
       && await button('documents-summary').getAttribute('data-mode') === 'search' && !(await button('search-unavailable').count()), 'search results');
     expect(await page.locator('.document-row').count() === count, '搜尋可找到所有文件');
     const state = await instance.state();
-    expect(state.vault.documents?.length === count, `Vault 實際保存 ${count} 份文件`, { id: `vault.count.${count}`, expected: count, actual: state.vault.documents?.length });
+    expect(vaultIds(state).length === count, `Vault 實際保存 ${count} 份文件`, { id: `vault.count.${count}`, expected: count, actual: vaultIds(state).length });
     const index = state.index.indexes?.find((entry) => entry.uid === 'documents');
     expect(index?.numberOfDocuments === count, '搜尋索引筆數一致', { id: `index.count.${count}`, expected: count, actual: index?.numberOfDocuments });
     await button('documents-search').fill('');
@@ -176,6 +177,8 @@ export async function run({ instance, page, openPage, record, waitFor }) {
       await shot('replace-done');
       await click('transfer-close');
       await documents(expect, 1);
+      const trashed = trashedIds(await instance.state());
+      expect(trashed.length === 1, '完全取代後只在本機的那份文件進垃圾桶', { id: 'replace.trashed', expected: 1, actual: trashed });
       const selfZip = path.join(instance.runDir, 'exports', 'self.zip');
       await exportThroughUI(selfZip);
       await click('transfer-close');
@@ -241,7 +244,7 @@ export async function run({ instance, page, openPage, record, waitFor }) {
       const source = subscriptions.find((entry) => entry.id === 'UCverifyAAAAAAAAAAAAAAAA');
       expect(source?.checkStatus?.state === 'scheduled', '匯入後訂閱完成檢查');
       const state = await instance.state();
-      expect(state.vault.documents?.length === 8, '收集恢復並保存五份 A、兩份 B 與匯入的 D');
+      expect(vaultIds(state).length === 8, '收集恢復並保存五份 A、兩份 B 與匯入的 D');
       await click('nav-sources');
       await page.getByTestId('page-sources').waitFor();
       await waitFor(async () => await page.getByTestId('source-row-UCverifyAAAAAAAAAAAAAAAA').getByTestId('subscription-status').getAttribute('data-phase') === 'scheduled', 'subscription scheduled on screen');

@@ -1,36 +1,63 @@
-// Broken, an import preview counts removals wrong, or a merge leaves a deleted document's file in place.
+// Broken, an import preview counts removals wrong, a deletion from the other side drops the local content instead of
+// moving it into the trash, or a replace empties the local trash.
 import { describe, expect, it } from 'vitest';
-import type { DeletionRecord } from '../../../src/shared/documents/document-types.js';
 import type { ChangeCounts } from '../../../src/shared/vault/vault-types.js';
-import { DELETIONS_FILE, deletionsToJson } from '../../../src/domain/vault/deleted-documents.js';
-import { compareItems, planChanges, type FileSource, type ItemState, type ItemStates } from '../../../src/domain/vault/vault-merge.js';
+import { PURGED_FILE, purgedToJson } from '../../../src/domain/vault/purged-documents.js';
+import { compareItems, planChanges, type FileChange, type FileSource, type ItemState } from '../../../src/domain/vault/vault-merge.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';
 
-function source(files: Record<string, Buffer>): FileSource {
+function source(files: Record<string, string>): FileSource {
   return {
     paths: () => Object.keys(files),
     has: (file) => file in files,
-    read: async (file) => files[file] ?? Promise.reject(new Error(`Missing file: ${file}`)),
+    read: async (file) => (file in files ? Buffer.from(files[file]!) : Promise.reject(new Error(`Missing file: ${file}`))),
   };
 }
 
-const deletions = (record: DeletionRecord) => Buffer.from(JSON.stringify(deletionsToJson([record])));
+const ID = 'gone0000001';
+const DOCUMENT = `documents/youtube/${ID}.md`;
+const TRASHED = `.trash/youtube/${ID}.md`;
+const text = (extra = '') => `---\ntype: Transcript\ncollector:\n  id: youtube:${ID}\n  collected_at: 2026-09-01T00:00:00.000Z\n${extra}---\n\n正文\n`;
+const purged = (purgedAt: string) => JSON.stringify(purgedToJson([{ sourceType: 'youtube', sourceId: ID, purgedAt }]));
+const OLD = '2026-10-01T00:00:00.000Z';
+const NEW = '2026-10-02T00:00:00.000Z';
+const NOW = '2026-10-03T00:00:00.000Z';
+
+const shown = (change: FileChange | undefined): string => change === undefined ? 'unchanged' : change === null ? 'removed'
+  : 'incoming' in change ? `from ${change.incoming}` : change.bytes.toString();
 
 describe('planChanges', () => {
-  it('removes a document file a deletion hides even though the local side does not list it, since hidden files are not registered', async () => {
-    const record: DeletionRecord = {
-      sourceType: 'youtube', sourceId: 'gone0000001', sourceUrl: 'https://www.youtube.com/watch?v=gone0000001',
-      title: '已刪除', publisherId: 'UC123', publisherName: '測試頻道', deletedAt: '2026-10-01T00:00:00.000Z',
-    };
-    const local = source({ [DELETIONS_FILE]: deletions(record) });
-    const incoming = source({ [DELETIONS_FILE]: deletions({ ...record, deletedAt: '2026-10-02T00:00:00.000Z' }) });
-    const localStates: ItemStates = new Map([['document:youtube:gone0000001', { state: 'deleted', digest: null, at: record.deletedAt }]]);
+  it.each<[string, Record<string, string>, Record<string, string>, Record<string, unknown>]>([
+    ['a newer deletion moves the local document into the trash with the other side\'s time',
+      { [DOCUMENT]: text() }, { [PURGED_FILE]: purged(NEW) },
+      { [TRASHED]: text(`  deleted_at: ${NEW}\n`), [DOCUMENT]: 'removed', [PURGED_FILE]: 'unchanged' }],
+    ['a newer document replaces the trashed copy and returns to the documents',
+      { [TRASHED]: text(`  deleted_at: ${OLD}\n`) }, { [DOCUMENT]: text() },
+      { [DOCUMENT]: `from ${DOCUMENT}`, [TRASHED]: 'removed', [PURGED_FILE]: 'unchanged' }],
+    ['a newer document lifts the local purged record',
+      { [PURGED_FILE]: purged(OLD) }, { [DOCUMENT]: text() },
+      { [DOCUMENT]: `from ${DOCUMENT}`, [TRASHED]: 'unchanged', [PURGED_FILE]: `${JSON.stringify(purgedToJson([]), null, 2)}\n` }],
+    ['a newer deletion of a trashed document keeps it in the trash with the newer time',
+      { [TRASHED]: text(`  deleted_at: ${OLD}\n`) }, { [PURGED_FILE]: purged(NEW) },
+      { [TRASHED]: text(`  deleted_at: ${NEW}\n`), [DOCUMENT]: 'unchanged', [PURGED_FILE]: 'unchanged' }],
+    ['a deletion of a document this Vault never had becomes a purged record, since there is no content for the trash',
+      {}, { [PURGED_FILE]: purged(NEW) },
+      { [TRASHED]: 'unchanged', [DOCUMENT]: 'unchanged', [PURGED_FILE]: `${JSON.stringify(purgedToJson([{ sourceType: 'youtube', sourceId: ID, purgedAt: NEW }]), null, 2)}\n` }],
+    ['a document the file lacks goes to the trash at the import time under a replace',
+      { [DOCUMENT]: text() }, {},
+      { [TRASHED]: text(`  deleted_at: ${NOW}\n`), [DOCUMENT]: 'removed' }],
+    ['a newer version overwrites the local document without a trashed copy',
+      { [DOCUMENT]: text() }, { [DOCUMENT]: text('  updated_at: 2026-10-02T00:00:00.000Z\n') },
+      { [DOCUMENT]: `from ${DOCUMENT}`, [TRASHED]: 'unchanged' }],
+  ])('%s', async (_case, local, incoming, expected) => {
+    const changes = await planChanges(PRODUCT_SOURCES, source(local), source(incoming), [`document:youtube:${ID}`], NOW);
 
-    const plan = await planChanges(PRODUCT_SOURCES, local, incoming, ['document:youtube:gone0000001'], localStates);
+    expect(Object.fromEntries(Object.keys(expected).map((file) => [file, shown(changes.get(file))]))).toEqual(expected);
+  });
 
-    expect(local.has('documents/youtube/gone0000001.md')).toBe(false);
-    expect(plan.changes.get('documents/youtube/gone0000001.md')).toBeNull();
-    expect(plan.displaced).toEqual([]);
+  it('writes the trashed copy before it removes the document, so a stop in between leaves the content in place', async () => {
+    const changes = await planChanges(PRODUCT_SOURCES, source({ [DOCUMENT]: text() }), source({ [PURGED_FILE]: purged(NEW) }), [`document:youtube:${ID}`], NOW);
+    expect([...changes.keys()]).toEqual([TRASHED, DOCUMENT]);
   });
 });
 
@@ -87,4 +114,11 @@ describe('compareItems', () => {
       expect(comparison.replace).toEqual(replace);
     },
   );
+
+  it('finds no difference in a document only this Vault deleted, so a replace keeps the local trash and purged records', () => {
+    const comparison = compareItems(new Map([['document:youtube:x', deleted(EARLY)]]), new Map());
+
+    expect(comparison.replaceKeys).toEqual([]);
+    expect(comparison.mergeKeys).toEqual([]);
+  });
 });

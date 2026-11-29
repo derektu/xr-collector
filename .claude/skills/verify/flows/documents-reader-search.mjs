@@ -2,19 +2,22 @@
 // in the URL across reading a document, a search starting from the first page and clearing it
 // returning to browsing, taking a document back to draft from its row menu and publishing it from
 // the Reader with the status filter and its counts following, the Documents page a deletion returns
-// to with its search kept, a deleted ID opened directly, and recollecting it, checked in the Vault,
-// the API and the index. Without it a user loses their place after deleting, a deleted document
-// cannot be brought back, or a status change leaves the list showing the old status. Filtering,
+// to with its search kept, the trash page from the sidebar and a trashed document's Reader, restoring, permanent
+// deletion and emptying with their confirmations, the trash retention in Settings, and recollecting
+// a purged ID, checked in the Vault, the API and the index. Without it a user loses their place after
+// deleting, a deleted document cannot be brought back from the trash or by recollecting, a cancelled
+// confirmation still deletes, or a status change leaves the list showing the old status. Filtering,
 // searching, reading and the delete confirmation with its data checks are asserted by core-journey;
 // search after a rebuild and a restart by search-normalization. Collection only establishes the
 // precondition; every behavior this flow proves is driven through the Documents and Reader screens.
 import { articles } from '../scripts/lib/synthetic.mjs';
 import { collect, idle, subscribe } from '../scripts/lib/seed.mjs';
-import { apiIds as listedIds, deletedIds, indexIds, sameIds, vaultIds } from './lib/document-ids.mjs';
+import { apiIds as listedIds, indexIds, purgedIds, sameIds, trashedIds, vaultIds } from './lib/document-ids.mjs';
+import { recordRequests } from './lib/requests.mjs';
 
 export const name = 'documents-reader-search';
-export const title = '文件分頁、草稿與正式、刪除後導向、已刪除狀態與重新收集';
-export const covers = ['docs-list', 'docs-search', 'docs-status', 'reader-delete', 'reader-recollect'];
+export const title = '文件分頁、草稿與正式、刪除後導向、垃圾桶頁、還原與永久刪除、重新收集';
+export const covers = ['docs-list', 'docs-search', 'docs-status', 'reader-delete', 'docs-trash', 'reader-recollect'];
 
 const rowHrefs = (page) => page.locator('.document-row').evaluateAll((rows) => rows.map((row) => row.getAttribute('href')));
 /** The Documents page summary once it shows `total` loaded results in `mode`. */
@@ -183,7 +186,7 @@ export async function run({ instance, page, record, waitFor }) {
     await waitFor(() => summaryShows(page, 'browse', 22), 'every status listed again');
   });
 
-  await record.scenario('DOCS-3', '從搜尋結果刪除後導向、直接開啟已刪文件', async ({ expect, shot }) => {
+  await record.scenario('DOCS-3', '從搜尋結果刪除後導向、直接開啟垃圾桶裡的文件', async ({ expect, shot }) => {
     // Searching and opening the result set up the deletion; core-journey asserts both.
     await page.getByTestId('documents-search').fill(targetQuery);
     await page.getByTestId('documents-search').press('Enter');
@@ -204,37 +207,143 @@ export async function run({ instance, page, record, waitFor }) {
     await shot('delete-returned-to-documents');
 
     await page.goto(`${instance.url}/documents/${encodeURIComponent(targetId)}`);
-    await page.getByTestId('reader-deleted').waitFor({ timeout: 10_000 }).catch(() => undefined);
-    const states = { deleted: await page.getByTestId('reader-deleted').count(), body: await page.getByTestId('reader-body').count() };
-    expect(states.deleted === 1 && states.body === 0, '直接開已刪文件顯示已刪除狀態',
-      { id: 'delete.direct-url.state', expected: { deleted: 1, body: 0 }, actual: states });
-    // Recollecting below starts from the deletion every data source already holds.
-    await waitFor(async () => sameIds(indexIds(await instance.state()), expectedAfterDelete), 'physical index contains exactly the remaining IDs');
-    await shot('deleted-direct-url');
+    await page.getByTestId('reader-restore').waitFor();
+    const reader = {
+      deletedAt: await page.getByTestId('reader-deleted-at').count(), purge: await page.getByTestId('reader-purge').count(),
+      remove: await page.getByTestId('reader-delete').count(), sidebar: await page.getByTestId('nav-trash').getAttribute('aria-current'),
+    };
+    await page.getByTestId('reader-back').click();
+    await page.getByTestId('page-trash').waitFor();
+    const trashReader = { ...reader, back: new URL(page.url()).pathname };
+    const expectedReader = { deletedAt: 1, purge: 1, remove: 0, sidebar: 'page', back: '/trash' };
+    expect(JSON.stringify(trashReader) === JSON.stringify(expectedReader), '直接開刪除的文件顯示垃圾桶裡的閱讀頁，側欄標示垃圾桶，返回到垃圾桶頁',
+      { id: 'delete.direct-url.trashed', expected: expectedReader, actual: trashReader });
+    const state = await waitFor(async () => {
+      const current = await instance.state();
+      return sameIds(indexIds(current), expectedAfterDelete) ? current : null;
+    }, 'physical index contains exactly the remaining IDs');
+    expect(sameIds(trashedIds(state), [targetId]) && sameIds(vaultIds(state), expectedAfterDelete), '刪除的文件只在 Vault 的垃圾桶',
+      { id: 'delete.vault.trash', expected: { trash: [targetId], documents: expectedAfterDelete.length }, actual: { trash: trashedIds(state), documents: vaultIds(state).length } });
   });
 
-  await record.scenario('DOCS-4', '從已刪除狀態重新收集', async ({ expect, shot }) => {
+  const purgedVideo = expectedIds.find((id) => id !== targetId && channelA.videos.some((video) => `youtube:${video.id}` === id));
+  const emptied = expectedIds.filter((id) => id.startsWith('rss:')).slice(0, 2);
+
+  await record.scenario('DOCS-6', '側欄的垃圾桶頁、還原、永久刪除與清空的確認、設定保留天數', async ({ expect, shot }) => {
+    await page.goto(`${instance.url}/documents`);
+    await page.getByTestId('nav-trash').click();
+    await page.getByTestId('trash-list').waitFor();
+    const tab = {
+      path: new URL(page.url()).pathname,
+      title: (await page.getByTestId('page-trash').locator('h1').innerText()).trim(),
+      rows: await page.getByTestId('trash-row').evaluateAll((rows) => rows.map((row) => row.getAttribute('data-id'))),
+      empty: await page.getByTestId('empty-trash').count(),
+    };
+    const expectedTab = { path: '/trash', title: '垃圾桶', rows: [targetId], empty: 1 };
+    expect(JSON.stringify(tab) === JSON.stringify(expectedTab), '側欄「垃圾桶」開啟垃圾桶頁，列出刪除的文件與「清空垃圾桶」',
+      { id: 'trash.page', expected: expectedTab, actual: tab });
+    await shot('trash-page');
+
+    await page.getByTestId('trash-row').locator('.document-row').click();
+    await page.getByTestId('reader-restore').waitFor();
+    await shot('trash-reader');
+    await page.getByTestId('reader-restore').click();
+    await page.getByTestId('trash-empty').waitFor();
+    const restored = await waitFor(async () => {
+      const current = await instance.state();
+      return sameIds(indexIds(current), expectedIds) && sameIds(vaultIds(current), expectedIds) ? current : null;
+    }, 'restored document back in the Vault documents and the index');
+    const back = { path: new URL(page.url()).pathname, emptyButton: await page.getByTestId('empty-trash').count(), trash: trashedIds(restored), api: listedIds(restored).includes(targetId) };
+    expect(back.path === '/trash' && back.emptyButton === 0 && back.trash.length === 0 && back.api, '閱讀頁還原後回到垃圾桶頁（空的時沒有「清空垃圾桶」），文件回到列表、Vault 與索引',
+      { id: 'trash.restore', expected: { path: '/trash', emptyButton: 0, trash: [], api: true }, actual: back });
+    await shot('trash-empty-state');
+
+    await instance.api(`/api/documents/${encodeURIComponent(purgedVideo)}`, { method: 'DELETE' });
+    const row = page.getByTestId('trash-row');
+    await row.waitFor();
+    await row.getByTestId('trash-restore').click();
+    await page.getByTestId('trash-empty').waitFor();
+    const rowRestored = await waitFor(async () => {
+      const current = await instance.state();
+      return sameIds(indexIds(current), expectedIds) && sameIds(vaultIds(current), expectedIds) ? current : null;
+    }, 'row restore puts the document back in the Vault documents and the index').catch(() => instance.state());
+    expect(trashedIds(rowRestored).length === 0 && vaultIds(rowRestored).includes(purgedVideo), '垃圾桶頁的「還原」讓文件回到 Vault 與索引',
+      { id: 'trash.row-restore', expected: { trash: [], documents: purgedVideo }, actual: { trash: trashedIds(rowRestored), restored: vaultIds(rowRestored).includes(purgedVideo) } });
+
+    await instance.api(`/api/documents/${encodeURIComponent(purgedVideo)}`, { method: 'DELETE' });
+    await row.waitFor();
+    const purges = recordRequests(page, 'DELETE', '/api/trash');
+    await row.getByTestId('trash-more').click();
+    await page.getByTestId('trash-purge').click();
+    const confirm = page.getByTestId('confirm-purge');
+    await confirm.waitFor();
+    await shot('purge-confirm');
+    await confirm.getByRole('button', { name: '取消', exact: true }).click();
+    await confirm.waitFor({ state: 'detached' });
+    const cancelled = { sent: await purges.sent(), trash: trashedIds(await instance.state()) };
+    expect(cancelled.sent.length === 0 && sameIds(cancelled.trash, [purgedVideo]), '永久刪除按取消不送出，Vault 不變',
+      { id: 'trash.purge.cancel', expected: { sent: [], trash: [purgedVideo] }, actual: cancelled });
+    await row.locator('.document-row').click();
+    await page.getByTestId('reader-purge').click();
+    await confirm.getByRole('button', { name: '永久刪除', exact: true }).click();
+    await page.getByTestId('trash-empty').waitFor();
+    purges.stop();
+    const purged = { path: new URL(page.url()).pathname, ...await instance.state().then((state) => ({ trash: trashedIds(state), purged: purgedIds(state).includes(purgedVideo) })) };
+    expect(purged.path === '/trash' && purged.trash.length === 0 && purged.purged, '閱讀頁永久刪除後回到垃圾桶頁，檔案移除並留下已清除紀錄',
+      { id: 'trash.purge.data', expected: { path: '/trash', trash: [], purged: true }, actual: purged });
+
+    for (const id of emptied) await instance.api(`/api/documents/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    await waitFor(async () => await page.getByTestId('trash-row').count() === 2, 'two documents in the trash');
+    const empties = recordRequests(page, 'DELETE', '/api/trash');
+    await page.getByTestId('empty-trash').click();
+    await confirm.waitFor();
+    const emptyDialog = { kind: await confirm.getAttribute('data-kind'), count: await confirm.getAttribute('data-count') };
+    await shot('empty-confirm');
+    await confirm.getByRole('button', { name: '取消', exact: true }).click();
+    await confirm.waitFor({ state: 'detached' });
+    const kept = { sent: await empties.sent(), trash: trashedIds(await instance.state()) };
+    expect(emptyDialog.kind === 'all' && emptyDialog.count === '2' && kept.sent.length === 0 && sameIds(kept.trash, [...emptied].sort()), '清空的確認帶出份數，按取消時 Vault 不變',
+      { id: 'trash.empty.cancel', expected: { kind: 'all', count: '2', sent: [], trash: emptied }, actual: { ...emptyDialog, ...kept } });
+    await page.getByTestId('empty-trash').click();
+    await confirm.getByRole('button', { name: '清空', exact: true }).click();
+    await page.getByTestId('trash-empty').waitFor();
+    empties.stop();
+    const after = await instance.state();
+    expect(trashedIds(after).length === 0 && emptied.every((id) => purgedIds(after).includes(id)), '清空後垃圾桶沒有檔案，每份都有已清除紀錄',
+      { id: 'trash.empty.data', expected: { trash: [], purged: emptied }, actual: { trash: trashedIds(after), purged: purgedIds(after) } });
+
+    await page.getByTestId('nav-settings').click();
+    const retention = page.getByTestId('trash-retention');
+    await waitFor(async () => await retention.getAttribute('data-days') === '30', 'retention shows the default');
+    await page.getByTestId('trash-retention-days').selectOption('7');
+    await waitFor(async () => (await instance.api('/api/trash-retention')).retentionDays === 7, 'API reads the new retention');
+    const days = { api: (await instance.api('/api/trash-retention')).retentionDays, vault: (await instance.state()).vault.files?.['settings/trash.json']?.retentionDays };
+    expect(days.api === 7 && days.vault === 7, '設定頁改保留天數後 API 與 Vault 讀到新值', { id: 'trash.retention', expected: { api: 7, vault: 7 }, actual: days });
+    await retention.scrollIntoViewIfNeeded();
+    await shot('settings-retention');
+  });
+
+  await record.scenario('DOCS-4', '已清除的文件從已刪除狀態重新收集', async ({ expect, shot }) => {
+    const expectedAfterRecollect = expectedIds.filter((id) => !emptied.includes(id));
+    await page.goto(`${instance.url}/documents/${encodeURIComponent(purgedVideo)}`);
+    await page.getByTestId('reader-deleted').waitFor();
+    await shot('purged-direct-url');
     await page.getByTestId('reader-recollect').click();
     await page.getByTestId('reader-body').waitFor({ timeout: 60_000 });
-    await waitFor(async () => sameIds(indexIds(await instance.state()), expectedIds), 'recollected document persisted in index');
+    await waitFor(async () => sameIds(indexIds(await instance.state()), expectedAfterRecollect), 'recollected document persisted in index');
     const state = await instance.state();
     const api = listedIds(state);
     const vault = vaultIds(state);
     const index = indexIds(state);
-    const deleted = deletedIds(state);
-    expect(sameIds(api, expectedIds), '重新收集後 API 恢復完整 ID 集合',
-      { id: 'recollect.api.restored', expected: expectedIds, actual: api });
-    expect(sameIds(vault, expectedIds), '重新收集後 Vault 恢復完整 ID 集合',
-      { id: 'recollect.vault.restored', expected: expectedIds, actual: vault });
-    expect(sameIds(index, expectedIds), '重新收集後索引恢復完整 ID 集合',
-      { id: 'recollect.index.restored', expected: expectedIds, actual: index ?? state.index });
-    expect(deleted !== null && !deleted.includes(targetId), '重新收集後刪除紀錄移除目標',
-      { id: 'recollect.ledger.cleared', expected: { targetPresent: false }, actual: deleted === null ? deletionFileDescription(state) : { targetPresent: deleted.includes(targetId), ids: deleted } });
+    const purged = purgedIds(state);
+    expect(sameIds(api, expectedAfterRecollect), '重新收集後 API 有這份文件',
+      { id: 'recollect.api.restored', expected: expectedAfterRecollect, actual: api });
+    expect(sameIds(vault, expectedAfterRecollect), '重新收集後 Vault 有這份文件',
+      { id: 'recollect.vault.restored', expected: expectedAfterRecollect, actual: vault });
+    expect(sameIds(index, expectedAfterRecollect), '重新收集後索引有這份文件',
+      { id: 'recollect.index.restored', expected: expectedAfterRecollect, actual: index ?? state.index });
+    expect(!purged.includes(purgedVideo), '重新收集後已清除紀錄移除目標',
+      { id: 'recollect.purged.cleared', expected: { targetPresent: false }, actual: { ids: purged } });
     await shot('recollected-reader');
   });
-}
-
-function deletionFileDescription(state) {
-  const value = state.vault.files?.['settings/deleted-documents.json'];
-  return value === undefined ? 'deleted-documents.json 不存在' : value;
 }

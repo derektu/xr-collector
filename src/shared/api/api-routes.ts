@@ -31,7 +31,10 @@ import type {
   VaultSetupStatus,
 } from '../vault/vault-types.js';
 import type { JobOverview, JobSubmission, PacingStatus, JobPage, JobSummary, JobView } from '../jobs/job-types.js';
-import type { DocumentDeletion, DocumentPage, DocumentSources, DocumentStatus, SavedDocument } from '../documents/document-types.js';
+import type {
+  DocumentDeletion, DocumentPage, DocumentPurge, DocumentSources, DocumentStatus, SavedDocument, TrashedDocument, TrashedDocumentMetadata,
+} from '../documents/document-types.js';
+import type { TrashRetentionDays } from '../documents/trash-retention.js';
 import type { SearchResponse, SearchStatusReport } from './search-types.js';
 import type { SourceTypeInfo, UrlRecognition } from '../sources/source-info-types.js';
 import type { LogPage, PageLogEntry } from '../log/log-types.js';
@@ -113,6 +116,7 @@ export interface ActivityParameters {
 }
 export interface LogParameters { level?: string; since?: string; until?: string; limit?: number; cursor?: string }
 export interface ActivityGroupQuery { limit?: number; cursor?: string; severity?: string }
+export interface TrashRetention { retentionDays: TrashRetentionDays }
 export interface SubscriptionChange { enabled?: boolean; settings?: Partial<SubscriptionSettings> }
 export interface SubscriptionRemoval { removed: true; documentsKept: number; documentsDeleted: number; documentsFailed: number }
 
@@ -164,6 +168,13 @@ export const API_ROUTES = {
   document: json<{ document: SavedDocument }>()({ method: 'GET', path: '/api/documents/:id' }),
   deleteDocument: json<DocumentDeletion>()({ method: 'DELETE', path: '/api/documents/:id' }),
   setDocumentStatus: json<{ document: SavedDocument }, DocumentStatusChange>()({ method: 'PUT', path: '/api/documents/:id/status' }),
+  trash: json<{ documents: TrashedDocumentMetadata[] }>()({ method: 'GET', path: '/api/trash' }),
+  trashedDocument: json<{ document: TrashedDocument }>()({ method: 'GET', path: '/api/trash/:id' }),
+  restoreDocument: json<{ document: SavedDocument }>()({ method: 'POST', path: '/api/trash/:id/restore' }),
+  purgeDocument: json<DocumentPurge>()({ method: 'DELETE', path: '/api/trash/:id' }),
+  emptyTrash: json<{ purged: number }>()({ method: 'DELETE', path: '/api/trash' }),
+  trashRetention: json<TrashRetention>()({ method: 'GET', path: '/api/trash-retention' }),
+  setTrashRetention: json<TrashRetention, TrashRetention>()({ method: 'PUT', path: '/api/trash-retention' }),
   search: json<SearchResponse, undefined, SearchParameters>()({ method: 'GET', path: '/api/search' }),
   searchStatus: json<{ status: SearchStatusReport }>()({ method: 'GET', path: '/api/search/status' }),
   rebuildSearch: json<{ status: SearchStatusReport }>()({ method: 'POST', path: '/api/search/rebuild' }),

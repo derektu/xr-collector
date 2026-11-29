@@ -11,7 +11,7 @@
 | `youtube` | `Transcript` | 影片 ID（11 個 `[A-Za-z0-9_-]` 字元） |
 | `rss` | `Article` | 訂閱 ID 與文章在 feed 中的識別合併後取 SHA-256 的前 16 個十六進位字元；訂閱 ID 是 feed 網址的同一種雜湊 |
 
-收集到已有文件的項目時回傳既有文件，不覆寫內容。被刪除紀錄隱藏的檔案是已刪除的文件，新收集的文件取代它。
+收集到已有文件的項目時回傳既有文件，不覆寫內容。刪除的文件以同樣的格式搬到 `<vault>/.trash/<來源類型>/<來源 ID>.md`，見 [儲存與搜尋](storage-and-search.md#刪除文件)。
 
 | 欄位 | 寫入行為 |
 | --- | --- |
@@ -25,7 +25,8 @@
 | `collector.publisher_id` | 有取得時保存：YouTube 是頻道 ID，RSS 是訂閱 ID |
 | `collector.published_at` | 有取得發布時間時保存，未知不以收集時間代替 |
 | `collector.collected_at` | 收集時間，ISO 8601 |
-| `collector.updated_at` | 程式修改文件的時間，例如變更 `status`，ISO 8601；收集時不寫入，沒有這個欄位表示文件自收集後沒有被程式修改 |
+| `collector.updated_at` | 程式修改文件的時間，例如變更 `status` 或從垃圾桶還原，ISO 8601；收集時不寫入，沒有這個欄位表示文件自收集後沒有被程式修改 |
+| `collector.deleted_at` | 只在垃圾桶的檔案：刪除時間，ISO 8601；還原時移除 |
 | `collector.content_extent` | 保存的內容範圍：`full`，或 `summary`（feed 只提供摘要，畫面顯示「只有摘要」）。YouTube 一律是 `full`，表示保存了完整字幕，不表示收集了字幕以外的內容 |
 | `collector.subtitle` | 只有 YouTube：`language_code`、`language_name`（有取得時）與 `kind`（`manual` 或 `automatic`） |
 | `collector.source_tags` | 初始為空陣列 |
@@ -48,4 +49,4 @@ reader 接受 `collector.source` 是已登錄的來源類型、且 `type` 等於
 
 文件的修改時間是 `collector.updated_at`，沒有時是 `collector.collected_at`；匯入合併以它和另一台的修改時間或刪除時間比較，較新的為準。比較內容時忽略這兩個時間與序列化差異，所以兩台各自收集的同一個項目內容相同。在程式以外修改文件不更新這個時間。
 
-文件欄位、來源身分或刪除紀錄的定義與 reader、writer、匯出檔還原及合併一起修改並驗證。
+文件欄位、來源身分、垃圾桶或已清除紀錄的定義與 reader、writer、匯出檔還原及合併一起修改並驗證。

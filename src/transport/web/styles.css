@@ -53,8 +53,7 @@
 .brand-mark { width:30px; height:30px; flex:none; display:grid; place-items:center; border-radius:8px; color:var(--on-accent); background:var(--accent); font-size:12px; font-weight:700; }
 .sidebar nav { flex:1; display:flex; flex-direction:column; gap:4px; }
 .nav-spacer { flex:1; }
-.sidebar-update { padding:4px 10px; border:0; color:var(--text-muted); background:transparent; font-size:11px; text-align:left; }
-.sidebar-update:hover { color:var(--accent); }
+.nav-item.nav-update { color:var(--accent); font-weight:600; }
 .nav-item { display:flex; align-items:center; gap:10px; height:38px; padding:0 10px; border:0; border-radius:8px; color:var(--secondary); background:transparent; font-size:14px; text-align:left; }
 .nav-item:hover { color:var(--primary); background:var(--hover); }
 .nav-item.active { color:var(--primary); background:var(--nav-active); font-weight:600; }
@@ -491,3 +490,9 @@ span.reader-publisher { color:var(--text-muted); }
 .vault-switching { margin-top:12px; color:var(--secondary); font-size:13px; }
 .offline-banner { display:flex; align-items:center; gap:10px; margin:0 0 16px; padding:10px 14px; border:1px solid var(--banner-border); border-radius:10px; background:var(--banner); color:var(--primary); font-size:13px; line-height:1.5; }
 .offline-banner svg { flex:none; }
+.trash-item { align-items:center; }
+.trash-actions { display:flex; align-items:center; gap:6px; padding:0 10px 0 0; }
+.reader-meta .reader-deleted-at { color:var(--error-fg); }
+.trash-retention { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:18px; padding-top:16px; border-top:1px solid var(--border); font-size:14px; font-weight:600; }
+.trash-retention .source-select select { font-weight:500; }
+.page-header + .document-list,.page-header + .documents-none,.page-header + .documents-error { margin-top:22px; }

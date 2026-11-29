@@ -108,10 +108,20 @@ export interface DocumentDeletion {
   indexMessage?: string;
 }
 
-export interface DeletionRecord extends DocumentKey {
-  sourceUrl: string;
-  title: string;
-  publisherId: string | null;
-  publisherName: string;
+/** A document in the trash; `deletedAt` is when it was deleted. */
+export interface TrashedDocumentMetadata extends DocumentMetadata {
   deletedAt: string;
+}
+
+export interface TrashedDocument extends SavedDocument {
+  deletedAt: string;
+}
+
+export interface DocumentPurge {
+  purged: { id: string; sourceType: DocumentSourceType; sourceId: string; title: string; purgedAt: string };
+}
+
+/** A purged item: the trash no longer holds it, and collection without an explicit request passes over it. */
+export interface PurgedRecord extends DocumentKey {
+  purgedAt: string;
 }

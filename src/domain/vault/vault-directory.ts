@@ -5,7 +5,8 @@ import path from 'node:path';
 import type { SourceRegistry } from '../../shared/sources/source-registry.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import type { VaultInspection } from '../../shared/vault/vault-types.js';
-import { DELETIONS_FILE, deletionsFromJson } from './deleted-documents.js';
+import { PURGED_FILE, purgedFromJson } from './purged-documents.js';
+import { TRASH_SETTINGS_FILE, retentionFromJson } from './trash-settings.js';
 import { errorCode } from './errno.js';
 
 export const VAULT_MARKER = 'xr-collector-vault.json';
@@ -29,7 +30,8 @@ function settingsFiles(sources: SourceRegistry): Array<{ file: string; check: (v
   return [
     ...exchange.files().map(({ file, read }) => ({ file, check: read })),
     { file: sources.schedule.file, check: exchange.checkSchedule },
-    { file: DELETIONS_FILE, check: (value) => deletionsFromJson(value, sources) },
+    { file: PURGED_FILE, check: (value) => purgedFromJson(value, sources) },
+    { file: TRASH_SETTINGS_FILE, check: retentionFromJson },
   ];
 }
 

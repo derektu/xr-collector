@@ -35,7 +35,7 @@ Preconditions:
 - **暫停。** `getByRole('button', { name: '暫停 <頻道標題>' })`，狀態變「已暫停」。
 - **自動檢查。** `getByTestId('auto-collection-switch').click({ force: true })`；未暫停且沒有連續失敗的列顯示「自動檢查已關閉」，有連續失敗的顯示「錯誤（連續 n 次）」不附重試時間，手動暫停的維持「已暫停」，自動暫停的維持「已暫停・連續失敗 n 次」。再點一次恢復「下次 <時間>」。
 - **移除並保留。** `getByRole('button', { name: '<頻道標題> 的更多動作' })` → `getByRole('menuitem', { name: '移除' })`。`confirm-remove` 中 `remove-keep` 預設勾選；點 `confirm-remove-button`。列消失，`GET /api/documents` 仍有該頻道的文件；文件頁 `documents-source` 選項顯示「<標題>・已移除（n）」。
-- **移除並刪除。** 同上但勾 `remove-delete`。文件從列表與搜尋消失，記錄頁 `activity-log` 有「已移除「<標題>」，並刪除 n 份文件。」，`vault/settings/deleted-documents.json` 有 n 筆該頻道的紀錄。
+- **移除並刪除。** 同上但勾 `remove-delete`。文件從列表與搜尋消失，記錄頁 `activity-log` 有「已移除「<標題>」，並刪除 n 份文件。」，`vault/.trash/<type>/` 有這 n 份文件。
 - **詳情。** `getByRole('link', { name: /<標題>/ })` → `source-detail`。內容含「新增時間」「下次檢查」（`detail-next-check`）。`detail-settings` 內檢查頻率是下拉 `detail-settings-intervalMinutes`，選了立即儲存；時間範圍與數量上限是數字輸入框 `detail-settings-backfillDays`、`detail-settings-backfillMaxItems`，離開欄位或按 Enter 時儲存（`fill` 之後按 Enter）。預設狀態是正式／草稿切換 `detail-settings-documentStatus`（radiogroup，`data-value` 是目前的值，選項以 `[data-value=draft]` 點選），選了立即儲存。儲存後出現 `settings-saved`。不合法的值（超出 1–60 天、1–100 則或不是整數）在欄位下方顯示 `detail-settings-<key>-error`，輸入框 `aria-invalid`，不儲存，`apply-settings`（「套用到所有 <類型>」，例如「套用到所有 YouTube 頻道」）停用。新增訂閱卡片的欄位相同，前綴是 `add-settings-`，不合法時 `add-confirm` 停用；`add-settings-documentStatus` 的初始值是這次開啟頁面後上一次訂閱時的選擇，重新整理頁面後是正式。
 - **收集紀錄。** 詳情中的單次檢查是 `collection-check`；連續定時無新內容或網路錯誤達兩次時是 `collection-check-group`，顯示結果、次數與起訖。例如「完成檢查：沒有新影片・12 次」「發生錯誤：網路錯誤・2 次」。恢復後的一次檢查獨立列出，不加「1 次」。合併列「查看細節」進入 [記錄的群組細節](activity.md)，「返回」回到同一訂閱。現有的 `detail-status`／`detail-problem` 仍獨立反映目前狀態。
 - **檢查時間。** 訂閱清單頁尾 `check-times` 顯示上次與下次檢查及所屬訂閱；完成後比對上次檢查對應的訂閱名稱與 `lastCheckedAt`，不要把最靠近的文件新增時間當成檢查完成時間。
@@ -58,7 +58,7 @@ Preconditions:
 ## Regression flows
 
 - `core-journey`：斷言 `sub-add`、`sub-status`、`sub-pause`。經畫面訂閱頻道 A，收完後列排定下次檢查且文件數 5；名稱無結果與類型篩選；從列表暫停，API 與列都是已暫停，恢復後檢查完成、列回到排定下次檢查與暫停按鈕。
-- `subscription-remove`：斷言 `sub-remove`。RSS 訂閱的移除先取消（列、訂閱與文件不變），確認框預設勾保留並寫出份數，確認後列消失、API 與 Vault 訂閱檔不再訂閱且記下移除，文件在 API、Vault、索引一份不少，沒有新增刪除紀錄。
+- `subscription-remove`：斷言 `sub-remove`。RSS 訂閱的移除先取消（列、訂閱與文件不變），確認框預設勾保留並寫出份數，確認後列消失、API 與 Vault 訂閱檔不再訂閱且記下移除，文件在 API、Vault、索引一份不少，沒有文件進垃圾桶。
 - `check-history-summary`：斷言 `sub-detail`、`sub-failure`。同一訂閱的定時無新內容、網路錯誤與恢復分組，詳情的群組與摘要 API 相同，恢復後的單次檢查排最前、單獨顯示。
 - `offline-recover`：斷言 `sub-status`、`sub-check`、`sub-offline`。A 下載中、B 在斷網期間到期：訊息與 health 的確認時間、停用的按鈕、立即檢查被拒絕、斷網期間沒有派工、失敗與重試、列上從未出現失敗或等待重試；恢復後訊息消失、定時派工一次、B 一個檢查、A 文件數正確。
 - `subscription-failures`：斷言 `sub-status`、`sub-failure`。A 的列出失敗：重試期間與失敗後的列狀態與連續次數、API 的連續失敗次數、詳情頁紅條、「上次檢查」與收集紀錄最新一筆都是這次失敗的檢查、失敗的檢查不在工作頁失敗區；第 5 次失敗自動暫停（列、Vault 檔、API、事件、詳情頁）；恢復後歸零並檢查一次。
@@ -72,5 +72,5 @@ Preconditions:
 - `sub-auto`：Web 的自動檢查開關：未暫停的列為「自動檢查已關閉」（有連續失敗的為「錯誤（連續 n 次）」）、手動暫停的維持「已暫停」，自動暫停的維持「已暫停・連續失敗 n 次」，再開回「下次 <時間>」。狀態計算已有 `tests/domain/subscriptions/subscription-service.status.test.ts`，畫面串接待補；選單列的切換見 [tray.md](tray.md)。
 - `sub-check`：成功的「立即檢查」：一個啟用、一個暫停的訂閱，只派出啟用者並完成。派工規則已有 `tests/domain/subscriptions/` 與 HTTP 案例，畫面待補一個代表。
 - `sub-status`：pending 列、完整名稱與類型組合，以及頁尾 `check-times` 的上次與下次檢查，可併入既有流程補斷言。
-- `sub-remove`：「一併刪除」的資料安全代表（文件從列表、搜尋與 Vault 消失，刪除紀錄與記錄各一筆），以及空訂閱的確認框形狀，歸訂閱專項。擷取中移除與部分刪除失敗沿用 `tests/transport/server/routes/subscriptions.lifecycle.test.ts`。
+- `sub-remove`：「一併刪除」的資料安全代表（文件從列表、搜尋與 Vault 的文件消失、都在垃圾桶，記錄一筆），以及空訂閱的確認框形狀，歸訂閱專項。擷取中移除與部分刪除失敗沿用 `tests/transport/server/routes/subscriptions.lifecycle.test.ts`。
 - `sub-detail`：設定的非法值、未儲存、`aria-invalid`、新增時禁止送出、「套用到所有」的確認與已暫停訂閱的結果，集中成設定專項；輸入驗證與套用規則已有下層測試，不列入核心。

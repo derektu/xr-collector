@@ -8,7 +8,10 @@ import type {
   DocumentSources,
   DocumentStatus,
   SavedDocument,
+  TrashedDocument,
+  TrashedDocumentMetadata,
 } from '../../../shared/documents/document-types.js';
+import type { TrashRetentionDays } from '../../../shared/documents/trash-retention.js';
 import type {
   TransferStatus,
   VaultInspection,
@@ -243,6 +246,34 @@ export const api = {
 
   deleteDocument(id: string): Promise<DocumentDeletion> {
     return call(API_ROUTES.deleteDocument, { params: { id } });
+  },
+
+  async listTrash(signal?: AbortSignal): Promise<TrashedDocumentMetadata[]> {
+    return (await call(API_ROUTES.trash, { signal })).documents;
+  },
+
+  async readTrashed(id: string, signal?: AbortSignal): Promise<TrashedDocument> {
+    return (await call(API_ROUTES.trashedDocument, { params: { id }, signal })).document;
+  },
+
+  async restoreDocument(id: string): Promise<SavedDocument> {
+    return (await call(API_ROUTES.restoreDocument, { params: { id } })).document;
+  },
+
+  async purgeDocument(id: string): Promise<void> {
+    await call(API_ROUTES.purgeDocument, { params: { id } });
+  },
+
+  async emptyTrash(): Promise<number> {
+    return (await call(API_ROUTES.emptyTrash)).purged;
+  },
+
+  async trashRetention(signal?: AbortSignal): Promise<TrashRetentionDays> {
+    return (await call(API_ROUTES.trashRetention, { signal })).retentionDays;
+  },
+
+  async setTrashRetention(retentionDays: TrashRetentionDays): Promise<TrashRetentionDays> {
+    return (await call(API_ROUTES.setTrashRetention, { body: { retentionDays } })).retentionDays;
   },
 
   collect(url: string): Promise<JobSubmission> {

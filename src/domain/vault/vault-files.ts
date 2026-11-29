@@ -5,14 +5,15 @@ import path from 'node:path';
 import { replaceFile, writeJsonFile } from '../../shared/lib/json-file.js';
 import type { SourceRegistry } from '../../shared/sources/source-registry.js';
 import type { VaultFiles } from '../../shared/vault/vault-files.js';
-import { DELETIONS_FILE } from './deleted-documents.js';
-import { documentKeyFromPath } from './document-paths.js';
+import { PURGED_FILE } from './purged-documents.js';
+import { documentKeyFromPath, documentKeyFromTrashPath } from './document-paths.js';
+import { TRASH_SETTINGS_FILE } from './trash-settings.js';
 import { errorCode } from './errno.js';
 
 function checkVaultFile(sources: SourceRegistry, relative: string): void {
-  if (documentKeyFromPath(sources, relative)) return;
+  if (documentKeyFromPath(sources, relative) || documentKeyFromTrashPath(sources, relative)) return;
   if (sources.subscriptionDefinitions.some((definition) => definition.storage!.subscriptionsFile === relative)) return;
-  if (relative === sources.schedule.file || relative === DELETIONS_FILE) return;
+  if (relative === sources.schedule.file || relative === PURGED_FILE || relative === TRASH_SETTINGS_FILE) return;
   throw new Error(`Not a Vault file: ${relative}`);
 }
 

@@ -8,8 +8,8 @@
 - `vault-actions`：一般寬度單排；左側「建立新的知識庫…」「開啟既有知識庫…」及桌面版 Finder／檔案總管入口，右側「匯入…」「匯出…」。窄視窗可換行，鍵盤順序與畫面一致。
 - `vault-native-dialogs`：Desktop 的「開啟既有知識庫…」直接開原生資料夾選擇器（從目前知識庫的上一層開始），匯入開啟檔案、匯出儲存檔案。
 - `vault-export`：匯出 zip，檔案已存在時選擇「覆蓋」（`export-replace`）或「取消」（`export-keep`）。
-- `vault-import-merge`：預覽差異後以較新為準合併。本機沒有的項目帶來的刪除紀錄計入「刪除」，只有紀錄時也走同樣的預覽、「取消」與「匯入」。
-- `vault-import-replace`：預覽選「完全取代」後，上方數量改為完全取代的變更，按鈕為「取消」「取代」，按「取代」直接套用。本機沒有的項目帶來的刪除紀錄同樣計入上方的「刪除」。
+- `vault-import-merge`：預覽差異後以較新為準合併。另一台較新的刪除讓本機文件進垃圾桶；本機沒有的項目帶來的已清除紀錄計入「刪除」，只有紀錄時也走同樣的預覽、「取消」與「匯入」。
+- `vault-import-replace`：預覽選「完全取代」後，上方數量改為完全取代的變更，按鈕為「取消」「取代」，按「取代」直接套用。本機有、匯出檔沒有的文件進垃圾桶；本機沒有的項目帶來的已清除紀錄同樣計入上方的「刪除」。
 - `vault-import-nothing`：沒有需要匯入的內容，只有「完成」（`import-close`），不寫入。本機有較新的修改或刪除時另顯示筆數與「完全取代…」，按下進入已選「完全取代」的預覽。
 - `vault-import-partial`：套用時檔案放到定位途中失敗，顯示「匯入未完成」與匯入前備份的路徑，Desktop 另有「顯示位置」（`src/transport/web/vault/VaultExchange.tsx`、`src/domain/vault/vault-operations.ts`）。放到定位之前失敗時回到輸入階段，顯示「匯入失敗，知識庫未變更。」。
 - `vault-create`：以名稱＋位置表單建立新的知識庫並切換過去，原知識庫留在原處。
@@ -45,7 +45,7 @@ Preconditions:
 
 - 預設的 `selected` Vault 才能開啟其他知識庫；`fixed` 是刻意的限制，不是 bug。
 - 匯出、匯入比對／套用與切換都取得操作鎖並暫停派工；已開始的收集步驟先完成。操作進行中（含等待收集步驟時），知識庫的寫入請求與第二個知識庫操作直接回 `vault_busy`，不排隊；裝置設定類（`device-data`，例如登入自啟、Agent 連線設定）不受影響。知識庫寫入還沒回應時發起知識庫操作，也回 `vault_busy`；套用中取消匯入同樣回 `vault_busy`。比對完成會釋放鎖，之後的收集可能改變本機內容；套用依當下的內容重新計算，數量可能與比對結果不同。
-- 匯出只帶知識庫文件、訂閱、排程與刪除紀錄。登入自啟、Agent port 與金鑰屬於裝置 profile，不隨 zip 搬到另一台電腦；匯入及切換 Vault 也不替換此 profile 的 Agent 連線設定。
+- 匯出只帶知識庫文件、訂閱、排程與刪除狀態（垃圾桶的 ID 與刪除時間、已清除紀錄），不帶垃圾桶內容與保留天數。登入自啟、Agent port 與金鑰屬於裝置 profile，不隨 zip 搬到另一台電腦；匯入及切換 Vault 也不替換此 profile 的 Agent 連線設定。
 - 匯出檔與其他知識庫都放在 run 目錄內；指向 run 目錄外會把資料留在受測範圍之外，`stop` 不會清掉。
 - Web 模式沒有 `xrCollectorDesktop` bridge，「在 Finder 顯示」類按鈕（`export-reveal`、`vault-reveal`、匯入放到位失敗時的 `import-backup-reveal`）只在 Desktop 驗證。
 - 兩個 instance 同時跑會占兩個 slot；結束時兩個都要 stop。

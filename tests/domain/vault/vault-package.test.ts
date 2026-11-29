@@ -8,7 +8,7 @@ import yauzl from 'yauzl';
 import { JsonScheduleStore } from '../../../src/domain/subscriptions/schedule-store.js';
 import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
 import { Collector } from '../../../src/domain/vault/collector.js';
-import { DELETIONS_FILE } from '../../../src/domain/vault/deleted-documents.js';
+import { PURGED_FILE } from '../../../src/domain/vault/purged-documents.js';
 import { MarkdownVault } from '../../../src/domain/vault/markdown-vault.js';
 import { FORMAT_VERSION } from '../../../src/domain/vault/vault-directory.js';
 import { MANIFEST, registeredFiles, writePackage } from '../../../src/domain/vault/vault-package.js';
@@ -42,7 +42,9 @@ async function seed(root: string) {
   await vault.add(transcriptDocument(capture));
   await vault.add(transcriptDocument({ ...capture, videoId: 'abcdefghijk', sourceUrl: 'https://www.youtube.com/watch?v=abcdefghijk', title: '第二份' }));
   await vault.add(transcriptDocument({ ...capture, videoId: deletedId, sourceUrl: `https://www.youtube.com/watch?v=${deletedId}`, title: '已刪除' }));
-  await new Collector(vault, undefined, { log: recordingLog() }).delete(`youtube:${deletedId}`);
+  const collector = new Collector(vault, undefined, { log: recordingLog() });
+  await collector.delete(`youtube:${deletedId}`);
+  await collector.setRetentionDays(7);
   await new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube').add({
     id: 'UC123', title: '測試頻道', url: 'https://www.youtube.com/channel/UC123', enabled: true, addedAt: '2026-09-18T00:00:00.000Z', updatedAt: '2026-09-18T00:00:00.000Z',
     settings, nextCheckAt: null, lastDispatchedAt: null, outOfRange: [{ videoId: 'old00000001', before: '2026-09-01T00:00:00.000Z' }],
@@ -51,7 +53,7 @@ async function seed(root: string) {
 }
 const REGISTERED = [
   'documents/youtube/abcdefghijk.md', 'documents/youtube/dQw4w9WgXcQ.md',
-  'settings/deleted-documents.json', 'settings/youtube-channels.json', 'settings/youtube-schedule.json',
+  'settings/purged-documents.json', 'settings/youtube-channels.json', 'settings/youtube-schedule.json',
 ];
 async function addPersonalFiles(root: string): Promise<void> {
   const files: [string, string | Buffer][] = [
@@ -69,7 +71,7 @@ async function addPersonalFiles(root: string): Promise<void> {
 }
 const DOCUMENT = 'documents/youtube/dQw4w9WgXcQ.md';
 describe('package format (PKG-01)', () => {
-  it('is a zip of the registered files at their Vault paths, compressed, with a manifest of sizes and digests', async () => {
+  it('is a zip of the registered files at their Vault paths, compressed, with a manifest of sizes and digests; the trash travels as its IDs and deletion times only', async () => {
     const root = path.join(await temp(), 'Vault'); await seed(root);
     const bytes = await packageBytes(root, { createdBy: 'XR Collector test', exportedAt: new Date('2026-10-18T00:00:00.000Z') });
     const zip = await yauzl.fromBufferPromise(bytes, { lazyEntries: true });
@@ -90,8 +92,12 @@ describe('package format (PKG-01)', () => {
     expect(manifest.files.map((row) => row.path).sort()).toEqual(REGISTERED);
     for (const row of manifest.files) {
       expect(row).toEqual({ path: row.path, size: files.get(row.path)!.length, sha256: sha(files.get(row.path)!) });
-      if (row.path !== DELETIONS_FILE) expect(files.get(row.path)).toEqual(await readFile(path.join(root, row.path)));
+      if (row.path !== PURGED_FILE) expect(files.get(row.path)).toEqual(await readFile(path.join(root, row.path)));
     }
+    const trashed = await new MarkdownVault(new VaultFileWriter(root, PRODUCT_SOURCES)).trash.list();
+    expect(JSON.parse(files.get(PURGED_FILE)!.toString())).toEqual({
+      version: 1, purged: [{ sourceType: 'youtube', sourceId: deletedId, purgedAt: trashed[0]!.deletedAt }],
+    });
     expect(JSON.parse(files.get('settings/youtube-channels.json')!.toString()).channels[0].outOfRange).toEqual([{ videoId: 'old00000001', before: '2026-09-01T00:00:00.000Z' }]);
   });
 });
@@ -120,7 +126,7 @@ describe('refusing packages (PKG-03)', () => {
     } finally { await rm(root, { recursive: true, force: true }); }
   });
   const goodFiles = async () => [...(await packageFiles(good))].map(([file, data]) => ({ path: file, data }));
-  const deletion = { sourceType: 'youtube', sourceId: deletedId, sourceUrl: `https://www.youtube.com/watch?v=${deletedId}`, title: '已刪除', publisherId: 'UC123', publisherName: '測試頻道', deletedAt: '2026-10-15T00:00:00.000Z' };
+  const deletion = { sourceType: 'youtube', sourceId: deletedId, purgedAt: '2026-10-15T00:00:00.000Z' };
   const oldChannels = JSON.stringify([{ id: 'UC123', title: '頻道', url: 'https://www.youtube.com/channel/UC123', enabled: true, addedAt: '2026-01-01T00:00:00.000Z' }]);
 
   it.each<[string, () => Promise<Buffer>, string]>([
@@ -147,12 +153,13 @@ describe('refusing packages (PKG-03)', () => {
     ['a subscription file of an earlier version', async () => packageOf([{ path: 'settings/youtube-channels.json', data: oldChannels }]), '訂閱或排程設定格式無效'],
     ['a malformed subscription file', async () => packageOf([{ path: 'settings/youtube-channels.json', data: '{}' }]), '訂閱或排程設定格式無效'],
     ['a schedule file of an earlier version', async () => packageOf([{ path: 'settings/youtube-schedule.json', data: JSON.stringify({ version: 1, enabled: true, intervalMinutes: 60 }) }]), '訂閱或排程設定格式無效'],
-    ['a malformed deletion record', async () => packageOf([{ path: DELETIONS_FILE, data: JSON.stringify({ version: 1, deleted: [{ ...deletion, sourceId: 'short' }] }) }]), '刪除紀錄'],
-    ['an unknown deletions version', async () => packageOf([{ path: DELETIONS_FILE, data: JSON.stringify({ version: 9, deleted: [] }) }]), '刪除紀錄'],
+    ['a malformed deletion record', async () => packageOf([{ path: PURGED_FILE, data: JSON.stringify({ version: 1, purged: [{ ...deletion, sourceId: 'short' }] }) }]), '刪除紀錄'],
+    ['an unknown deletions version', async () => packageOf([{ path: PURGED_FILE, data: JSON.stringify({ version: 9, purged: [] }) }]), '刪除紀錄'],
     ['a document together with its own deletion record', async () => packageOf([
       { path: DOCUMENT, data: markdown },
-      { path: DELETIONS_FILE, data: JSON.stringify({ version: 1, deleted: [{ ...deletion, sourceId: capture.videoId, sourceUrl: capture.sourceUrl }] }) },
+      { path: PURGED_FILE, data: JSON.stringify({ version: 1, purged: [{ ...deletion, sourceId: capture.videoId }] }) },
     ]), '同時有內容與刪除紀錄'],
+    ['a trashed document', async () => packageOf([{ path: `.trash/youtube/${capture.videoId}.md`, data: markdown }]), '不支援的路徑'],
   ])('refuses %s before writing anything', async (_name, bytes, message) => {
     const target = path.join(await temp(), 'target');
     await expect(unpackBytes(await bytes(), target)).rejects.toMatchObject({ code: 'invalid_request', message: expect.stringContaining(message) });

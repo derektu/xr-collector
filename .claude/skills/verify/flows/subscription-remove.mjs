@@ -6,7 +6,7 @@
 // documents whose subscription is gone. Removing and deleting, and removal while a check runs, are
 // covered by tests/transport/server/routes/subscriptions.lifecycle.test.ts and the other HTTP tests.
 import { idle, subscribe } from '../scripts/lib/seed.mjs';
-import { apiIds, deletedIds, indexIds, sameIds, vaultIds } from './lib/document-ids.mjs';
+import { apiIds, indexIds, sameIds, trashedIds, vaultIds } from './lib/document-ids.mjs';
 import { recordRequests } from './lib/requests.mjs';
 
 export const name = 'subscription-remove';
@@ -24,7 +24,6 @@ export async function run({ instance, page, record, waitFor }) {
     return ids.length === feed.documentCount && ids.length > 0 && sameIds(apiIds(state), ids) && sameIds(indexIds(state), ids) ? state : null;
   }, 'feed documents in API, Vault and index');
   const ids = vaultIds(before);
-  const ledgerBefore = deletedIds(before) ?? [];
   const row = by(`source-row-${feed.id}`);
   const dialog = by('confirm-remove');
   // The dialog states the document count the list shows, so the list must show every document first.
@@ -79,8 +78,8 @@ export async function run({ instance, page, record, waitFor }) {
     expect(sameIds(kept.api, ids) && sameIds(kept.vault, ids) && sameIds(kept.index, ids), '文件在 API、Vault 與索引一份不少', {
       id: 'remove.documents-kept', expected: ids, actual: kept,
     });
-    const ledger = deletedIds(state) ?? [];
-    expect(sameIds(ledger, ledgerBefore), '沒有新增刪除紀錄', { id: 'remove.no-deletion-record', expected: ledgerBefore, actual: ledger });
+    const trashed = trashedIds(state);
+    expect(trashed.length === 0, '沒有文件進垃圾桶', { id: 'remove.nothing-trashed', expected: [], actual: trashed });
     await shot('removed');
   });
 

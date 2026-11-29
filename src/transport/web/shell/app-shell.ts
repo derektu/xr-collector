@@ -2,9 +2,11 @@ export type ThemePreference = 'system' | 'dark' | 'light';
 export type Theme = 'dark' | 'light';
 export const themePreferences: readonly ThemePreference[] = ['system', 'dark', 'light'];
 export const defaultThemePreference: ThemePreference = 'system';
-export type ShellPage = 'sources' | 'documents' | 'jobs' | 'settings' | 'activity';
+export type ShellPage = 'sources' | 'documents' | 'jobs' | 'settings' | 'activity' | 'trash';
 
-const pagePaths: Record<ShellPage, string> = { sources: '/', documents: '/documents', jobs: '/jobs', settings: '/settings', activity: '/activity' };
+const pagePaths: Record<ShellPage, string> = {
+  sources: '/', documents: '/documents', jobs: '/jobs', settings: '/settings', activity: '/activity', trash: '/trash',
+};
 
 export interface NavigationItem { page: ShellPage; label: string; icon: string }
 
@@ -14,6 +16,7 @@ export const navigation: readonly NavigationItem[] = [
   { page: 'jobs', label: '工作', icon: 'jobs' },
   { page: 'activity', label: '記錄', icon: 'activity' },
 ];
+export const trashNavigation: NavigationItem = { page: 'trash', label: '垃圾桶', icon: 'trash' };
 export const settingsNavigation: NavigationItem = { page: 'settings', label: '設定', icon: 'settings' };
 
 export const OFFLINE_UNAVAILABLE = '沒有網路時無法使用';

@@ -1,5 +1,5 @@
-// Broken, an import between two Vaults loses or brings back documents and subscriptions, previews counts it does not apply,
-// or a failed import leaves the Vault half changed without a backup.
+// Broken, an import between two Vaults loses or brings back documents and subscriptions, drops local content instead of
+// moving it into the trash, previews counts it does not apply, or a failed import leaves the Vault half changed without a backup.
 import { existsSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -9,7 +9,7 @@ import { parse, stringify } from 'yaml';
 import { JsonScheduleStore } from '../../../src/domain/subscriptions/schedule-store.js';
 import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
 import { Collector } from '../../../src/domain/vault/collector.js';
-import { DELETIONS_FILE } from '../../../src/domain/vault/deleted-documents.js';
+import { PURGED_FILE } from '../../../src/domain/vault/purged-documents.js';
 import { MarkdownVault } from '../../../src/domain/vault/markdown-vault.js';
 import { readVaultId, VAULT_MARKER } from '../../../src/domain/vault/vault-directory.js';
 import { importNewVault } from '../../../src/domain/vault/vault-import.js';
@@ -38,11 +38,11 @@ async function items(root: string): Promise<Map<string, string>> {
   const states = await itemStates(PRODUCT_SOURCES, registeredSource(await registeredFiles(root, PRODUCT_SOURCES)));
   return new Map([...states].map(([key, state]) => [key, state.state === 'present' ? `present:${state.digest}` : `deleted:${state.at}`]));
 }
-async function deletionTimes(root: string): Promise<Record<string, string>> {
-  const file = path.join(root, DELETIONS_FILE);
+async function purgeTimes(root: string): Promise<Record<string, string>> {
+  const file = path.join(root, PURGED_FILE);
   if (!existsSync(file)) return {};
-  return Object.fromEntries((JSON.parse(await readFile(file, 'utf8')).deleted as { sourceId: string; deletedAt: string }[])
-    .map((record) => [record.sourceId, record.deletedAt]));
+  return Object.fromEntries((JSON.parse(await readFile(file, 'utf8')).purged as { sourceId: string; purgedAt: string }[])
+    .map((record) => [record.sourceId, record.purgedAt]));
 }
 
 async function add(root: string, id: string, now?: string) {
@@ -60,6 +60,9 @@ async function setStatus(root: string, id: string, status: 'draft' | 'published'
 }
 async function remove(root: string, id: string, when: string) {
   await new Collector(new MarkdownVault(files(root), { now: () => new Date(when) }), undefined, { log: recordingLog() }).delete(`youtube:${id}`);
+}
+async function purge(root: string, id: string, when: string) {
+  await new Collector(new MarkdownVault(files(root), { now: () => new Date(when) }), undefined, { log: recordingLog() }).purge(`youtube:${id}`);
 }
 const store = (root: string, when?: string) => new JsonSubscriptionStore(files(root), 'youtube', when ? () => new Date(when) : undefined);
 const pauseCollection = (root: string) => new JsonScheduleStore(files(root)).save({ enabled: false });
@@ -113,18 +116,20 @@ const changedCounts = counts({ added: 1, updated: 1, removed: 1 }, { added: 1, u
 const workFolders = async (root: string) => (await readdir(root)).filter((name) => name.startsWith('.xr-collector-import-'));
 
 async function documentState(root: string, id: string) {
-  const deletedAt = (await deletionTimes(root))[id];
-  if (existsSync(docPath(root, id))) {
-    const document = await new MarkdownVault(files(root)).read(`youtube:${id}`);
-    if (!document) return { kind: 'hidden', at: deletedAt };
-    return { kind: 'present', body: await readFile(docPath(root, id), 'utf8'), status: document.status };
-  }
-  return deletedAt ? { kind: 'deleted', at: deletedAt } : { kind: 'absent' };
+  const vault = new MarkdownVault(files(root));
+  const trashed = await vault.trash.read(`youtube:${id}`);
+  const document = await vault.read(`youtube:${id}`);
+  if (document && trashed) return { kind: 'both' };
+  if (document) return { kind: 'present', body: await readFile(docPath(root, id), 'utf8'), status: document.status };
+  if (trashed) return { kind: 'trashed', at: trashed.deletedAt, body: trashed.bodyMarkdown };
+  const purgedAt = (await purgeTimes(root))[id];
+  return purgedAt ? { kind: 'purged', at: purgedAt } : { kind: 'absent' };
 }
 type Status = 'draft' | 'published';
 const has = (text: string, status?: Status) => ({ kind: 'present', body: expect.stringContaining(text), ...(status ? { status } : {}) });
 const lacks = (text: string, status?: Status) => ({ kind: 'present', body: expect.not.stringContaining(text), ...(status ? { status } : {}) });
-const deleted = (when: string) => ({ kind: 'deleted', at: when });
+const trashed = (when: string) => ({ kind: 'trashed', at: when, body: expect.any(String) });
+const purged = (when: string) => ({ kind: 'purged', at: when });
 const ABSENT = { kind: 'absent' };
 
 const rowOf = async (root: string, id = 'UC123') => (JSON.parse(await readFile(path.join(root, 'settings/youtube-channels.json'), 'utf8')) as {
@@ -191,25 +196,31 @@ const DOCUMENT_RULES: Rule[] = [
     name: 'A01 a deletion on B travels back to A in a merge',
     change: async (_a, b) => { await remove(b, D2, at(1)); },
     preview: { merge: counts({ removed: 1 }), replace: counts({ removed: 1 }), localNewer: 0, package: { fileName: 'b-1.zip', exportedAt: expect.any(String), machine: 'B' } },
-    documents: { [D1]: has(''), [D2]: deleted(at(1)) },
+    documents: { [D1]: has(''), [D2]: trashed(at(1)) },
   },
   {
     name: 'A01 a deletion on B travels back to A in a replace',
     change: async (_a, b) => { await remove(b, D2, at(1)); },
     preview: { replace: counts({ removed: 1 }) }, mode: 'replace',
-    documents: { [D2]: deleted(at(1)) },
+    documents: { [D2]: trashed(at(1)) },
+  },
+  {
+    name: 'A01 a permanent deletion on B moves A\'s copy into A\'s trash with B\'s purge time',
+    change: async (_a, b) => { await remove(b, D2, at(1)); await purge(b, D2, at(2)); },
+    preview: { merge: counts({ removed: 1 }), localNewer: 0 },
+    documents: { [D2]: trashed(at(2)) },
   },
   {
     name: 'A02 a merge keeps a document A added while B deleted another',
     change: async (a, b) => { await remove(b, D2, at(1)); await add(a, D5); },
     preview: { merge: counts({ removed: 1 }), replace: counts({ removed: 2 }), localNewer: 1 },
-    documents: { [D2]: deleted(at(1)), [D5]: has('') },
+    documents: { [D2]: trashed(at(1)), [D5]: has('') },
   },
   {
-    name: 'A02 a replace leaves only the file\'s documents, and a document only A had leaves without a record',
+    name: 'A02 a replace leaves only the file\'s documents and moves a document only A had into the trash',
     change: async (a, b) => { await remove(b, D2, at(1)); await add(a, D5); },
     preview: { replace: counts({ removed: 2 }) }, mode: 'replace',
-    documents: { [D2]: deleted(at(1)), [D5]: ABSENT },
+    documents: { [D2]: trashed(at(1)), [D5]: { kind: 'trashed', at: expect.any(String) } },
   },
   {
     name: 'A03 the newer of two changes of a document wins, in both directions',
@@ -229,7 +240,7 @@ const DOCUMENT_RULES: Rule[] = [
       await remove(a, D2, at(2)); await modify(b, D2, 'B 在刪除之前修改', at(1));
     },
     preview: { merge: counts({ added: 1, removed: 1 }), localNewer: 2 },
-    documents: { [D1]: has('A 在刪除之後修改'), [D3]: deleted(at(2)), [D4]: has('B 在刪除之後修改'), [D2]: deleted(at(2)) },
+    documents: { [D1]: has('A 在刪除之後修改'), [D3]: trashed(at(2)), [D4]: has('B 在刪除之後修改'), [D2]: trashed(at(2)) },
   },
   {
     name: 'A04 the newer of two deletion records is kept and counted as a removal; a replace counts both records it writes',
@@ -238,7 +249,7 @@ const DOCUMENT_RULES: Rule[] = [
       await remove(a, D3, at(2)); await remove(b, D3, at(1));
     },
     preview: { merge: counts({ removed: 1 }), replace: counts({ removed: 2 }), localNewer: 0 },
-    documents: { [D1]: deleted(at(2)), [D3]: deleted(at(2)) },
+    documents: { [D1]: trashed(at(2)), [D3]: trashed(at(2)) },
   },
   {
     name: 'A05 changes made at the same time keep the local state, so a merge has nothing to import',
@@ -267,16 +278,16 @@ const DOCUMENT_RULES: Rule[] = [
     refused: '本機內容已與匯入檔相同。',
   },
   {
-    name: 'A09 deletion records of documents A never had come along as removals, so collection passes over the video',
+    name: 'A09 deletions of documents A never had come along as purged records, so collection passes over the video',
     change: async (_a, b) => { await add(b, X); await remove(b, X, at(1)); await remove(b, D2, at(1)); },
     preview: { merge: counts({ removed: 2 }), replace: counts({ removed: 2 }), localNewer: 0 },
-    documents: { [X]: deleted(at(1)), [D2]: deleted(at(1)) },
+    documents: { [X]: purged(at(1)), [D2]: trashed(at(1)) },
   },
   {
     name: 'A09 deletion records are written by a merge even when they are all the file brings, and both modes count them',
     change: async (_a, b) => { await add(b, X); await remove(b, X, at(1)); },
     preview: { merge: counts({ removed: 1 }), replace: counts({ removed: 1 }), localNewer: 0 },
-    documents: { [X]: deleted(at(1)) },
+    documents: { [X]: purged(at(1)) },
   },
 ];
 
@@ -465,7 +476,7 @@ describe('an import that fails while it applies (X77-A12)', () => {
     expect(await items(a.vault)).toEqual(before);
   });
 
-  it('reports a partial import and its backup when putting files in place fails; importing again or replacing with the backup completes', async () => {
+  it('reports a partial import and its backup when putting files in place fails; importing again completes, and replacing with the backup moves what the import added into the trash', async () => {
     const { a, file, before, after } = await prepared();
     const place = VaultFileWriter.prototype.place;
     let placed = 0;
@@ -489,7 +500,8 @@ describe('an import that fails while it applies (X77-A12)', () => {
       await importFile(workspace, status.result!.backupPath!, 'replace');
       expect(workspace.operations.status().state).toBe('completed');
     });
-    expect(await items(a.vault)).toEqual(before);
+    expect(await items(a.vault)).toEqual(new Map([...before, [`document:youtube:${D5}`, expect.stringMatching(/^deleted:/u)]]));
+    expect(await documentState(a.vault, D5)).toMatchObject({ kind: 'trashed' });
   });
 });
 

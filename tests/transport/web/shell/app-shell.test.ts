@@ -21,6 +21,7 @@ describe('App Shell routes', () => {
     expect(routeForPath('/settings/')).toBe('settings');
     expect(routeForPath('/activity')).toBe('activity');
     expect(routeForPath('/jobs')).toBe('jobs');
+    expect(routeForPath('/trash')).toBe('trash');
     expect(routeForPath('/documents/youtube%3Aabc')).toBe('documents');
     expect(routeForPath('/sources/youtube/UC123')).toBe('sources');
     expect(routeForPath('/not-a-page')).toBe('sources');

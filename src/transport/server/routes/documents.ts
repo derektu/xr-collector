@@ -7,6 +7,7 @@ import type { SearchStatusReport, TranscriptSearch } from '../../../shared/api/s
 import type { SourceRegistry } from '../../../shared/sources/source-registry.js';
 import type { SubscriptionRecord } from '../../../shared/subscriptions/subscription-types.js';
 import { serve } from '../api-route.js';
+import { isTrashRetentionDays, TRASH_RETENTION_DAYS } from '../../../shared/documents/trash-retention.js';
 import { documentFilter, isCalendarDate, pagination, requestedStatus, singleValues } from './query-params.js';
 import type { SubscriptionCollection } from './subscriptions.js';
 
@@ -92,4 +93,30 @@ export function registerDocumentRoutes(app: FastifyInstance, options: DocumentRo
 
   serve(app, API_ROUTES.deleteDocument, async (request: FastifyRequest<{ Params: { id: string } }>) =>
     options.collector!.delete(request.params.id));
+
+  serve(app, API_ROUTES.trash, async () => ({ documents: await options.collector!.listTrash() }));
+
+  serve(app, API_ROUTES.trashedDocument, async (request: FastifyRequest<{ Params: { id: string } }>) => ({
+    document: await options.collector!.readTrashed(request.params.id),
+  }));
+
+  serve(app, API_ROUTES.restoreDocument, async (request: FastifyRequest<{ Params: { id: string } }>) => ({
+    document: await options.collector!.restore(request.params.id),
+  }));
+
+  serve(app, API_ROUTES.purgeDocument, async (request: FastifyRequest<{ Params: { id: string } }>) =>
+    options.collector!.purge(request.params.id));
+
+  serve(app, API_ROUTES.emptyTrash, async () => options.collector!.emptyTrash());
+
+  serve(app, API_ROUTES.trashRetention, async () => ({ retentionDays: await options.collector!.retentionDays() }));
+
+  serve(app, API_ROUTES.setTrashRetention, async (request: FastifyRequest<{ Body: { retentionDays?: unknown } | null }>) => {
+    const days = request.body?.retentionDays;
+    if (!isTrashRetentionDays(days)) {
+      throw new CollectorError('invalid_request', `retentionDays 必須是 ${TRASH_RETENTION_DAYS.join('、')} 其中之一。`);
+    }
+    await options.collector!.setRetentionDays(days);
+    return { retentionDays: days };
+  });
 }
