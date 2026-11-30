@@ -27,6 +27,7 @@ import { NO_PUBLISHER_ID, type DocumentVault } from '../../shared/documents/docu
 import type { DocumentCollector, IndexOutcome, SaveIntent } from '../../shared/documents/document-collector.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
 import type { Timers } from '../../shared/lib/time.js';
+import { keepUneditedBlocks } from './markdown-blocks.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -254,6 +255,7 @@ export class Collector implements DocumentCollector {
     return this.exclusive(id, async () => {
       const current = await this.read(id);
       if (current.updatedAt !== edit.updatedAt) throw new CollectorError('document_changed', '文件已在別處修改，無法儲存。');
+      if (leavesUnchanged(current, edit)) return current;
       const { updatedAt: _from, ...content } = edit;
       const document = await this.vault.writeContent(id, content);
       await this.indexChanged(document, `「${document.title}」已儲存，搜尋索引更新失敗，可稍後重建索引。`);
@@ -345,6 +347,12 @@ export class Collector implements DocumentCollector {
     if (!document) throw await this.missing(id);
     return document;
   }
+}
+
+function leavesUnchanged(current: SavedDocument, edit: DocumentContentEdit): boolean {
+  const sameTitle = edit.title === undefined || edit.title === current.title;
+  const sameBody = edit.bodyMarkdown === undefined || keepUneditedBlocks(current.bodyMarkdown, edit.bodyMarkdown).trim() === current.bodyMarkdown;
+  return sameTitle && sameBody;
 }
 
 function subjectOf(document: SavedDocument): { documentId: string; sourceId: string; sourceTitle: string; namesSource: true } {
