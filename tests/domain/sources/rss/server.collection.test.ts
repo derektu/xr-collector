@@ -148,7 +148,7 @@ describe('a site that limits requests', () => {
   it('fails that feed\'s check and counts it, while another feed checked at the same time completes and RSS never cools down', async () => {
     feeds.set('/a.xml', { body: rss2('【合成】A 站', BLOG.slice(0, 1)) });
     feeds.set('/b.xml', { body: rss2('【合成】B 站', BLOG.slice(1, 2)) });
-    const gate = await PacingGate.open(rssDefinition.pacing!, { log: recordingLog(), waitRangeMs: { min: 0, max: 0 }, statePath: null });
+    const gate = await PacingGate.open(rssDefinition.urlCollection.pacing!, { log: recordingLog(), waitRangeMs: { min: 0, max: 0 }, statePath: null });
     const events: PacingEvent[] = [];
     gate.subscribe((event) => events.push(event));
     const rss = createRssPlugin({ gate: () => gate } as unknown as PluginRuntime) as unknown as SourcePlugin;

@@ -2,21 +2,23 @@ import { useRef, useState } from 'react';
 import { showModalOnMount } from '../infra/dialog.js';
 import { useDismiss } from '../infra/dismiss.js';
 import { menuPlace, useFloatingPosition } from '../infra/floating-position.js';
-import { menuIndexForKey, unsupportedText, type AddMenuItem, type AddMode } from './add-menu.js';
+import { menuIndexForKey, menuUnavailableOffline, unavailableOffline, unsupportedText, type AddMenuItem, type AddMode } from './add-menu.js';
+import { OFFLINE_UNAVAILABLE } from '../shell/app-shell.js';
 import { Icon } from '../shell/icons.js';
 
-export function AddMenu({ label, items, onChoose, primary, align = 'end', disabledReason, testId }: {
+export function AddMenu<Choice extends string = AddMode>({ label, items, onChoose, primary, align = 'end', offline, testId }: {
   label: string;
-  items: readonly AddMenuItem[];
-  onChoose: (mode: AddMode) => void;
+  items: readonly AddMenuItem<Choice>[];
+  onChoose: (mode: Choice) => void;
   primary?: boolean;
   align?: 'start' | 'end';
-  disabledReason?: string | null;
+  offline: boolean;
   testId: string;
 }) {
   const [open, setOpen] = useState(false);
+  const disabledReason = menuUnavailableOffline(items, offline) ? OFFLINE_UNAVAILABLE : null;
   if (open && disabledReason) setOpen(false);
-  const [unsupported, setUnsupported] = useState<AddMenuItem | null>(null);
+  const [unsupported, setUnsupported] = useState<Pick<AddMenuItem, 'label' | 'dialogTitle'> | null>(null);
   const anchor = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const entries = useRef<Array<HTMLButtonElement | null>>([]);
@@ -29,7 +31,7 @@ export function AddMenu({ label, items, onChoose, primary, align = 'end', disabl
     button.current?.focus();
   }
 
-  function choose(item: AddMenuItem): void {
+  function choose(item: AddMenuItem<Choice>): void {
     setOpen(false);
     if (item.mode) onChoose(item.mode);
     else setUnsupported(item);
@@ -50,7 +52,9 @@ export function AddMenu({ label, items, onChoose, primary, align = 'end', disabl
       entries.current[next]?.focus();
     }}>
       {items.map((item, index) => <button key={item.id} ref={(element) => { entries.current[index] = element; }} type="button" role="menuitem"
-        tabIndex={-1} autoFocus={index === 0} onClick={() => choose(item)} data-testid={`add-item-${item.id}`}>
+        tabIndex={-1} autoFocus={index === 0} aria-disabled={unavailableOffline(item, offline) || undefined}
+        title={unavailableOffline(item, offline) ? OFFLINE_UNAVAILABLE : undefined}
+        onClick={() => { if (!unavailableOffline(item, offline)) choose(item); }} data-testid={`add-item-${item.id}`}>
         <span>{item.label}</span>{item.mode ? null : <span className="menu-tag">尚未支援</span>}
       </button>)}
     </div> : null}
@@ -58,7 +62,7 @@ export function AddMenu({ label, items, onChoose, primary, align = 'end', disabl
   </div>;
 }
 
-function UnsupportedDialog({ item, onClosed }: { item: AddMenuItem; onClosed: () => void }) {
+function UnsupportedDialog({ item, onClosed }: { item: Pick<AddMenuItem, 'label' | 'dialogTitle'>; onClosed: () => void }) {
   // External: A modal <dialog> makes the rest of the page inert, so nothing outside it takes focus while it is open.
   // https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/dialog
   const close = (dialog: HTMLDialogElement | null) => { dialog?.close(); onClosed(); };

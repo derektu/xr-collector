@@ -1,4 +1,4 @@
-import type { SourceDeclarations } from '../../shared/sources/source-registry.js';
+import type { SourceDeclarations, UrlCollectingDeclaration } from '../../shared/sources/source-registry.js';
 import { API_ROUTES, routePath } from '../../shared/api/api-routes.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import type { SourceTypeInfo, UrlRecognition } from '../../shared/sources/source-info-types.js';
@@ -16,17 +16,18 @@ export interface SourceTypeDeclaration extends SourceTypeInfo {
   recognize(input: string, context: RecognitionContext): Promise<UrlRecognition>;
 }
 
-export function recognizingSourceType(declaration: SourcePluginDeclaration<SubscriptionSettings>): SourceTypeDeclaration {
+export function recognizingSourceType(declaration: UrlCollectingDeclaration): SourceTypeDeclaration {
   const type = declaration.id;
-  const single = declaration.kinds.find((kind) => kind.capability === 'single');
-  const subscribing = declaration.kinds.find((kind) => kind.capability === 'subscription');
+  const collection = declaration.urlCollection;
+  const single = collection.kinds.find((kind) => kind.capability === 'single');
+  const subscribing = collection.kinds.find((kind) => kind.capability === 'subscription');
   return {
     ...sourceTypeInfo(declaration),
-    owns: (input, url) => declaration.owns(input, url),
+    owns: (input, url) => collection.owns(input, url),
     async recognize(input, context) {
       let classified;
       try {
-        classified = declaration.classify(input);
+        classified = collection.classify(input);
       } catch (error) {
         if (error instanceof CollectorError) return unsupported(input, error.message, type);
         throw error;
@@ -56,7 +57,7 @@ export function recognizingSourceType(declaration: SourcePluginDeclaration<Subsc
         throw error;
       }
       const { target, subscription } = preview;
-      const targetNoun = declaration.subscription?.targetNoun ?? '';
+      const targetNoun = collection.subscription?.targetNoun ?? '';
       const actions: UrlRecognition['actions'] = !subscription
         ? [{ id: 'subscribe', label: `訂閱${targetNoun}`, primary: true, request: { method: API_ROUTES.subscribe.method, path: API_ROUTES.subscribe.path, body: { url: target.url } } }]
         : !subscription.enabled
@@ -67,7 +68,7 @@ export function recognizingSourceType(declaration: SourcePluginDeclaration<Subsc
         sourceType: type, kind, kindLabel,
         target: { id: target.id, title: target.title, url: target.url },
         subscription: subscription ? { id: target.id, enabled: subscription.enabled, settings: subscription.settings } : null,
-        settings: declaration.subscription?.defaults ?? null,
+        settings: collection.subscription?.defaults ?? null,
         autoCollection: preview.autoCollection,
         actions,
       };
@@ -75,16 +76,23 @@ export function recognizingSourceType(declaration: SourcePluginDeclaration<Subsc
   };
 }
 
+/** The types that collect by address, each able to recognize the addresses it owns. */
 export function sourceTypeDeclarations(sources: SourceDeclarations): SourceTypeDeclaration[] {
-  return sources.list.map(recognizingSourceType);
+  return sources.urlCollecting.map(recognizingSourceType);
 }
 
-export function sourceTypeInfo(declaration: SourceTypeInfo): SourceTypeInfo {
-  const { id, label, icon, kinds, requiresLogin, settings } = declaration;
-  return { id, label, icon, kinds, requiresLogin, settings };
+/** What the HTTP API tells about a type; a type without collection by address has no kinds, login or settings. */
+export function sourceTypeInfo(declaration: SourcePluginDeclaration<SubscriptionSettings>): SourceTypeInfo {
+  const { id, label, icon, urlCollection } = declaration;
+  return {
+    id, label, icon,
+    kinds: urlCollection?.kinds ?? [],
+    requiresLogin: urlCollection?.requiresLogin ?? false,
+    settings: urlCollection?.subscription?.fields ?? [],
+  };
 }
 
-export async function recognizeUrl(input: string, declarations: SourceTypeDeclaration[], context: RecognitionContext): Promise<UrlRecognition> {
+export async function recognizeUrl(input: string, declarations: readonly SourceTypeDeclaration[], context: RecognitionContext): Promise<UrlRecognition> {
   const { input: trimmed, url, owner } = addressOwner(input, declarations);
   if (!owner) {
     return unsupported(trimmed, url ? '目前還不支援這個網站的網址。' : '請貼上完整網址，例如 https:// 開頭的網址。', null);

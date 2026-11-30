@@ -110,8 +110,8 @@
 .menu-anchor { position:relative; }
 .menu { position:fixed; top:0; left:0; z-index:20; min-width:148px; display:flex; flex-direction:column; padding:6px; border:1px solid var(--control-border); border-radius:9px; background:var(--frame); box-shadow:0 12px 30px rgba(0,0,0,.28); }
 .menu button { padding:8px 10px; border:0; border-radius:6px; color:var(--primary); background:transparent; font-size:13px; text-align:left; }
-.menu button:hover:not(:disabled),.menu button:focus { background:var(--hover); }
-.menu button:disabled { color:var(--text-muted); cursor:not-allowed; }
+.menu button:hover:not(:disabled):not([aria-disabled="true"]),.menu button:focus { background:var(--hover); }
+.menu button:disabled,.menu button[aria-disabled="true"] { color:var(--text-muted); cursor:not-allowed; }
 .menu button.danger { color:var(--error-fg); }
 .add-menu .menu { min-width:200px; }
 .add-menu .menu button { display:flex; align-items:center; gap:12px; }
@@ -417,7 +417,7 @@ dialog::backdrop { background:var(--overlay); }
 .pagination .page-number.current { border-color:var(--accent); color:var(--on-accent); background:var(--accent); font-weight:700; }
 .page-gap { padding:0 4px; color:var(--tertiary); }
 
-.reader { width:100%; max-width:720px; margin:0 auto; }
+.reader { width:100%; max-width:900px; margin:0 auto; }
 .reader-header { padding-bottom:22px; margin-bottom:28px; border-bottom:1px solid var(--border); }
 .reader-title { margin:12px 0 0; color:var(--primary); font-size:28px; font-weight:650; line-height:1.35; letter-spacing:-.02em; }
 .reader-meta { display:flex; flex-wrap:wrap; gap:6px 16px; margin:14px 0 0; color:var(--secondary); font-size:13px; }
@@ -465,7 +465,10 @@ dialog::backdrop { background:var(--overlay); }
   .document-meta { width:auto; flex-direction:row; flex-wrap:wrap; align-items:center; text-align:left; }
 }
 
-.reader-page { max-width:760px; }
+.reader-page { width:100%; max-width:900px; flex:1 0 auto; }
+.reader-mode .content { display:flex; flex-direction:column; }
+.reader:has(> .reader-article.editing),.reader-article.editing,.reader-article.editing .reader-sheet,.reader-sheet-body,.reader-sheet-body > .milkdown { flex:1 0 auto; display:flex; flex-direction:column; }
+.reader-sheet-body .reader-body { flex:1 0 auto; }
 .reader-bar { display:flex; align-items:center; gap:8px; }
 .reader-bar .spacer { flex:1; }
 .reader-publisher { display:inline-flex; align-items:center; gap:6px; color:var(--accent); font-size:13px; text-decoration:none; }

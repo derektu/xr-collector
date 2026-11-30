@@ -17,7 +17,10 @@ import {
 import { Documents } from './documents/Documents.js';
 import { handleDesktopNavigation } from './shell/desktop-navigation.js';
 import { backTarget, readAppHistoryState, readerOrigin, trashBackTarget, type AppHistoryState, type BackTarget, type ReaderOrigin } from './shell/history-navigation.js';
-import { listStateSearch, parseListState, readerIdForPath, readerPath, sameSource, type DocumentListState } from './documents/document-presentation.js';
+import {
+  NEW_NOTE_PATH, isNewNotePath, listStateSearch, parseListState, readerIdForPath, readerPath, sameSource, type DocumentListState,
+} from './documents/document-presentation.js';
+import type { SavedDocument } from '../../shared/documents/document-types.js';
 import { TrashPage } from './documents/Trash.js';
 import { Icon } from './shell/icons.js';
 import { Reader } from './documents/Reader.js';
@@ -53,6 +56,8 @@ export default function App() {
   const location = useLocation();
   const page = routeForPath(location.pathname);
   const readerId = page === 'documents' ? readerIdForPath(location.pathname) : null;
+  const writingNote = page === 'documents' && isNewNotePath(location.pathname);
+  const editing = readerId ?? (writingNote ? NEW_NOTE_PATH : null);
   const sourceRoute = page === 'sources' ? sourceRouteForPath(location.pathname) : null;
   const content = useRef<HTMLElement>(null);
   const bridge = window.xrCollectorTheme;
@@ -85,6 +90,7 @@ export default function App() {
     ? (vaultRead.error instanceof Error ? vaultRead.error.message : '無法連線到 Collector 服務。') : undefined;
   const [adding, setAdding] = useState<AddMode | null>(null);
   const [trashedReader, setTrashedReader] = useState<string | null>(null);
+  const [createdNote, setCreatedNote] = useState<SavedDocument | null>(null);
   const [notice, setNotice] = useState<{ tone: 'ok' | 'error'; text: string; key: number } | null>(null);
   const [update, setUpdate] = useState<DeviceUpdateStatus | null>(null);
   const stopRevealingUpdate = useRef<(() => void) | null>(null);
@@ -113,7 +119,7 @@ export default function App() {
       announce: (message) => announce(message, 'error'),
     });
   });
-  useWindowEvent('popstate', () => { stopRevealing(); leaveGuard.release(); });
+  useWindowEvent('popstate', () => { stopRevealing(); leaveGuard.release(); setCreatedNote(null); });
   useFocusAfterChange(`${location.pathname} ${vault?.state ?? ''}`,
     () => content.current?.querySelector<HTMLElement>('[data-page-heading], .reader-title'));
   useTimeout(() => setNotice(null), notice ? NOTICE_MS : null, notice?.key);
@@ -124,8 +130,9 @@ export default function App() {
     stopRevealingUpdate.current = null;
   }
   function go(pathname: string, search = '', state: AppHistoryState = {}, replace = false): void {
-    leaveGuard.attempt(readerId, () => {
+    leaveGuard.attempt(editing, () => {
       stopRevealing();
+      setCreatedNote(null);
       if (replace) writeHistory('replace', state, pathname + search);
       else if (window.location.pathname + window.location.search !== pathname + search) writeHistory('push', state, pathname + search);
       content.current?.scrollTo({ top: 0 });
@@ -135,7 +142,7 @@ export default function App() {
     follow(backTarget(readAppHistoryState(window.history.state), fallback, replace));
   }
   function follow(target: BackTarget): void {
-    if (target.kind === 'history') leaveGuard.attempt(readerId, () => window.history.back());
+    if (target.kind === 'history') leaveGuard.attempt(editing, () => window.history.back());
     else go(target.path, '', {}, target.replace);
   }
   function leaveReader(toTrash: boolean, replace = false): void {
@@ -144,7 +151,7 @@ export default function App() {
   }
   function navigate(next: ShellPage): void { go(pathForRoute(next)); }
   function openUpdate(): void {
-    leaveGuard.attempt(readerId, () => {
+    leaveGuard.attempt(editing, () => {
       navigate('settings');
       stopRevealingUpdate.current = keepInView(UPDATE_PANEL_ID, content.current ?? document.body);
     });
@@ -164,6 +171,11 @@ export default function App() {
   }, []);
   function openDocument(id: string, from?: AppHistoryState['from']): void { go(readerPath(id), '', { returnable: true, ...(from ? { from } : {}) }); }
   function openSource(type: string, id: string): void { go(sourcePath(type, id), '', { returnable: true }); }
+  function writeNote(): void { go(NEW_NOTE_PATH, '', { returnable: true }); }
+  function noteCreated(document: SavedDocument): void {
+    go(readerPath(document.id), '', readAppHistoryState(window.history.state), true);
+    setCreatedNote(document);
+  }
   const onActivityState = useCallback((next: ActivityViewState) => {
     const search = activityStateSearch(next);
     writeHistory('replace', window.history.state, `/activity${search}`);
@@ -198,7 +210,7 @@ export default function App() {
   const connectivity = status.schedule?.connectivity;
   const offline = connectivity?.state === 'offline';
   const badge = jobsBadge(active.length);
-  const origin = readerId ? readerOrigin(readAppHistoryState(window.history.state), trashedReader === readerId) : null;
+  const origin = editing ? readerOrigin(readAppHistoryState(window.history.state), readerId !== null && trashedReader === readerId) : null;
   const activePage: ShellPage = origin === 'trash' ? 'trash' : page;
   const navItem = (item: NavigationItem) => <button key={item.page} type="button" className={activePage === item.page ? 'nav-item active' : 'nav-item'}
     aria-current={activePage === item.page ? 'page' : undefined} title={item.label} onClick={() => navigate(item.page)} data-testid={`nav-${item.page}`}>
@@ -207,8 +219,9 @@ export default function App() {
   </button>;
 
   let body;
-  if (readerId && origin) {
-    body = <Reader key={readerId} id={readerId} backLabel={READER_BACK_LABELS[origin]} guard={leaveGuard} leaving={leaving}
+  if (editing && origin) {
+    body = <Reader key={editing} id={readerId} initial={createdNote?.id === readerId ? createdNote : undefined}
+      backLabel={READER_BACK_LABELS[origin]} guard={leaveGuard} leaving={leaving} onCreated={noteCreated}
       onBack={() => leaveReader(origin === 'trash')} onTrashed={(trashed) => setTrashedReader(trashed ? readerId : null)} onOpenSource={openSource}
       onLeft={(message, toTrash) => { announce(message); leaveReader(toTrash, true); }} />;
   } else if (sourceRoute) {
@@ -219,7 +232,8 @@ export default function App() {
     body = <Sources state={sourceListState} onState={onSourceListState} sourceTypes={sourceTypes} schedule={status.schedule}
       offline={offline} onAdd={setAdding} onOpenSource={openSource} onNotice={announce} />;
   } else if (page === 'documents') {
-    body = <Documents state={listState} offline={offline} scroller={scroller} onState={onListState} onOpen={openDocument} onNavigate={navigate} onAdd={setAdding} onNotice={announce} />;
+    body = <Documents state={listState} offline={offline} scroller={scroller} onState={onListState} onOpen={openDocument} onNavigate={navigate} onAdd={setAdding} onWriteNote={writeNote}
+      onNotice={announce} />;
   } else if (page === 'jobs') {
     body = <Jobs offline={offline} onNotice={announce} />;
   } else if (page === 'trash') {
@@ -233,7 +247,7 @@ export default function App() {
   }
   const updateLabel = update ? sidebarUpdateLabel(update) : null;
 
-  return <div className={readerId ? 'shell reader-mode' : 'shell'} data-theme={themeName}>
+  return <div className={editing ? 'shell reader-mode' : 'shell'} data-theme={themeName}>
     <aside className="sidebar" aria-label="主要導覽">
       <div className="brand"><span className="brand-mark" aria-hidden="true">XR</span><span className="brand-name">XR Collector</span></div>
       <nav>
@@ -246,11 +260,11 @@ export default function App() {
       </nav>
     </aside>
     <main className="content" ref={content}>
-      {offline && !readerId ? <p className="offline-banner" role="status" data-testid="offline-banner" data-checked-at={connectivity.checkedAt ?? undefined}>
+      {offline && !editing ? <p className="offline-banner" role="status" data-testid="offline-banner" data-checked-at={connectivity.checkedAt ?? undefined}>
         <Icon name="offline" size={16} />
         <span><strong>目前沒有網路</strong>，恢復後自動檢查。{connectivity.checkedAt ? <span className="muted">（{offlineCheckedLabel(connectivity.checkedAt, today)} 確認）</span> : null}</span>
       </p> : null}
-      <div className={readerId ? 'page reader-page' : 'page'} data-testid={`page-${readerId ? 'reader' : sourceRoute ? 'source-detail' : page}`}>{body}</div>
+      <div className={editing ? 'page reader-page' : 'page'} data-testid={`page-${editing ? 'reader' : sourceRoute ? 'source-detail' : page}`}>{body}</div>
       {notice ? <p key={notice.key} className={`toast ${notice.tone}`} role={notice.tone === 'error' ? 'alert' : 'status'} data-testid="notice" data-tone={notice.tone}>{notice.text}</p> : null}
     </main>
     {adding ? <AddContent mode={adding} sourceTypes={sourceTypes} onClose={() => setAdding(null)} onDone={added}

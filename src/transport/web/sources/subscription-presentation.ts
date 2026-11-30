@@ -8,7 +8,7 @@ import type { SubscriptionDeclaration } from '../../../shared/sources/source-con
 export { intervalLabel };
 
 function subscriptionOf(declarations: SourceDeclarations, type: string | null | undefined): SubscriptionDeclaration | undefined {
-  return type ? declarations.get(type)?.subscription : undefined;
+  return type ? declarations.subscription(type) : undefined;
 }
 
 export function targetNoun(declarations: SourceDeclarations, type: string | null | undefined): string {

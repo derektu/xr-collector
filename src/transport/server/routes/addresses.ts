@@ -1,14 +1,13 @@
 import { CollectorError } from '../../../shared/lib/collector-error.js';
-import type { SourceRegistry } from '../../../shared/sources/source-registry.js';
-import { addressOwner } from '../../../domain/sources/index.js';
+import { addressOwner, type SourceTypeDeclaration } from '../../../domain/sources/index.js';
 
 export function requiredUrl(value: unknown, prompt: string): string {
   if (typeof value !== 'string' || value.trim() === '') throw new CollectorError('invalid_request', prompt);
   return value;
 }
 
-export function ownedAddress(sources: SourceRegistry, value: string): { type: string; input: string } {
-  const { input, url, owner } = addressOwner(value, sources.list);
+export function ownedAddress(recognizers: readonly SourceTypeDeclaration[], value: string): { type: string; input: string } {
+  const { input, url, owner } = addressOwner(value, recognizers);
   if (!owner) {
     throw url
       ? new CollectorError('unsupported_url', '目前還不支援這個網站的網址。')

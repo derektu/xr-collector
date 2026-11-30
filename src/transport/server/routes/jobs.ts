@@ -3,7 +3,7 @@ import { API_ROUTES } from '../../../shared/api/api-routes.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
 import type { JobOverview, JobPage, JobSubmission, JobSummary, JobView } from '../../../shared/jobs/job-types.js';
 import type { DocumentStatus } from '../../../shared/documents/document-types.js';
-import type { SourceRegistry } from '../../../shared/sources/source-registry.js';
+import type { SourceTypeDeclaration } from '../../../domain/sources/index.js';
 import { serve } from '../api-route.js';
 import { ownedAddress, requiredUrl } from './addresses.js';
 import type { NetworkGuard } from './network.js';
@@ -20,16 +20,16 @@ export interface CollectionJobs {
   dismiss(id: string): Promise<JobView>;
 }
 
-export function registerJobRoutes(app: FastifyInstance, jobs: CollectionJobs, sources: SourceRegistry, network: NetworkGuard): void {
+export function registerJobRoutes(app: FastifyInstance, jobs: CollectionJobs, recognizers: readonly SourceTypeDeclaration[], network: NetworkGuard): void {
   serve(app, API_ROUTES.submitAddress, async (request: FastifyRequest<{ Body: { url?: unknown; status?: unknown } }>) => {
-    const { type, input } = ownedAddress(sources, requiredUrl(request.body?.url, '請貼上要加入的網址。'));
+    const { type, input } = ownedAddress(recognizers, requiredUrl(request.body?.url, '請貼上要加入的網址。'));
     const status = itemStatus(request.body?.status);
     network.requireOnline();
     return await jobs.submit(type, input, status);
   });
 
   serve(app, API_ROUTES.collectItem, async (request: FastifyRequest<{ Body: { url?: unknown; status?: unknown } }>) => {
-    const { type, input } = ownedAddress(sources, requiredUrl(request.body?.url, '請貼上要收集的網址。'));
+    const { type, input } = ownedAddress(recognizers, requiredUrl(request.body?.url, '請貼上要收集的網址。'));
     const status = itemStatus(request.body?.status);
     network.requireOnline();
     return await jobs.submitItem(type, input, status);

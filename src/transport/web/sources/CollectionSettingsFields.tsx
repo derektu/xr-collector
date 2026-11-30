@@ -40,7 +40,7 @@ export function CollectionSettingsFields({ idPrefix, type, fields, value, onChan
     </select>;
   };
   const interval = field('intervalMinutes');
-  const sentence = type ? declarations.get(type)?.subscription?.sentence : undefined;
+  const sentence = type ? declarations.subscription(type)?.sentence : undefined;
   const status = field('documentStatus');
   const rangeFields = fields.filter((candidate) => candidate.key !== 'intervalMinutes' && candidate.key !== 'documentStatus');
   const errors = settingsErrors(fields, value);

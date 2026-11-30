@@ -4,7 +4,7 @@ import type { DocumentStatus } from '../../shared/documents/document-types.js';
 import type { CollectionPause } from '../../shared/jobs/collection-pause.js';
 import type { Connectivity } from './connectivity.js';
 import { isRetryable, jobEventSubject, jobKey, roleOf, roleView, subscriptionOf, workKey } from '../../shared/jobs/job-role.js';
-import type { SourceDeclarations } from '../../shared/sources/source-registry.js';
+import { collectsByUrl, type SourceDeclarations, type SourceRegistry } from '../../shared/sources/source-registry.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import type {
   ChannelJobTrigger,
@@ -26,7 +26,9 @@ import type { NewJobEvent } from '../../shared/activity/activity-types.js';
 import type { JobListQuery } from '../../shared/api/api-routes.js';
 import type { SubscriptionSettings, WorkStatus } from '../../shared/subscriptions/subscription-types.js';
 import type { Pacing, PacingEvent } from '../pacing/index.js';
-import type { FailureClass, ItemRef, SourcePlugin, SubscriptionTarget } from '../../shared/sources/source-contract.js';
+import type {
+  FailureClass, ItemRef, SourcePlugin, SubscriptionPlugin, SubscriptionTarget, UrlCollectingPlugin,
+} from '../../shared/sources/source-contract.js';
 import { limitText, redact } from '../../shared/lib/redact.js';
 import { systemTimers, type Timers } from '../../shared/lib/time.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
@@ -63,7 +65,7 @@ export interface JobManagerOptions {
   vaultPath: string;
   vaultId: string;
   store: JobStore;
-  sources: SourceDeclarations;
+  sources: SourceRegistry;
   plugins: readonly SourcePlugin[];
   documents: DocumentCollector;
   log: LogWriter;
@@ -135,7 +137,7 @@ export class JobManager {
   private resuming = false;
   private holds = 0;
   private waitingStepsAbort = new AbortController();
-  private readonly plugins = new Map<string, SourcePlugin>();
+  private readonly plugins = new Map<string, UrlCollectingPlugin>();
   private readonly gates = new Map<string, Pacing>();
   private readonly unsubscribePacing: Array<() => void> = [];
   private readonly unsubscribePause: (() => void) | undefined;
@@ -164,7 +166,7 @@ export class JobManager {
       stoppedCheck: (id) => this.stoppedRunning.has(id),
       event: (job, entry) => this.event(job, entry),
     });
-    for (const plugin of options.plugins) this.plugins.set(plugin.id, plugin);
+    for (const plugin of options.plugins.filter(collectsByUrl)) this.plugins.set(plugin.id, plugin);
     for (const gate of options.pacing ?? []) {
       this.gates.set(gate.group, gate);
       this.unsubscribePacing.push(gate.subscribe((event) => this.onPacing(gate.group, event)));
@@ -179,7 +181,7 @@ export class JobManager {
 
   private onPacing(group: string, event: PacingEvent): void {
     if (this.closed) return;
-    const label = this.pacingLabel(group);
+    const label = this.options.sources.pacingLabel(group);
     if (event.type === 'rate_limited') {
       this.recordEvent({
         severity: 'warning', eventType: `${group}.rate_limited`,
@@ -193,23 +195,24 @@ export class JobManager {
     this.endCooldown(group);
   }
 
-  private pacingLabel(group: string): string {
-    for (const plugin of this.plugins.values()) if (plugin.pacing?.group === group) return plugin.pacing.label;
-    return group;
-  }
-
-  private plugin(type: string): SourcePlugin | undefined {
+  private plugin(type: string): UrlCollectingPlugin | undefined {
     return this.plugins.get(type);
   }
 
-  private requirePlugin(type: string): SourcePlugin {
+  private requirePlugin(type: string): UrlCollectingPlugin {
     const plugin = this.plugins.get(type);
-    if (!plugin) throw new Error(`Source type ${type} is not assembled`);
+    if (!plugin) throw new Error(`Source type ${type} does not collect by address or is not assembled`);
     return plugin;
   }
 
+  private requireSubscriptions(type: string): SubscriptionPlugin {
+    const subscription = this.requirePlugin(type).urlCollection.subscription;
+    if (!subscription) throw new Error(`Source type ${type} has no subscriptions`);
+    return subscription;
+  }
+
   private groupOf(job: CollectionJob): string | null {
-    return this.plugins.get(job.source.type)?.pacing?.group ?? null;
+    return this.plugins.get(job.source.type)?.urlCollection.pacing?.group ?? null;
   }
 
   private get subscriptions(): SubscriptionPort {
@@ -283,12 +286,12 @@ export class JobManager {
 
   /** `documentStatus` applies to a single item's address; a subscription address starts with the source type's defaults. */
   async submit(type: string, url: string, documentStatus: DocumentStatus = 'published'): Promise<JobSubmission> {
-    const input = this.requirePlugin(type).classify(url);
+    const input = this.requirePlugin(type).urlCollection.classify(url);
     return input.kind === 'item' ? this.submitItem(type, input.ref.url, documentStatus) : this.submitSubscriptionAdd(type, input.url);
   }
 
   async submitItem(type: string, url: string, documentStatus: DocumentStatus = 'published'): Promise<JobSubmission> {
-    const submission = this.enqueueItem(type, this.requirePlugin(type).parseItem(url), { parentId: null, documentStatus });
+    const submission = this.enqueueItem(type, this.requirePlugin(type).urlCollection.parseItem(url), { parentId: null, documentStatus });
     await this.flushThenPump();
     return submission;
   }
@@ -298,12 +301,12 @@ export class JobManager {
    * subscription keeps its own state and settings.
    */
   async submitSubscriptionAdd(type: string, url: string, settings?: SubscriptionSettings): Promise<JobSubmission> {
-    const plugin = this.requirePlugin(type);
-    const input = plugin.classify(url);
+    const collection = this.requirePlugin(type).urlCollection;
+    const input = collection.classify(url);
     const kind = this.options.sources.jobKind(type, 'add');
-    const declared = this.options.sources.get(type)?.subscription;
+    const declared = this.options.sources.subscription(type);
     if (input.kind !== 'subscription' || !kind || !declared) {
-      throw new CollectorError('invalid_subscription', plugin.prompts.subscriptionInputHint);
+      throw new CollectorError('invalid_subscription', collection.prompts.subscriptionInputHint);
     }
     const accepted = settings ?? declared.defaults;
     const target = this.options.recentTarget?.(type, input.url);
@@ -433,7 +436,7 @@ export class JobManager {
     const plugin = this.plugin(type);
     if (!role || !plugin) throw new CollectorError('job_not_retryable', '這個工作無法重試。');
     const { noun } = plugin.item;
-    const target = plugin.subscription?.targetNoun ?? '訂閱';
+    const target = plugin.urlCollection.subscription?.targetNoun ?? '訂閱';
     if (job.parentId !== null) {
       throw new CollectorError('job_not_retryable', `${target}收集中的${noun}隨${target}工作處理，請重試${target}工作。`);
     }
@@ -752,7 +755,7 @@ export class JobManager {
     this.update(job, { state: 'queued', wait: { reason: 'rate_limited', until } });
     this.event(job, {
       eventType: 'job.deferred',
-      message: `${group ? this.pacingLabel(group) : this.plugin(job.source.type)?.label ?? job.source.type} 暫時限制連線，約 ${clockTime(until)} 自動繼續。`,
+      message: `${group ? this.options.sources.pacingLabel(group) : this.plugin(job.source.type)?.label ?? job.source.type} 暫時限制連線，約 ${clockTime(until)} 自動繼續。`,
       until, ...(job.phase ? { phase: job.phase } : {}),
     });
     this.waitFor(job, { kind: 'cooldown', until });
@@ -827,7 +830,7 @@ export class JobManager {
       }
       if (!document) {
         const subscription = this.reports.targetOf(job);
-        const captured = await plugin.captureItem(ref, {
+        const captured = await plugin.urlCollection.captureItem(ref, {
           ...(job.publishedNotBefore ? { publishedNotBefore: job.publishedNotBefore } : {}),
           ...(subscription ? { subscription } : {}),
           signal,
@@ -937,8 +940,7 @@ export class JobManager {
 
   private async addSubscription(job: CollectionJob, signal: AbortSignal): Promise<void> {
     this.start(job, 'resolve');
-    const plugin = this.requirePlugin(job.source.type);
-    const target = job.checkpoint?.target ?? await plugin.resolveTarget!(job.source.url, { signal });
+    const target = job.checkpoint?.target ?? await this.requireSubscriptions(job.source.type).resolveTarget(job.source.url, { signal });
     if (this.closed) return;
     const result = await this.subscriptions.subscribe(job.source.type, target, this.acceptedSettings(job));
     const { subscription, check } = result;
@@ -949,14 +951,17 @@ export class JobManager {
   }
 
   private acceptedSettings(job: CollectionJob): SubscriptionSettings {
-    return job.checkpoint?.settings ?? { ...this.options.sources.get(job.source.type)!.subscription!.defaults };
+    const declared = this.options.sources.subscription(job.source.type);
+    if (!declared) throw new Error(`Source type ${job.source.type} has no subscriptions`);
+    return job.checkpoint?.settings ?? { ...declared.defaults };
   }
 
   private async discover(job: CollectionJob, signal: AbortSignal): Promise<void> {
     this.start(job, 'discover');
     const type = job.source.type;
     const id = job.source.id!;
-    const plugin = this.requirePlugin(type);
+    const { item } = this.requirePlugin(type);
+    const subscription = this.requireSubscriptions(type);
     const plan = await this.subscriptions.planCheck(type, id, this.now());
     if ('stopped' in plan) {
       this.finish(job, 'completed', { outcome: 'skipped', skipReason: plan.stopped }, null);
@@ -964,7 +969,7 @@ export class JobManager {
     }
     const target = { ...plan.target, title: job.source.title ?? plan.target.title, url: job.source.url };
     const discovery = await plan.select(
-      plugin.listSubscriptionItems!(target, { signal }),
+      subscription.listSubscriptionItems(target, { signal }),
       (key) => this.options.documents.isKnown({ sourceType: type, sourceId: key }),
     );
     if (this.closed) return;
@@ -974,7 +979,7 @@ export class JobManager {
       return;
     }
     this.event(job, {
-      eventType: 'channel.discovered', message: `發現 ${discovery.items.length} ${plugin.item.measureWord}${plugin.item.noun}。`, phase: 'discover',
+      eventType: 'channel.discovered', message: `發現 ${discovery.items.length} ${item.measureWord}${item.noun}。`, phase: 'discover',
     });
     const items: JobItem[] = discovery.items.map((found) => {
       const title = found.title ?? '';
@@ -1135,7 +1140,7 @@ export class JobManager {
   }
 
   private classify(job: CollectionJob, error: { code: string }): FailureClass {
-    return this.plugin(job.source.type)?.classifyFailure(error) ?? 'skip';
+    return this.plugin(job.source.type)?.urlCollection.classifyFailure(error) ?? 'skip';
   }
 
   private completionMessage(job: CollectionJob, result: JobResult): string {
@@ -1147,7 +1152,7 @@ export class JobManager {
       return result.indexed === false ? `${stored}，搜尋更新失敗。` : `${stored}。`;
     }
     if (role === 'add') {
-      return result.outcome === 'created' ? '已新增訂閱。' : `這個${plugin?.subscription?.targetNoun ?? '訂閱'}已在訂閱清單中。`;
+      return result.outcome === 'created' ? '已新增訂閱。' : `這個${plugin?.urlCollection.subscription?.targetNoun ?? '訂閱'}已在訂閱清單中。`;
     }
     if (result.outcome === 'empty') return `收集完成，沒有新${plugin?.item.noun ?? '項目'}。`;
     const progress = job.progress;
@@ -1172,9 +1177,9 @@ function jobView(job: CollectionJob): JobView {
   return view;
 }
 
-function itemRefOf(job: CollectionJob, plugin: SourcePlugin): ItemRef {
+function itemRefOf(job: CollectionJob, plugin: UrlCollectingPlugin): ItemRef {
   if (job.source.id) return { key: job.source.id, url: job.source.url, title: job.source.title };
-  return plugin.parseItem(job.source.url);
+  return plugin.urlCollection.parseItem(job.source.url);
 }
 
 function isRole(sources: SourceDeclarations, job: CollectionJob, type: string, role: JobRole): boolean {

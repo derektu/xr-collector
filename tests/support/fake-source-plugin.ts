@@ -9,10 +9,11 @@ import type {
   ItemRef,
   ListedItem,
   RequestContext,
-  SourceDefinition,
-  SourcePlugin,
+  SubscribingDefinition,
+  SubscribingPlugin,
   SubscriptionTarget,
 } from '../../src/shared/sources/source-contract.js';
+import type { SourceSettingField } from '../../src/shared/sources/source-info-types.js';
 import { HeldCaptures } from './held-captures.js';
 
 const DAY = 24 * 60 * 60_000;
@@ -48,6 +49,12 @@ interface FakeFeed extends SubscriptionTarget {
   items: FakeItem[];
 }
 
+/** A fake type's server definition: it collects by address and has subscriptions. */
+export type FakeDefinition = SubscribingDefinition<FakeSettings>;
+
+/** A fake type's plugin, with every collection part present. */
+export type FakePlugin = SubscribingPlugin<FakeSettings>;
+
 const FAILURES: Readonly<Record<string, FailureClass>> = {
   network_error: 'retry_now',
   rate_limited: 'rate_limited',
@@ -65,71 +72,74 @@ function isFakeSettings(value: unknown): value is FakeSettings {
 }
 
 /** The server definition of a fake type; `group` names its pacing group. */
-export function fakeDefinition(type: string, group: string): SourceDefinition<FakeSettings> {
+export function fakeDefinition(type: string, group: string): FakeDefinition {
   const host = `${type}.example`;
   const itemUrl = (key: string) => `https://${host}/item/${key}`;
   const parse = (input: string): URL | null => {
     try { return new URL(input.trim()); } catch { return null; }
   };
+  const settingFields: SourceSettingField[] = [
+    { input: 'choice', key: 'intervalMinutes', label: '檢查頻率', default: FAKE_DEFAULTS.intervalMinutes, options: [{ value: 15, label: '15 分鐘' }, { value: 60, label: '1 小時' }] },
+    { input: 'choice', key: 'windowDays', label: '天數', default: FAKE_DEFAULTS.windowDays, options: [{ value: 7, label: '7 天' }, { value: 30, label: '30 天' }] },
+    { input: 'choice', key: 'maxItems', label: '數量', default: FAKE_DEFAULTS.maxItems, options: [{ value: 3, label: '3 篇' }, { value: 5, label: '5 篇' }] },
+  ];
   return {
     id: type,
     label: `Fake ${type}`,
     icon: 'file',
-    kinds: [
-      { id: 'item', label: `${type} 項目`, capability: 'single', itemNoun: '篇' },
-      { id: 'feed', label: `${type} 動態`, capability: 'subscription', itemNoun: '篇' },
-    ],
-    requiresLogin: false,
-    settings: [
-      { input: 'choice', key: 'intervalMinutes', label: '檢查頻率', default: FAKE_DEFAULTS.intervalMinutes, options: [{ value: 15, label: '15 分鐘' }, { value: 60, label: '1 小時' }] },
-      { input: 'choice', key: 'windowDays', label: '天數', default: FAKE_DEFAULTS.windowDays, options: [{ value: 7, label: '7 天' }, { value: 30, label: '30 天' }] },
-      { input: 'choice', key: 'maxItems', label: '數量', default: FAKE_DEFAULTS.maxItems, options: [{ value: 3, label: '3 篇' }, { value: 5, label: '5 篇' }] },
-    ],
     item: {
       noun: '文章', measureWord: '篇', keyPattern: /^[a-z0-9-]{3,40}$/u, documentType: 'Article',
       urlForKey: itemUrl, openOriginalLabel: '開啟原始文章',
     },
-    subscription: {
-      targetNoun: '動態',
-      defaults: FAKE_DEFAULTS,
-      isValidSettings: isFakeSettings,
-      parseSettingsPatch(value, options = {}) {
-        if (!value || typeof value !== 'object' || Array.isArray(value)) throw new CollectorError('invalid_request', '設定格式不正確。');
-        const patch = value as Record<string, unknown>;
-        const keys = Object.keys(patch);
-        if (!keys.length && !options.allowEmpty) throw new CollectorError('invalid_request', '沒有要變更的設定。');
-        if (!isFakeSettings({ ...FAKE_DEFAULTS, ...patch })) throw new CollectorError('invalid_request', '設定值不正確。');
-        return patch as Partial<FakeSettings>;
-      },
-      describeSettings: (settings) => `最近 ${settings.windowDays} 天內最新的 ${settings.maxItems} 篇`,
-      checkRange: (settings, now) => ({ since: new Date(now.getTime() - settings.windowDays * DAY), maxItems: settings.maxItems }),
-    },
-    jobKindNames: { item: 'item', check: 'feed', add: 'feed-add' },
     failureLabels: { no_subtitles: '沒有內文', video_unavailable: '文章不存在' },
-    prompts: {
-      anyInputHint: `請輸入 ${type} 網址。`, itemInputHint: `請輸入 ${type} 文章網址。`, subscriptionInputHint: `請輸入 ${type} 動態網址。`,
-      itemPlaceholder: `貼上 ${type} 文章網址`, subscriptionPlaceholder: `貼上 ${type} 動態網址`, itemCardText: '收集這篇文章。',
-    },
-    owns: (_input, url) => url?.hostname === host,
-    classify(input) {
-      const url = parse(input);
-      const [kind, id] = url?.pathname.split('/').filter(Boolean) ?? [];
-      if (kind === 'item' && id) return { kind: 'item', ref: { key: id, url: itemUrl(id), title: null } };
-      if (kind === 'feed' && id) return { kind: 'subscription', url: `https://${host}/feed/${id}` };
-      throw new CollectorError('unsupported_url', `不支援這種 ${type} 網址。`);
-    },
-    parseItem(input) {
-      const url = parse(input);
-      const [kind, key] = url?.pathname.split('/').filter(Boolean) ?? [];
-      if (url?.hostname !== host || kind !== 'item' || !key) throw new CollectorError('invalid_url', `請輸入 ${type} 文章網址。`);
-      return { key, url: itemUrl(key), title: null };
-    },
-    classifyFailure: (error) => FAILURES[error.code] ?? 'skip',
     errorStatus: { feed_gone: 410 },
-    pacing: { group, label: `Fake ${group}`, waitRangeMs: { min: 0, max: 0 } },
-    storage: {
-      subscriptionsFile: `settings/${type}-feeds.json`, version: 1, listKey: 'feeds', outOfRangeKeyField: 'itemKey',
-      description: `${type} feed`,
+    urlCollection: {
+      kinds: [
+        { id: 'item', label: `${type} 項目`, capability: 'single', itemNoun: '篇' },
+        { id: 'feed', label: `${type} 動態`, capability: 'subscription', itemNoun: '篇' },
+      ],
+      requiresLogin: false,
+      jobKindNames: { item: 'item', check: 'feed', add: 'feed-add' },
+      prompts: {
+        anyInputHint: `請輸入 ${type} 網址。`, itemInputHint: `請輸入 ${type} 文章網址。`, subscriptionInputHint: `請輸入 ${type} 動態網址。`,
+        itemPlaceholder: `貼上 ${type} 文章網址`, subscriptionPlaceholder: `貼上 ${type} 動態網址`, itemCardText: '收集這篇文章。',
+      },
+      owns: (_input, url) => url?.hostname === host,
+      classify(input) {
+        const url = parse(input);
+        const [kind, id] = url?.pathname.split('/').filter(Boolean) ?? [];
+        if (kind === 'item' && id) return { kind: 'item', ref: { key: id, url: itemUrl(id), title: null } };
+        if (kind === 'feed' && id) return { kind: 'subscription', url: `https://${host}/feed/${id}` };
+        throw new CollectorError('unsupported_url', `不支援這種 ${type} 網址。`);
+      },
+      parseItem(input) {
+        const url = parse(input);
+        const [kind, key] = url?.pathname.split('/').filter(Boolean) ?? [];
+        if (url?.hostname !== host || kind !== 'item' || !key) throw new CollectorError('invalid_url', `請輸入 ${type} 文章網址。`);
+        return { key, url: itemUrl(key), title: null };
+      },
+      classifyFailure: (error) => FAILURES[error.code] ?? 'skip',
+      pacing: { group, label: `Fake ${group}`, waitRangeMs: { min: 0, max: 0 } },
+      subscription: {
+        targetNoun: '動態',
+        fields: settingFields,
+        defaults: FAKE_DEFAULTS,
+        isValidSettings: isFakeSettings,
+        parseSettingsPatch(value, options = {}) {
+          if (!value || typeof value !== 'object' || Array.isArray(value)) throw new CollectorError('invalid_request', '設定格式不正確。');
+          const patch = value as Record<string, unknown>;
+          const keys = Object.keys(patch);
+          if (!keys.length && !options.allowEmpty) throw new CollectorError('invalid_request', '沒有要變更的設定。');
+          if (!isFakeSettings({ ...FAKE_DEFAULTS, ...patch })) throw new CollectorError('invalid_request', '設定值不正確。');
+          return patch as Partial<FakeSettings>;
+        },
+        describeSettings: (settings) => `最近 ${settings.windowDays} 天內最新的 ${settings.maxItems} 篇`,
+        checkRange: (settings, now) => ({ since: new Date(now.getTime() - settings.windowDays * DAY), maxItems: settings.maxItems }),
+        storage: {
+          subscriptionsFile: `settings/${type}-feeds.json`, version: 1, listKey: 'feeds', outOfRangeKeyField: 'itemKey',
+          description: `${type} feed`,
+        },
+      },
     },
     frontmatter: {
       write(details) {
@@ -239,26 +249,32 @@ export class FakeSource {
  * A fake plugin over a scripted source. Every request goes through the pacing group's gate when one
  * is given, as a real plugin's requests do.
  */
-export function createFakePlugin(definition: SourceDefinition<FakeSettings>, source: FakeSource, gate?: PacingGate): SourcePlugin {
+export function createFakePlugin(definition: FakeDefinition, source: FakeSource, gate?: PacingGate): FakePlugin {
   const run = <T>(context: RequestContext, request: () => Promise<T>): Promise<T> =>
     gate ? gate.run(context.priority ?? 'background', request, context.signal) : request();
-  const plugin: SourcePlugin<FakeSettings> = {
+  const { urlCollection } = definition;
+  return {
     ...definition,
-    captureItem: (ref, context) => run(context, () => source.capture(ref, context)),
-    resolveTarget: (url, context) => run(context, () => source.resolve(url)),
-    async *listSubscriptionItems(target, context) {
-      const listed: ListedItem[] = await run(context, async () => {
-        const items: ListedItem[] = [];
-        for await (const item of source.list(target)) items.push(item);
-        return items;
-      });
-      yield* listed;
-    },
-    login: {
-      status: () => source.signedIn ? 'signed_in' : 'required',
+    urlCollection: {
+      ...urlCollection,
+      captureItem: (ref, context) => run(context, () => source.capture(ref, context)),
+      login: {
+        status: () => source.signedIn ? 'signed_in' : 'required',
+      },
+      subscription: {
+        ...urlCollection.subscription,
+        resolveTarget: (url, context) => run(context, () => source.resolve(url)),
+        async *listSubscriptionItems(target, context) {
+          const listed: ListedItem[] = await run(context, async () => {
+            const items: ListedItem[] = [];
+            for await (const item of source.list(target)) items.push(item);
+            return items;
+          });
+          yield* listed;
+        },
+      },
     },
   };
-  return plugin;
 }
 
 export const FAKE = fakeDefinition('fake', 'fake-net');

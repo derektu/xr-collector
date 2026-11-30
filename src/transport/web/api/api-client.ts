@@ -3,6 +3,7 @@ import type { ActivityPage, ActivitySummaryPage, ActivityGroupPage, ActivityQuer
 import type { JobOverview, JobSummary, JobPage, JobSubmission, JobView } from '../../../shared/jobs/job-types.js';
 import type {
   DocumentContentEdit,
+  NewNote,
   DocumentFilter,
   DocumentDeletion,
   DocumentPage,
@@ -241,6 +242,9 @@ export const api = {
     return (await call(API_ROUTES.document, { params: { id }, signal })).document;
   },
 
+  async createNote(note: NewNote): Promise<SavedDocument> {
+    return (await call(API_ROUTES.createNote, { body: note })).document;
+  },
   async updateDocument(id: string, edit: DocumentContentEdit): Promise<SavedDocument> {
     return (await call(API_ROUTES.updateDocument, { params: { id }, body: edit })).document;
   },

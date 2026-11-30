@@ -58,9 +58,7 @@ class MemoryVault implements DocumentVault {
     return this.document;
   }
 
-  readonly writeStatus = unusedVaultWrite;
-
-  readonly writeContent = unusedVaultWrite;
+  readonly writeEdit = unusedVaultWrite;
   readonly trash = EMPTY_TRASH;
   readonly now = () => new Date();
 }

@@ -6,13 +6,15 @@ import type {
   PacingDeclaration,
   PluginRuntime,
   RequestContext,
-  SourceDefinition,
-  SourcePlugin,
+  SubscribingDefinition,
+  SubscribingPlugin,
+  SubscriptionDefinition,
   SubscriptionTarget,
+  UrlCollectionDefinition,
 } from '../../../shared/sources/source-contract.js';
 import { youtubeSource, type CapturedTranscript, type DiscoveredYouTubeVideo, type RequestOptions, type YouTubeSource } from './adapter.js';
 import type { CollectionPolicy } from './settings.js';
-import { youtubeDeclaration, type YouTubeDocumentMetadata } from './shared.js';
+import { youtubeDeclaration, youtubeUrlCollection, type YouTubeDocumentMetadata } from './shared.js';
 import { YtDlpCapture } from './ytdlp-capture.js';
 import { YtDlpChannelSource } from './ytdlp-channel-source.js';
 
@@ -40,10 +42,8 @@ export const YOUTUBE_PACING: PacingDeclaration = {
   envVar: 'XR_COLLECTOR_YOUTUBE_WAIT_MS',
 };
 
-export const youtubeDefinition: SourceDefinition<CollectionPolicy> = {
-  ...youtubeDeclaration,
-  classifyFailure: (error) => FAILURES[error.code] ?? 'skip',
-  pacing: YOUTUBE_PACING,
+const YOUTUBE_SUBSCRIPTION: SubscriptionDefinition<CollectionPolicy> = {
+  ...youtubeUrlCollection.subscription,
   storage: {
     subscriptionsFile: 'settings/youtube-channels.json',
     version: 3,
@@ -51,7 +51,19 @@ export const youtubeDefinition: SourceDefinition<CollectionPolicy> = {
     outOfRangeKeyField: 'videoId',
     description: 'YouTube channel',
   },
+};
+
+const YOUTUBE_COLLECTION: UrlCollectionDefinition<CollectionPolicy> & { subscription: SubscriptionDefinition<CollectionPolicy> } = {
+  ...youtubeUrlCollection,
+  classifyFailure: (error) => FAILURES[error.code] ?? 'skip',
+  pacing: YOUTUBE_PACING,
+  subscription: YOUTUBE_SUBSCRIPTION,
+};
+
+export const youtubeDefinition: SubscribingDefinition<CollectionPolicy> = {
+  ...youtubeDeclaration,
   errorStatus: { no_subtitles: 422, video_unavailable: 422 },
+  urlCollection: YOUTUBE_COLLECTION,
   frontmatter: {
     write(details) {
       const youtube = details as unknown as YouTubeDocumentMetadata;
@@ -109,18 +121,24 @@ export async function* channelItems(source: Pick<YouTubeSource, 'discover'>, cha
   for await (const video of listChannelVideos(source, channel, request)) yield listedItem(video);
 }
 
-export function youtubePlugin(source: YouTubeSource): SourcePlugin<CollectionPolicy> {
+export function youtubePlugin(source: YouTubeSource): SubscribingPlugin<CollectionPolicy> {
   return {
     ...youtubeDefinition,
-    async captureItem(ref, context: RequestContext) {
-      return transcriptItem(await source.capture({ videoId: ref.key, canonicalUrl: ref.url }, context));
+    urlCollection: {
+      ...YOUTUBE_COLLECTION,
+      async captureItem(ref, context: RequestContext) {
+        return transcriptItem(await source.capture({ videoId: ref.key, canonicalUrl: ref.url }, context));
+      },
+      subscription: {
+        ...YOUTUBE_SUBSCRIPTION,
+        resolveTarget: (url, context) => source.resolveChannel(url, context),
+        listSubscriptionItems: (target, context) => channelItems(source, target, context),
+      },
     },
-    resolveTarget: (url, context) => source.resolveChannel(url, context),
-    listSubscriptionItems: (target, context) => channelItems(source, target, context),
   };
 }
 
-export function createYouTubePlugin(runtime: PluginRuntime): SourcePlugin<CollectionPolicy> {
+export function createYouTubePlugin(runtime: PluginRuntime): SubscribingPlugin<CollectionPolicy> {
   const ytdlp = {
     binaryPath: runtime.program('yt-dlp/yt-dlp', 'XR_COLLECTOR_YTDLP'),
     javaScriptRuntimePath: runtime.program('deno', 'XR_COLLECTOR_DENO'),

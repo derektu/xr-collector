@@ -36,9 +36,11 @@ export interface DocumentMetadata extends DocumentDetails {
   type: string;
   sourceType: DocumentSourceType;
   sourceId: string;
-  sourceUrl: string;
+  /** The item's address; null for a note, which has none. */
+  sourceUrl: string | null;
   title: string;
-  publisher: DocumentPublisher;
+  /** Null for a note, which has no publisher. */
+  publisher: DocumentPublisher | null;
   publishedAt: string | null;
   collectedAt: string;
   status: DocumentStatus;
@@ -51,11 +53,22 @@ export interface SavedDocument extends DocumentMetadata {
   bodyMarkdown: string;
 }
 
-/** An edit of a document's title and body; `updatedAt` is the `updatedAt` of the document the edit started from. */
+/**
+ * An edit of a document's title, body and status, written together or not at all; `updatedAt` is the
+ * `updatedAt` of the document the edit started from.
+ */
 export interface DocumentContentEdit {
   title?: string;
   bodyMarkdown?: string;
+  status?: DocumentStatus;
   updatedAt: string;
+}
+
+/** A note to create; it is saved with `status`. */
+export interface NewNote {
+  title: string;
+  bodyMarkdown: string;
+  status: DocumentStatus;
 }
 
 export interface DocumentSummary extends DocumentMetadata {

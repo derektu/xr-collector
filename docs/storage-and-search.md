@@ -28,7 +28,7 @@ Vault 是正式資料，Meilisearch 是可重建的搜尋投影。本文件描�
 
 ## Vault 目錄與選址
 
-每個 Vault 是自成一體的目錄。根目錄的標記檔記錄 `format`（固定為 `xr-collector-vault`）、`formatVersion`、建立時間、建立程式與 `id`（UUID），不含路徑或其他裝置資訊，因此整個目錄複製到另一台電腦後仍是同一份有效 Vault。`id` 在建立與從匯出檔建立時寫入，在 App 外搬動資料夾時隨之保留；匯出檔不含標記檔，所以從匯出檔建立的 Vault 得到新的 `id`。Vault 與匯出檔共用同一個格式版本，是程式裡的常數（`src/domain/vault/vault-directory.ts` 的 `FORMAT_VERSION`），目前為 1，涵蓋 YouTube 與 RSS 兩種來源類型；新增來源類型時加 1，`tests/domain/vault/vault-directory.format-version.test.ts` 記錄版本 1 涵蓋的類型，新增類型而沒有調整版本時失敗。程式只開啟現行格式的 Vault：標記檔有 `id`、`formatVersion` 不高於程式的版本，設定檔（各已登錄來源類型的訂閱檔、自動檢查總開關、已清除紀錄與垃圾桶保留天數）都是現行版本。標記檔沒有 `id`、設定檔是其他版本，或格式版本較新時，Vault 不開啟並說明原因，檔案保持原樣。建立 Vault 與從匯出檔建立 Vault 時，標記檔寫成程式的版本；之後寫入 Vault 不改動標記檔。所以新版程式讀得了舊版程式建立的 Vault，舊版程式不開啟新版程式建立的 Vault；舊版 Vault 被新版程式寫入新類型的檔案後，更舊的程式仍會開啟它，這種情況不受保護。
+每個 Vault 是自成一體的目錄。根目錄的標記檔記錄 `format`（固定為 `xr-collector-vault`）、`formatVersion`、建立時間、建立程式與 `id`（UUID），不含路徑或其他裝置資訊，因此整個目錄複製到另一台電腦後仍是同一份有效 Vault。`id` 在建立與從匯出檔建立時寫入，在 App 外搬動資料夾時隨之保留；匯出檔不含標記檔，所以從匯出檔建立的 Vault 得到新的 `id`。Vault 與匯出檔共用同一個格式版本，是程式裡的常數（`src/domain/vault/vault-directory.ts` 的 `FORMAT_VERSION`），目前為 1。App 還沒有外部使用者，本機資料不保證跨版本相容（見 [AGENTS.md](../AGENTS.md)），所以新增來源類型不改變格式版本。程式只開啟現行格式的 Vault：標記檔有 `id`、`formatVersion` 不高於程式的版本，設定檔（各已登錄來源類型的訂閱檔、自動檢查總開關、已清除紀錄與垃圾桶保留天數）都是現行版本。標記檔沒有 `id`、設定檔是其他版本，或格式版本較新時，Vault 不開啟並說明原因，檔案保持原樣。建立 Vault 與從匯出檔建立 Vault 時，標記檔寫成程式的版本；之後寫入 Vault 不改動標記檔。所以新版程式讀得了舊版程式建立的 Vault，舊版程式不開啟新版程式建立的 Vault；舊版 Vault 被新版程式寫入新類型的檔案後，更舊的程式仍會開啟它，這種情況不受保護。
 
 開啟前先檢查目錄：有效標記檔與現行版本的設定檔構成可開啟的 Vault；其他內容一律不是知識庫。檢查不改動目錄。
 
@@ -182,7 +182,7 @@ YouTube 的訂閱檔是 `youtube-channels.json`，版本 3，清單欄位是 `ch
 
 收集先保存 Markdown，再更新索引。索引失敗不刪除已保存文件；列表與全文可從 Vault 讀取，搜尋依索引狀態回報結果或錯誤。匯入（合併與完全取代）只對寫入或移除的文件更新索引。匯入的檔案都已到位後，更新索引或重新載入訂閱失敗時只寫入程式 log，匯入照樣完成；匯入在放到位階段失敗時也不另外更新索引。這兩種情況下索引與 Vault 不一致，由下次啟動時的比對重建。從匯出檔建立的 Vault 開啟時建立自己的索引。
 
-索引名稱是 `documents`。每筆索引文件的 key 是完整文件 ID 的 base64url 編碼，不同來源類型即使來源內 ID 相同也不會互相覆寫。來源篩選使用 `sourceType` 與 `publisherId`；頻道名稱只供顯示與搜尋，不作篩選條件。狀態篩選使用索引文件的 `status`（`draft`／`published`）。搜尋同時回傳套用狀態以外所有條件時各狀態的篇數：Latin 查詢由引擎的 `status` facet 計算，中文片段查詢由篩選前的命中 ID 集合計算，兩者都與不篩狀態時的總數相同。變更文件狀態寫入 Vault 後立即更新該筆索引，回應時搜尋已反映新狀態。
+索引名稱是 `documents`。每筆索引文件的 key 是完整文件 ID 的 base64url 編碼，不同來源類型即使來源內 ID 相同也不會互相覆寫。來源篩選使用 `sourceType` 與 `publisherId`；頻道名稱只供顯示與搜尋，不作篩選條件。狀態篩選使用索引文件的 `status`（`draft`／`published`）。搜尋同時回傳套用狀態以外所有條件時各狀態的篇數：Latin 查詢由引擎的 `status` facet 計算，中文片段查詢由篩選前的命中 ID 集合計算，兩者都與不篩狀態時的總數相同。建立筆記、變更文件狀態與編輯文件寫入 Vault 後立即更新該筆索引，回應時搜尋已反映新內容與狀態。
 
 搜尋索引另存 title、publisher name 與 body 的正規化投影；Vault 與回傳的 metadata、Reader 內文、摘要文字都保留原文。文件與 query 共用固定順序：Unicode NFKC、ASCII A–Z 小寫、OpenCC `s2t`、OpenCC `t2tw`、`臺` 轉 `台`，最後把 Unicode `White_Space` 連續區段收成一個 ASCII 空格並去掉頭尾空白。OpenCC 使用固定的純 JavaScript `opencc-js` 1.4.2 及其內嵌字典，不需要平台 binary 或執行時下載；不使用 `s2twp`，因此不做「服务器／伺服器」這類地區用詞替換。filter ID、日期、URL 與文件 ID 不經正規化。命中位置以正規化文字的 UTF-8 byte offset 映回原文後才產生 `<mark>` 摘要。
 

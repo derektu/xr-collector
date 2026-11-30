@@ -1,13 +1,13 @@
 import type { SourceRegistry } from '../../shared/sources/source-registry.js';
 import type { SubscriptionExchange, SubscriptionFileExchange } from '../../shared/subscriptions/subscription-exchange.js';
-import type { SourceDefinition } from '../../shared/sources/source-contract.js';
+import type { SubscriptionDefinition } from '../../shared/sources/source-contract.js';
 import { importedSubscription, subscriptionContent } from './subscription-fields.js';
 import { removalsFromJson, scheduleEnabledFromJson, subscriptionsFromJson, subscriptionsToJson } from './subscription-files.js';
 
-function fileExchange(definition: SourceDefinition): SubscriptionFileExchange {
+function fileExchange(type: string, definition: SubscriptionDefinition): SubscriptionFileExchange {
   return {
-    type: definition.id,
-    file: definition.storage!.subscriptionsFile,
+    type,
+    file: definition.storage.subscriptionsFile,
     read(value) {
       const removals = removalsFromJson(definition, value);
       return {
@@ -37,7 +37,7 @@ function fileExchange(definition: SourceDefinition): SubscriptionFileExchange {
 
 export function subscriptionFileExchange(registry: SourceRegistry): SubscriptionExchange {
   return {
-    files: () => registry.subscriptionDefinitions.map(fileExchange),
+    files: () => registry.subscriptionDefinitions.map(({ id, urlCollection }) => fileExchange(id, urlCollection.subscription)),
     checkSchedule: (value) => { scheduleEnabledFromJson(value, registry.schedule.description); },
   };
 }

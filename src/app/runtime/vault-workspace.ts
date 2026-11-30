@@ -7,7 +7,7 @@ import {
   type VaultSelection,
 } from '../../domain/vault/index.js';
 import type { TranscriptSearch } from '../../shared/api/search-types.js';
-import type { SourceRegistry } from '../../shared/sources/source-registry.js';
+import { subscribes, type SourceRegistry } from '../../shared/sources/source-registry.js';
 import type { SubscriptionRecord } from '../../shared/subscriptions/subscription-types.js';
 import {
   SubscriptionService,
@@ -207,7 +207,7 @@ export class VaultWorkspace {
     const collector = vault.collector(runtime.search, { recordEvent: (entry) => jobs.recordEvent(entry), noteChange: this.noteChange });
     const plugins = this.options.plugins;
     const recentTargets = new RecentTargets();
-    const subscribed = plugins.filter((plugin) => plugin.subscription && plugin.storage)
+    const subscribed = plugins.filter(subscribes)
       .map((plugin) => [plugin, new JsonSubscriptionStore(vault.files, plugin.id, undefined, this.noteChange)] as const);
     const autoCollection = () => bundle.schedule.isEnabled();
     const jobs = new JobManager({
@@ -229,16 +229,16 @@ export class VaultWorkspace {
     });
     const onAutoPaused = this.options.onAutoPaused;
     const subscriptions = new SubscriptionServices(this.options.sources, subscribed.map(([plugin, store]) => {
-      const login = plugin.login;
+      const { login, subscription } = plugin.urlCollection;
       return new SubscriptionService(plugin.id, store, jobs, {
         sources: this.options.sources,
         log: this.options.log,
         autoCollection,
         resolveTarget: async (url, signal) => {
-          const target = await plugin.resolveTarget!(url, { priority: 'interactive', signal });
+          const target = await subscription.resolveTarget(url, { priority: 'interactive', signal });
           recentTargets.remember(plugin.id, url, target);
           try {
-            const targetInput = plugin.classify(target.url);
+            const targetInput = plugin.urlCollection.classify(target.url);
             if (targetInput.kind === 'subscription') recentTargets.remember(plugin.id, targetInput.url, target);
           } catch { }
           return target;

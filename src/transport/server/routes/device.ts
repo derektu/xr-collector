@@ -75,7 +75,7 @@ export function registerDeviceRoutes(app: FastifyInstance, options: DeviceRouteO
   });
 
   serve(app, API_ROUTES.pacing, async () => ({
-    groups: (options.pacing ?? []).map((gate) => ({ group: gate.group, label: pacingLabel(options.sources, gate.group), ...gate.status() })),
+    groups: (options.pacing ?? []).map((gate) => ({ group: gate.group, label: options.sources.pacingLabel(gate.group), ...gate.status() })),
   }));
 }
 
@@ -87,6 +87,3 @@ function updateSelection(body: unknown): UpdateSelection {
   return { version: value.version };
 }
 
-function pacingLabel(sources: SourceRegistry, group: string): string {
-  return sources.definitions.find((definition) => definition.pacing?.group === group)?.pacing?.label ?? group;
-}

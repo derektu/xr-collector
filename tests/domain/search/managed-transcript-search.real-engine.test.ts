@@ -138,7 +138,7 @@ describe('bundled Meilisearch integration', { tags: [REAL_ENGINE_TAG] }, () => {
 
       const withoutPublisher = await search.search({ query: '共同關鍵詞', sourceType: 'youtube', publisherId: 'none' });
       expect(withoutPublisher.total).toBe(3);
-      expect(withoutPublisher.hits.every((hit) => hit.publisher.id === null)).toBe(true);
+      expect(withoutPublisher.hits.every((hit) => hit.publisher?.id === null)).toBe(true);
     });
   });
 
@@ -187,7 +187,7 @@ describe('bundled Meilisearch integration', { tags: [REAL_ENGINE_TAG] }, () => {
       }
       const simplified = await search.search({ query: '光刻机' });
       expect(simplified.hits.find(({ id }) => id === inTitle.id)?.title).toBe('光刻机標題');
-      expect(simplified.hits.find(({ id }) => id === inPublisher.id)?.publisher.name).toBe('光刻機發布者');
+      expect(simplified.hits.find(({ id }) => id === inPublisher.id)?.publisher?.name).toBe('光刻機發布者');
     });
   });
 
@@ -257,7 +257,7 @@ describe('bundled Meilisearch integration', { tags: [REAL_ENGINE_TAG] }, () => {
 
       const publisherHit = (await search.search({ query: '片段規則 ai' })).hits;
       expect(publisherHit.map(({ id }) => id)).toEqual([byPublisher.id]);
-      expect(publisherHit[0]!.publisher.name).toBe('片段規則 ＡＩ');
+      expect(publisherHit[0]!.publisher?.name).toBe('片段規則 ＡＩ');
       expect(publisherHit[0]!.snippet).not.toContain('<mark>');
 
       const raw = (await search.search({ query: 'ffi' })).hits.find(({ id }) => id === ligature.id);

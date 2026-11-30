@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import type { NoteChange } from '../../shared/api/changes.js';
 import type {
   DocumentContentEdit,
@@ -11,6 +12,7 @@ import type {
   DocumentStatus,
   DocumentStatusCounts,
   DocumentPurge,
+  NewNote,
   SavedDocument,
   TrashedDocument,
   TrashedDocumentMetadata,
@@ -28,6 +30,7 @@ import type { DocumentCollector, IndexOutcome, SaveIntent } from '../../shared/d
 import type { LogWriter } from '../../shared/log/log-types.js';
 import type { Timers } from '../../shared/lib/time.js';
 import { keepUneditedBlocks } from './markdown-blocks.js';
+import { NOTE_SOURCE_TYPE } from '../../shared/documents/note.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -75,7 +78,7 @@ export class Collector implements DocumentCollector {
         return { document };
       }
       if (!explicitAfter(intent, deletedAt)) {
-        const target = this.vault.sources.get(captured.sourceType)?.subscription?.targetNoun ?? '訂閱';
+        const target = this.vault.sources.subscription(captured.sourceType)?.targetNoun ?? '訂閱';
         throw new CollectorError('document_deleted', `這份文件已刪除，自動與${target}收集會略過。`);
       }
       const now = this.vault.now();
@@ -239,29 +242,57 @@ export class Collector implements DocumentCollector {
     return this.exclusive(id, async () => {
       const current = await this.read(id);
       if (current.status === status) return current;
-      const document = await this.vault.writeStatus(id, status);
+      const document = await this.vault.writeEdit(id, { status });
       await this.indexChanged(document, `「${document.title}」的狀態已變更，搜尋索引更新失敗，可稍後重建索引。`);
       this.noted(id);
-      this.options.recordEvent?.({
-        eventType: 'document.status_changed', detail: status, ...subjectOf(document),
-        message: status === 'published' ? `已發布「${document.title}」。` : `已將「${document.title}」改回草稿。`,
-      });
+      this.statusChanged(document);
       return document;
     });
   }
 
-  /** Writes a new title and body; refuses with `document_changed` when the document changed after `edit.updatedAt`. */
+  /**
+   * Writes a new title, body and status in one write; refuses with `document_changed`, writing nothing,
+   * when the document changed after `edit.updatedAt`.
+   */
   updateContent(id: string, edit: DocumentContentEdit): Promise<SavedDocument> {
     return this.exclusive(id, async () => {
       const current = await this.read(id);
       if (current.updatedAt !== edit.updatedAt) throw new CollectorError('document_changed', '文件已在別處修改，無法儲存。');
-      if (leavesUnchanged(current, edit)) return current;
-      const { updatedAt: _from, ...content } = edit;
-      const document = await this.vault.writeContent(id, content);
+      const contentChanged = !leavesUnchanged(current, edit);
+      const status = edit.status !== undefined && edit.status !== current.status ? edit.status : undefined;
+      if (!contentChanged && status === undefined) return current;
+      const document = await this.vault.writeEdit(id, {
+        ...(contentChanged && edit.title !== undefined ? { title: edit.title } : {}),
+        ...(contentChanged && edit.bodyMarkdown !== undefined ? { bodyMarkdown: edit.bodyMarkdown } : {}),
+        ...(status !== undefined ? { status } : {}),
+      });
       await this.indexChanged(document, `「${document.title}」已儲存，搜尋索引更新失敗，可稍後重建索引。`);
       this.noted(id);
-      this.options.recordEvent?.({ eventType: 'document.edited', message: `已儲存「${document.title}」。`, ...subjectOf(document) });
+      if (contentChanged) this.options.recordEvent?.({ eventType: 'document.edited', message: `已儲存「${document.title}」。`, ...subjectOf(document) });
+      if (status !== undefined) this.statusChanged(document);
       return document;
+    });
+  }
+
+  /** Saves a new note under a fresh random ID, indexes it and records `document.created`. */
+  async createNote(note: NewNote): Promise<SavedDocument> {
+    let key: DocumentKey;
+    do key = { sourceType: NOTE_SOURCE_TYPE, sourceId: randomBytes(8).toString('hex') };
+    while (await this.isKnown(key));
+    const document = await this.exclusive(documentId(key), () => this.vault.add({
+      sourceType: key.sourceType, key: key.sourceId, sourceUrl: null, title: note.title, publisher: null, publishedAt: null,
+      bodyMarkdown: note.bodyMarkdown, contentExtent: 'full', details: null,
+    }, { status: note.status }));
+    await this.indexChanged(document, `「${document.title}」已建立，搜尋索引更新失敗，可稍後重建索引。`);
+    this.noted(document.id);
+    this.options.recordEvent?.({ eventType: 'document.created', detail: document.status, message: `已建立「${document.title}」。`, ...subjectOf(document) });
+    return document;
+  }
+
+  private statusChanged(document: SavedDocument): void {
+    this.options.recordEvent?.({
+      eventType: 'document.status_changed', detail: document.status, ...subjectOf(document),
+      message: document.status === 'published' ? `已發布「${document.title}」。` : `已將「${document.title}」改回草稿。`,
     });
   }
 
@@ -309,22 +340,25 @@ export class Collector implements DocumentCollector {
 
   async sources(byType: Readonly<Record<string, TypeSubscriptions>>): Promise<DocumentSources> {
     const documents = await this.vault.list();
-    const groups = new Map<DocumentMetadata['sourceType'], Map<string, DocumentSourcePublisher>>();
+    const groups = new Map<DocumentMetadata['sourceType'], { count: number; publishers: Map<string, DocumentSourcePublisher> }>();
     for (const document of documents) {
-      const publishers = groups.get(document.sourceType) ?? new Map<string, DocumentSourcePublisher>();
-      groups.set(document.sourceType, publishers);
-      const key = document.publisher.id ?? NO_PUBLISHER_ID;
-      const entry = publishers.get(key);
+      const group = groups.get(document.sourceType) ?? { count: 0, publishers: new Map<string, DocumentSourcePublisher>() };
+      groups.set(document.sourceType, group);
+      group.count += 1;
+      const { publisher } = document;
+      if (!publisher) continue;
+      const key = publisher.id ?? NO_PUBLISHER_ID;
+      const entry = group.publishers.get(key);
       if (entry) entry.count += 1;
-      else publishers.set(key, { id: document.publisher.id, name: document.publisher.name, count: 1, subscribed: false, removed: false });
+      else group.publishers.set(key, { id: publisher.id, name: publisher.name, count: 1, subscribed: false, removed: false });
     }
     return {
       total: documents.length,
-      groups: [...groups.entries()].map(([sourceType, publishers]) => {
+      groups: [...groups.entries()].map(([sourceType, { count, publishers }]) => {
         const declaration = this.vault.sources.get(sourceType);
         const subscribed = new Map((byType[sourceType]?.subscriptions ?? []).map((record) => [record.id, record]));
         const removals = new Map((byType[sourceType]?.removals ?? []).map((record) => [record.id, record]));
-        const unknown = `未知${declaration?.subscription?.targetNoun ?? '發布者'}`;
+        const unknown = `未知${this.vault.sources.subscription(sourceType)?.targetNoun ?? '發布者'}`;
         const list = [...publishers.values()].map((publisher) => {
           const subscription = publisher.id ? subscribed.get(publisher.id) : undefined;
           if (publisher.id === null) return { ...publisher, name: unknown, subscribed: null };
@@ -335,7 +369,7 @@ export class Collector implements DocumentCollector {
         return {
           sourceType,
           label: declaration?.label ?? sourceType,
-          count: list.reduce((sum, publisher) => sum + publisher.count, 0),
+          count,
           publishers: list,
         };
       }),
@@ -366,7 +400,8 @@ function explicitAfter(intent: Pick<SaveIntent, 'explicitAt'>, deletedAt: string
 function matchesFilter(document: DocumentMetadata, filter: Omit<DocumentFilter, 'status'>): boolean {
   if (filter.sourceType && document.sourceType !== filter.sourceType) return false;
   if (filter.publisherId === undefined) return true;
-  return filter.publisherId === NO_PUBLISHER_ID ? document.publisher.id === null : document.publisher.id === filter.publisherId;
+  const publisherId = document.publisher?.id ?? null;
+  return filter.publisherId === NO_PUBLISHER_ID ? publisherId === null : publisherId === filter.publisherId;
 }
 
 function comparePublishers(left: DocumentSourcePublisher, right: DocumentSourcePublisher): number {

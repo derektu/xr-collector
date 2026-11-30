@@ -58,6 +58,7 @@ const { openCollectorLog } = await load('src/domain/log/index.ts');
 const { youtubeSource } = await load('src/domain/sources/youtube/adapter.ts');
 const { youtubePlugin, YOUTUBE_PACING } = await load('src/domain/sources/youtube/server.ts');
 const { createRssPlugin, rssDefinition } = await load('src/domain/sources/rss/server.ts');
+const { createNotePlugin } = await load('src/domain/sources/note/server.ts');
 const { createVaultDirectory } = await load('src/domain/vault/vault-directory.ts');
 const { VaultSelection } = await load('src/domain/vault/vault-selection.ts');
 const { exportFolder, backupFolder } = await load('src/domain/vault/transfer-files.ts');
@@ -268,7 +269,7 @@ async function syntheticSources() {
       every: backgroundTimers.every,
     },
   });
-  const rssGate = await PacingGate.open(rssDefinition.pacing, fast);
+  const rssGate = await PacingGate.open(rssDefinition.urlCollection.pacing, fast);
   const gates = new Map([[youtubeGate.group, youtubeGate], [rssGate.group, rssGate]]);
   const youtube = () => catalog().youtube ?? { channels: [] };
 
@@ -329,7 +330,7 @@ async function syntheticSources() {
     profilePath, env: process.env, program,
     gate: (group: string) => gates.get(group)!,
   });
-  const plugins = [youtubePlugin(youtubeSource(capture, channels)), rss];
+  const plugins = [youtubePlugin(youtubeSource(capture, channels)), createNotePlugin(), rss];
   return { registry: sourceRegistry(plugins), plugins, pacing: [...gates.values()] };
 }
 

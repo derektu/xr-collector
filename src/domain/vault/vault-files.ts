@@ -12,7 +12,7 @@ import { errorCode } from './errno.js';
 
 function checkVaultFile(sources: SourceRegistry, relative: string): void {
   if (documentKeyFromPath(sources, relative) || documentKeyFromTrashPath(sources, relative)) return;
-  if (sources.subscriptionDefinitions.some((definition) => definition.storage!.subscriptionsFile === relative)) return;
+  if (sources.subscriptionDefinitions.some((definition) => definition.urlCollection.subscription.storage.subscriptionsFile === relative)) return;
   if (relative === sources.schedule.file || relative === PURGED_FILE || relative === TRASH_SETTINGS_FILE) return;
   throw new Error(`Not a Vault file: ${relative}`);
 }

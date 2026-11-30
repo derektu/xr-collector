@@ -1,10 +1,11 @@
-import type { CapturedDocument } from '../../src/shared/sources/source-contract.js';
+import type { NewDocument } from '../../src/shared/documents/document-vault.js';
 import type { CapturedTranscript } from '../../src/domain/sources/youtube/adapter.js';
 import type { YouTubeDocumentMetadata } from '../../src/domain/sources/youtube/shared.js';
 import type { DocumentKey } from '../../src/shared/documents/document-types.js';
 
 /** The YouTube transcript a captured document carries, for in-memory Vaults that store transcripts. */
-export function transcriptOf(document: CapturedDocument): CapturedTranscript {
+export function transcriptOf(document: NewDocument): CapturedTranscript {
+  if (document.sourceUrl === null || document.publisher === null) throw new Error(`Not a transcript: ${document.sourceType}:${document.key}`);
   const details = document.details as unknown as YouTubeDocumentMetadata;
   return {
     videoId: document.key,

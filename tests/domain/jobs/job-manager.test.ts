@@ -64,8 +64,7 @@ class MemoryVault implements DocumentVault {
   }
   async list(): Promise<DocumentSummary[]> { return []; }
   async read(id: string) { return [...this.documents.values()].find((document) => document.id === id) ?? null; }
-  readonly writeStatus = unusedVaultWrite;
-  readonly writeContent = unusedVaultWrite;
+  readonly writeEdit = unusedVaultWrite;
   readonly trash = EMPTY_TRASH;
   readonly now = () => new Date();
 }

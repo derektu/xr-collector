@@ -4,11 +4,12 @@ import { PacingGate, pacingOptionsFromEnv, pacingStateFile } from '../../domain/
 import type { SourceDefinition, SourceEntry, SourcePlugin, SourcePluginDeclaration } from '../../shared/sources/source-contract.js';
 import { SOURCE_DECLARATIONS } from './declarations.js';
 import { subscriptionFileExchange } from '../../domain/subscriptions/index.js';
-import { createRssPlugin, rssDefinition, createYouTubePlugin, youtubeDefinition } from '../../domain/sources/server-entries.js';
+import { createNotePlugin, createRssPlugin, noteDefinition, rssDefinition, createYouTubePlugin, youtubeDefinition } from '../../domain/sources/server-entries.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
 
 const SERVER_ENTRIES: Readonly<Record<string, SourceEntry>> = {
   youtube: { definition: youtubeDefinition, create: createYouTubePlugin },
+  note: { definition: noteDefinition, create: createNotePlugin },
   rss: { definition: rssDefinition as SourceDefinition, create: createRssPlugin },
 };
 
@@ -68,9 +69,7 @@ export interface AssembledSources {
 /** Builds the product's plugins with the request channels they share, and the registry of those plugins. */
 export async function createSourcePlugins(options: SourcePluginsOptions): Promise<AssembledSources> {
   const gates = new Map<string, PacingGate>();
-  for (const definition of SOURCE_DEFINITIONS) {
-    const pacing = definition.pacing;
-    if (!pacing || gates.has(pacing.group)) continue;
+  for (const pacing of sourceRegistry().pacingGroups) {
     gates.set(pacing.group, await PacingGate.open(pacing, {
       log: options.log,
       statePath: path.join(options.profilePath, pacingStateFile(pacing.group)),

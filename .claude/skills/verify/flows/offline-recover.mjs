@@ -82,8 +82,15 @@ export async function run({ instance, page, openPage, record, waitFor }) {
 
     documentsPage = await openPage('/documents');
     await documentsPage.getByTestId('offline-banner').waitFor({ timeout: 15_000 });
-    const documentAdd = await disabled(documentsPage, 'add-document');
-    expect(documentAdd, '文件頁「新增」停用', { id: 'offline.add-document', expected: true, actual: documentAdd });
+    await documentsPage.getByTestId('add-document').click();
+    const documentAdd = {
+      menu: await disabled(documentsPage, 'add-document'),
+      url: await documentsPage.getByTestId('add-item-url').getAttribute('aria-disabled'),
+      note: await documentsPage.getByTestId('add-item-note').getAttribute('aria-disabled'),
+    };
+    await documentsPage.keyboard.press('Escape');
+    expect(JSON.stringify(documentAdd) === JSON.stringify({ menu: false, url: 'true', note: null }), '文件頁「新增」只停用需要網路的「網址」，「寫筆記」可用',
+      { id: 'offline.add-document', expected: { menu: false, url: 'true', note: null }, actual: documentAdd });
     await shot('documents-offline', documentsPage);
 
     jobsPage = await openPage('/jobs');

@@ -5,7 +5,7 @@ import { youtubeDeclaration } from '../../../../src/domain/sources/youtube/share
 import { jobEntry } from '../../../../src/transport/web/jobs/jobs-presentation.js';
 import { PRODUCT_DECLARATIONS } from '../../../support/product-sources.js';
 
-const target = youtubeDeclaration.subscription?.targetNoun;
+const target = youtubeDeclaration.urlCollection?.subscription?.targetNoun;
 
 const entry = (overrides: Partial<JobOverviewEntry>): JobOverviewEntry => ({
   jobId: 'j', type: 'youtube', role: 'item', title: null, url: 'https://www.youtube.com/watch?v=dQ8vR2kLm4E', publisher: null,

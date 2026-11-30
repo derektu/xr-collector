@@ -153,8 +153,6 @@ export class MemoryDocuments implements DocumentVault {
     return [...this.documents.values()].find((document) => document.id === id) ?? null;
   }
 
-  readonly writeStatus = unusedVaultWrite;
-
-  readonly writeContent = unusedVaultWrite;
+  readonly writeEdit = unusedVaultWrite;
   readonly trash = EMPTY_TRASH;
 }

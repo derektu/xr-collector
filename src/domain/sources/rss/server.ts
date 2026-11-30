@@ -3,18 +3,22 @@ import { CollectorError } from '../../../shared/lib/collector-error.js';
 import type {
   FailureClass,
   ListedItem,
+  PacingDeclaration,
   PluginRuntime,
   RequestContext,
-  SourceDefinition,
-  SourcePlugin,
+  SubscribingDefinition,
+  SubscribingPlugin,
+  SubscriptionDefinition,
+  SubscriptionPlugin,
   SubscriptionTarget,
+  UrlCollectionDefinition,
 } from '../../../shared/sources/source-contract.js';
 import { findFeedLinks } from './discovery.js';
 import { type Feed, type FeedEntry, looksLikeFeed, parseFeed } from './feed.js';
 import { htmlToMarkdown } from './html.js';
 import { fetchText, type FetchedText } from './http.js';
 import type { RssSettings } from './settings.js';
-import { rssDeclaration } from './shared.js';
+import { rssDeclaration, rssUrlCollection } from './shared.js';
 
 const FAILURES: Readonly<Record<string, FailureClass>> = {
   network_error: 'retry_now',
@@ -31,12 +35,10 @@ const RSS_PACING = {
   waitRangeMs: { min: 1_000, max: 3_000 },
   envVar: 'XR_COLLECTOR_RSS_WAIT_MS',
   cooldown: false,
-} satisfies SourceDefinition<RssSettings>['pacing'];
+} satisfies PacingDeclaration;
 
-export const rssDefinition: SourceDefinition<RssSettings> = {
-  ...rssDeclaration,
-  classifyFailure: (error) => FAILURES[error.code] ?? 'skip',
-  pacing: RSS_PACING,
+const RSS_SUBSCRIPTION: SubscriptionDefinition<RssSettings> = {
+  ...rssUrlCollection.subscription,
   storage: {
     subscriptionsFile: 'settings/rss-subscriptions.json',
     version: 2,
@@ -44,7 +46,19 @@ export const rssDefinition: SourceDefinition<RssSettings> = {
     outOfRangeKeyField: 'articleKey',
     description: 'RSS subscription',
   },
+};
+
+const RSS_COLLECTION: UrlCollectionDefinition<RssSettings> & { subscription: SubscriptionDefinition<RssSettings> } = {
+  ...rssUrlCollection,
+  classifyFailure: (error) => FAILURES[error.code] ?? 'skip',
+  pacing: RSS_PACING,
+  subscription: RSS_SUBSCRIPTION,
+};
+
+export const rssDefinition: SubscribingDefinition<RssSettings> = {
+  ...rssDeclaration,
   errorStatus: { feed_not_found: 422, feed_invalid: 422, feed_unavailable: 502, article_missing: 422 },
+  urlCollection: RSS_COLLECTION,
   frontmatter: {
     write: () => ({}),
     read: () => null,
@@ -73,7 +87,7 @@ interface ReadFeed {
   entries: Map<string, FeedEntry>;
 }
 
-export function rssPlugin(fetcher: FeedFetcher, options: { now?: () => number } = {}): SourcePlugin<RssSettings> {
+export function rssPlugin(fetcher: FeedFetcher, options: { now?: () => number } = {}): SubscribingPlugin<RssSettings> {
   const now = options.now ?? Date.now;
   const read = new Map<string, ReadFeed>();
   const reading = new Map<string, Promise<ReadFeed>>();
@@ -97,8 +111,8 @@ export function rssPlugin(fetcher: FeedFetcher, options: { now?: () => number } 
     return work;
   };
 
-  return {
-    ...rssDefinition,
+  const subscription: SubscriptionPlugin<RssSettings> = {
+    ...RSS_SUBSCRIPTION,
 
     async resolveTarget(url, context) {
       let fetched = await fetcher(url, context);
@@ -124,6 +138,11 @@ export function rssPlugin(fetcher: FeedFetcher, options: { now?: () => number } 
         yield item;
       }
     },
+  };
+
+  const urlCollection: SubscribingPlugin<RssSettings>['urlCollection'] = {
+    ...RSS_COLLECTION,
+    subscription,
 
     async captureItem(ref, context) {
       const target = context.subscription;
@@ -147,9 +166,11 @@ export function rssPlugin(fetcher: FeedFetcher, options: { now?: () => number } 
       };
     },
   };
+
+  return { ...rssDefinition, urlCollection };
 }
 
-export function createRssPlugin(runtime: PluginRuntime): SourcePlugin<RssSettings> {
+export function createRssPlugin(runtime: PluginRuntime): SubscribingPlugin<RssSettings> {
   const gate = runtime.gate(RSS_PACING.group);
   return rssPlugin((url, context) =>
     gate.run(context.priority ?? 'background', () => fetchText(url, context.signal), context.signal));

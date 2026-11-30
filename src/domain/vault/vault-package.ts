@@ -23,7 +23,7 @@ export const PACKAGE_FORMAT = 'xr-collector-package';
 export const MANIFEST = 'manifest.json';
 
 function settingsFiles(sources: SourceRegistry): string[] {
-  return [...sources.subscriptionDefinitions.map((definition) => definition.storage!.subscriptionsFile), sources.schedule.file, PURGED_FILE];
+  return [...sources.subscriptionDefinitions.map((definition) => definition.urlCollection.subscription.storage.subscriptionsFile), sources.schedule.file, PURGED_FILE];
 }
 
 export interface PackageSummary { documents: number; subscriptions: number; deletions: number }
@@ -334,8 +334,8 @@ export async function checkPackageContent(reader: PackageReader, sources: Source
     let document;
     try { document = parseDocument(sources, bytes.toString('utf8')); } catch { invalid(`匯出檔中的文件格式無效：${file}`); }
     if (document.id !== documentId(key) || document.sourceType !== key.sourceType || document.sourceId !== key.sourceId
-      || typeof document.title !== 'string' || typeof document.publisher?.name !== 'string'
-      || typeof document.collectedAt !== 'string' || typeof document.sourceUrl !== 'string') {
+      || typeof document.title !== 'string' || (document.publisher !== null && typeof document.publisher.name !== 'string')
+      || typeof document.collectedAt !== 'string' || (document.sourceUrl !== null && typeof document.sourceUrl !== 'string')) {
       invalid(`匯出檔中的文件格式無效：${file}`);
     }
   }

@@ -132,14 +132,15 @@ function RecognitionCard({ recognition, fields, settings, collectStatus, disable
   const target = recognition.target;
   if (!target) return null;
   const declaration = recognition.sourceType ? declarations.get(recognition.sourceType) : undefined;
-  const kind = declaration?.kinds.find((candidate) => candidate.id === recognition.kind);
+  const collection = recognition.sourceType ? declarations.urlCollection(recognition.sourceType) : undefined;
+  const kind = collection?.kinds.find((candidate) => candidate.id === recognition.kind);
   if (kind?.capability === 'single') {
     return <div className="recognition-card" data-testid="recognition-card">
       <SourceTypeBadge icon={declaration?.icon ?? 'file'} />
       <div className="card-main">
         <p className="card-kind">{recognition.kindLabel}</p>
         <p className="card-title">{target.url.replace(/^https:\/\/(www\.)?/u, '')}</p>
-        <p>{declaration?.prompts.itemCardText}</p>
+        <p>{collection?.prompts.itemCardText}</p>
         <div className="card-settings">
           <div className="collection-settings">
             <div className="policy-row">

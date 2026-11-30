@@ -3,7 +3,9 @@ import type { SubscriptionRemoval } from './subscription-files.js';
 import { checkPlan } from './candidates.js';
 import type { CheckActivity, JobManager, CheckEnd, CheckPlan, CheckReport, SubscribeResult, SubscriptionPort } from '../jobs/index.js';
 import type { SourceDeclarations, SourceRegistry } from '../../shared/sources/source-registry.js';
-import type { FailureClass, SourceDefinition, SubscriptionDeclaration, SubscriptionTarget } from '../../shared/sources/source-contract.js';
+import type {
+  FailureClass, ItemDeclaration, SubscriptionDefinition, SubscriptionTarget, UrlCollectionDefinition,
+} from '../../shared/sources/source-contract.js';
 import { AUTO_PAUSE_AFTER_MS, AUTO_PAUSE_FAILURES, MAX_CHECK_ATTEMPTS } from '../../shared/subscriptions/subscription-limits.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import { deadline } from '../../shared/lib/time.js';
@@ -62,9 +64,9 @@ export interface EnabledResult {
 
 export class SubscriptionService {
   private readonly now: () => Date;
-  private readonly definition: SourceDefinition<SubscriptionSettings>;
-  private readonly subscription: SubscriptionDeclaration<SubscriptionSettings>;
-  private readonly storage: NonNullable<SourceDefinition['storage']>;
+  private readonly item: ItemDeclaration;
+  private readonly collection: UrlCollectionDefinition<SubscriptionSettings>;
+  private readonly subscription: SubscriptionDefinition<SubscriptionSettings>;
 
   constructor(
     readonly type: string,
@@ -73,10 +75,10 @@ export class SubscriptionService {
     private readonly options: SubscriptionServiceOptions,
   ) {
     this.now = options.now ?? (() => new Date());
-    this.definition = options.sources.require(type);
-    if (!this.definition.subscription || !this.definition.storage) throw new Error(`Source type ${type} has no subscriptions`);
-    this.subscription = this.definition.subscription;
-    this.storage = this.definition.storage;
+    const { item, urlCollection } = options.sources.requireSubscribing(type);
+    this.item = item;
+    this.collection = urlCollection;
+    this.subscription = urlCollection.subscription;
   }
 
   list(): Promise<SubscriptionRecord[]> {
@@ -87,7 +89,7 @@ export class SubscriptionService {
     const [records, documents, autoCheck] = await Promise.all([this.store.list(), this.options.documents(), this.options.autoCollection()]);
     const counts = new Map<string, { count: number; latest: string | null }>();
     for (const document of documents) {
-      if (document.sourceType !== this.type || !document.publisher.id) continue;
+      if (document.sourceType !== this.type || !document.publisher?.id) continue;
       const entry = counts.get(document.publisher.id) ?? { count: 0, latest: null };
       entry.count += 1;
       if (!entry.latest || document.collectedAt > entry.latest) entry.latest = document.collectedAt;
@@ -137,8 +139,8 @@ export class SubscriptionService {
 
   /** Resolves the target of `url`; `cancel` abandons the lookup, including a request still waiting for its channel. */
   async preview(url: string, cancel?: AbortSignal): Promise<SubscriptionPreview> {
-    const input = this.definition.classify(url);
-    if (input.kind !== 'subscription') throw new CollectorError('invalid_subscription', this.definition.prompts.subscriptionInputHint);
+    const input = this.collection.classify(url);
+    if (input.kind !== 'subscription') throw new CollectorError('invalid_subscription', this.collection.prompts.subscriptionInputHint);
     const target = await withTimeout(
       (signal) => this.options.resolveTarget(input.url, signal),
       this.options.previewTimeoutMs ?? PREVIEW_TIMEOUT_MS,
@@ -257,7 +259,7 @@ export class SubscriptionService {
   }
 
   private async subscriptionDocuments(id: string): Promise<DocumentMetadata[]> {
-    return (await this.options.documents()).filter((document) => document.sourceType === this.type && document.publisher.id === id);
+    return (await this.options.documents()).filter((document) => document.sourceType === this.type && document.publisher?.id === id);
   }
 
   async checkable(ids: readonly string[]): Promise<SubscriptionRecord[]> {
@@ -399,7 +401,7 @@ export class SubscriptionService {
       recorded = {
         [this.keyField]: item.key, title: item.title ?? previous?.title ?? '', attempts, errorCode: error.code,
         failedAt: this.now().toISOString(), skipped: failureClass === 'skip' || attempts >= MAX_CHECK_ATTEMPTS,
-        ...(this.definition.item.urlForKey ? {} : { url: item.url }),
+        ...(this.item.urlForKey ? {} : { url: item.url }),
       };
       return new Map([[id, { failures: [...entries.filter((entry) => entry !== previous), recorded] }]]);
     });
@@ -432,7 +434,7 @@ export class SubscriptionService {
   }
 
   private get keyField(): string {
-    return this.storage.outOfRangeKeyField;
+    return this.subscription.storage.outOfRangeKeyField;
   }
 
   private notFound(): CollectorError {

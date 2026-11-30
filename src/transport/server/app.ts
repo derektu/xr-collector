@@ -10,7 +10,7 @@ import { maskSecrets, redact } from '../../shared/lib/redact.js';
 import type { LoginStartupAccess } from '../../shared/api/login-startup.js';
 import { loadBuildInfo, type UpdateAccess } from '../../domain/updates/index.js';
 import type { SourceRegistry } from '../../shared/sources/source-registry.js';
-import { sourceTypeDeclarations, type SourceTypeDeclaration } from '../../domain/sources/index.js';
+import { sourceTypeDeclarations } from '../../domain/sources/index.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import type { CollectorRuntimeStatus, NotificationAccess } from '../../shared/api/device-types.js';
 import type { ActivityAccess } from '../../shared/activity/activity-types.js';
@@ -60,7 +60,6 @@ export interface HttpAppOptions {
   loginStartup?: LoginStartupAccess;
   updates?: UpdateAccess;
   notifications?: NotificationAccess;
-  sourceTypes?: SourceTypeDeclaration[];
   allowedHosts?: string[];
 }
 
@@ -181,12 +180,13 @@ export async function createHttpApp(options: HttpAppOptions): Promise<FastifyIns
     ...(options.collector ? { collector: options.collector } : {}),
     ...(options.search ? { search: options.search } : {}),
   });
-  if (options.jobs) registerJobRoutes(app, options.jobs, options.sources, network);
+  const recognizers = sourceTypeDeclarations(options.sources);
+  if (options.jobs) registerJobRoutes(app, options.jobs, recognizers, network);
   if (activity) registerActivityRoutes(app, activity);
   if (options.schedule) registerScheduleRoutes(app, options.schedule, network);
   registerSubscriptionRoutes(app, {
     sources: options.sources, subscriptions, network, closing,
-    sourceTypes: options.sourceTypes ?? sourceTypeDeclarations(options.sources),
+    recognizers,
     ...(options.schedule ? { schedule: options.schedule } : {}),
     ...(options.collector ? { collector: options.collector } : {}),
     ...(activity ? { activity } : {}),

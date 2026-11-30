@@ -11,7 +11,6 @@ import { api } from '../api/api-client.js';
 import { useDismiss } from '../infra/dismiss.js';
 import { menuPlace, useFloatingPosition } from '../infra/floating-position.js';
 import { useLiveRead } from '../infra/use-changes.js';
-import { OFFLINE_UNAVAILABLE } from '../shell/app-shell.js';
 import { ConfirmRemove } from './ConfirmRemove.js';
 import { Icon, SourceTypeBadge } from '../shell/icons.js';
 import {
@@ -21,7 +20,6 @@ import {
   filterSources,
   shortTimeLabel,
   sourcePath,
-  subscriptionKindLabel,
   type SourceListState,
 } from './source-presentation.js';
 import { subscriptionStatusData, subscriptionStatusText, subscriptionStatusTone } from './subscription-presentation.js';
@@ -97,7 +95,7 @@ export function Sources({ state, onState, sourceTypes, schedule, offline, onAdd,
         <button type="button" className="button" disabled={checking || enabledCount === 0} onClick={() => void checkAll()} data-testid="check-all">
           <Icon name="refresh" size={15} />{checking ? '檢查中…' : '立即檢查'}
         </button>
-        <AddMenu label="新增訂閱" items={subscriptionAddItems(declarations)} onChoose={onAdd} disabledReason={offline ? OFFLINE_UNAVAILABLE : null} testId="add-subscription" />
+        <AddMenu label="新增訂閱" items={subscriptionAddItems(declarations)} onChoose={onAdd} offline={offline} testId="add-subscription" />
       </div>
     </div>
 
@@ -106,14 +104,14 @@ export function Sources({ state, onState, sourceTypes, schedule, offline, onAdd,
 
     {empty ? <section className="empty-state" data-testid="sources-empty">
       <h2>還沒有訂閱</h2>
-      <AddMenu label="新增訂閱" items={subscriptionAddItems(declarations)} onChoose={onAdd} primary align="start" disabledReason={offline ? OFFLINE_UNAVAILABLE : null} testId="add-subscription-empty" />
+      <AddMenu label="新增訂閱" items={subscriptionAddItems(declarations)} onChoose={onAdd} primary align="start" offline={offline} testId="add-subscription-empty" />
     </section> : null}
 
     {list && !empty ? <>
       <div className="filter-bar">
         <div className="chips" role="group" aria-label="類型">
           <button type="button" className={state.type === null ? 'chip active' : 'chip'} aria-pressed={state.type === null} onClick={() => onState({ ...state, type: null })}>全部 <span>{sources.length}</span></button>
-          {sourceTypes.map((type) => <button key={type.id} type="button" className={state.type === type.id ? 'chip active' : 'chip'} aria-pressed={state.type === type.id}
+          {declarations.subscribing.map((type) => <button key={type.id} type="button" className={state.type === type.id ? 'chip active' : 'chip'} aria-pressed={state.type === type.id}
             onClick={() => onState({ ...state, type: type.id })}><Icon name={type.icon} size={14} />{type.label} <span>{list.types.find((entry) => entry.type === type.id)?.count ?? 0}</span></button>)}
         </div>
         <label className="filter-input">
@@ -131,7 +129,7 @@ export function Sources({ state, onState, sourceTypes, schedule, offline, onAdd,
           onOpen={() => onOpenSource(source.type, source.id)} onNotice={onNotice} />)}
         {pending.map((entry) => <div key={entry.jobId} className="source-row pending" role="row" data-testid={`pending-row-${entry.jobId}`}>
           <span role="cell" className="source-name"><SourceTypeBadge icon={typeLabel(entry.type)?.icon ?? 'file'} />
-            <span><span className="name">{entry.title ?? displayUrl(entry.url)}</span><span className="kind">{subscriptionKindLabel(declarations, entry.type)}</span></span></span>
+            <span><span className="name">{entry.title ?? displayUrl(entry.url)}</span><span className="kind">{declarations.subscriptionKindLabel(entry.type)}</span></span></span>
           <span role="cell" className="numeric">—</span>
           <span role="cell" className="muted">—</span>
           <span role="cell"><span className={`status-chip ${subscriptionStatusTone(entry.checkStatus)}`} {...subscriptionStatusData(entry.checkStatus)}>{subscriptionStatusText(entry.checkStatus, today)}</span></span>

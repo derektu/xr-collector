@@ -106,6 +106,8 @@ export interface PathRequest { path: string }
 export interface NewVaultRequest { location: string; name: string }
 export interface SubscriptionKey { type: string; id: string }
 export interface DocumentStatusChange { status: DocumentStatus }
+/** A note to create; `status` is `draft` when left out. */
+export interface NoteRequest { title: string; bodyMarkdown: string; status?: DocumentStatus }
 const DOCUMENT_EDIT_LIMIT = 8 * 1024 * 1024;
 export interface UrlRequest { url: string }
 /** `status` is the status of a single item's new document, `published` when omitted. */
@@ -168,6 +170,7 @@ export const API_ROUTES = {
 
   documents: json<DocumentPage, undefined, DocumentQuery>()({ method: 'GET', path: '/api/documents' }),
   documentSources: json<{ sources: DocumentSources }>()({ method: 'GET', path: '/api/documents/sources' }),
+  createNote: json<{ document: SavedDocument }, NoteRequest>()({ method: 'POST', path: '/api/documents', status: 201, bodyLimit: DOCUMENT_EDIT_LIMIT }),
   document: json<{ document: SavedDocument }>()({ method: 'GET', path: '/api/documents/:id' }),
   deleteDocument: json<DocumentDeletion>()({ method: 'DELETE', path: '/api/documents/:id' }),
   updateDocument: json<{ document: SavedDocument }, DocumentContentEdit>()({ method: 'PATCH', path: '/api/documents/:id', bodyLimit: DOCUMENT_EDIT_LIMIT }),

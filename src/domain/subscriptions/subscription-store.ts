@@ -33,8 +33,7 @@ export class JsonSubscriptionStore implements SubscriptionStore {
 
   constructor(private readonly files: VaultFiles, readonly type: string, private readonly now: () => Date = () => new Date(),
     private readonly noteChange: NoteChange = () => undefined) {
-    this.spec = files.sources.require(type);
-    if (!this.spec.storage) throw new Error(`Source type ${type} has no subscriptions`);
+    this.spec = files.sources.requireSubscribing(type).urlCollection.subscription;
     this.file = this.spec.storage.subscriptionsFile;
     this.filePath = path.join(files.root, ...this.file.split('/'));
   }
