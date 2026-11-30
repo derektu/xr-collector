@@ -2,6 +2,7 @@ import type { BuildInfo, DeviceUpdateStatus } from '../../../shared/api/update-t
 import type { ActivityPage, ActivitySummaryPage, ActivityGroupPage, ActivityQuery } from '../../../shared/activity/activity-types.js';
 import type { JobOverview, JobSummary, JobPage, JobSubmission, JobView } from '../../../shared/jobs/job-types.js';
 import type {
+  DocumentContentEdit,
   DocumentFilter,
   DocumentDeletion,
   DocumentPage,
@@ -240,6 +241,9 @@ export const api = {
     return (await call(API_ROUTES.document, { params: { id }, signal })).document;
   },
 
+  async updateDocument(id: string, edit: DocumentContentEdit): Promise<SavedDocument> {
+    return (await call(API_ROUTES.updateDocument, { params: { id }, body: edit })).document;
+  },
   async setDocumentStatus(id: string, status: DocumentStatus): Promise<SavedDocument> {
     return (await call(API_ROUTES.setDocumentStatus, { params: { id }, body: { status } })).document;
   },

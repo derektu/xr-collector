@@ -1,5 +1,5 @@
-// Broken, a status change drops a field another tool wrote, reformats the file, or loses the time an
-// import merge decides by.
+// Broken, a status change or an edit of the title and body drops a field another tool wrote, reformats
+// the file, or loses the time an import merge decides by.
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -115,5 +115,35 @@ describe('a status change in the document file', () => {
       type: 'Transcript', title: 't', status: 'draft',
       collector: { id: 'youtube:x', collected_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-11-01T00:00:00.000Z' },
     });
+  });
+});
+
+describe('an edit of the title and body in the document file', () => {
+  const withoutUpdatedAt = (text: string) => text.split('\n').filter((line) => !/^ {2}updated_at: /u.test(line)).join('\n');
+  const bodyOf = (text: string) => text.slice(text.indexOf('\n---\n') + 5);
+
+  async function foreignFile(clock: { now: Date }) {
+    const { root, vault } = await vaultAt(clock);
+    const file = path.join(root, 'documents', 'youtube', 'foreign0001.md');
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, FOREIGN);
+    return { vault, file };
+  }
+
+  it('changes only the title value and updated_at when only the title is edited', async () => {
+    const { vault, file } = await foreignFile({ now: new Date('2026-11-06T00:00:00.000Z') });
+    const saved = await vault.writeContent('youtube:foreign0001', { title: '新的標題: 有冒號' });
+    const text = await readFile(file, 'utf8');
+    expect(withoutUpdatedAt(text)).toBe(FOREIGN.replace(`title: 'It''s "quoted"'`, 'title: "新的標題: 有冒號"'));
+    expect(saved).toMatchObject({ title: '新的標題: 有冒號', updatedAt: '2026-11-06T00:00:00.000Z' });
+    expect(bodyOf(text)).toBe(bodyOf(FOREIGN));
+  });
+
+  it('keeps the frontmatter and the untouched blocks when one paragraph is edited, spacing the edited one as submitted', async () => {
+    const { vault, file } = await foreignFile({ now: new Date('2026-11-06T00:00:00.000Z') });
+    const saved = await vault.writeContent('youtube:foreign0001', { bodyMarkdown: '正文第一行\n**粗體** 與 `code`\n\n改過的最後一行\n' });
+    const text = await readFile(file, 'utf8');
+    expect(withoutUpdatedAt(text)).toBe(FOREIGN.replace('\n\n\n最後一行沒有換行', '\n\n改過的最後一行'));
+    expect(saved.bodyMarkdown).toBe('正文第一行\n**粗體** 與 `code`\n\n改過的最後一行');
   });
 });

@@ -18,6 +18,11 @@ export interface DocumentVault {
   read(id: string): Promise<SavedDocument | null>;
   /** Sets a visible document's status and stamps its change time. */
   writeStatus(id: string, status: DocumentStatus): Promise<SavedDocument>;
+  /**
+   * Replaces a visible document's title and body and stamps its change time. Top-level Markdown blocks
+   * the new body shares with the file keep their bytes in the file.
+   */
+  writeContent(id: string, content: { title?: string; bodyMarkdown?: string }): Promise<SavedDocument>;
   trash: DocumentTrash;
   now: () => Date;
 }

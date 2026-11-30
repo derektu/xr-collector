@@ -12,6 +12,7 @@ const ERROR_STATUS: Record<CoreErrorCode, number> = {
   invalid_request: 400,
   document_not_found: 404,
   document_deleted: 404,
+  document_changed: 409,
   search_unavailable: 503,
   subscription_not_found: 404,
   subscription_paused: 409,

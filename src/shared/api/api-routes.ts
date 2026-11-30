@@ -32,7 +32,7 @@ import type {
 } from '../vault/vault-types.js';
 import type { JobOverview, JobSubmission, PacingStatus, JobPage, JobSummary, JobView } from '../jobs/job-types.js';
 import type {
-  DocumentDeletion, DocumentPage, DocumentPurge, DocumentSources, DocumentStatus, SavedDocument, TrashedDocument, TrashedDocumentMetadata,
+  DocumentContentEdit, DocumentDeletion, DocumentPage, DocumentPurge, DocumentSources, DocumentStatus, SavedDocument, TrashedDocument, TrashedDocumentMetadata,
 } from '../documents/document-types.js';
 import type { TrashRetentionDays } from '../documents/trash-retention.js';
 import type { SearchResponse, SearchStatusReport } from './search-types.js';
@@ -64,6 +64,8 @@ export interface ApiRoute<Response = unknown, Body = undefined, Query = undefine
    * an error answer of the route stays masked.
    */
   readonly revealsSecret?: true;
+  /** The largest request body the route accepts, in bytes; the server's default limit when left out. */
+  readonly bodyLimit?: number;
   readonly [shapes]?: { response: Response; body: Body; query: Query };
 }
 
@@ -76,7 +78,7 @@ export type PathParams<Path extends string> =
     : Path extends `${string}:${infer Name}` ? Name : never;
 
 interface RouteFields<Method extends HttpMethod, Path extends string> {
-  method: Method; path: Path; access?: RouteVaultAccess; status?: number; revealsSecret?: true;
+  method: Method; path: Path; access?: RouteVaultAccess; status?: number; revealsSecret?: true; bodyLimit?: number;
 }
 
 function json<Response, Body = undefined, Query = undefined>() {
@@ -104,6 +106,7 @@ export interface PathRequest { path: string }
 export interface NewVaultRequest { location: string; name: string }
 export interface SubscriptionKey { type: string; id: string }
 export interface DocumentStatusChange { status: DocumentStatus }
+const DOCUMENT_EDIT_LIMIT = 8 * 1024 * 1024;
 export interface UrlRequest { url: string }
 /** `status` is the status of a single item's new document, `published` when omitted. */
 export interface ItemRequest extends UrlRequest { status?: DocumentStatus }
@@ -167,6 +170,7 @@ export const API_ROUTES = {
   documentSources: json<{ sources: DocumentSources }>()({ method: 'GET', path: '/api/documents/sources' }),
   document: json<{ document: SavedDocument }>()({ method: 'GET', path: '/api/documents/:id' }),
   deleteDocument: json<DocumentDeletion>()({ method: 'DELETE', path: '/api/documents/:id' }),
+  updateDocument: json<{ document: SavedDocument }, DocumentContentEdit>()({ method: 'PATCH', path: '/api/documents/:id', bodyLimit: DOCUMENT_EDIT_LIMIT }),
   setDocumentStatus: json<{ document: SavedDocument }, DocumentStatusChange>()({ method: 'PUT', path: '/api/documents/:id/status' }),
   trash: json<{ documents: TrashedDocumentMetadata[] }>()({ method: 'GET', path: '/api/trash' }),
   trashedDocument: json<{ document: TrashedDocument }>()({ method: 'GET', path: '/api/trash/:id' }),

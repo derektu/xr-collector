@@ -25,7 +25,7 @@
 | `collector.publisher_id` | 有取得時保存：YouTube 是頻道 ID，RSS 是訂閱 ID |
 | `collector.published_at` | 有取得發布時間時保存，未知不以收集時間代替 |
 | `collector.collected_at` | 收集時間，ISO 8601 |
-| `collector.updated_at` | 程式修改文件的時間，例如變更 `status` 或從垃圾桶還原，ISO 8601；收集時不寫入，沒有這個欄位表示文件自收集後沒有被程式修改 |
+| `collector.updated_at` | 程式修改文件的時間，例如變更 `status`、編輯標題或正文、從垃圾桶還原，ISO 8601；收集時不寫入，沒有這個欄位表示文件自收集後沒有被程式修改 |
 | `collector.deleted_at` | 只在垃圾桶的檔案：刪除時間，ISO 8601；還原時移除 |
 | `collector.content_extent` | 保存的內容範圍：`full`，或 `summary`（feed 只提供摘要，畫面顯示「只有摘要」）。YouTube 一律是 `full`，表示保存了完整字幕，不表示收集了字幕以外的內容 |
 | `collector.subtitle` | 只有 YouTube：`language_code`、`language_name`（有取得時）與 `kind`（`manual` 或 `automatic`） |
@@ -37,7 +37,7 @@ YouTube 的正文是整理過空白與段落的字幕文字，保留原文，不
 
 reader 接受 `collector.source` 是已登錄的來源類型、且 `type` 等於該類型文件類型的檔案；它不是完整的 schema 驗證器。匯出檔還原另有語意驗證，見 [儲存與搜尋](storage-and-search.md#匯出檔)。
 
-對外的文件是固定欄位投影：`id`、`type`、`sourceType`、`sourceId`、`sourceUrl`、`title`、`publisher`、`publishedAt`、`collectedAt`、`status`，單份讀取另有 `contentExtent` 與正文；codec 讀出的來源專屬資訊放在以來源類型為名的欄位，目前只有 YouTube 的 `youtube`（字幕語言與人工／自動）。沒有 `publisher_id` 的文件以 `publisher.id: null` 呈現。未知的 frontmatter 不透過 API 呈現；讀取不改寫檔案，未知欄位保留在 Vault。
+對外的文件是固定欄位投影：`id`、`type`、`sourceType`、`sourceId`、`sourceUrl`、`title`、`publisher`、`publishedAt`、`collectedAt`、`status`，單份讀取另有 `updatedAt`（`collector.updated_at`，沒有時是 `collector.collected_at`）、`contentExtent` 與正文；codec 讀出的來源專屬資訊放在以來源類型為名的欄位，目前只有 YouTube 的 `youtube`（字幕語言與人工／自動）。沒有 `publisher_id` 的文件以 `publisher.id: null` 呈現。未知的 frontmatter 不透過 API 呈現；讀取不改寫檔案，未知欄位保留在 Vault。
 
 只有檔名是 `documents/<來源類型>/<來源 ID>.md` 的檔案是文件；Vault 資料夾中的其他檔案不屬於知識庫，程式不讀取，也不放進匯出檔。文件檔讀不出這個格式，或 frontmatter 的 ID 與檔名不符時，列表與匯出失敗並指出該檔案。
 
@@ -46,6 +46,8 @@ reader 接受 `collector.source` 是已登錄的來源類型、且 `type` 等於
 ## 修改
 
 變更狀態只改寫 `status` 與 `collector.updated_at` 兩個值，frontmatter 其他欄位、註解、格式與正文逐位元組保留；欄位不存在時，`status` 加在 `collector` 前一行，`updated_at` 加在 `collected_at` 下一行。其他工具把 frontmatter 寫成 flow 樣式（`{...}`）時，整段 frontmatter 重新序列化，欄位值不變。狀態已相同時不寫檔。
+
+編輯標題與正文時，標題只改寫 `title` 的值，規則與變更狀態相同；`collector.updated_at` 同時更新。正文以頂層的 Markdown 區塊（段落、標題、清單、表格、程式碼區塊、HTML 等）比對原檔與送來的正文：每個區塊經 Markdown 解析再序列化後相同就算沒有改，兩邊依序取最長的共同區塊。沒有改的區塊照抄原檔的位元組，原檔中相鄰的兩個沒改區塊之間的空行也照抄；改過、新增的區塊與它們前後的空行用送來的寫法，刪除的區塊拿掉；正文前後的空行沿用原檔。所以編輯器重新序列化的整份正文送回來時，字幕的跳脫字元、清單符號與表格排版只在改過的段落改變。清單與表格是一個區塊，改其中一項時整個清單或表格換成送來的寫法。編輯帶著讀取時的修改時間，與檔案目前的修改時間不同時拒絕寫入，檔案不變。
 
 文件的修改時間是 `collector.updated_at`，沒有時是 `collector.collected_at`；匯入合併以它和另一台的修改時間或刪除時間比較，較新的為準。比較內容時忽略這兩個時間與序列化差異，所以兩台各自收集的同一個項目內容相同。在程式以外修改文件不更新這個時間。
 

@@ -35,6 +35,7 @@ import { useTimeout } from './infra/timing.js';
 import { useChangeStream, useLiveRead } from './infra/use-changes.js';
 import { useRead } from './infra/use-read.js';
 import { keepInView } from './shell/keep-in-view.js';
+import { useLeaveGuard } from './shell/leave-guard.js';
 import { useCollectionStatus } from './shell/use-collection-status.js';
 import { VaultOnboarding } from './vault/VaultOnboarding.js';
 import { useSourceDeclarations } from './sources/source-declarations.js';
@@ -90,6 +91,7 @@ export default function App() {
   const ready = vault?.state === 'ready';
   const sourceTypes = useRead(() => api.sourceTypes(), [], { enabled: ready }).value ?? NO_SOURCE_TYPES;
   const [subscriptions] = useState(trackSubscriptionRequests);
+  const { guard: leaveGuard, holding: leaving } = useLeaveGuard();
   useChangeStream();
   const status = useCollectionStatus(ready, (active) => {
     void subscriptions.activeListRead(active, (id) => api.getJob(id),
@@ -111,7 +113,7 @@ export default function App() {
       announce: (message) => announce(message, 'error'),
     });
   });
-  useWindowEvent('popstate', stopRevealing);
+  useWindowEvent('popstate', () => { stopRevealing(); leaveGuard.release(); });
   useFocusAfterChange(`${location.pathname} ${vault?.state ?? ''}`,
     () => content.current?.querySelector<HTMLElement>('[data-page-heading], .reader-title'));
   useTimeout(() => setNotice(null), notice ? NOTICE_MS : null, notice?.key);
@@ -122,16 +124,18 @@ export default function App() {
     stopRevealingUpdate.current = null;
   }
   function go(pathname: string, search = '', state: AppHistoryState = {}, replace = false): void {
-    stopRevealing();
-    if (replace) writeHistory('replace', state, pathname + search);
-    else if (window.location.pathname + window.location.search !== pathname + search) writeHistory('push', state, pathname + search);
-    content.current?.scrollTo({ top: 0 });
+    leaveGuard.attempt(readerId, () => {
+      stopRevealing();
+      if (replace) writeHistory('replace', state, pathname + search);
+      else if (window.location.pathname + window.location.search !== pathname + search) writeHistory('push', state, pathname + search);
+      content.current?.scrollTo({ top: 0 });
+    });
   }
   function back(fallback: string, replace = false): void {
     follow(backTarget(readAppHistoryState(window.history.state), fallback, replace));
   }
   function follow(target: BackTarget): void {
-    if (target.kind === 'history') window.history.back();
+    if (target.kind === 'history') leaveGuard.attempt(readerId, () => window.history.back());
     else go(target.path, '', {}, target.replace);
   }
   function leaveReader(toTrash: boolean, replace = false): void {
@@ -140,8 +144,10 @@ export default function App() {
   }
   function navigate(next: ShellPage): void { go(pathForRoute(next)); }
   function openUpdate(): void {
-    navigate('settings');
-    stopRevealingUpdate.current = keepInView(UPDATE_PANEL_ID, content.current ?? document.body);
+    leaveGuard.attempt(readerId, () => {
+      navigate('settings');
+      stopRevealingUpdate.current = keepInView(UPDATE_PANEL_ID, content.current ?? document.body);
+    });
   }
   const scroller = useCallback(() => content.current, []);
   const listState = parseListState(location.search);
@@ -202,7 +208,7 @@ export default function App() {
 
   let body;
   if (readerId && origin) {
-    body = <Reader key={readerId} id={readerId} backLabel={READER_BACK_LABELS[origin]}
+    body = <Reader key={readerId} id={readerId} backLabel={READER_BACK_LABELS[origin]} guard={leaveGuard} leaving={leaving}
       onBack={() => leaveReader(origin === 'trash')} onTrashed={(trashed) => setTrashedReader(trashed ? readerId : null)} onOpenSource={openSource}
       onLeft={(message, toTrash) => { announce(message); leaveReader(toTrash, true); }} />;
   } else if (sourceRoute) {

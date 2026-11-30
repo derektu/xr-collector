@@ -99,6 +99,7 @@ function toSavedDocument(sources: SourceRegistry, metadata: StoredMetadata, body
     },
     publishedAt: metadata.collector.published_at ?? null,
     collectedAt: metadata.collector.collected_at,
+    updatedAt: metadata.collector.updated_at ?? metadata.collector.collected_at,
     status: storedDocumentStatus(metadata.status),
     contentExtent: metadata.collector.content_extent === 'summary' ? 'summary' : 'full',
     ...(details ? { [sourceType]: details } : {}),
@@ -106,8 +107,8 @@ function toSavedDocument(sources: SourceRegistry, metadata: StoredMetadata, body
   };
 }
 
-function metadataOf<T extends SavedDocument>(document: T): Omit<T, 'bodyMarkdown' | 'contentExtent'> {
-  const { bodyMarkdown: _body, contentExtent: _extent, ...rest } = document;
+function metadataOf<T extends SavedDocument>(document: T): Omit<T, 'bodyMarkdown' | 'contentExtent' | 'updatedAt'> {
+  const { bodyMarkdown: _body, contentExtent: _extent, updatedAt: _updated, ...rest } = document;
   // External: V8 keeps a whole file's text alive while a substring sliced from it lives: https://crbug.com/v8/2869
   return structuredClone(rest);
 }
@@ -185,10 +186,18 @@ export class MarkdownVault implements DocumentVault {
     return readOptional(path.join(this.rootDir, ...documentPath(key).split('/')), (content) => parseDocument(this.sources, content));
   }
 
-  async writeStatus(id: string, status: DocumentStatus): Promise<SavedDocument> {
+  writeStatus(id: string, status: DocumentStatus): Promise<SavedDocument> {
+    return this.edit(id, { status });
+  }
+
+  writeContent(id: string, content: { title?: string; bodyMarkdown?: string }): Promise<SavedDocument> {
+    return this.edit(id, content);
+  }
+
+  private async edit(id: string, edit: Omit<DocumentEdit, 'updatedAt' | 'deletedAt'>): Promise<SavedDocument> {
     const key = documentKeyFromId(this.sources, id);
     if (!key) throw new Error(`Not a document ID: ${id}`);
-    const text = await editedFile(this.rootDir, documentPath(key), { status, updatedAt: this.now().toISOString() });
+    const text = await editedFile(this.rootDir, documentPath(key), { ...edit, updatedAt: this.now().toISOString() });
     if (text === null) throw new DocumentFileError(documentPath(key));
     const document = parseDocument(this.sources, text);
     await this.files.writeText(documentPath(key), text);
@@ -292,7 +301,7 @@ class MarkdownTrash implements DocumentTrash {
 
 async function readFolder<T extends SavedDocument>(
   root: string, sources: SourceRegistry, top: string, keyOf: (relative: string) => DocumentKey | null, parse: (content: string) => T,
-): Promise<Array<Omit<T, 'bodyMarkdown' | 'contentExtent'>>> {
+): Promise<Array<Omit<T, 'bodyMarkdown' | 'contentExtent' | 'updatedAt'>>> {
   const listed: ListedFile[] = [];
   for (const definition of sources.definitions) {
     const folder = `${top}/${definition.id}`;
@@ -309,7 +318,7 @@ async function readFolder<T extends SavedDocument>(
       if (key !== null) listed.push({ relative, key });
     }
   }
-  const documents: Array<Omit<T, 'bodyMarkdown' | 'contentExtent'>> = [];
+  const documents: Array<Omit<T, 'bodyMarkdown' | 'contentExtent' | 'updatedAt'>> = [];
   for (let start = 0; start < listed.length; start += READ_CONCURRENCY) {
     const batch = await Promise.all(listed.slice(start, start + READ_CONCURRENCY).map(async ({ relative, key }) => {
       let document: T | null;

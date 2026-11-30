@@ -46,7 +46,16 @@ export interface DocumentMetadata extends DocumentDetails {
 }
 
 export interface SavedDocument extends DocumentMetadata {
+  /** When the app last changed the document, else when it was collected; an edit carries it to detect a change made meanwhile. */
+  updatedAt: string;
   bodyMarkdown: string;
+}
+
+/** An edit of a document's title and body; `updatedAt` is the `updatedAt` of the document the edit started from. */
+export interface DocumentContentEdit {
+  title?: string;
+  bodyMarkdown?: string;
+  updatedAt: string;
 }
 
 export interface DocumentSummary extends DocumentMetadata {
