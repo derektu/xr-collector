@@ -21,7 +21,7 @@ Preconditions:
 - **切換主題。** `getByTestId('settings-appearance').getByRole('radio', { name: '淺色' })` 點擊；該按鈕 `aria-checked` 為 `true`，App 根元素（`.shell`）的 `data-theme` 為 `silverblue`。選「深色」為 `duskblue`。
 - **鍵盤。** 焦點在選中的按鈕上按 `ArrowRight`／`ArrowLeft`／`Home`／`End`，選中項目與焦點一起移動。
 - **保存。** 選「淺色」後 `page.reload()`，仍是淺色、`data-theme` 為 `silverblue`；`localStorage.getItem('xr-collector.theme')` 為 `light`。
-- **焦點外框。** 點「淺色」後按 `ArrowRight`，再按 Tab 再 Shift+Tab 回來，焦點所在按鈕的 computed `outline-style` 都是 `none`。點網址欄，`outline-style` 為 `solid`、寬 1px；點篩選欄或搜尋欄的輸入框，`.filter-input`／`.search-field` 容器的 `outline-style` 為 `solid`、寬 1px。
+- **焦點外框。** 點「淺色」後按 `ArrowRight`，再按 Tab 再 Shift+Tab 回來，焦點所在按鈕的 computed `outline-style` 都是 `none`。點新增對話框的網址欄，`outline-style` 為 `solid`、寬 1px；點篩選欄或搜尋欄的輸入框，`.filter-input`／`.search-field` 容器的 `outline-style` 為 `solid`、寬 1px。
 - **跟隨系統。** 選「跟隨系統」後以 `page.emulateMedia({ colorScheme: 'light' | 'dark' })` 改變瀏覽器外觀，`data-theme` 跟著變。
 
 ## Gotchas

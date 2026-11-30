@@ -33,7 +33,7 @@ Preconditions:
 ## Gotchas
 
 - 合成影片 ID 必須是 11 字元，否則網址辨識為不支援。新增影片時沿用 `channel()` 的格式。
-- 同一支影片已收集時，再加入會去重；需要新文件就換影片 ID。
+- 同一支影片已收集時，再加入會去重，文件維持原本的狀態，不套用這次選的正式／草稿；需要新文件就換影片 ID。
 - 「開啟原始影片」在 Web 模式是一般連結；驗證它交給系統瀏覽器、App 視窗不跳走，需要 Electron 加 `recordOpenExternal(app)`。
 - 真實影片（`--data real`）受 YouTube 限流影響，失敗會出現在工作頁，不是 harness 問題；`resources/bin/mac/yt-dlp/yt-dlp` 必須是資料夾版（`npm run download:runtime`）。
 
@@ -45,5 +45,5 @@ Preconditions:
 
 ## Backlog
 
-- `collect-add`：空知識庫入口完整送出一次、文件頁貼頻道網址切換為訂閱、對話框焦點與文案。
+- `collect-add`：「存成」選草稿後文件為草稿、再次開啟沿用上次的選擇、重新整理後回到正式；空知識庫入口完整送出一次、文件頁貼頻道網址切換為訂閱、對話框焦點與文案。
 - `collect-read`：「開啟原始影片」實際開啟的網址；Web 只讀得到 href，需要 Desktop 的 shell 替身記錄。
