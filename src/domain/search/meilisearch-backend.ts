@@ -45,10 +45,10 @@ interface IndexedDocument {
   type: SavedDocument['type'];
   sourceType: SavedDocument['sourceType'];
   sourceId: string;
-  sourceUrl: string;
+  sourceUrl: string | null;
   title: string;
   publisherId: string | null;
-  publisherName: string;
+  publisherName: string | null;
   publishedAt: string | null;
   publishedAtEpoch: number | null;
   collectedAt: string;
@@ -403,8 +403,8 @@ function toIndexedDocument(document: SavedDocument): IndexedDocument {
     sourceId: document.sourceId,
     sourceUrl: document.sourceUrl,
     title: document.title,
-    publisherId: document.publisher.id,
-    publisherName: document.publisher.name,
+    publisherId: document.publisher?.id ?? null,
+    publisherName: document.publisher?.name ?? null,
     publishedAt: document.publishedAt,
     publishedAtEpoch: document.publishedAt ? Date.parse(document.publishedAt) : null,
     collectedAt: document.collectedAt,
@@ -412,7 +412,7 @@ function toIndexedDocument(document: SavedDocument): IndexedDocument {
     [document.sourceType]: documentDetails(document) ?? null,
     bodyMarkdown: document.bodyMarkdown,
     searchTitle: normalizeSearchText(document.title),
-    searchPublisherName: normalizeSearchText(document.publisher.name),
+    searchPublisherName: normalizeSearchText(document.publisher?.name ?? ''),
     searchBodyMarkdown: normalizeSearchText(document.bodyMarkdown),
   };
   return { ...fields, contentHash: createHash('sha256').update(JSON.stringify(fields)).digest('hex') } as IndexedDocument;
@@ -426,7 +426,7 @@ function toSearchHit(hit: SearchHitDocument, bodyMatches?: NormalizedMatchPositi
     sourceId: hit.sourceId,
     sourceUrl: hit.sourceUrl,
     title: hit.title,
-    publisher: { id: hit.publisherId, name: hit.publisherName },
+    publisher: hit.publisherName === null ? null : { id: hit.publisherId, name: hit.publisherName },
     publishedAt: hit.publishedAt,
     collectedAt: hit.collectedAt,
     status: hit.status,

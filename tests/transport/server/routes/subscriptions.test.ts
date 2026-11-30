@@ -62,7 +62,7 @@ async function world(connectivity?: ConnectivityAccess) {
   const fake = new FakeSource('fake');
   const gates = [
     await PacingGate.open(YOUTUBE_PACING, { log: recordingLog(), now, timers: stoppedTimers, statePath: null }),
-    await PacingGate.open(FAKE.pacing!, { log: recordingLog(), now, timers: stoppedTimers, statePath: null }),
+    await PacingGate.open(FAKE.urlCollection.pacing!, { log: recordingLog(), now, timers: stoppedTimers, statePath: null }),
   ];
   const plugins = [youtubePlugin(youtube), createFakePlugin(FAKE, fake, gates[1])];
   const collector = new Collector(new MarkdownVault(new VaultFileWriter(root, SOURCES), { now }), undefined, { log: recordingLog() });
@@ -78,7 +78,7 @@ async function world(connectivity?: ConnectivityAccess) {
     log: recordingLog(),
     sources: SOURCES,
     autoCollection: () => scheduler.isEnabled(),
-    resolveTarget: (url, signal) => plugins.find((plugin) => plugin.id === type)!.resolveTarget!(url, { priority: 'interactive', signal }),
+    resolveTarget: (url, signal) => plugins.find((plugin) => plugin.id === type)!.urlCollection.subscription.resolveTarget(url, { priority: 'interactive', signal }),
     documents: () => collector.list(),
     deleteDocument: (id) => collector.delete(id),
     now,
@@ -356,7 +356,7 @@ describe.each(['youtube', 'fake'] as const)('subscription and collection routes 
     expect(await w.send('PUT', '/api/schedule', { enabled: 'no' })).toMatchObject({ status: 400, body: { error: { code: 'invalid_request' } } });
 
     const pacing = (await w.send('GET', '/api/pacing')).body;
-    expect(pacing.groups.map((group: { group: string; label: string }) => [group.group, group.label])).toEqual([['youtube', 'YouTube'], ['fake-net', FAKE.pacing!.label]]);
+    expect(pacing.groups.map((group: { group: string; label: string }) => [group.group, group.label])).toEqual([['youtube', 'YouTube'], ['fake-net', FAKE.urlCollection.pacing!.label]]);
     expect(pacing.groups[0]).toMatchObject({ state: expect.any(String), cooldownUntil: null, level: 0, waitRangeMs: { min: expect.any(Number), max: expect.any(Number) } });
     await w.close();
   });
@@ -483,7 +483,7 @@ describe('a preview while its source cools down', () => {
     expect(await w.send('POST', '/api/subscription-previews', { url: target.url }))
       .toMatchObject({ status: 503, body: { error: { code: 'rate_limited' } } });
     expect(resolve).toHaveBeenCalledTimes(1);
-    expect((await w.send('GET', '/api/pacing')).body.groups.find((group: { group: string }) => group.group === FAKE.pacing!.group))
+    expect((await w.send('GET', '/api/pacing')).body.groups.find((group: { group: string }) => group.group === FAKE.urlCollection.pacing!.group))
       .toMatchObject({ state: 'cooldown' });
 
     for (const app of [w.agent, w.ui]) {

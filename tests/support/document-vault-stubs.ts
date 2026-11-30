@@ -19,6 +19,6 @@ export const EMPTY_TRASH: DocumentTrash = {
 
 export function withoutDocumentChanges(
   now: () => Date = () => new Date(),
-): Pick<DocumentVault, 'writeStatus' | 'writeContent' | 'trash' | 'now'> {
-  return { writeStatus: unusedVaultWrite, writeContent: unusedVaultWrite, trash: EMPTY_TRASH, now };
+): Pick<DocumentVault, 'writeEdit' | 'trash' | 'now'> {
+  return { writeEdit: unusedVaultWrite, trash: EMPTY_TRASH, now };
 }

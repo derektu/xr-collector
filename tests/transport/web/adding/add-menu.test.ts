@@ -1,4 +1,5 @@
-// Broken, the add menus list the wrong items, keyboard movement fails, or the add dialog misses the offer to switch.
+// Broken, the add menus list the wrong items, offline blocks writing a note or lets an address through, keyboard movement
+// fails, or the add dialog misses the offer to switch.
 import { describe, expect, it } from 'vitest';
 import type { UrlRecognition } from '../../../../src/shared/sources/source-info-types.js';
 import { SourceDeclarations } from '../../../../src/shared/sources/source-registry.js';
@@ -10,8 +11,10 @@ import {
   DOCUMENT_ADD_ITEMS,
   isUnsupportedUrl,
   menuIndexForKey,
+  menuUnavailableOffline,
   subscriptionAddItems,
   UNSUPPORTED_URL,
+  unavailableOffline,
   unsupportedText,
 } from '../../../../src/transport/web/adding/add-menu.js';
 import { PRODUCT_DECLARATIONS } from '../../../support/product-sources.js';
@@ -26,11 +29,21 @@ function recognition(overrides: Partial<UrlRecognition>): UrlRecognition {
 
 describe('add menus (N75-T2)', () => {
   it('lists every item of both menus and marks the ones not supported yet', () => {
-    expect(DOCUMENT_ADD_ITEMS.map((item) => [item.label, item.mode])).toEqual([['網址', 'url'], ['檔案', null], ['寫筆記', null]]);
+    expect(DOCUMENT_ADD_ITEMS.map((item) => [item.label, item.mode])).toEqual([['網址', 'url'], ['檔案', null], ['寫筆記', 'note']]);
     expect(subscriptionAddItems(PRODUCT_DECLARATIONS).map((item) => [item.label, item.mode])).toEqual([
       ['YouTube 頻道', 'youtube-channel'], ['RSS', 'rss-feed'], ['X 帳號', null], ['Facebook 粉專', null],
     ]);
     expect(addDialogTitles(PRODUCT_DECLARATIONS)).toEqual({ url: '加入網址', 'youtube-channel': '訂閱 YouTube 頻道', 'rss-feed': '訂閱 RSS' });
+  });
+
+  it('offline, keeps the documents menu open with only the items that need the network unavailable, and closes the subscription menu', () => {
+    const unavailable = (items: typeof DOCUMENT_ADD_ITEMS, offline: boolean) => ({
+      menu: menuUnavailableOffline(items, offline), items: items.filter((item) => unavailableOffline(item, offline)).map((item) => item.id),
+    });
+    expect(unavailable(DOCUMENT_ADD_ITEMS, true)).toEqual({ menu: false, items: ['url'] });
+    expect(unavailable(DOCUMENT_ADD_ITEMS, false)).toEqual({ menu: false, items: [] });
+    expect(unavailable(subscriptionAddItems(PRODUCT_DECLARATIONS), true).menu).toBe(true);
+    expect(unavailable(subscriptionAddItems(PRODUCT_DECLARATIONS), false).menu).toBe(false);
   });
 
   it('names the unsupported dialog after its item, setting a Latin name off from the Chinese text with a space', () => {
@@ -41,15 +54,14 @@ describe('add menus (N75-T2)', () => {
     expect(dialog(subscriptionAddItems(PRODUCT_DECLARATIONS), 'facebook')).toEqual(['訂閱 Facebook 粉專', '目前還不支援 Facebook 粉專。']);
     expect(dialog(subscriptionAddItems(PRODUCT_DECLARATIONS), 'x')).toEqual(['訂閱 X 帳號', '目前還不支援 X 帳號。']);
     expect(dialog(DOCUMENT_ADD_ITEMS, 'file')).toEqual(['加入檔案', '目前還不支援檔案。']);
-    expect(dialog(DOCUMENT_ADD_ITEMS, 'note')).toEqual(['寫筆記', '目前還不支援寫筆記。']);
   });
 
   it('the URL dialog uses the hint of the one type that adds single items, and a general hint once several do', () => {
-    const youtube = PRODUCT_DECLARATIONS.get('youtube')!;
+    const youtube = PRODUCT_DECLARATIONS.urlCollection('youtube')!;
     expect(addPlaceholder(PRODUCT_DECLARATIONS, 'url')).toBe(youtube.prompts.itemPlaceholder);
     const several = new SourceDeclarations([...SOURCE_DECLARATIONS, fakeDefinition('blog', 'blog-net')]);
     expect(addPlaceholder(several, 'url')).not.toBe(youtube.prompts.itemPlaceholder);
-    expect(addPlaceholder(several, 'url')).not.toBe(several.get('blog')!.prompts.itemPlaceholder);
+    expect(addPlaceholder(several, 'url')).not.toBe(several.urlCollection('blog')!.prompts.itemPlaceholder);
   });
 
   it('moves through the menu with wrapping arrows and jumps with Home and End', () => {

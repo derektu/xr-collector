@@ -1,5 +1,5 @@
 import type {
-  DocumentKey, DocumentMetadata, DocumentStatus, SavedDocument, TrashedDocument, TrashedDocumentMetadata,
+  DocumentKey, DocumentMetadata, DocumentPublisher, DocumentStatus, SavedDocument, TrashedDocument, TrashedDocumentMetadata,
 } from './document-types.js';
 import type { TrashRetentionDays } from './trash-retention.js';
 import type { SourceDeclarations } from '../sources/source-registry.js';
@@ -8,21 +8,32 @@ import type { CapturedDocument } from '../sources/source-contract.js';
 /** Filter value that selects documents saved without a publisher ID. */
 export const NO_PUBLISHER_ID = 'none';
 
+/** A document to save: a captured item, or a note, which has no address and no publisher. */
+export interface NewDocument extends Omit<CapturedDocument, 'sourceUrl' | 'publisher'> {
+  sourceUrl: string | null;
+  publisher: DocumentPublisher | null;
+}
+
+/** The parts of a visible document one write changes; the parts left out stay. */
+export interface DocumentWrite {
+  title?: string;
+  bodyMarkdown?: string;
+  status?: DocumentStatus;
+}
+
 /** `read`, `list` and `getByKey` see the documents outside the trash only. */
 export interface DocumentVault {
   readonly sources: SourceDeclarations;
   getByKey(key: DocumentKey): Promise<SavedDocument | null>;
   /** Saves a new document with `status`, `published` when omitted; an existing document is returned unchanged. */
-  add(document: CapturedDocument, options?: { status?: DocumentStatus; collectedAt?: Date }): Promise<SavedDocument>;
+  add(document: NewDocument, options?: { status?: DocumentStatus; collectedAt?: Date }): Promise<SavedDocument>;
   list(): Promise<DocumentMetadata[]>;
   read(id: string): Promise<SavedDocument | null>;
-  /** Sets a visible document's status and stamps its change time. */
-  writeStatus(id: string, status: DocumentStatus): Promise<SavedDocument>;
   /**
-   * Replaces a visible document's title and body and stamps its change time. Top-level Markdown blocks
-   * the new body shares with the file keep their bytes in the file.
+   * Writes a visible document's new title, body and status in one file write and stamps its change time.
+   * Top-level Markdown blocks the new body shares with the file keep their bytes in the file.
    */
-  writeContent(id: string, content: { title?: string; bodyMarkdown?: string }): Promise<SavedDocument>;
+  writeEdit(id: string, edit: DocumentWrite): Promise<SavedDocument>;
   trash: DocumentTrash;
   now: () => Date;
 }

@@ -66,8 +66,8 @@ async function world(options: { retry?: { maxAttempts: number; delaysMs: number[
   });
   const sources = { fake: new FakeSource('fake'), fake2: new FakeSource('fake2') };
   const gates = {
-    fake: await PacingGate.open(FAKE.pacing!, { log: recordingLog(), now, timers: manualTimers, statePath: null }),
-    fake2: await PacingGate.open(FAKE2.pacing!, { log: recordingLog(), now, timers: manualTimers, statePath: null }),
+    fake: await PacingGate.open(FAKE.urlCollection.pacing!, { log: recordingLog(), now, timers: manualTimers, statePath: null }),
+    fake2: await PacingGate.open(FAKE2.urlCollection.pacing!, { log: recordingLog(), now, timers: manualTimers, statePath: null }),
   };
   const plugins = [createFakePlugin(FAKE, sources.fake, gates.fake), createFakePlugin(FAKE2, sources.fake2, gates.fake2)];
   const indexed = new Set<string>();
@@ -96,7 +96,7 @@ async function world(options: { retry?: { maxAttempts: number; delaysMs: number[
       log: recordingLog(),
       sources: SOURCES,
       autoCollection: () => scheduler.isEnabled(),
-      resolveTarget: (url, signal) => plugins.find((plugin) => plugin.id === type)!.resolveTarget!(url, { priority: 'interactive', signal }),
+      resolveTarget: (url, signal) => plugins.find((plugin) => plugin.id === type)!.urlCollection.subscription.resolveTarget(url, { priority: 'interactive', signal }),
       documents: () => collector.list(),
       deleteDocument: (id) => collector.delete(id),
       loginRequired: () => !sources[type].signedIn,
@@ -604,7 +604,7 @@ describe('failed items of a type the core does not name (N69-T5–T7)', () => {
     const empty = await check(w, 'r');
     await w.service('fake').setEnabled('r', false);
     const subscription = (await w.service('fake').listSubscriptions()).find((entry) => entry.id === 'r')!;
-    const documents = (await w.collector.list()).filter((document) => document.publisher.id === 'r');
+    const documents = (await w.collector.list()).filter((document) => document.publisher?.id === 'r');
     const record = collectionRecord(SOURCES, 'fake', subscription, documents, w.service('fake').checkJobs('r'));
     expect(record.map((entry) => entry.kind === 'check' ? `check:${entry.created}/${entry.failed}` : `${entry.kind}:${'key' in entry ? entry.key : undefined}`)).toEqual([
       'check:0/1', `failed:${failing}`, 'check:1/2', `collected:${ok}`, `skipped:${gone}`,

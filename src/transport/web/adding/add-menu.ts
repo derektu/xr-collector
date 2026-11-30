@@ -1,17 +1,16 @@
-import type { SourceDeclarations } from '../../../shared/sources/source-registry.js';
+import type { SourceDeclarations, UrlCollectingDeclaration } from '../../../shared/sources/source-registry.js';
 import type { SourceKindInfo, UrlRecognition } from '../../../shared/sources/source-info-types.js';
-import type { SourcePluginDeclaration } from '../../../shared/sources/source-contract.js';
 
 export type AddMode = 'url' | `${string}-${string}`;
 
 interface SubscriptionKind {
-  declaration: SourcePluginDeclaration;
+  declaration: UrlCollectingDeclaration;
   kind: SourceKindInfo;
   mode: AddMode;
 }
 
 function subscriptionKinds(declarations: SourceDeclarations): SubscriptionKind[] {
-  return declarations.list.flatMap((declaration) => declaration.kinds
+  return declarations.urlCollecting.flatMap((declaration) => declaration.urlCollection.kinds
     .filter((kind) => kind.capability === 'subscription')
     .map((kind) => ({ declaration, kind, mode: `${declaration.id}-${kind.id}` })));
 }
@@ -20,17 +19,20 @@ export function subscriptionKindOf(declarations: SourceDeclarations, mode: AddMo
   return subscriptionKinds(declarations).find((candidate) => candidate.mode === mode);
 }
 
-export interface AddMenuItem {
+export interface AddMenuItem<Choice extends string = AddMode> {
   id: string;
   label: string;
   dialogTitle: string;
-  mode: AddMode | null;
+  mode: Choice | null;
+  needsNetwork: boolean;
 }
 
-export const DOCUMENT_ADD_ITEMS: readonly AddMenuItem[] = [
-  { id: 'url', label: '網址', dialogTitle: '加入網址', mode: 'url' },
-  { id: 'file', label: '檔案', dialogTitle: '加入檔案', mode: null },
-  { id: 'note', label: '寫筆記', dialogTitle: '寫筆記', mode: null },
+export type DocumentAddChoice = AddMode | 'note';
+
+export const DOCUMENT_ADD_ITEMS: readonly AddMenuItem<DocumentAddChoice>[] = [
+  { id: 'url', label: '網址', dialogTitle: '加入網址', mode: 'url', needsNetwork: true },
+  { id: 'file', label: '檔案', dialogTitle: '加入檔案', mode: null, needsNetwork: false },
+  { id: 'note', label: '寫筆記', dialogTitle: '寫筆記', mode: 'note', needsNetwork: false },
 ];
 
 export const PLANNED_SUBSCRIPTION_TYPES: readonly { type: string; label: string }[] = [
@@ -39,7 +41,7 @@ export const PLANNED_SUBSCRIPTION_TYPES: readonly { type: string; label: string 
 ];
 
 function kindItem({ kind, mode }: SubscriptionKind): AddMenuItem {
-  return { id: mode, label: kind.label, dialogTitle: `訂閱 ${kind.label}`, mode };
+  return { id: mode, label: kind.label, dialogTitle: `訂閱 ${kind.label}`, mode, needsNetwork: true };
 }
 
 export function subscriptionAddItems(declarations: SourceDeclarations): AddMenuItem[] {
@@ -49,7 +51,7 @@ export function subscriptionAddItems(declarations: SourceDeclarations): AddMenuI
     ...kinds.filter(({ declaration }) => !planned.has(declaration.id)).map(kindItem),
     ...PLANNED_SUBSCRIPTION_TYPES.flatMap(({ type, label }) => {
       const offered = kinds.filter(({ declaration }) => declaration.id === type);
-      return offered.length > 0 ? offered.map(kindItem) : [{ id: type, label, dialogTitle: `訂閱 ${label}`, mode: null }];
+      return offered.length > 0 ? offered.map(kindItem) : [{ id: type, label, dialogTitle: `訂閱 ${label}`, mode: null, needsNetwork: true }];
     }),
   ];
 }
@@ -60,10 +62,18 @@ export function addDialogTitles(declarations: SourceDeclarations): Record<AddMod
 
 export function addPlaceholder(declarations: SourceDeclarations, mode: AddMode): string {
   const subscription = subscriptionKindOf(declarations, mode);
-  if (subscription) return subscription.declaration.prompts.subscriptionPlaceholder;
-  const single = declarations.list.filter((declaration) => declaration.kinds.some((kind) => kind.capability === 'single'));
+  if (subscription) return subscription.declaration.urlCollection.prompts.subscriptionPlaceholder;
+  const single = declarations.urlCollecting.filter((declaration) => declaration.urlCollection.kinds.some((kind) => kind.capability === 'single'));
   const [only, ...others] = single;
-  return only && others.length === 0 ? only.prompts.itemPlaceholder : '貼上網址';
+  return only && others.length === 0 ? only.urlCollection.prompts.itemPlaceholder : '貼上網址';
+}
+
+export function unavailableOffline(item: Pick<AddMenuItem, 'needsNetwork'>, offline: boolean): boolean {
+  return offline && item.needsNetwork;
+}
+
+export function menuUnavailableOffline(items: readonly Pick<AddMenuItem, 'needsNetwork'>[], offline: boolean): boolean {
+  return items.every((item) => unavailableOffline(item, offline));
 }
 
 export function unsupportedText(item: Pick<AddMenuItem, 'label'>): string {
@@ -78,9 +88,9 @@ export interface AddMismatch {
 
 export function addMismatch(declarations: SourceDeclarations, mode: AddMode, recognition: Pick<UrlRecognition, 'kind'> & Partial<Pick<UrlRecognition, 'sourceType' | 'status'>>): AddMismatch | null {
   if (!recognition.kind || recognition.status === 'unsupported') return null;
-  const owner = recognition.sourceType ? declarations.get(recognition.sourceType) : undefined;
-  const candidates = owner ? [owner] : declarations.list;
-  const found = candidates.flatMap((declaration) => declaration.kinds
+  const owner = declarations.urlCollecting.find((declaration) => declaration.id === recognition.sourceType);
+  const candidates = owner ? [owner] : declarations.urlCollecting;
+  const found = candidates.flatMap((declaration) => declaration.urlCollection.kinds
     .filter((kind) => kind.id === recognition.kind).map((kind) => ({ declaration, kind })))[0];
   if (!found) return null;
   const { declaration, kind } = found;

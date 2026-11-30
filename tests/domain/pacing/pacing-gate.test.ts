@@ -301,7 +301,7 @@ describe('a group without cooldowns (RSS)', () => {
     directories.push(directory);
     const statePath = path.join(directory, 'rss-pacing.json');
     const h = harness();
-    const gate = await PacingGate.open(rssDefinition.pacing!, { ...h.options, statePath });
+    const gate = await PacingGate.open(rssDefinition.urlCollection.pacing!, { ...h.options, statePath });
     const events: PacingEvent[] = [];
     gate.subscribe((event) => events.push(event));
 

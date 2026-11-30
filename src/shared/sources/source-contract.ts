@@ -1,6 +1,6 @@
-import type { ContentExtent, DocumentMetadata } from '../documents/document-types.js';
-import type { SourceTypeInfo } from './source-info-types.js';
-import type { SourceSettings, SubscriptionSettings } from '../subscriptions/subscription-types.js';
+import type { ContentExtent, DocumentMetadata, DocumentSourceType } from '../documents/document-types.js';
+import type { SourceKindInfo, SourceSettingField } from './source-info-types.js';
+import type { SourceSettings } from '../subscriptions/subscription-types.js';
 
 /** `key` is unique within its source type; `url` is the item's canonical address; `title` is null until the source reports it. */
 export interface ItemRef {
@@ -70,11 +70,14 @@ export interface ItemDeclaration {
    * address is known only from the listing or capture that reported it.
    */
   urlForKey?(key: string): string;
-  openOriginalLabel: string;
+  /** The reader's link to a document's address; absent for a type whose documents have no address. */
+  openOriginalLabel?: string;
 }
 
 export interface SubscriptionDeclaration<S extends SourceSettings = SourceSettings> {
   targetNoun: string;
+  /** The settings form's fields, in order; the HTTP API lists them as the type's `settings`. */
+  fields: SourceSettingField[];
   defaults: S;
   /** Whether a stored value is a complete, valid set of settings. */
   isValidSettings(value: unknown): boolean;
@@ -102,26 +105,47 @@ export interface InputPrompts {
   itemCardText: string;
 }
 
+/** `check` and `add` name the jobs of a type with subscriptions. */
 export interface JobKindNames {
   item: string;
   check?: string;
   add?: string;
 }
 
-export interface SourcePluginDeclaration<S extends SourceSettings = SourceSettings> extends SourceTypeInfo {
-  item: ItemDeclaration;
-  subscription?: SubscriptionDeclaration<S>;
-  jobKindNames: JobKindNames;
-  failureLabels?: Readonly<Record<string, string>>;
-  /** A line of type-specific details the reader shows under a document's title; null shows nothing. */
-  documentDetailLine?(document: DocumentMetadata): string | null;
+/**
+ * Collecting items of a type from their addresses: which addresses the type owns, what they ask for,
+ * and the jobs that capture them. A type with subscriptions collects their items this way too.
+ */
+export interface UrlCollectionDeclaration<S extends SourceSettings = SourceSettings> {
+  /** What the type offers to collect, as the HTTP API lists it. */
+  kinds: SourceKindInfo[];
+  requiresLogin: boolean;
   prompts: InputPrompts;
+  jobKindNames: JobKindNames;
   /** Whether the input belongs to this type, decided by syntax alone. */
   owns(input: string, url: URL | null): boolean;
   /** What an owned address asks for; throws `invalid_url` or `unsupported_url` with the reason. */
   classify(input: string): InputClass;
   /** A single item's address as an item; throws `invalid_url` with the reason when it is not one. */
   parseItem(url: string): ItemRef;
+  subscription?: SubscriptionDeclaration<S>;
+}
+
+/**
+ * A source type: what its documents are, and the ways it gets them. Every type declares its documents;
+ * `urlCollection` is the one way a plugin declares. Notes are the built-in type without it: the core
+ * creates notes itself, and the type declares only what a note document is.
+ */
+export interface SourcePluginDeclaration<S extends SourceSettings = SourceSettings> {
+  id: DocumentSourceType;
+  label: string;
+  icon: string;
+  item: ItemDeclaration;
+  /** A line of type-specific details the reader shows under a document's title; null shows nothing. */
+  documentDetailLine?(document: DocumentMetadata): string | null;
+  /** Words for the type's own failure codes, whichever way of getting documents reports them. */
+  failureLabels?: Readonly<Record<string, string>>;
+  urlCollection?: UrlCollectionDeclaration<S>;
 }
 
 export interface PacingDeclaration {
@@ -153,25 +177,53 @@ export interface FrontmatterCodec {
   read(collector: Record<string, unknown>): Record<string, unknown> | null;
 }
 
-export interface SourceDefinition<S extends SourceSettings = SourceSettings> extends SourcePluginDeclaration<S> {
+export interface SubscriptionDefinition<S extends SourceSettings = SourceSettings> extends SubscriptionDeclaration<S> {
+  storage: SubscriptionStorage;
+}
+
+export interface UrlCollectionDefinition<S extends SourceSettings = SourceSettings> extends Omit<UrlCollectionDeclaration<S>, 'subscription'> {
   classifyFailure(error: { code: string }): FailureClass;
   pacing: PacingDeclaration | null;
-  storage: SubscriptionStorage | null;
-  frontmatter: FrontmatterCodec;
-  errorStatus?: Readonly<Record<string, number>>;
+  subscription?: SubscriptionDefinition<S>;
 }
+
+export interface SourceDefinition<S extends SourceSettings = SourceSettings> extends Omit<SourcePluginDeclaration<S>, 'urlCollection'> {
+  frontmatter: FrontmatterCodec;
+  /** HTTP statuses of the type's own error codes. */
+  errorStatus?: Readonly<Record<string, number>>;
+  urlCollection?: UrlCollectionDefinition<S>;
+}
+
+/** A server definition of a type with subscriptions. */
+export type SubscribingDefinition<S extends SourceSettings = SourceSettings> = SourceDefinition<S>
+  & { urlCollection: UrlCollectionDefinition<S> & { subscription: SubscriptionDefinition<S> } };
 
 export interface SourceLogin {
   status(): 'signed_in' | 'required';
 }
 
-export interface SourcePlugin<S extends SourceSettings = SourceSettings> extends SourceDefinition<S> {
-  captureItem(ref: ItemRef, context: RequestContext): Promise<CapturedItem>;
-  resolveTarget?(url: string, context: RequestContext): Promise<SubscriptionTarget>;
+export interface SubscriptionPlugin<S extends SourceSettings = SourceSettings> extends SubscriptionDefinition<S> {
+  resolveTarget(url: string, context: RequestContext): Promise<SubscriptionTarget>;
   /** The target's items, newest first; the core stops reading once it has what one check needs. */
-  listSubscriptionItems?(target: SubscriptionTarget, context: RequestContext): AsyncIterable<ListedItem>;
-  login?: SourceLogin;
+  listSubscriptionItems(target: SubscriptionTarget, context: RequestContext): AsyncIterable<ListedItem>;
 }
+
+export interface UrlCollectionPlugin<S extends SourceSettings = SourceSettings> extends Omit<UrlCollectionDefinition<S>, 'subscription'> {
+  captureItem(ref: ItemRef, context: RequestContext): Promise<CapturedItem>;
+  login?: SourceLogin;
+  subscription?: SubscriptionPlugin<S>;
+}
+
+export interface SourcePlugin<S extends SourceSettings = SourceSettings> extends Omit<SourceDefinition<S>, 'urlCollection'> {
+  urlCollection?: UrlCollectionPlugin<S>;
+}
+
+/** A plugin of a type that collects by address. */
+export type UrlCollectingPlugin<S extends SourceSettings = SourceSettings> = SourcePlugin<S> & { urlCollection: UrlCollectionPlugin<S> };
+
+/** A plugin of a type with subscriptions. */
+export type SubscribingPlugin<S extends SourceSettings = SourceSettings> = SourcePlugin<S>
+  & { urlCollection: UrlCollectionPlugin<S> & { subscription: SubscriptionPlugin<S> } };
 
 export interface RequestChannel {
   run<T>(priority: 'interactive' | 'background', request: () => Promise<T>, signal?: AbortSignal): Promise<T>;

@@ -11,7 +11,8 @@ import {
 import { publishedSince } from '../../../src/shared/documents/published.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 
-const { fields, subscription } = rangeSettings({ intervalMinutes: 30, backfillDays: 30, backfillMaxItems: 10 }, { noun: '影片', measureWord: '支' });
+const subscription = rangeSettings({ intervalMinutes: 30, backfillDays: 30, backfillMaxItems: 10 }, { noun: '影片', measureWord: '支' });
+const { fields } = subscription;
 const field = (key: string) => fields.find((candidate) => candidate.key === key)!;
 const declared = { targetNoun: '頻道', ...subscription };
 
@@ -58,11 +59,10 @@ describe('range settings fields', () => {
   });
 
   it('gives every subscribing type a documentStatus field, starting as published, without the type declaring it', () => {
-    const common = withCommonSettings({ settings: fields, subscription: declared });
+    const common = withCommonSettings(declared);
     expect(fields.map((candidate) => candidate.key)).not.toContain('documentStatus');
-    expect(common.settings.map((candidate) => candidate.key)).toEqual([...fields.map((candidate) => candidate.key), 'documentStatus']);
-    expect(common.subscription?.defaults).toEqual({ ...subscription.defaults, documentStatus: 'published' });
-    expect(withCommonSettings({ settings: [] })).toEqual({ settings: [] });
+    expect(common.fields.map((candidate) => candidate.key)).toEqual([...fields.map((candidate) => candidate.key), 'documentStatus']);
+    expect(common.defaults).toEqual({ ...subscription.defaults, documentStatus: 'published' });
   });
 
   it.each([
@@ -72,14 +72,14 @@ describe('range settings fields', () => {
     ['Draft', false],
     [undefined, false],
   ])('accepts only published or draft as documentStatus, so a subscription saves documents in a status the Vault knows: %s → %s', (value, valid) => {
-    const common = withCommonSettings({ settings: fields, subscription: declared }).subscription!;
+    const common = withCommonSettings(declared);
     expect(common.isValidSettings({ ...subscription.defaults, documentStatus: value })).toBe(valid);
     if (valid) expect(common.parseSettingsPatch({ documentStatus: value })).toEqual({ documentStatus: value });
     else expect(rejection(() => common.parseSettingsPatch({ documentStatus: value }))).toEqual({ code: 'invalid_request', message: '預設狀態必須是 published、draft 之一。' });
   });
 
   it('reads the type\'s own fields of a patch by the type, beside documentStatus', () => {
-    const common = withCommonSettings({ settings: fields, subscription: declared }).subscription!;
+    const common = withCommonSettings(declared);
     expect(common.parseSettingsPatch({ backfillDays: 14, documentStatus: 'draft' })).toEqual({ backfillDays: 14, documentStatus: 'draft' });
     expect(rejection(() => common.parseSettingsPatch({ backfillDays: 61, documentStatus: 'draft' })).code).toBe('invalid_request');
     expect(rejection(() => common.parseSettingsPatch({})).code).toBe('invalid_request');

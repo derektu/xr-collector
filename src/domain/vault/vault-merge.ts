@@ -75,7 +75,7 @@ async function settingsOf(sources: SourceRegistry, files: LocalFiles): Promise<S
     const read = exchange.read(value);
     const ids = new Set<string>();
     for (const { id } of read.subscriptions) {
-      if (ids.has(id)) throw new CollectorError('invalid_request', `${sources.require(exchange.type).subscription!.targetNoun} ID 重複：${id}`);
+      if (ids.has(id)) throw new CollectorError('invalid_request', `${sources.requireSubscribing(exchange.type).urlCollection.subscription.targetNoun} ID 重複：${id}`);
       ids.add(id);
     }
     subscriptions.set(exchange.type, { ...read, exchange, value });

@@ -54,7 +54,7 @@ export class SubscriptionRecorder implements SubscriptionPort {
   add(type: string, target: SubscriptionTarget, options: { enabled?: boolean; settings?: Partial<SubscriptionSettings> } = {}): RecordedSubscription {
     const subscription: RecordedSubscription = {
       type, id: target.id, title: target.title, url: target.url, enabled: options.enabled ?? true,
-      settings: { ...this.sources.require(type).subscription!.defaults, ...options.settings } as SubscriptionSettings,
+      settings: { ...this.sources.requireSubscribing(type).urlCollection.subscription.defaults, ...options.settings } as SubscriptionSettings,
       excluded: new Set(),
     };
     this.subscriptions.set(key(type, target.id), subscription);
@@ -79,7 +79,7 @@ export class SubscriptionRecorder implements SubscriptionPort {
     if (!subscription?.enabled) return { stopped: subscription ? 'subscription_paused' : 'subscription_removed' };
     return checkPlan(
       { id: subscription.id, title: subscription.title, url: subscription.url },
-      this.sources.require(type).subscription!.checkRange(subscription.settings, at),
+      this.sources.requireSubscribing(type).urlCollection.subscription.checkRange(subscription.settings, at),
       new Set(subscription.excluded),
       subscription.settings.documentStatus,
     );

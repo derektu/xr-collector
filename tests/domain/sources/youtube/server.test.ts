@@ -15,7 +15,7 @@ describe('the listing a check reads', () => {
     const discover = vi.fn(async (_target: unknown, page: ListingPage) => videos.slice(page.offset, page.offset + page.limit));
     const source = youtubePlugin({ capture: vi.fn(), resolveChannel: vi.fn(), discover });
     const keys: string[] = [];
-    for await (const item of source.listSubscriptionItems!(channel, {})) keys.push(item.key);
+    for await (const item of source.urlCollection.subscription.listSubscriptionItems(channel, {})) keys.push(item.key);
     expect(keys).toEqual(videos.map((video) => video.id));
     expect(discover).toHaveBeenCalledTimes(2);
   });

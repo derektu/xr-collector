@@ -1,4 +1,4 @@
-import type { SourcePluginDeclaration, SubscriptionDeclaration } from './source-contract.js';
+import type { SubscriptionDeclaration } from './source-contract.js';
 import { intervalLabel } from '../subscriptions/check-interval.js';
 import { CollectorError } from '../lib/collector-error.js';
 import type { ChoiceSettingField, SourceSettingField } from './source-info-types.js';
@@ -76,10 +76,8 @@ export function parseSettingsPatch(
   return value as Partial<SubscriptionSettings>;
 }
 
-export function rangeSettings(defaults: RangeSettings, item: { noun: string; measureWord: string }): {
-  fields: SourceSettingField[];
-  subscription: Pick<SubscriptionDeclaration<RangeSettings>, 'defaults' | 'isValidSettings' | 'parseSettingsPatch' | 'describeSettings' | 'checkRange' | 'sentence'>;
-} {
+export function rangeSettings(defaults: RangeSettings, item: { noun: string; measureWord: string }):
+  Pick<SubscriptionDeclaration<RangeSettings>, 'fields' | 'defaults' | 'isValidSettings' | 'parseSettingsPatch' | 'describeSettings' | 'checkRange' | 'sentence'> {
   const fields: SourceSettingField[] = [
     {
       input: 'choice', key: 'intervalMinutes', label: '檢查頻率', default: defaults.intervalMinutes,
@@ -93,34 +91,29 @@ export function rangeSettings(defaults: RangeSettings, item: { noun: string; mea
   ];
   return {
     fields,
-    subscription: {
-      defaults,
-      isValidSettings: (value) => isValidSettings(fields, value),
-      parseSettingsPatch: (value, options) => parseSettingsPatch(fields, value, options) as Partial<RangeSettings>,
-      describeSettings: (settings) => `最近 ${settings.backfillDays} 天內最新的 ${settings.backfillMaxItems} ${item.measureWord}${item.noun}`,
-      checkRange: (settings, now) => ({ since: new Date(now.getTime() - settings.backfillDays * DAY_MS), maxItems: settings.backfillMaxItems }),
-      sentence: ['收集最近', { field: 'backfillDays' }, '內最新的', { field: 'backfillMaxItems' }],
-    },
+    defaults,
+    isValidSettings: (value) => isValidSettings(fields, value),
+    parseSettingsPatch: (value, options) => parseSettingsPatch(fields, value, options) as Partial<RangeSettings>,
+    describeSettings: (settings) => `最近 ${settings.backfillDays} 天內最新的 ${settings.backfillMaxItems} ${item.measureWord}${item.noun}`,
+    checkRange: (settings, now) => ({ since: new Date(now.getTime() - settings.backfillDays * DAY_MS), maxItems: settings.backfillMaxItems }),
+    sentence: ['收集最近', { field: 'backfillDays' }, '內最新的', { field: 'backfillMaxItems' }],
   };
 }
 
-type DeclaredSettings = Pick<SourcePluginDeclaration, 'settings' | 'subscription'>;
+type CommonSettingsParts = 'fields' | 'defaults' | 'isValidSettings' | 'parseSettingsPatch';
 
-export type WithCommonSettings<D extends DeclaredSettings> = Omit<D, 'subscription'> & { subscription?: SubscriptionDeclaration<SubscriptionSettings> };
+/** A subscription block whose settings gained the ones every subscribing type has. */
+export type WithCommonSubscription<T extends SubscriptionDeclaration> = Omit<T, CommonSettingsParts>
+  & Pick<SubscriptionDeclaration<SubscriptionSettings>, CommonSettingsParts>;
 
 /**
- * `declaration` with the settings every subscribing source type has besides its own: the field list,
- * defaults, validation and patch reading gain `documentStatus`, `published` for a new subscription.
- * A declaration without subscriptions is returned as it is.
+ * `own` with the settings every subscribing source type has besides its own: the field list, defaults,
+ * validation and patch reading gain `documentStatus`, `published` for a new subscription.
  */
-export function withCommonSettings<D extends DeclaredSettings>(declaration: D): WithCommonSettings<D> {
-  const own = declaration.subscription;
-  if (!own) {
-    const { subscription: _none, ...rest } = declaration;
-    return rest;
-  }
-  const subscription: SubscriptionDeclaration<SubscriptionSettings> = {
+export function withCommonSettings<T extends SubscriptionDeclaration>(own: T): WithCommonSubscription<T> {
+  return {
     ...own,
+    fields: [...own.fields, DOCUMENT_STATUS_FIELD],
     defaults: { ...own.defaults, documentStatus: 'published' },
     isValidSettings(value) {
       if (!isPlainObject(value)) return false;
@@ -133,5 +126,4 @@ export function withCommonSettings<D extends DeclaredSettings>(declaration: D): 
       return { ...own.parseSettingsPatch(rest, { allowEmpty: true }), documentStatus: requestedDocumentStatus(documentStatus) };
     },
   };
-  return { ...declaration, settings: [...declaration.settings, DOCUMENT_STATUS_FIELD], subscription };
 }

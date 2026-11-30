@@ -19,7 +19,7 @@ describe('source declarations', () => {
   });
 
   it('names a type\'s subscriptions by its subscription kind, else by the type\'s label, else by its ID', () => {
-    const singleOnly = { ...fake2, kinds: fake2.kinds.filter((kind) => kind.capability !== 'subscription') };
+    const singleOnly = { ...fake2, urlCollection: { ...fake2.urlCollection, kinds: fake2.urlCollection.kinds.filter((kind) => kind.capability !== 'subscription') } };
     const declarations = new SourceDeclarations([fake, singleOnly]);
     expect(declarations.subscriptionKindLabel('fake')).toBe('fake 動態');
     expect(declarations.subscriptionKindLabel('fake2')).toBe('Fake fake2');

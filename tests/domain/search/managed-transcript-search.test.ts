@@ -275,7 +275,7 @@ describe('ManagedTranscriptSearch', () => {
           hits: [{
             id: document.id, type: document.type, sourceType: document.sourceType,
             sourceId: document.sourceId, sourceUrl: document.sourceUrl, title: document.title,
-            publisherId: document.publisher.id, publisherName: document.publisher.name,
+            publisherId: document.publisher?.id ?? null, publisherName: document.publisher?.name ?? null,
             publishedAt: document.publishedAt, collectedAt: document.collectedAt,
             youtube: document.youtube, bodyMarkdown: document.bodyMarkdown,
             _matchesPosition: { searchBodyMarkdown: [{ start: 0, length: 2 }] },

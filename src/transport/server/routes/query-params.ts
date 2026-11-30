@@ -1,5 +1,5 @@
 import { CollectorError } from '../../../shared/lib/collector-error.js';
-import type { DocumentContentEdit, DocumentFilter, DocumentStatus } from '../../../shared/documents/document-types.js';
+import type { DocumentContentEdit, DocumentFilter, DocumentStatus, NewNote } from '../../../shared/documents/document-types.js';
 import { parseDocumentStatus } from '../../../shared/documents/document-status.js';
 import type { SourceRegistry } from '../../../shared/sources/source-registry.js';
 
@@ -45,16 +45,39 @@ export function requestedStatus(value: unknown): DocumentStatus {
   return status;
 }
 
-export function requestedContentEdit(body: unknown): DocumentContentEdit {
-  const fields = typeof body === 'object' && body !== null ? body as Record<string, unknown> : {};
-  const { title, bodyMarkdown, updatedAt } = fields;
-  if (typeof updatedAt !== 'string') throw new CollectorError('invalid_request', 'updatedAt 必填：讀取文件時拿到的 updatedAt。');
-  if (title !== undefined && (typeof title !== 'string' || title.trim() === '' || /[\r\n]/u.test(title))) {
+function bodyFields(body: unknown): Record<string, unknown> {
+  return typeof body === 'object' && body !== null ? body as Record<string, unknown> : {};
+}
+
+function requestedTitle(title: unknown): string {
+  if (typeof title !== 'string' || title.trim() === '' || /[\r\n]/u.test(title)) {
     throw new CollectorError('invalid_request', 'title 必須是不含換行、不是空白的文字。');
   }
+  return title.trim();
+}
+
+export function requestedContentEdit(body: unknown): DocumentContentEdit {
+  const { title, bodyMarkdown, status, updatedAt } = bodyFields(body);
+  if (typeof updatedAt !== 'string') throw new CollectorError('invalid_request', 'updatedAt 必填：讀取文件時拿到的 updatedAt。');
+  const editedTitle = title === undefined ? undefined : requestedTitle(title);
   if (bodyMarkdown !== undefined && typeof bodyMarkdown !== 'string') throw new CollectorError('invalid_request', 'bodyMarkdown 必須是文字。');
-  if (title === undefined && bodyMarkdown === undefined) throw new CollectorError('invalid_request', 'title 與 bodyMarkdown 至少要帶一個。');
-  return { ...(title !== undefined ? { title: title.trim() } : {}), ...(bodyMarkdown !== undefined ? { bodyMarkdown } : {}), updatedAt };
+  const editedStatus = status === undefined ? undefined : requestedStatus(status);
+  if (title === undefined && bodyMarkdown === undefined && status === undefined) {
+    throw new CollectorError('invalid_request', 'title、bodyMarkdown 與 status 至少要帶一個。');
+  }
+  return {
+    ...(editedTitle !== undefined ? { title: editedTitle } : {}),
+    ...(bodyMarkdown !== undefined ? { bodyMarkdown } : {}),
+    ...(editedStatus !== undefined ? { status: editedStatus } : {}),
+    updatedAt,
+  };
+}
+
+export function requestedNote(body: unknown): NewNote {
+  const { title, bodyMarkdown, status } = bodyFields(body);
+  const noteTitle = requestedTitle(title);
+  if (typeof bodyMarkdown !== 'string') throw new CollectorError('invalid_request', 'bodyMarkdown 必須是文字。');
+  return { title: noteTitle, bodyMarkdown, status: status === undefined ? 'draft' : requestedStatus(status) };
 }
 
 export function documentFilter(sources: SourceRegistry, query: Record<string, string | undefined>): DocumentFilter {

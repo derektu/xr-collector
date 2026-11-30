@@ -1,27 +1,21 @@
 import type { CheckFailures, ItemFailureEntry, SubscriptionRecord } from '../../shared/subscriptions/subscription-types.js';
-import type { SourceDefinition } from '../../shared/sources/source-contract.js';
+import type { SubscriptionDefinition } from '../../shared/sources/source-contract.js';
 
-
-export type SubscriptionFileSpec = Pick<SourceDefinition, 'storage' | 'subscription'>;
+export type SubscriptionFileSpec = Pick<SubscriptionDefinition, 'storage' | 'isValidSettings'>;
 
 export interface SubscriptionRemoval { id: string; title: string; url: string; removedAt: string }
 export interface ScheduleFile { version: 2; enabled: boolean }
 
 export class InvalidSubscriptionFile extends Error {}
 
-function storageOf(spec: SubscriptionFileSpec) {
-  if (!spec.storage || !spec.subscription) throw new Error('The source type has no subscriptions');
-  return { storage: spec.storage, subscription: spec.subscription };
-}
-
 export function subscriptionsFromJson(spec: SubscriptionFileSpec, value: unknown): SubscriptionRecord[] {
   if (value === undefined) return [];
-  const { storage, subscription } = storageOf(spec);
+  const { storage } = spec;
   const file = value as Record<string, unknown> | null;
   const stored = file && typeof file === 'object' ? file[storage.listKey] : undefined;
   const list = Array.isArray(stored) ? stored.map(withDocumentStatus) : null;
   if (!file || typeof file !== 'object' || file.version !== storage.version || !list
-    || !list.every((entry) => isRecord(entry, storage.outOfRangeKeyField, subscription.isValidSettings))) {
+    || !list.every((entry) => isRecord(entry, storage.outOfRangeKeyField, (settings) => spec.isValidSettings(settings)))) {
     throw new InvalidSubscriptionFile(`Invalid ${storage.description} settings`);
   }
   return list as SubscriptionRecord[];
@@ -41,7 +35,7 @@ export function removalsFromJson(spec: SubscriptionFileSpec, value: unknown): Su
   const removed = (value as { removed?: unknown } | undefined)?.removed;
   if (removed === undefined) return [];
   if (!Array.isArray(removed) || !removed.every(isRemoval)) {
-    throw new InvalidSubscriptionFile(`Invalid ${storageOf(spec).storage.description} settings`);
+    throw new InvalidSubscriptionFile(`Invalid ${spec.storage.description} settings`);
   }
   return removed;
 }
@@ -49,7 +43,7 @@ export function removalsFromJson(spec: SubscriptionFileSpec, value: unknown): Su
 export function subscriptionsToJson(
   spec: SubscriptionFileSpec, current: unknown, subscriptions: SubscriptionRecord[], removed?: SubscriptionRemoval[],
 ): Record<string, unknown> {
-  const { storage } = storageOf(spec);
+  const { storage } = spec;
   const top = current && typeof current === 'object' && !Array.isArray(current) ? current as Record<string, unknown> : {};
   const { removed: kept, ...rest } = top;
   const next: Record<string, unknown> = { ...rest, version: storage.version, [storage.listKey]: subscriptions };

@@ -3,10 +3,11 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { findFeedLinks } from '../../../../src/domain/sources/rss/discovery.js';
 import { decode, fetchText } from '../../../../src/domain/sources/rss/http.js';
 import { articleKey, FEED_CACHE_MS, rssDefinition, rssPlugin, subscriptionId } from '../../../../src/domain/sources/rss/server.js';
-import { rssDeclaration } from '../../../../src/domain/sources/rss/shared.js';
-import type { ListedItem, SourcePlugin, SourcePluginDeclaration, SubscriptionTarget } from '../../../../src/shared/sources/source-contract.js';
+import { rssUrlCollection } from '../../../../src/domain/sources/rss/shared.js';
+import type { ListedItem, SourcePluginDeclaration, SubscribingPlugin, SubscriptionTarget } from '../../../../src/shared/sources/source-contract.js';
 import { SOURCE_DECLARATIONS } from '../../../../src/app/plugins/declarations.js';
-import { addressOwner } from '../../../../src/domain/sources/source-types.js';
+import { addressOwner, sourceTypeDeclarations } from '../../../../src/domain/sources/source-types.js';
+import { SourceDeclarations } from '../../../../src/shared/sources/source-registry.js';
 import { atom, page, rss2, SyntheticFeeds } from '../../../support/synthetic-feeds.js';
 
 let feeds: SyntheticFeeds;
@@ -17,9 +18,9 @@ const now = Date.now();
 const ago = (days: number) => new Date(now - days * 86_400_000);
 const plugin = (clock?: { now: number }) => rssPlugin((url, context) => fetchText(url, context.signal), clock ? { now: () => clock.now } : {});
 
-async function listed(source: SourcePlugin, target: SubscriptionTarget): Promise<ListedItem[]> {
+async function listed(source: SubscribingPlugin, target: SubscriptionTarget): Promise<ListedItem[]> {
   const items: ListedItem[] = [];
-  for await (const item of source.listSubscriptionItems!(target, {})) items.push(item);
+  for await (const item of source.urlCollection.subscription.listSubscriptionItems(target, {})) items.push(item);
   return items;
 }
 
@@ -36,8 +37,8 @@ describe('finding the feed of an address (R11-T4)', () => {
     feeds.set('/feed.xml', { body: rss2('【合成】部落格', [{ title: '文一', guid: 'g1', publishedAt: ago(1) }]) });
     feeds.set('/', { body: page('首頁', [{ href: '/feed.xml' }]), contentType: 'text/html; charset=utf-8' });
     const source = plugin();
-    const direct = await source.resolveTarget!(feeds.url('/feed.xml'), {});
-    const viaPage = await source.resolveTarget!(feeds.url('/'), {});
+    const direct = await source.urlCollection.subscription.resolveTarget(feeds.url('/feed.xml'), {});
+    const viaPage = await source.urlCollection.subscription.resolveTarget(feeds.url('/'), {});
     expect(direct).toEqual({ id: subscriptionId(feeds.url('/feed.xml')), title: '【合成】部落格', url: feeds.url('/feed.xml') });
     expect(viaPage).toEqual(direct);
   });
@@ -46,26 +47,27 @@ describe('finding the feed of an address (R11-T4)', () => {
     feeds.set('/plain', { body: page('沒有 feed', []), contentType: 'text/html' });
     feeds.set('/broken', { body: page('壞連結', [{ href: '/missing.xml' }]), contentType: 'text/html' });
     const source = plugin();
-    await expect(source.resolveTarget!(feeds.url('/plain'), {})).rejects.toMatchObject({ code: 'invalid_subscription', message: '這個網址沒有 RSS feed。' });
-    await expect(source.resolveTarget!(feeds.url('/broken'), {})).rejects.toMatchObject({ code: 'feed_not_found' });
-    await expect(source.resolveTarget!(feeds.url('/nothing'), {})).rejects.toMatchObject({ code: 'feed_not_found' });
+    await expect(source.urlCollection.subscription.resolveTarget(feeds.url('/plain'), {})).rejects.toMatchObject({ code: 'invalid_subscription', message: '這個網址沒有 RSS feed。' });
+    await expect(source.urlCollection.subscription.resolveTarget(feeds.url('/broken'), {})).rejects.toMatchObject({ code: 'feed_not_found' });
+    await expect(source.urlCollection.subscription.resolveTarget(feeds.url('/nothing'), {})).rejects.toMatchObject({ code: 'feed_not_found' });
   });
 
   it('owns every web address and classifies it as a subscription', () => {
-    const own = (input: string) => rssDeclaration.owns(input, (() => { try { return new URL(input); } catch { return null; } })());
+    const own = (input: string) => rssUrlCollection.owns(input, (() => { try { return new URL(input); } catch { return null; } })());
     expect(own('https://example.com/feed')).toBe(true);
     expect(own('http://example.com/')).toBe(true);
     expect(own('https://www.youtube.com/@someone')).toBe(true);
     expect(own('ftp://example.com/feed')).toBe(false);
     expect(own('not a url')).toBe(false);
-    expect(rssDeclaration.classify('https://example.com/feed#top')).toEqual({ kind: 'subscription', url: 'https://example.com/feed' });
-    expect(() => rssDeclaration.parseItem('https://example.com/a')).toThrow(expect.objectContaining({ code: 'invalid_url' }));
+    expect(rssUrlCollection.classify('https://example.com/feed#top')).toEqual({ kind: 'subscription', url: 'https://example.com/feed' });
+    expect(() => rssUrlCollection.parseItem('https://example.com/a')).toThrow(expect.objectContaining({ code: 'invalid_url' }));
   });
 });
 
 describe('the type an address belongs to', () => {
   it('is the first type in the list that owns it, so RSS, last in the product list, keeps no address another type owns', () => {
-    const owner = (input: string, list: readonly SourcePluginDeclaration[] = SOURCE_DECLARATIONS) => addressOwner(input, list).owner?.id;
+    const owner = (input: string, list: readonly SourcePluginDeclaration[] = SOURCE_DECLARATIONS) =>
+      addressOwner(input, sourceTypeDeclarations(new SourceDeclarations(list))).owner?.id;
     expect(SOURCE_DECLARATIONS.at(-1)?.id).toBe('rss');
     expect(owner('https://www.youtube.com/@someone')).toBe('youtube');
     expect(owner('https://www.youtube.com/watch?v=dQw4w9WgXcQ')).toBe('youtube');
@@ -92,7 +94,7 @@ describe('reading a feed over HTTP (R11-T6)', () => {
     expect((await code('/junk')).code).toBe('feed_invalid');
     await expect(fetchText('http://127.0.0.1:9/feed')).rejects.toMatchObject({ code: 'network_error' });
     expect(['network_error', 'rate_limited', 'feed_not_found', 'feed_unavailable', 'feed_invalid', 'article_missing', 'whatever']
-      .map((errorCode) => rssDefinition.classifyFailure({ code: errorCode })))
+      .map((errorCode) => rssDefinition.urlCollection.classifyFailure({ code: errorCode })))
       .toEqual(['retry_now', 'retry_next_check', 'retry_next_check', 'retry_next_check', 'retry_next_check', 'retry_next_check', 'skip']);
   });
 
@@ -112,13 +114,13 @@ describe('collecting an article from its feed', () => {
       { title: '摘要', guid: 'g2', link: '/p/2', publishedAt: ago(2), summary: '<p>摘要</p>' },
     ]) });
     const source = plugin();
-    const target = await source.resolveTarget!(feeds.url('/feed.xml'), {});
+    const target = await source.urlCollection.subscription.resolveTarget(feeds.url('/feed.xml'), {});
     const items = await listed(source, target);
     expect(items.map((item) => [item.title, item.url, item.eligible])).toEqual([['全文', feeds.url('/p/1'), true], ['摘要', feeds.url('/p/2'), true]]);
     const before = feeds.requests.get('/feed.xml');
 
-    const full = await source.captureItem(items[0]!, { subscription: target });
-    const summary = await source.captureItem(items[1]!, { subscription: target });
+    const full = await source.urlCollection.captureItem(items[0]!, { subscription: target });
+    const summary = await source.urlCollection.captureItem(items[1]!, { subscription: target });
     expect(feeds.requests.get('/feed.xml')).toBe(before);
     expect(full).toEqual({
       key: items[0]!.key, sourceUrl: feeds.url('/p/1'), title: '全文', publisher: { id: target.id, name: '【合成】部落格' },
@@ -134,27 +136,27 @@ describe('collecting an article from its feed', () => {
     const key = articleKey(target.id, { identity: 'id:g1' });
 
     const restarted = plugin();
-    expect(await restarted.captureItem({ key, url: '', title: null }, { subscription: target })).toMatchObject({ title: '一' });
+    expect(await restarted.urlCollection.captureItem({ key, url: '', title: null }, { subscription: target })).toMatchObject({ title: '一' });
     expect(feeds.requests.get('/feed.xml')).toBe(1);
 
     const clock = { now };
     const source = plugin(clock);
     await listed(source, target);
     clock.now += FEED_CACHE_MS + 1;
-    await source.captureItem({ key, url: '', title: null }, { subscription: target });
+    await source.urlCollection.captureItem({ key, url: '', title: null }, { subscription: target });
     expect(feeds.requests.get('/feed.xml')).toBe(3);
 
     feeds.set('/feed.xml', { body: atom('站', []) });
-    await expect(plugin().captureItem({ key, url: '', title: null }, { subscription: target })).rejects.toMatchObject({ code: 'article_missing' });
-    await expect(source.captureItem({ key, url: '', title: null }, {})).rejects.toMatchObject({ code: 'invalid_url' });
+    await expect(plugin().urlCollection.captureItem({ key, url: '', title: null }, { subscription: target })).rejects.toMatchObject({ code: 'article_missing' });
+    await expect(source.urlCollection.captureItem({ key, url: '', title: null }, {})).rejects.toMatchObject({ code: 'invalid_url' });
   });
 
   it('skips an article published before the range at capture', async () => {
     feeds.set('/feed.xml', { body: rss2('站', [{ title: '舊', guid: 'old', publishedAt: ago(40), summary: '舊' }]) });
     const source = plugin();
-    const target = await source.resolveTarget!(feeds.url('/feed.xml'), {});
+    const target = await source.urlCollection.subscription.resolveTarget(feeds.url('/feed.xml'), {});
     const [item] = await listed(source, target);
-    await expect(source.captureItem(item!, { subscription: target, publishedNotBefore: ago(30).toISOString() }))
+    await expect(source.urlCollection.captureItem(item!, { subscription: target, publishedNotBefore: ago(30).toISOString() }))
       .rejects.toMatchObject({ code: 'out_of_range' });
   });
 });

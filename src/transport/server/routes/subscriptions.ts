@@ -42,7 +42,7 @@ export interface SubscriptionCollection {
 export interface SubscriptionRouteOptions {
   sources: SourceRegistry;
   subscriptions: readonly SubscriptionCollection[];
-  sourceTypes: SourceTypeDeclaration[];
+  recognizers: readonly SourceTypeDeclaration[];
   network: NetworkGuard;
   closing: AbortSignal;
   schedule?: ScheduleManagement;
@@ -51,17 +51,17 @@ export interface SubscriptionRouteOptions {
 }
 
 export function registerSubscriptionRoutes(app: FastifyInstance, options: SubscriptionRouteOptions): void {
-  const { sources, subscriptions, sourceTypes, network, closing } = options;
+  const { sources, subscriptions, recognizers, network, closing } = options;
 
   const collectionOf = (type: string): { collection: SubscriptionCollection; subscription: SubscriptionDeclaration; targetNoun: string } => {
     const collection = subscriptions.find((candidate) => candidate.type === type);
-    const subscription = sources.get(type)?.subscription;
+    const subscription = sources.subscription(type);
     if (!collection || !subscription) throw new CollectorError('subscription_not_found', '找不到這個訂閱。');
     return { collection, subscription, targetNoun: subscription.targetNoun };
   };
 
   const subscriptionAddress = (url: unknown): { type: string; input: string } & ReturnType<typeof collectionOf> => {
-    const { type, input } = ownedAddress(sources, requiredUrl(url, '請貼上要訂閱的網址。'));
+    const { type, input } = ownedAddress(recognizers, requiredUrl(url, '請貼上要訂閱的網址。'));
     if (!subscriptions.some((candidate) => candidate.type === type)) {
       throw new CollectorError('invalid_subscription', '這個網址不能訂閱。');
     }
@@ -132,12 +132,12 @@ export function registerSubscriptionRoutes(app: FastifyInstance, options: Subscr
     });
   }
 
-  serve(app, API_ROUTES.sourceTypes, async () => ({ sourceTypes: sourceTypes.map(sourceTypeInfo) }));
+  serve(app, API_ROUTES.sourceTypes, async () => ({ sourceTypes: sources.list.map(sourceTypeInfo) }));
 
   if (subscriptions.length > 0) {
     const activity = options.activity;
     const summarize = activity?.summary?.bind(activity);
-    const catalog = new SourceCatalog(sources, sourceTypes, subscriptions, async () => await options.collector?.list() ?? [],
+    const catalog = new SourceCatalog(sources, subscriptions, async () => await options.collector?.list() ?? [],
       summarize ? async (type, id) => {
         const summaries: ActivityCheckSummary[] = [];
         let cursor: string | undefined;
@@ -156,7 +156,7 @@ export function registerSubscriptionRoutes(app: FastifyInstance, options: Subscr
         throw new CollectorError('invalid_request', '請貼上要加入的網址。');
       }
       network.requireOnline();
-      return { recognition: await recognizeUrl(request.body.url, sourceTypes, { previewSubscription }) };
+      return { recognition: await recognizeUrl(request.body.url, recognizers, { previewSubscription }) };
     });
 
     serve(app, API_ROUTES.subscriptions, async (request: FastifyRequest<{ Querystring: Record<string, unknown> }>) => {

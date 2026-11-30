@@ -4,7 +4,10 @@ import { api } from '../api/api-client.js';
 import { ApiError } from '../api/api-error.js';
 import { ConfirmDeleteDocument } from './ConfirmDeleteDocument.js';
 import { ConfirmPurge } from './ConfirmPurge.js';
-import { collectedLabel, deletedLabel, publishedLabel, sourceUrlOfDocumentId, subtitleLabel } from './document-presentation.js';
+import {
+  NEW_NOTE_PATH, collectedLabel, createdLabel, deletedLabel, isNote, publishedLabel, sourceLabel, sourceUrlOfDocumentId, subtitleLabel,
+} from './document-presentation.js';
+import { leaveButtons, readerSaveButtons, type EditSituation, type SaveButton } from './save-actions.js';
 import { Icon } from '../shell/icons.js';
 import { MarkdownBody } from './MarkdownBody.js';
 import { DocumentEditor } from './DocumentEditor.js';
@@ -16,8 +19,10 @@ import { readUntil } from '../api/read-until.js';
 import { useUnmountSignal } from '../infra/lifecycle.js';
 import { changeHub, useChangeRead, useChanges } from '../infra/use-changes.js';
 import { useSourceDeclarations } from '../sources/source-declarations.js';
+import { NOTE_SOURCE_TYPE } from '../../../shared/documents/note.js';
 
 type ReaderState =
+  | { kind: 'new' }
   | { kind: 'loading' }
   | { kind: 'ready'; document: SavedDocument }
   | { kind: 'trashed'; document: TrashedDocument }
@@ -29,10 +34,11 @@ type Recollect = { kind: 'idle' } | { kind: 'running' } | { kind: 'failed'; mess
 
 type StatusChange = { kind: 'idle' } | { kind: 'running' } | { kind: 'failed'; message: string };
 
-type Saving = { kind: 'idle' } | { kind: 'running' } | { kind: 'failed'; message: string };
+type Saving = { kind: 'idle' } | { kind: 'running'; button: SaveButton } | { kind: 'failed'; message: string };
 
-export function Reader({ id, backLabel, guard, leaving, onBack, onTrashed, onOpenSource, onLeft }: {
-  id: string;
+export function Reader({ id, initial, backLabel, guard, leaving, onBack, onTrashed, onOpenSource, onLeft, onCreated }: {
+  id: string | null;
+  initial?: SavedDocument;
   backLabel: string;
   guard: LeaveGuard;
   leaving: boolean;
@@ -40,22 +46,24 @@ export function Reader({ id, backLabel, guard, leaving, onBack, onTrashed, onOpe
   onTrashed: (trashed: boolean) => void;
   onOpenSource: (type: string, id: string) => void;
   onLeft: (message: string, toTrash: boolean) => void;
+  onCreated: (document: SavedDocument) => void;
 }) {
   const declarations = useSourceDeclarations();
-  const [state, setState] = useState<ReaderState>({ kind: 'loading' });
+  const owner = id ?? NEW_NOTE_PATH;
+  const [state, setState] = useState<ReaderState>(id === null ? { kind: 'new' } : initial ? { kind: 'ready', document: initial } : { kind: 'loading' });
   const [subscribed, setSubscribed] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
   const [purging, setPurging] = useState(false);
   const [restoring, setRestoring] = useState<{ failed: string | null; running: boolean }>({ failed: null, running: false });
   const [recollect, setRecollect] = useState<Recollect>({ kind: 'idle' });
   const [statusChange, setStatusChange] = useState<StatusChange>({ kind: 'idle' });
-  const [base, setBase] = useState<SavedDocument | null>(null);
+  const [base, setBase] = useState<SavedDocument | null>(initial ?? null);
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState<Saving>({ kind: 'idle' });
   const editor = useRef<MarkdownEditor | null>(null);
   const titleInput = useRef<HTMLTextAreaElement | null>(null);
-  const [onBodyEdited] = useState(() => (edited: boolean) => guard.mark(id, 'body', edited));
-  const edits = useSyncExternalStore(guard.subscribe, () => guard.edits(id));
+  const [onBodyEdited] = useState(() => (edited: boolean) => guard.mark(owner, 'body', edited));
+  const edits = useSyncExternalStore(guard.subscribe, () => guard.edits(owner));
   const untilUnmount = useUnmountSignal();
   const dirty = edits.size > 0;
   const subscriptionChanges = useChanges(['documents'], (change) => change.kind === 'subscription');
@@ -65,11 +73,11 @@ export function Reader({ id, backLabel, guard, leaving, onBack, onTrashed, onOpe
     if ('value' in outcome) setSubscribed(new Set(outcome.value.subscriptions.map((source) => `${source.type}:${source.id}`)));
   });
 
-  useChangeRead(documentChanges, [id], (signal) => readEither(id, signal), (outcome) => {
+  useChangeRead(documentChanges, [id], (signal) => readEither(owner, signal), (outcome) => {
     if ('value' in outcome) {
       setState(outcome.value);
       onTrashed(outcome.value.kind === 'trashed');
-      if (outcome.value.kind !== 'ready') guard.forget(id);
+      if (outcome.value.kind !== 'ready') guard.forget(owner);
       if (outcome.value.kind === 'ready' && !dirty && outcome.value.document.updatedAt !== base?.updatedAt) startFrom(outcome.value.document);
       return;
     }
@@ -77,7 +85,14 @@ export function Reader({ id, backLabel, guard, leaving, onBack, onTrashed, onOpe
     if (dirty) return;
     if (error instanceof ApiError && error.code === 'document_not_found') setState({ kind: 'missing' });
     else setState({ kind: 'error', message: error instanceof Error ? error.message : '無法讀取這份文件。' });
-  });
+  }, id !== null);
+
+  const situation: EditSituation | null = state.kind === 'new' ? { kind: 'new-note' }
+    : state.kind === 'ready' ? { kind: 'document', status: state.document.status, dirty } : null;
+
+  function isSubscribed(document: SavedDocument): boolean {
+    return document.publisher?.id ? subscribed.has(`${document.sourceType}:${document.publisher.id}`) : false;
+  }
 
   function restore(document: TrashedDocument): void {
     setRestoring({ failed: null, running: true });
@@ -90,8 +105,8 @@ export function Reader({ id, backLabel, guard, leaving, onBack, onTrashed, onOpe
     setRecollect({ kind: 'running' });
     const unmounted = untilUnmount();
     const finish = (next: Recollect) => { if (!unmounted.aborted) setRecollect(next); };
-    const url = sourceUrlOfDocumentId(declarations, id);
-    const type = id.slice(0, Math.max(0, id.indexOf(':')));
+    const url = sourceUrlOfDocumentId(declarations, owner);
+    const type = owner.slice(0, Math.max(0, owner.indexOf(':')));
     const item = declarations.get(type)?.item;
     const awaitRecollectOutcome = (jobId: string) => readUntil(changeHub, () => api.getJob(jobId), (job) => job.state !== 'queued' && job.state !== 'running',
       (change) => change.kind === 'job' && change.id === jobId, unmounted).then((job) => {
@@ -106,7 +121,7 @@ export function Reader({ id, backLabel, guard, leaving, onBack, onTrashed, onOpe
   function startFrom(document: SavedDocument): void {
     setBase(document);
     setTitleDraft(null);
-    guard.mark(id, 'title', false);
+    guard.mark(owner, 'title', false);
     editor.current?.reset(document.bodyMarkdown);
     setSaving({ kind: 'idle' });
   }
@@ -114,43 +129,59 @@ export function Reader({ id, backLabel, guard, leaving, onBack, onTrashed, onOpe
   function editTitle(value: string): void {
     const title = value.replace(/[\r\n]+/gu, ' ');
     setTitleDraft(title);
-    guard.mark(id, 'title', base !== null && title !== base.title);
+    guard.mark(owner, 'title', title !== (base?.title ?? ''));
   }
 
-  function save(then?: () => void): void {
-    if (!base || saving.kind === 'running') return;
-    if (!dirty) {
-      then?.();
+  function failed(error: unknown): void {
+    setSaving({ kind: 'failed', message: error instanceof Error ? error.message : '無法儲存，請稍後再試。' });
+    if (leaving) guard.stay();
+  }
+
+  function save(button: SaveButton, then?: () => void): void {
+    if (saving.kind === 'running') return;
+    if (state.kind === 'new') {
+      createNote(button, then);
       return;
     }
+    if (!base) return;
     const title = (titleDraft ?? base.title).trim();
     if (title === '') return;
     const draft = edits.has('body') ? editor.current?.draft() : undefined;
-    if (!draft && title === base.title) {
-      editTitle(base.title);
-      then?.();
-      return;
-    }
     const edit: DocumentContentEdit = {
       updatedAt: base.updatedAt,
       ...(title !== base.title ? { title } : {}),
       ...(draft ? { bodyMarkdown: draft.markdown } : {}),
+      ...(button.status !== base.status ? { status: button.status } : {}),
     };
-    setSaving({ kind: 'running' });
+    if (edit.title === undefined && edit.bodyMarkdown === undefined && edit.status === undefined) {
+      editTitle(base.title);
+      then?.();
+      return;
+    }
+    setSaving({ kind: 'running', button });
     api.updateDocument(base.id, edit).then((saved) => {
       setState({ kind: 'ready', document: saved });
       setBase(saved);
       const typed = titleInput.current?.value ?? saved.title;
       const titleStillEdited = typed.trim() !== saved.title;
       setTitleDraft(titleStillEdited ? typed : null);
-      guard.mark(id, 'title', titleStillEdited);
+      guard.mark(owner, 'title', titleStillEdited);
       draft?.markSaved();
       setSaving({ kind: 'idle' });
       then?.();
-    }, (error: unknown) => {
-      setSaving({ kind: 'failed', message: error instanceof Error ? error.message : '無法儲存，請稍後再試。' });
-      if (leaving) guard.stay();
-    });
+    }, failed);
+  }
+
+  function createNote(button: SaveButton, then?: () => void): void {
+    const title = (titleDraft ?? '').trim();
+    if (title === '') return;
+    const draft = editor.current?.draft();
+    setSaving({ kind: 'running', button });
+    api.createNote({ title, bodyMarkdown: draft?.markdown ?? '', status: button.status }).then((created) => {
+      guard.forget(owner);
+      if (then) then();
+      else onCreated(created);
+    }, failed);
   }
 
   function discard(): void {
@@ -160,7 +191,7 @@ export function Reader({ id, backLabel, guard, leaving, onBack, onTrashed, onOpe
   function saveOnShortcut(event: KeyboardEvent): void {
     if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 's') return;
     event.preventDefault();
-    save();
+    if (situation && (dirty || situation.kind === 'new-note')) save(leaveButtons(situation).save);
   }
 
   function changeStatus(document: SavedDocument): void {
@@ -174,27 +205,36 @@ export function Reader({ id, backLabel, guard, leaving, onBack, onTrashed, onOpe
     });
   }
 
-  const editable = state.kind === 'ready' && base !== null;
+  const editable = state.kind === 'new' || (state.kind === 'ready' && base !== null);
   const blankTitle = (titleDraft ?? base?.title ?? '').trim() === '';
-  return <div className="reader" data-testid="reader" data-dirty={dirty} onKeyDown={editable ? saveOnShortcut : undefined}>
+  const saveBar = situation ? readerSaveButtons(situation) : null;
+  const leaveChoices = situation ? leaveButtons(situation) : null;
+  const running = saving.kind === 'running' ? saving.button : null;
+  const titleInputField = <textarea ref={titleInput} className="reader-title-input" aria-label="標題" placeholder="標題" rows={1} spellCheck={false}
+    value={titleDraft ?? base?.title ?? ''} onChange={(event) => editTitle(event.target.value)}
+    onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); editor.current?.focus(); } }} data-testid="reader-title-input" />;
+  return <div className="reader" data-testid="reader" data-dirty={dirty} data-new-note={state.kind === 'new' || undefined}
+    onKeyDown={editable ? saveOnShortcut : undefined}>
     <div className="reader-bar">
       <button type="button" className="button" onClick={onBack} data-testid="reader-back">
         <Icon name="back" size={15} />{backLabel}</button>
       <span className="spacer" />
-      {dirty ? <>
-        <button type="button" className="button" disabled={saving.kind === 'running'} onClick={discard} data-testid="reader-discard">捨棄修改</button>
-        <button type="button" className="button primary" disabled={saving.kind === 'running' || blankTitle} onClick={() => save()}
-          data-testid="reader-save">{saving.kind === 'running' ? '儲存中…' : '儲存'}</button>
+      {saveBar ? <>
+        {saveBar.discard ? <button type="button" className="button" disabled={running !== null} onClick={discard} data-testid="reader-discard">{saveBar.discard}</button> : null}
+        {saveBar.saves.map((button) => <button key={button.id} type="button" className={button.primary ? 'button primary' : 'button'}
+          disabled={running !== null || blankTitle} onClick={() => save(button)} data-testid={`reader-${button.id}`} data-status={button.status}>
+          {running === button ? button.runningLabel : button.label}</button>)}
       </> : null}
-      {state.kind === 'ready' && !dirty ? <button type="button" className={state.document.status === 'draft' ? 'button primary' : 'button'} disabled={statusChange.kind === 'running'}
+      {state.kind === 'ready' && !saveBar ? <button type="button" className={state.document.status === 'draft' ? 'button primary' : 'button'} disabled={statusChange.kind === 'running'}
         onClick={() => changeStatus(state.document)} data-testid="reader-status">{state.document.status === 'draft' ? '發布' : '改回草稿'}</button> : null}
-      {state.kind === 'ready' && !dirty ? <a className="button" href={state.document.sourceUrl} target="_blank" rel="noopener noreferrer" data-testid="reader-source-link">
+      {state.kind === 'ready' && !saveBar && state.document.sourceUrl !== null ? <a className="button" href={state.document.sourceUrl} target="_blank" rel="noopener noreferrer"
+        data-testid="reader-source-link">
         <Icon name="external" size={15} />{declarations.get(state.document.sourceType)?.item.openOriginalLabel ?? '開啟原始內容'}
       </a> : null}
       {state.kind === 'trashed' ? <>
         <button type="button" className="button primary" disabled={restoring.running} onClick={() => restore(state.document)} data-testid="reader-restore">還原</button>
         <button type="button" className="button danger-outline" onClick={() => setPurging(true)} data-testid="reader-purge">永久刪除</button>
-      </> : dirty ? null : <button type="button" className="button icon" aria-label="刪除文件" title="刪除文件" disabled={state.kind !== 'ready'}
+      </> : saveBar ? null : <button type="button" className="button icon" aria-label="刪除文件" title="刪除文件" disabled={state.kind !== 'ready'}
         onClick={() => setDeleting(true)} data-testid="reader-delete"><Icon name="trash" size={15} /></button>}
     </div>
     <article className={editable ? 'reader-article editing' : 'reader-article'}>
@@ -206,25 +246,23 @@ export function Reader({ id, backLabel, guard, leaving, onBack, onTrashed, onOpe
       {state.kind === 'deleted' ? <section className="reader-missing" data-testid="reader-deleted">
         <h1 className="reader-title">這份文件已刪除</h1>
         {recollect.kind === 'failed' ? <p className="add-problem" role="alert">{recollect.message}</p> : null}
-        {sourceUrlOfDocumentId(declarations, id) ? <button type="button" className="button primary" disabled={recollect.kind === 'running'} onClick={recollectDocument}
+        {sourceUrlOfDocumentId(declarations, owner) ? <button type="button" className="button primary" disabled={recollect.kind === 'running'} onClick={recollectDocument}
           data-testid="reader-recollect">{recollect.kind === 'running' ? '收集中…' : '重新收集'}</button> : null}
       </section> : null}
       {state.kind === 'error' ? <p className="documents-error" role="alert">{state.message}</p> : null}
       {state.kind === 'ready' && statusChange.kind === 'failed' ? <p className="add-problem" role="alert" data-testid="reader-status-problem">{statusChange.message}</p> : null}
-      {state.kind === 'ready' && saving.kind === 'failed' ? <p className="add-problem" role="alert" data-testid="reader-save-problem">{saving.message}</p> : null}
+      {(state.kind === 'ready' || state.kind === 'new') && saving.kind === 'failed'
+        ? <p className="add-problem" role="alert" data-testid="reader-save-problem">{saving.message}</p> : null}
       {state.kind === 'trashed' && restoring.failed ? <p className="add-problem" role="alert">{restoring.failed}</p> : null}
-      {state.kind === 'trashed' ? <ReaderDocument document={state.document}
-        subscribed={subscribed.has(`${state.document.sourceType}:${state.document.publisher.id}`)} onOpenSource={onOpenSource}
+      {state.kind === 'trashed' ? <ReaderDocument document={state.document} subscribed={isSubscribed(state.document)} onOpenSource={onOpenSource}
         body={<div className="reader-body" data-testid="reader-body"><MarkdownBody markdown={state.document.bodyMarkdown} /></div>} /> : null}
-      {state.kind === 'ready' && base ? <ReaderDocument document={state.document}
-        subscribed={subscribed.has(`${state.document.sourceType}:${state.document.publisher.id}`)} onOpenSource={onOpenSource}
-        title={<textarea ref={titleInput} className="reader-title-input" aria-label="標題" rows={1} spellCheck={false} value={titleDraft ?? base.title}
-          onChange={(event) => editTitle(event.target.value)}
-          onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); editor.current?.focus(); } }} data-testid="reader-title-input" />}
-        body={<DocumentEditor markdown={base.bodyMarkdown} editor={editor} onEdited={onBodyEdited} />} /> : null}
+      {state.kind === 'ready' && base ? <ReaderDocument document={state.document} subscribed={isSubscribed(state.document)} onOpenSource={onOpenSource}
+        title={titleInputField} body={<DocumentEditor markdown={base.bodyMarkdown} editor={editor} onEdited={onBodyEdited} />} /> : null}
+      {state.kind === 'new' ? <ReaderDocument document={null} subscribed={false} onOpenSource={onOpenSource}
+        title={titleInputField} body={<DocumentEditor markdown="" editor={editor} onEdited={onBodyEdited} />} /> : null}
     </article>
-    {leaving ? <ConfirmLeave saving={saving.kind === 'running'} canSave={!blankTitle} onCancel={() => guard.stay()}
-      onDiscard={() => { discard(); guard.proceed(); }} onSave={() => save(() => guard.proceed())} /> : null}
+    {leaving && leaveChoices ? <ConfirmLeave choices={leaveChoices} saving={running !== null} canSave={!blankTitle} onCancel={() => guard.stay()}
+      onDiscard={() => { discard(); guard.proceed(); }} onSave={() => save(leaveChoices.save, () => guard.proceed())} /> : null}
     {deleting && state.kind === 'ready' ? <ConfirmDeleteDocument document={state.document} onCancel={() => setDeleting(false)}
       onDeleted={(message) => { setDeleting(false); onLeft(message, false); }} /> : null}
     {purging && state.kind === 'trashed' ? <ConfirmPurge purge={{ kind: 'document', document: state.document }} onCancel={() => setPurging(false)}
@@ -247,33 +285,43 @@ async function readEither(id: string, signal: AbortSignal): Promise<ReaderState>
 }
 
 function ReaderDocument({ document, subscribed, onOpenSource, title, body }: {
-  document: SavedDocument | TrashedDocument;
+  document: SavedDocument | TrashedDocument | null;
   subscribed: boolean;
   onOpenSource: (type: string, id: string) => void;
   title?: ReactNode;
   body: ReactNode;
 }) {
   const declarations = useSourceDeclarations();
-  const subtitle = subtitleLabel(declarations, document);
-  const publisherId = document.publisher.id;
+  const sourceType = document?.sourceType ?? NOTE_SOURCE_TYPE;
+  const publisher = document?.publisher ?? null;
+  const publisherId = publisher?.id ?? null;
+  const publisherName = publisher?.name ?? sourceLabel(declarations, sourceType);
   return <>
     <header className="reader-header">
       {subscribed && publisherId
-        ? <a className="reader-publisher" href={sourcePath(document.sourceType, publisherId)} onClick={(event) => {
+        ? <a className="reader-publisher" href={sourcePath(sourceType, publisherId)} onClick={(event) => {
           if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
           event.preventDefault();
-          onOpenSource(document.sourceType, publisherId);
-        }} data-testid="reader-publisher"><Icon name={document.sourceType} size={14} />{document.publisher.name}</a>
-        : <span className="reader-publisher" data-testid="reader-publisher"><Icon name={document.sourceType} size={14} />{document.publisher.name}</span>}
-      <h1 className="reader-title" tabIndex={-1}>{title ?? document.title}</h1>
-      <p className="reader-meta">
-        {document.status === 'draft' ? <span className="draft-chip" data-testid="reader-draft-chip">草稿</span> : null}
-        <span className={document.publishedAt ? undefined : 'unknown'}>{publishedLabel(document.publishedAt)}</span>
-        <span>{collectedLabel(document.collectedAt)}</span>
-        {subtitle ? <span>{subtitle}</span> : null}
-        {'deletedAt' in document ? <span className="reader-deleted-at" data-testid="reader-deleted-at">{deletedLabel(document.deletedAt)}</span> : null}
-      </p>
+          onOpenSource(sourceType, publisherId);
+        }} data-testid="reader-publisher"><Icon name={sourceType} size={14} />{publisherName}</a>
+        : <span className="reader-publisher" data-testid="reader-publisher"><Icon name={sourceType} size={14} />{publisherName}</span>}
+      <h1 className="reader-title" tabIndex={-1}>{title ?? document?.title}</h1>
+      {document ? <ReaderMeta document={document} /> : null}
     </header>
     {body}
   </>;
+}
+
+function ReaderMeta({ document }: { document: SavedDocument | TrashedDocument }) {
+  const declarations = useSourceDeclarations();
+  const subtitle = subtitleLabel(declarations, document);
+  return <p className="reader-meta">
+    {document.status === 'draft' ? <span className="draft-chip" data-testid="reader-draft-chip">草稿</span> : null}
+    {isNote(document) ? <span>{createdLabel(document.collectedAt)}</span> : <>
+      <span className={document.publishedAt ? undefined : 'unknown'}>{publishedLabel(document.publishedAt)}</span>
+      <span>{collectedLabel(document.collectedAt)}</span>
+    </>}
+    {subtitle ? <span>{subtitle}</span> : null}
+    {'deletedAt' in document ? <span className="reader-deleted-at" data-testid="reader-deleted-at">{deletedLabel(document.deletedAt)}</span> : null}
+  </p>;
 }

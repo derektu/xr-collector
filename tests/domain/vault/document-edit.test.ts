@@ -60,7 +60,7 @@ describe('a status change in the document file', () => {
     expect(frontmatterOf(original)).toMatchObject({ status: 'published', collector: { collected_at: saved.collectedAt } });
 
     clock.now = new Date('2026-11-02T00:00:00.000Z');
-    expect((await vault.writeStatus(saved.id, 'draft')).status).toBe('draft');
+    expect((await vault.writeEdit(saved.id, { status: 'draft' })).status).toBe('draft');
     const drafted = await readFile(file, 'utf8');
     expect(withoutStatusLines(drafted)).toBe(withoutStatusLines(original));
     expect(drafted.split('\n').length).toBe(original.split('\n').length + 1);
@@ -68,7 +68,7 @@ describe('a status change in the document file', () => {
     expect(drafted).toContain(`  collected_at: ${saved.collectedAt}\n  updated_at: 2026-11-02T00:00:00.000Z\n`);
 
     clock.now = new Date('2026-11-03T00:00:00.000Z');
-    expect((await vault.writeStatus(saved.id, 'published')).status).toBe('published');
+    expect((await vault.writeEdit(saved.id, { status: 'published' })).status).toBe('published');
     const published = await readFile(file, 'utf8');
     expect(withoutStatusLines(published)).toBe(withoutStatusLines(original));
     expect(published.split('\n').length).toBe(drafted.split('\n').length);
@@ -84,7 +84,7 @@ describe('a status change in the document file', () => {
     await writeFile(file, FOREIGN);
     expect((await vault.read('youtube:foreign0001'))!.status).toBe('published');
 
-    await vault.writeStatus('youtube:foreign0001', 'draft');
+    await vault.writeEdit('youtube:foreign0001', { status: 'draft' });
     const drafted = await readFile(file, 'utf8');
     expect(withoutStatusLines(drafted)).toBe(FOREIGN);
     expect(drafted).toContain('  note: 其他工具的欄位\n---');
@@ -93,7 +93,7 @@ describe('a status change in the document file', () => {
     expect(await vault.read('youtube:foreign0001')).toMatchObject({ status: 'draft', title: 'It\'s "quoted"', publisher: { name: '頻道：冒號' } });
 
     clock.now = new Date('2026-11-05T09:00:00.000Z');
-    await vault.writeStatus('youtube:foreign0001', 'published');
+    await vault.writeEdit('youtube:foreign0001', { status: 'published' });
     const published = await readFile(file, 'utf8');
     expect(withoutStatusLines(published)).toBe(FOREIGN);
     expect(frontmatterOf(published)).toMatchObject({ status: 'published', collector: { updated_at: '2026-11-05T09:00:00.000Z' } });
@@ -132,7 +132,7 @@ describe('an edit of the title and body in the document file', () => {
 
   it('changes only the title value and updated_at when only the title is edited', async () => {
     const { vault, file } = await foreignFile({ now: new Date('2026-11-06T00:00:00.000Z') });
-    const saved = await vault.writeContent('youtube:foreign0001', { title: '新的標題: 有冒號' });
+    const saved = await vault.writeEdit('youtube:foreign0001', { title: '新的標題: 有冒號' });
     const text = await readFile(file, 'utf8');
     expect(withoutUpdatedAt(text)).toBe(FOREIGN.replace(`title: 'It''s "quoted"'`, 'title: "新的標題: 有冒號"'));
     expect(saved).toMatchObject({ title: '新的標題: 有冒號', updatedAt: '2026-11-06T00:00:00.000Z' });
@@ -141,7 +141,7 @@ describe('an edit of the title and body in the document file', () => {
 
   it('keeps the frontmatter and the untouched blocks when one paragraph is edited, spacing the edited one as submitted', async () => {
     const { vault, file } = await foreignFile({ now: new Date('2026-11-06T00:00:00.000Z') });
-    const saved = await vault.writeContent('youtube:foreign0001', { bodyMarkdown: '正文第一行\n**粗體** 與 `code`\n\n改過的最後一行\n' });
+    const saved = await vault.writeEdit('youtube:foreign0001', { bodyMarkdown: '正文第一行\n**粗體** 與 `code`\n\n改過的最後一行\n' });
     const text = await readFile(file, 'utf8');
     expect(withoutUpdatedAt(text)).toBe(FOREIGN.replace('\n\n\n最後一行沒有換行', '\n\n改過的最後一行'));
     expect(saved.bodyMarkdown).toBe('正文第一行\n**粗體** 與 `code`\n\n改過的最後一行');

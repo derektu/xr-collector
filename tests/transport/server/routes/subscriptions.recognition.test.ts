@@ -5,8 +5,10 @@ import { DEFAULT_POLICY } from '../../../../src/domain/sources/youtube/settings.
 import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
 import type { SubscriptionPreview } from '../../../../src/shared/subscriptions/subscription-types.js';
 import { createHttpApp, type SubscriptionCollection } from '../../../../src/transport/server/app.js';
-import { recognizeUrl, sourceTypeDeclarations, type SourceTypeDeclaration } from '../../../../src/domain/sources/source-types.js';
-import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
+import { recognizeUrl, sourceTypeDeclarations } from '../../../../src/domain/sources/source-types.js';
+import type { SourceRegistry } from '../../../../src/shared/sources/source-registry.js';
+import { PRODUCT_SOURCES, productSourcesWith } from '../../../support/product-sources.js';
+import { fakeDefinition } from '../../../support/fake-source-plugin.js';
 
 const own = { intervalMinutes: 60, backfillDays: 14, backfillMaxItems: 5, documentStatus: 'published' as const };
 const CHANNEL_ID = 'UCchannel-one-xxxxxxxxxx';
@@ -26,8 +28,8 @@ function channelsWith(previews: Record<string, { enabled: boolean } | null>, fai
   return { channels, preview };
 }
 
-async function recognize(url: unknown, channels: SubscriptionCollection, sourceTypes?: SourceTypeDeclaration[]) {
-  const app = await createHttpApp({ sources: PRODUCT_SOURCES, subscriptions: [channels], ...(sourceTypes ? { sourceTypes } : {}) });
+async function recognize(url: unknown, channels: SubscriptionCollection, sources: SourceRegistry = PRODUCT_SOURCES) {
+  const app = await createHttpApp({ sources, subscriptions: [channels] });
   const response = await app.inject({ method: 'POST', url: '/api/url-recognitions', payload: url === undefined ? {} : { url } });
   await app.close();
   return response;
@@ -41,7 +43,7 @@ describe('source type declarations (T-01)', () => {
 
     expect(response.statusCode).toBe(200);
     const { sourceTypes } = response.json();
-    expect(sourceTypes.map((type: { id: string }) => type.id)).toEqual(['youtube', 'rss']);
+    expect(sourceTypes.map((type: { id: string }) => type.id)).toEqual(['youtube', 'note', 'rss']);
     const [youtube] = sourceTypes;
     expect(youtube).toMatchObject({
       label: 'YouTube', icon: 'youtube', requiresLogin: false,
@@ -143,21 +145,18 @@ describe('URL recognition (T-02 to T-05)', () => {
   });
 
   it('answers login_required for a type that needs an account, without recognizing the address', async () => {
-    const recognizeFixture = vi.fn();
-    const fixture = {
-      id: 'fixture', label: '登入測試', icon: 'fixture', kinds: [], requiresLogin: true, settings: [],
-      owns: (_input: string, url: URL | null) => url?.hostname === 'login.example',
-      recognize: recognizeFixture,
-    } as unknown as SourceTypeDeclaration;
+    const classifyFixture = vi.fn();
+    const fake = fakeDefinition('fixture', 'fixture-net');
+    const fixture = { ...fake, label: '登入測試', urlCollection: { ...fake.urlCollection, requiresLogin: true, classify: classifyFixture } };
     const { channels, preview } = channelsWith({});
-    const recognition = (await recognize('https://login.example/page', channels, [fixture, ...sourceTypeDeclarations(PRODUCT_SOURCES)])).json().recognition;
+    const recognition = (await recognize('https://fixture.example/page', channels, productSourcesWith(fixture))).json().recognition;
 
     expect(recognition).toEqual({
-      status: 'login_required', sourceType: 'fixture', kind: null, kindLabel: null, url: 'https://login.example/page',
+      status: 'login_required', sourceType: 'fixture', kind: null, kindLabel: null, url: 'https://fixture.example/page',
       target: null, subscription: null, settings: null, autoCollection: null, actions: [], message: null,
       login: { sourceType: 'fixture', label: '登入測試', message: '需要先登入 登入測試 才能收集這個網址的內容。' },
     });
-    expect(recognizeFixture).not.toHaveBeenCalled();
+    expect(classifyFixture).not.toHaveBeenCalled();
     expect(preview).not.toHaveBeenCalled();
   });
 

@@ -65,7 +65,7 @@ describe('document presentation', () => {
     expect(menu.all).toEqual({ source: null, scope: 'all', count: 4 });
     const publisher = (publisherId: string) => ({ sourceType: 'youtube', publisherId });
     expect(menu.groups[0]!.entries).toEqual([
-      { source: { sourceType: 'youtube', publisherId: null }, scope: 'type', typeLabel: 'YouTube', count: 4 },
+      { source: { sourceType: 'youtube', publisherId: null }, scope: 'type', typeLabel: 'YouTube', count: 4, publishers: true },
       { source: publisher('UC-a'), scope: 'publisher', name: 'Channel A', removed: false, count: 2 },
       { source: publisher('UC-b'), scope: 'publisher', name: 'Channel B', removed: false, count: 1 },
       { source: publisher('UC-c'), scope: 'publisher', name: 'Channel C', removed: true, count: 1 },
@@ -76,10 +76,19 @@ describe('document presentation', () => {
     expect(sourceMenu(null)).toEqual({ all: { source: null, scope: 'all', count: 0 }, groups: [] });
   });
 
+  it('offers a type without publishers, such as notes, as one entry for the whole type', () => {
+    const sources = { total: 2, groups: [{ sourceType: 'note', label: 'Notes', count: 2, publishers: [] }] };
+    expect(sourceMenu(sources).groups).toEqual([{ label: 'Notes', entries: [
+      { source: { sourceType: 'note', publisherId: null }, scope: 'type', typeLabel: 'Notes', count: 2, publishers: false },
+    ] }]);
+    expect(sourceOptions(sources).groups[0]!.options.map((option) => option.value)).toEqual(['note']);
+  });
+
   it('labels missing or unreadable dates and the source of list rows', () => {
     expect(publishedDate(null)).toBeNull();
     expect(publishedDate('not a date')).toBeNull();
     expect(sourceTag(PRODUCT_DECLARATIONS, { sourceType: 'youtube', publisher: { id: 'UC-a', name: 'Channel A' } } as DocumentMetadata)).toBe('YouTube · Channel A');
+    expect(sourceTag(PRODUCT_DECLARATIONS, { sourceType: 'note', publisher: null } as DocumentMetadata)).toBe(PRODUCT_DECLARATIONS.get('note')!.label);
   });
 
   it('keeps snippet markup as text so a search snippet never injects HTML', () => {

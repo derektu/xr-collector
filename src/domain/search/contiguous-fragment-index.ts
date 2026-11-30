@@ -100,13 +100,13 @@ export class ContiguousFragmentIndex {
 function projectDocument(document: SavedDocument, order: number): FragmentDocument {
   const fields: [string, string, string] = [
     normalizeSearchText(document.title),
-    normalizeSearchText(document.publisher.name),
+    normalizeSearchText(document.publisher?.name ?? ''),
     normalizeSearchText(document.bodyMarkdown),
   ];
   return {
     id: document.id,
     sourceType: document.sourceType,
-    publisherId: document.publisher.id,
+    publisherId: document.publisher?.id ?? null,
     publishedAtEpoch: document.publishedAt ? Date.parse(document.publishedAt) : null,
     status: document.status,
     order,

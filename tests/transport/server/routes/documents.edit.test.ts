@@ -1,5 +1,6 @@
 // Broken, a saved edit does not reach the file or search, an edit overwrites a change made meanwhile, a
-// trashed document changes, or an unauthorized request edits a document.
+// publish saves the content but not the status or the other way round, a trashed document changes, or an
+// unauthorized request edits a document.
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -104,6 +105,60 @@ describe('editing a document over HTTP', () => {
     expect(await readFile(file, 'utf8')).toBe(newer);
   });
 
+  it('writes content and status in one write when an edit publishes, recording the edit and the status change', async () => {
+    const { http, clock, collector, events, indexed, file } = await setup();
+    await collector.setStatus(ID, 'draft');
+    events.length = 0;
+    indexed.length = 0;
+    const draft = await collector.read(ID);
+    clock.now = new Date('2026-11-03T00:00:00.000Z');
+
+    const published = await http.inject({
+      method: 'PATCH', url: documentUrl(ID), headers: agent, payload: { title: '發布的標題', status: 'published', updatedAt: draft.updatedAt },
+    });
+
+    expect(published.statusCode).toBe(200);
+    expect(published.json().document).toMatchObject({ title: '發布的標題', status: 'published', updatedAt: '2026-11-03T00:00:00.000Z' });
+    const text = await readFile(file, 'utf8');
+    expect([text.includes('\ntitle: 發布的標題\n'), text.includes('\nstatus: published\n')]).toEqual([true, true]);
+    expect(indexed.map((document) => [document.title, document.status])).toEqual([['發布的標題', 'published']]);
+    expect(events.map(({ eventType, detail }) => [eventType, detail])).toEqual([['document.edited', undefined], ['document.status_changed', 'published']]);
+  });
+
+  it('changes only the status when the content sent is what the document already says', async () => {
+    const { http, clock, events, file } = await setup();
+    const loaded = (await http.inject({ url: documentUrl(ID), headers: agent })).json().document as SavedDocument;
+    const before = await readFile(file, 'utf8');
+    clock.now = new Date('2026-11-03T00:00:00.000Z');
+
+    const drafted = await http.inject({
+      method: 'PATCH', url: documentUrl(ID), headers: agent, payload: { title: loaded.title, status: 'draft', updatedAt: loaded.updatedAt },
+    });
+
+    expect(drafted.json().document).toMatchObject({ status: 'draft', updatedAt: '2026-11-03T00:00:00.000Z' });
+    const after = await readFile(file, 'utf8');
+    expect(after.split('\n---\n')[1]).toBe(before.split('\n---\n')[1]);
+    expect(after).toContain('\nstatus: draft\n');
+    expect(events.map(({ eventType }) => eventType)).toEqual(['document.status_changed']);
+  });
+
+  it('leaves content and status alone when an edit that publishes started from an older version', async () => {
+    const { http, clock, collector, file } = await setup();
+    await collector.setStatus(ID, 'draft');
+    const loaded = await collector.read(ID);
+    clock.now = new Date('2026-11-04T00:00:00.000Z');
+    await collector.updateContent(ID, { bodyMarkdown: '別處的修改。', updatedAt: loaded.updatedAt });
+    const newer = await readFile(file, 'utf8');
+
+    const stale = await http.inject({
+      method: 'PATCH', url: documentUrl(ID), headers: agent, payload: { bodyMarkdown: '舊版本的修改。', status: 'published', updatedAt: loaded.updatedAt },
+    });
+
+    expect([stale.statusCode, stale.json().error.code]).toEqual([409, 'document_changed']);
+    expect(await readFile(file, 'utf8')).toBe(newer);
+    expect((await collector.read(ID)).status).toBe('draft');
+  });
+
   it('names a trashed or missing document and refuses an edit without a version or content', async () => {
     const { http, collector } = await setup();
     const trashed = await collector.read('youtube:edit0000002');
@@ -114,7 +169,7 @@ describe('editing a document over HTTP', () => {
     expect([missing.statusCode, missing.json().error.code]).toEqual([404, 'document_not_found']);
 
     const { updatedAt } = await collector.read(ID);
-    for (const payload of [{ title: '改' }, { updatedAt }, { title: ' ', updatedAt }, { title: '兩\n行', updatedAt }, { title: 1, updatedAt }, { bodyMarkdown: null, updatedAt }]) {
+    for (const payload of [{ title: '改' }, { updatedAt }, { title: ' ', updatedAt }, { title: '兩\n行', updatedAt }, { title: 1, updatedAt }, { bodyMarkdown: null, updatedAt }, { status: 'final', updatedAt }]) {
       const response = await http.inject({ method: 'PATCH', url: documentUrl(ID), headers: agent, payload });
       expect([response.statusCode, response.json().error.code], JSON.stringify(payload)).toEqual([400, 'invalid_request']);
     }

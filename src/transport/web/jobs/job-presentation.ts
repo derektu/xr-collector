@@ -13,7 +13,7 @@ function nounOf(declarations: SourceDeclarations, job: Pick<JobView, 'source'>):
 }
 
 function targetOf(declarations: SourceDeclarations, job: Pick<JobView, 'source'>): string {
-  return declarationOf(declarations, job)?.subscription?.targetNoun ?? '';
+  return declarations.subscription(job.source.type)?.targetNoun ?? '';
 }
 
 export type JobKindView =

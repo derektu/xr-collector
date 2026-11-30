@@ -19,7 +19,7 @@ function jobRole(sources: SourceDeclarations, kind: string): { type: string; rol
   if (separator < 0) return null;
   const type = kind.slice(0, separator);
   const name = kind.slice(separator + 1);
-  const names = sources.get(type)?.jobKindNames;
+  const names = sources.urlCollection(type)?.jobKindNames;
   if (!names) return null;
   const role = (['item', 'check', 'add'] as const).find((candidate) => names[candidate] === name);
   return role ? { type, role } : null;

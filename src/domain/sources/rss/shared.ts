@@ -1,5 +1,5 @@
 import { CollectorError } from '../../../shared/lib/collector-error.js';
-import type { SourcePluginDeclaration } from '../../../shared/sources/source-contract.js';
+import type { SourcePluginDeclaration, SubscriptionDeclaration, UrlCollectionDeclaration } from '../../../shared/sources/source-contract.js';
 import { RSS_SETTINGS, type RssSettings } from './settings.js';
 
 export const ARTICLE_KEY_PATTERN = /^[0-9a-f]{16}$/u;
@@ -8,30 +8,10 @@ function isWebAddress(url: URL | null): url is URL {
   return url !== null && (url.protocol === 'http:' || url.protocol === 'https:');
 }
 
-export const rssDeclaration: SourcePluginDeclaration<RssSettings> = {
-  id: 'rss',
-  label: 'RSS',
-  icon: 'rss',
+export const rssUrlCollection: UrlCollectionDeclaration<RssSettings> & { subscription: SubscriptionDeclaration<RssSettings> } = {
   kinds: [{ id: 'feed', label: 'RSS', capability: 'subscription', itemNoun: '文章' }],
   requiresLogin: false,
-  settings: RSS_SETTINGS.fields,
-  item: {
-    noun: '文章',
-    measureWord: '篇',
-    keyPattern: ARTICLE_KEY_PATTERN,
-    documentType: 'Article',
-    openOriginalLabel: '開啟原始文章',
-  },
-  subscription: {
-    targetNoun: '網站',
-    ...RSS_SETTINGS.subscription,
-  },
   jobKindNames: { item: 'article', check: 'feed', add: 'feed-add' },
-  failureLabels: {
-    network_error: '網路錯誤', rate_limited: '網站限制連線', feed_not_found: '找不到 feed', feed_invalid: 'feed 格式錯誤',
-    feed_unavailable: '無法讀取 feed', article_missing: '文章已不在 feed',
-  },
-  documentDetailLine: (document) => document.contentExtent === 'summary' ? '只有摘要' : null,
   prompts: {
     anyInputHint: '請輸入 RSS feed 或網站網址。',
     itemInputHint: 'RSS 文章只能透過訂閱收集。',
@@ -55,4 +35,27 @@ export const rssDeclaration: SourcePluginDeclaration<RssSettings> = {
   parseItem() {
     throw new CollectorError('invalid_url', 'RSS 文章只能透過訂閱收集。');
   },
+  subscription: {
+    targetNoun: '網站',
+    ...RSS_SETTINGS,
+  },
+};
+
+export const rssDeclaration: SourcePluginDeclaration<RssSettings> = {
+  id: 'rss',
+  label: 'RSS',
+  icon: 'rss',
+  item: {
+    noun: '文章',
+    measureWord: '篇',
+    keyPattern: ARTICLE_KEY_PATTERN,
+    documentType: 'Article',
+    openOriginalLabel: '開啟原始文章',
+  },
+  documentDetailLine: (document) => document.contentExtent === 'summary' ? '只有摘要' : null,
+  failureLabels: {
+    network_error: '網路錯誤', rate_limited: '網站限制連線', feed_not_found: '找不到 feed', feed_invalid: 'feed 格式錯誤',
+    feed_unavailable: '無法讀取 feed', article_missing: '文章已不在 feed',
+  },
+  urlCollection: rssUrlCollection,
 };

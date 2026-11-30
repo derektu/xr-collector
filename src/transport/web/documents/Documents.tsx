@@ -1,17 +1,19 @@
 import { useCallback, useRef, useState, type MouseEvent } from 'react';
-import { DOCUMENT_ADD_ITEMS, type AddMode } from '../adding/add-menu.js';
+import { DOCUMENT_ADD_ITEMS, type AddMode, type DocumentAddChoice } from '../adding/add-menu.js';
 import { AddMenu } from '../adding/AddMenu.js';
 import { ConfirmDeleteDocument } from './ConfirmDeleteDocument.js';
 import type { DocumentMetadata, DocumentSources, DocumentStatus, DocumentStatusCounts } from '../../../shared/documents/document-types.js';
 import { trimSearchQueryWhitespace } from '../../../shared/api/search-query.js';
 import { api } from '../api/api-client.js';
 import { ApiError } from '../api/api-error.js';
-import { OFFLINE_UNAVAILABLE, radioIndexForKey } from '../shell/app-shell.js';
+import { radioIndexForKey } from '../shell/app-shell.js';
 import {
   DOCUMENTS_PAGE_SIZE,
   SEARCH_DEBOUNCE_MS,
   STATUS_FILTERS,
   collectedShortLabel,
+  createdShortLabel,
+  isNote,
   draftForQuery,
   pageWithRows,
   pageItems,
@@ -58,7 +60,7 @@ function isListHistoryState(value: unknown): value is ListHistoryState {
   return scroll === undefined || typeof scroll === 'number';
 }
 
-export function Documents({ state, offline, scroller, onState, onOpen, onNavigate, onAdd, onNotice }: {
+export function Documents({ state, offline, scroller, onState, onOpen, onNavigate, onAdd, onWriteNote, onNotice }: {
   state: DocumentListState;
   offline: boolean;
   scroller: () => HTMLElement | null;
@@ -66,6 +68,7 @@ export function Documents({ state, offline, scroller, onState, onOpen, onNavigat
   onOpen: (id: string) => void;
   onNavigate: (page: 'settings') => void;
   onAdd: (mode: AddMode) => void;
+  onWriteNote: () => void;
   onNotice: (message: string, tone?: 'ok' | 'error') => void;
 }) {
   const declarations = useSourceDeclarations();
@@ -149,6 +152,11 @@ export function Documents({ state, offline, scroller, onState, onOpen, onNavigat
     onOpen(id);
   }
 
+  function choose(choice: DocumentAddChoice): void {
+    if (choice === 'note') onWriteNote();
+    else onAdd(choice);
+  }
+
   function deleted(message: string): void {
     onNotice(message);
     setEdits((value) => value + 1);
@@ -160,14 +168,14 @@ export function Documents({ state, offline, scroller, onState, onOpen, onNavigat
 
   const heading = <div className="page-header">
     <h1 className="page-title" tabIndex={-1} data-page-heading>文件</h1>
-    <div className="header-actions"><AddMenu label="新增" items={DOCUMENT_ADD_ITEMS} onChoose={onAdd} disabledReason={offline ? OFFLINE_UNAVAILABLE : null} testId="add-document" /></div>
+    <div className="header-actions"><AddMenu label="新增" items={DOCUMENT_ADD_ITEMS} onChoose={choose} offline={offline} testId="add-document" /></div>
   </div>;
   if (emptyVault) {
     return <>
       {heading}
       <section className="empty-state" data-testid="documents-empty-vault">
         <h2>知識庫裡還沒有文件</h2>
-        <AddMenu label="新增" items={DOCUMENT_ADD_ITEMS} onChoose={onAdd} primary align="start" disabledReason={offline ? OFFLINE_UNAVAILABLE : null} testId="add-document-empty" />
+        <AddMenu label="新增" items={DOCUMENT_ADD_ITEMS} onChoose={choose} primary align="start" offline={offline} testId="add-document-empty" />
       </section>
     </>;
   }
@@ -236,8 +244,10 @@ export function Documents({ state, offline, scroller, onState, onOpen, onNavigat
           </span>
           <span className="document-meta">
             <span className="source-tag">{sourceTag(declarations, document)}</span>
-            <span className={document.publishedAt ? 'document-date' : 'document-date unknown'}>{publishedLabel(document.publishedAt)}</span>
-            <span className="document-collected">{collectedShortLabel(document.collectedAt)}</span>
+            {isNote(document) ? <span className="document-collected">{createdShortLabel(document.collectedAt)}</span> : <>
+              <span className={document.publishedAt ? 'document-date' : 'document-date unknown'}>{publishedLabel(document.publishedAt)}</span>
+              <span className="document-collected">{collectedShortLabel(document.collectedAt)}</span>
+            </>}
           </span>
         </a>
         <DocumentActions document={document} onDeleted={deleted}

@@ -3,6 +3,7 @@ import { trimSearchQueryWhitespace } from '../../../shared/api/search-query.js';
 import type { SourceDeclarations } from '../../../shared/sources/source-registry.js';
 import type { DocumentFilter, DocumentMetadata, DocumentSources, DocumentSourceType, DocumentStatus, DocumentStatusCounts } from '../../../shared/documents/document-types.js';
 import { parseDocumentStatus } from '../../../shared/documents/document-status.js';
+import { NOTE_SOURCE_TYPE } from '../../../shared/documents/note.js';
 
 export const DOCUMENTS_PAGE_SIZE = 20;
 export const SEARCH_DEBOUNCE_MS = 300;
@@ -87,7 +88,7 @@ export interface SourceOptionGroup {
 
 export type SourceMenuEntry =
   | { source: null; scope: 'all'; count: number }
-  | { source: DocumentSourceChoice; scope: 'type'; typeLabel: string; count: number }
+  | { source: DocumentSourceChoice; scope: 'type'; typeLabel: string; count: number; publishers: boolean }
   | { source: DocumentSourceChoice; scope: 'publisher'; name: string; removed: boolean; count: number };
 
 export function sourceMenu(sources: DocumentSources | null): { all: SourceMenuEntry; groups: Array<{ label: string; entries: SourceMenuEntry[] }> } {
@@ -96,7 +97,7 @@ export function sourceMenu(sources: DocumentSources | null): { all: SourceMenuEn
     groups: (sources?.groups ?? []).map((group) => ({
       label: group.label,
       entries: [
-        { source: { sourceType: group.sourceType, publisherId: null }, scope: 'type', typeLabel: group.label, count: group.count },
+        { source: { sourceType: group.sourceType, publisherId: null }, scope: 'type', typeLabel: group.label, count: group.count, publishers: group.publishers.length > 0 },
         ...group.publishers.map((publisher): SourceMenuEntry => ({
           source: { sourceType: group.sourceType, publisherId: publisher.id ?? 'none' }, scope: 'publisher', name: publisher.name, removed: publisher.removed, count: publisher.count,
         })),
@@ -108,7 +109,7 @@ export function sourceMenu(sources: DocumentSources | null): { all: SourceMenuEn
 function sourceMenuText(entry: SourceMenuEntry): string {
   switch (entry.scope) {
     case 'all': return `全部（${entry.count}）`;
-    case 'type': return `${entry.typeLabel}・全部（${entry.count}）`;
+    case 'type': return `${entry.typeLabel}${entry.publishers ? '・全部' : ''}（${entry.count}）`;
     case 'publisher': return `${entry.name}${entry.removed ? '・已移除' : ''}（${entry.count}）`;
   }
 }
@@ -119,8 +120,17 @@ export function sourceOptions(sources: DocumentSources | null): { all: SourceOpt
   return { all: option(menu.all), groups: menu.groups.map((group) => ({ label: group.label, options: group.entries.map(option) })) };
 }
 
+export function sourceLabel(declarations: SourceDeclarations, sourceType: DocumentSourceType): string {
+  return declarations.get(sourceType)?.label ?? sourceType;
+}
+
 export function sourceTag(declarations: SourceDeclarations, document: DocumentMetadata): string {
-  return `${declarations.get(document.sourceType)?.label ?? document.sourceType} · ${document.publisher.name}`;
+  const label = sourceLabel(declarations, document.sourceType);
+  return document.publisher ? `${label} · ${document.publisher.name}` : label;
+}
+
+export function isNote(document: Pick<DocumentMetadata, 'sourceType'>): boolean {
+  return document.sourceType === NOTE_SOURCE_TYPE;
 }
 
 export function publishedDate(publishedAt: string | null): string | null {
@@ -139,6 +149,10 @@ export function collectedShortLabel(collectedAt: string): string {
   return `收集 ${localDate(new Date(collectedAt)).slice(5)}`;
 }
 
+export function createdShortLabel(collectedAt: string): string {
+  return `建立 ${localDate(new Date(collectedAt)).slice(5)}`;
+}
+
 export function deletedShortLabel(deletedAt: string): string {
   return `刪除日期 ${localDate(new Date(deletedAt)).slice(5)}`;
 }
@@ -148,8 +162,15 @@ export function deletedLabel(deletedAt: string): string {
 }
 
 export function collectedLabel(collectedAt: string): string {
-  const date = new Date(collectedAt);
-  return `收集 ${localDate(date)} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  return `收集 ${minuteLabel(new Date(collectedAt))}`;
+}
+
+export function createdLabel(collectedAt: string): string {
+  return `建立 ${minuteLabel(new Date(collectedAt))}`;
+}
+
+function minuteLabel(date: Date): string {
+  return `${localDate(date)} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 export function dateTimeLabel(value: string): string {
@@ -205,9 +226,15 @@ export function readerPath(id: string): string {
   return `/documents/${encodeURIComponent(id)}`;
 }
 
+export const NEW_NOTE_PATH = '/documents/new';
+
+export function isNewNotePath(pathname: string): boolean {
+  return pathname.replace(/\/$/u, '') === NEW_NOTE_PATH;
+}
+
 export function readerIdForPath(pathname: string): string | null {
   const match = /^\/documents\/([^/]+)\/?$/u.exec(pathname);
-  if (!match?.[1]) return null;
+  if (!match?.[1] || isNewNotePath(pathname)) return null;
   try {
     return decodeURIComponent(match[1]);
   } catch {

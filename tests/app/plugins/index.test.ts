@@ -19,8 +19,9 @@ describe('the product\'s source list', () => {
 
   it('lists the type that owns every web address last, so the first owner of an address is never the catch-all by mistake', () => {
     const address = 'https://example.test/any/page';
-    const catchAll = SOURCE_DECLARATIONS.filter((declaration) => declaration.owns(address, new URL(address))).map((declaration) => declaration.id);
-    expect(catchAll).toEqual([ids.at(-1)]);
+    const collecting = SOURCE_DECLARATIONS.filter((declaration) => declaration.urlCollection).map((declaration) => declaration.id);
+    const catchAll = SOURCE_DECLARATIONS.filter((declaration) => declaration.urlCollection?.owns(address, new URL(address))).map((declaration) => declaration.id);
+    expect(catchAll).toEqual([collecting.at(-1)]);
   });
 
   it('refuses a declared type without a server entry, and a server entry without a declaration', () => {

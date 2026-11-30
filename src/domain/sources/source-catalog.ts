@@ -12,7 +12,6 @@ import type {
   Subscription,
   SubscriptionDetail,
 } from '../../shared/subscriptions/subscription-types.js';
-import type { SourceTypeDeclaration } from './source-types.js';
 
 export const COLLECTION_LIMIT = 30;
 
@@ -28,7 +27,6 @@ export interface CatalogSubscriptions {
 export class SourceCatalog {
   constructor(
     private readonly sources: SourceRegistry,
-    private readonly declarations: SourceTypeDeclaration[],
     private readonly subscriptions: readonly CatalogSubscriptions[],
     private readonly documents: () => Promise<DocumentMetadata[]>,
     private readonly checkSummaries?: (type: string, id: string) => Promise<ActivityCheckSummary[]>,
@@ -36,7 +34,9 @@ export class SourceCatalog {
 
   async list(type?: string): Promise<SubscriptionList> {
     const collections = type === undefined ? this.subscriptions : this.subscriptions.filter((collection) => collection.type === type);
-    const declarations = type === undefined ? this.declarations : this.declarations.filter((declaration) => declaration.id === type);
+    const subscribing = this.sources.subscribing;
+    const declarations = type === undefined ? subscribing : subscribing.filter((declaration) => declaration.id === type);
+    const collected = new Set(this.sources.urlCollecting.map((declaration) => declaration.id));
     const [listed, documents, pendingLists] = await Promise.all([
       Promise.all(collections.map(async (collection) => ({ collection, list: await collection.listSubscriptions() }))),
       this.documents(),
@@ -47,8 +47,8 @@ export class SourceCatalog {
     let documentCount = 0;
     let lastCollectedAt: string | null = null;
     for (const document of documents) {
-      if (type !== undefined && document.sourceType !== type) continue;
-      if (document.publisher.id && subscribed.get(document.sourceType)?.has(document.publisher.id)) continue;
+      if (!collected.has(document.sourceType) || (type !== undefined && document.sourceType !== type)) continue;
+      if (document.publisher?.id && subscribed.get(document.sourceType)?.has(document.publisher.id)) continue;
       documentCount += 1;
       if (!lastCollectedAt || document.collectedAt > lastCollectedAt) lastCollectedAt = document.collectedAt;
     }
@@ -71,7 +71,7 @@ export class SourceCatalog {
     const subscription = (await collection.listSubscriptions()).find((candidate) => candidate.id === id);
     if (!subscription) throw new CollectorError('subscription_not_found', '找不到這個訂閱。');
     const documents = (await this.documents())
-      .filter((document) => document.sourceType === type && document.publisher.id === id);
+      .filter((document) => document.sourceType === type && document.publisher?.id === id);
     const summaries = await this.checkSummaries?.(type, id);
     return {
       subscription: this.entry(type, subscription),
@@ -80,9 +80,8 @@ export class SourceCatalog {
   }
 
   private entry(type: string, subscription: Subscription): SubscriptionEntry {
-    const declaration = this.declarations.find((candidate) => candidate.id === type);
-    const kind = declaration?.kinds.find((candidate) => candidate.capability === 'subscription');
-    return { ...subscription, type, kind: kind?.id ?? type, kindLabel: kind?.label ?? declaration?.label ?? type };
+    const kind = this.sources.urlCollection(type)?.kinds.find((candidate) => candidate.capability === 'subscription');
+    return { ...subscription, type, kind: kind?.id ?? type, kindLabel: this.sources.subscriptionKindLabel(type) };
   }
 }
 
@@ -90,25 +89,24 @@ export function collectionRecord(
   sources: SourceRegistry, type: string, subscription: Subscription, documents: readonly DocumentMetadata[], checks: readonly JobView[],
   summaries?: readonly ActivityCheckSummary[],
 ): SubscriptionCollectionEntry[] {
-  const definition = sources.definition(type);
-  const keyField = definition?.storage?.outOfRangeKeyField;
+  const definition = sources.requireSubscribing(type);
+  const collection = definition.urlCollection;
+  const keyField = collection.subscription.storage.outOfRangeKeyField;
   const entries: SubscriptionCollectionEntry[] = documents.map((document) => ({
     kind: 'collected', at: document.collectedAt, key: document.sourceId, title: document.title, documentId: document.id,
   }));
   const collected = new Set(documents.map((document) => document.sourceId));
-  if (keyField) {
-    for (const failure of subscription.failures ?? []) {
-      const key = String(failure[keyField]);
-      if (collected.has(key)) continue;
-      const reason = definition?.failureLabels?.[failure.errorCode] ?? '收集失敗';
-      const common = {
-        at: failure.failedAt, key, title: failure.title, url: failure.url ?? definition?.item.urlForKey?.(key) ?? '', errorCode: failure.errorCode, reason,
-        attempts: failure.attempts,
-      };
-      entries.push(failure.skipped
-        ? { kind: 'skipped', ...common, skippedBy: definition?.classifyFailure({ code: failure.errorCode }) === 'skip' ? 'failure' : 'limit' }
-        : { kind: 'failed', ...common, maxAttempts: MAX_CHECK_ATTEMPTS });
-    }
+  for (const failure of subscription.failures ?? []) {
+    const key = String(failure[keyField]);
+    if (collected.has(key)) continue;
+    const reason = definition.failureLabels?.[failure.errorCode] ?? '收集失敗';
+    const common = {
+      at: failure.failedAt, key, title: failure.title, url: failure.url ?? definition.item.urlForKey?.(key) ?? '', errorCode: failure.errorCode, reason,
+      attempts: failure.attempts,
+    };
+    entries.push(failure.skipped
+      ? { kind: 'skipped', ...common, skippedBy: collection.classifyFailure({ code: failure.errorCode }) === 'skip' ? 'failure' : 'limit' }
+      : { kind: 'failed', ...common, maxAttempts: MAX_CHECK_ATTEMPTS });
   }
   for (const summary of summaries ?? []) {
     if (summary.count === 1) {

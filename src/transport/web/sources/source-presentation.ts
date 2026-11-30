@@ -148,11 +148,6 @@ export function initials(title: string): string {
   return letters.slice(0, 2).join('').toUpperCase() || '?';
 }
 
-export function subscriptionKindLabel(declarations: SourceDeclarations, type: string): string | undefined {
-  const declaration = declarations.get(type);
-  return declaration?.kinds.find((candidate) => candidate.capability === 'subscription')?.label ?? declaration?.label;
-}
-
 export function displayUrl(url: string): string {
   return url.replace(/^https?:\/\/(www\.)?/u, '').replace(/\/videos\/?$/u, '');
 }

@@ -66,7 +66,7 @@ async function world(onAutoPaused?: (type: FakeType, subscription: SubscriptionR
       log,
       sources: SOURCES,
       autoCollection: async () => true,
-      resolveTarget: (url, signal) => plugins.find((plugin) => plugin.id === type)!.resolveTarget!(url, { priority: 'interactive', signal }),
+      resolveTarget: (url, signal) => plugins.find((plugin) => plugin.id === type)!.urlCollection.subscription.resolveTarget(url, { priority: 'interactive', signal }),
       documents: () => collector.list(),
       now,
       ...(onAutoPaused ? { onAutoPaused: (subscription: SubscriptionRecord) => onAutoPaused(type, subscription) } : {}),

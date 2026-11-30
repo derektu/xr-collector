@@ -34,6 +34,7 @@ const NAMED_EVENTS = {
   'document.deleted': itemResult('info'),
   'document.index_remove_failed': itemResult('warning'),
   'document.status_changed': itemResult('info'),
+  'document.created': itemResult('info'),
   'document.edited': itemResult('info'),
   'document.restored': itemResult('info'),
   'document.purged': itemResult('info'),

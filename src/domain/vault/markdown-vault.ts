@@ -1,7 +1,7 @@
 import { access, readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { parse, stringify } from 'yaml';
-import type { DocumentTrash, DocumentVault } from '../../shared/documents/document-vault.js';
+import type { DocumentTrash, DocumentVault, DocumentWrite, NewDocument } from '../../shared/documents/document-vault.js';
 import type { SourceRegistry } from '../../shared/sources/source-registry.js';
 import type {
   ContentExtent, DocumentKey, DocumentMetadata, DocumentStatus, SavedDocument, TrashedDocument, TrashedDocumentMetadata,
@@ -10,7 +10,6 @@ import type { TrashRetentionDays } from '../../shared/documents/trash-retention.
 import { storedDocumentStatus } from '../../shared/documents/document-status.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import type { VaultFiles } from '../../shared/vault/vault-files.js';
-import type { CapturedDocument } from '../../shared/sources/source-contract.js';
 import { documentId } from '../../shared/documents/document-id.js';
 import { PurgedLedger } from './purged-documents.js';
 import {
@@ -23,14 +22,14 @@ import { errorCode } from './errno.js';
 interface StoredMetadata {
   type: string;
   title: string;
-  resource: string;
+  resource?: string;
   tags: string[];
   status?: DocumentStatus;
   collector: {
     id: string;
     source: string;
     source_id: string;
-    publisher: string;
+    publisher?: string;
     publisher_id?: string;
     published_at?: string;
     collected_at: string;
@@ -91,9 +90,9 @@ function toSavedDocument(sources: SourceRegistry, metadata: StoredMetadata, body
     type: metadata.type,
     sourceType,
     sourceId: metadata.collector.source_id,
-    sourceUrl: metadata.resource,
+    sourceUrl: metadata.resource ?? null,
     title: metadata.title,
-    publisher: {
+    publisher: metadata.collector.publisher === undefined ? null : {
       id: metadata.collector.publisher_id ?? null,
       name: metadata.collector.publisher,
     },
@@ -134,7 +133,7 @@ export class MarkdownVault implements DocumentVault {
     return this.read(documentId(key));
   }
 
-  async add(capture: CapturedDocument, options: { status?: DocumentStatus; collectedAt?: Date } = {}): Promise<SavedDocument> {
+  async add(capture: NewDocument, options: { status?: DocumentStatus; collectedAt?: Date } = {}): Promise<SavedDocument> {
     const definition = this.sources.definition(capture.sourceType);
     if (!definition) throw new Error(`Source type ${capture.sourceType} is not registered`);
     const key: DocumentKey = { sourceType: capture.sourceType, sourceId: capture.key };
@@ -148,21 +147,21 @@ export class MarkdownVault implements DocumentVault {
     const metadata: StoredMetadata = {
       type: definition.item.documentType,
       title: capture.title,
-      resource: capture.sourceUrl,
+      ...(capture.sourceUrl === null ? {} : { resource: capture.sourceUrl }),
       tags: [],
       status: options.status ?? 'published',
       collector: {
         id,
         source: capture.sourceType,
         source_id: capture.key,
-        publisher: capture.publisher.name,
+        ...(capture.publisher === null ? {} : { publisher: capture.publisher.name }),
         collected_at: collectedAt,
         content_extent: capture.contentExtent,
         ...definition.frontmatter.write(capture.details),
         source_tags: [],
       },
     };
-    if (capture.publisher.id) metadata.collector.publisher_id = capture.publisher.id;
+    if (capture.publisher?.id) metadata.collector.publisher_id = capture.publisher.id;
     if (capture.publishedAt) metadata.collector.published_at = capture.publishedAt;
 
     const body = capture.bodyMarkdown.trim();
@@ -186,15 +185,7 @@ export class MarkdownVault implements DocumentVault {
     return readOptional(path.join(this.rootDir, ...documentPath(key).split('/')), (content) => parseDocument(this.sources, content));
   }
 
-  writeStatus(id: string, status: DocumentStatus): Promise<SavedDocument> {
-    return this.edit(id, { status });
-  }
-
-  writeContent(id: string, content: { title?: string; bodyMarkdown?: string }): Promise<SavedDocument> {
-    return this.edit(id, content);
-  }
-
-  private async edit(id: string, edit: Omit<DocumentEdit, 'updatedAt' | 'deletedAt'>): Promise<SavedDocument> {
+  async writeEdit(id: string, edit: DocumentWrite): Promise<SavedDocument> {
     const key = documentKeyFromId(this.sources, id);
     if (!key) throw new Error(`Not a document ID: ${id}`);
     const text = await editedFile(this.rootDir, documentPath(key), { ...edit, updatedAt: this.now().toISOString() });
