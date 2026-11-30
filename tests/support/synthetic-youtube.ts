@@ -131,10 +131,11 @@ export class MemoryDocuments implements DocumentVault {
   }
 
   async add(capture: CapturedDocument): Promise<SavedDocument> {
+    const collectedAt = this.now().toISOString();
     const document: SavedDocument = {
       id: `youtube:${capture.key}`, type: 'Transcript', title: capture.title, sourceUrl: capture.sourceUrl,
       sourceType: 'youtube', sourceId: capture.key, publisher: capture.publisher,
-      publishedAt: capture.publishedAt, collectedAt: this.now().toISOString(), status: 'published',
+      publishedAt: capture.publishedAt, collectedAt, updatedAt: collectedAt, status: 'published',
       youtube: capture.details as unknown as NonNullable<SavedDocument['youtube']>,
       bodyMarkdown: capture.bodyMarkdown,
     };
@@ -153,5 +154,7 @@ export class MemoryDocuments implements DocumentVault {
   }
 
   readonly writeStatus = unusedVaultWrite;
+
+  readonly writeContent = unusedVaultWrite;
   readonly trash = EMPTY_TRASH;
 }

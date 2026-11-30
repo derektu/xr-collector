@@ -1,5 +1,6 @@
 import type { NoteChange } from '../../shared/api/changes.js';
 import type {
+  DocumentContentEdit,
   DocumentDeletion,
   DocumentFilter,
   DocumentKey,
@@ -244,6 +245,20 @@ export class Collector implements DocumentCollector {
         eventType: 'document.status_changed', detail: status, ...subjectOf(document),
         message: status === 'published' ? `已發布「${document.title}」。` : `已將「${document.title}」改回草稿。`,
       });
+      return document;
+    });
+  }
+
+  /** Writes a new title and body; refuses with `document_changed` when the document changed after `edit.updatedAt`. */
+  updateContent(id: string, edit: DocumentContentEdit): Promise<SavedDocument> {
+    return this.exclusive(id, async () => {
+      const current = await this.read(id);
+      if (current.updatedAt !== edit.updatedAt) throw new CollectorError('document_changed', '文件已在別處修改，無法儲存。');
+      const { updatedAt: _from, ...content } = edit;
+      const document = await this.vault.writeContent(id, content);
+      await this.indexChanged(document, `「${document.title}」已儲存，搜尋索引更新失敗，可稍後重建索引。`);
+      this.noted(id);
+      this.options.recordEvent?.({ eventType: 'document.edited', message: `已儲存「${document.title}」。`, ...subjectOf(document) });
       return document;
     });
   }

@@ -21,6 +21,12 @@ const PATHS: Record<string, ReactNode> = {
   link: <><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /></>,
   file: <><path d="M6 3h9l5 5v13H6z" /><path d="M14 3v6h6" /><path d="M9 14h6M9 17h4" /></>,
   close: <path d="M6 6l12 12M18 6L6 18" />,
+  undo: <><path d="M9 14L4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></>,
+  redo: <><path d="M15 14l5-5-5-5" /><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" /></>,
+  'bullet-list': <><circle cx="5" cy="7" r="1.2" fill="currentColor" /><circle cx="5" cy="12" r="1.2" fill="currentColor" /><circle cx="5" cy="17" r="1.2" fill="currentColor" /><path d="M9 7h11M9 12h11M9 17h11" /></>,
+  'ordered-list': <><path d="M10 7h10M10 12h10M10 17h10" /><path d="M4 5.5l1.5-1v5" /><path d="M3.5 14h2.2l-2.2 3h2.2" /></>,
+  'task-list': <><rect x="3" y="4.5" width="5" height="5" rx="1" /><path d="M3.5 16.5l1.6 1.6 2.9-3.1" /><path d="M11 7h9M11 17h9" /></>,
+  code: <path d="M8 8l-4 4 4 4M16 8l4 4-4 4" />,
   offline: <><path d="M2 8.8a15 15 0 0 1 20 0" /><path d="M5 12.5a10 10 0 0 1 14 0" /><path d="M8.5 16.4a5 5 0 0 1 7 0" /><path d="M12 20h.01" /><path d="M3 3l18 18" /></>,
 };
 

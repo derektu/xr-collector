@@ -15,10 +15,11 @@ export type RouteHandler<Route, Generic extends RouteGenericInterface> = [Respon
 export function serve<Route extends ApiRoute<unknown, unknown, unknown>, Generic extends RouteGenericInterface = RouteGenericInterface>(
   app: FastifyInstance, route: Route, handler: RouteHandler<Route, Generic>,
 ): void {
-  const { status, revealsSecret } = route;
+  const { status, revealsSecret, bodyLimit } = route;
   app.route({
     method: route.method,
     url: route.path,
+    ...(bodyLimit !== undefined ? { bodyLimit } : {}),
     config: { ...(route.access ? { vaultAccess: route.access } : {}), ...(revealsSecret ? { revealsSecret } : {}) },
     handler: async (request, reply) => {
       if (status !== undefined) void reply.code(status);

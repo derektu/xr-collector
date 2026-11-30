@@ -8,7 +8,7 @@ import type { SourceRegistry } from '../../../shared/sources/source-registry.js'
 import type { SubscriptionRecord } from '../../../shared/subscriptions/subscription-types.js';
 import { serve } from '../api-route.js';
 import { isTrashRetentionDays, TRASH_RETENTION_DAYS } from '../../../shared/documents/trash-retention.js';
-import { documentFilter, isCalendarDate, pagination, requestedStatus, singleValues } from './query-params.js';
+import { documentFilter, isCalendarDate, pagination, requestedContentEdit, requestedStatus, singleValues } from './query-params.js';
 import type { SubscriptionCollection } from './subscriptions.js';
 
 export interface DocumentRouteOptions {
@@ -85,6 +85,10 @@ export function registerDocumentRoutes(app: FastifyInstance, options: DocumentRo
 
   serve(app, API_ROUTES.document, async (request: FastifyRequest<{ Params: { id: string } }>) => ({
     document: await options.collector!.read(request.params.id),
+  }));
+
+  serve(app, API_ROUTES.updateDocument, async (request: FastifyRequest<{ Params: { id: string }; Body: unknown }>) => ({
+    document: await options.collector!.updateContent(request.params.id, requestedContentEdit(request.body)),
   }));
 
   serve(app, API_ROUTES.setDocumentStatus, async (request: FastifyRequest<{ Params: { id: string }; Body: { status?: unknown } | null }>) => ({

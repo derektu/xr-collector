@@ -79,7 +79,7 @@ describe('source list (T-06, T-08)', () => {
     const withoutPublisher: SavedDocument = {
       id: 'youtube:nopublisher', type: 'Transcript', title: '無頻道文件', sourceUrl: 'https://www.youtube.com/watch?v=nopublisher',
       sourceType: 'youtube', sourceId: 'nopublisher', publisher: { id: null, name: '未知頻道' },
-      publishedAt: null, collectedAt: '2026-01-01T00:00:00.000Z', status: 'published', bodyMarkdown: '字幕',
+      publishedAt: null, collectedAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', status: 'published', bodyMarkdown: '字幕',
     };
     w.documents.documents.set('nopublisher', withoutPublisher);
 

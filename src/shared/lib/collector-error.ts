@@ -19,6 +19,7 @@ export type CoreErrorCode =
   | 'capture_failed'
   | 'document_not_found'
   | 'document_deleted'
+  | 'document_changed'
   | 'search_unavailable'
   | 'subscription_not_found'
   | 'subscription_paused'

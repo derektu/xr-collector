@@ -1,5 +1,5 @@
 import { CollectorError } from '../../../shared/lib/collector-error.js';
-import type { DocumentFilter, DocumentStatus } from '../../../shared/documents/document-types.js';
+import type { DocumentContentEdit, DocumentFilter, DocumentStatus } from '../../../shared/documents/document-types.js';
 import { parseDocumentStatus } from '../../../shared/documents/document-status.js';
 import type { SourceRegistry } from '../../../shared/sources/source-registry.js';
 
@@ -43,6 +43,18 @@ export function requestedStatus(value: unknown): DocumentStatus {
   const status = parseDocumentStatus(value);
   if (!status) throw new CollectorError('invalid_request', 'status 只接受 draft 或 published。');
   return status;
+}
+
+export function requestedContentEdit(body: unknown): DocumentContentEdit {
+  const fields = typeof body === 'object' && body !== null ? body as Record<string, unknown> : {};
+  const { title, bodyMarkdown, updatedAt } = fields;
+  if (typeof updatedAt !== 'string') throw new CollectorError('invalid_request', 'updatedAt 必填：讀取文件時拿到的 updatedAt。');
+  if (title !== undefined && (typeof title !== 'string' || title.trim() === '' || /[\r\n]/u.test(title))) {
+    throw new CollectorError('invalid_request', 'title 必須是不含換行、不是空白的文字。');
+  }
+  if (bodyMarkdown !== undefined && typeof bodyMarkdown !== 'string') throw new CollectorError('invalid_request', 'bodyMarkdown 必須是文字。');
+  if (title === undefined && bodyMarkdown === undefined) throw new CollectorError('invalid_request', 'title 與 bodyMarkdown 至少要帶一個。');
+  return { ...(title !== undefined ? { title: title.trim() } : {}), ...(bodyMarkdown !== undefined ? { bodyMarkdown } : {}), updatedAt };
 }
 
 export function documentFilter(sources: SourceRegistry, query: Record<string, string | undefined>): DocumentFilter {

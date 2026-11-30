@@ -2,7 +2,7 @@
 // in the URL across reading a document, a search starting from the first page and clearing it
 // returning to browsing, taking a document back to draft from its row menu and publishing it from
 // the Reader with the status filter and its counts following, the Documents page a deletion returns
-// to with its search kept, the trash page from the sidebar and a trashed document's Reader, restoring, permanent
+// to with its search kept, the trash page from the sidebar and a trashed document's Reader that cannot be edited, restoring, permanent
 // deletion and emptying with their confirmations, the trash retention in Settings, and recollecting
 // a purged ID, checked in the Vault, the API and the index. Without it a user loses their place after
 // deleting, a deleted document cannot be brought back from the trash or by recollecting, a cancelled
@@ -211,12 +211,13 @@ export async function run({ instance, page, record, waitFor }) {
     const reader = {
       deletedAt: await page.getByTestId('reader-deleted-at').count(), purge: await page.getByTestId('reader-purge').count(),
       remove: await page.getByTestId('reader-delete').count(), sidebar: await page.getByTestId('nav-trash').getAttribute('aria-current'),
+      editable: await page.locator('[contenteditable="true"], [data-testid="reader-title-input"]').count(),
     };
     await page.getByTestId('reader-back').click();
     await page.getByTestId('page-trash').waitFor();
     const trashReader = { ...reader, back: new URL(page.url()).pathname };
-    const expectedReader = { deletedAt: 1, purge: 1, remove: 0, sidebar: 'page', back: '/trash' };
-    expect(JSON.stringify(trashReader) === JSON.stringify(expectedReader), '直接開刪除的文件顯示垃圾桶裡的閱讀頁，側欄標示垃圾桶，返回到垃圾桶頁',
+    const expectedReader = { deletedAt: 1, purge: 1, remove: 0, sidebar: 'page', editable: 0, back: '/trash' };
+    expect(JSON.stringify(trashReader) === JSON.stringify(expectedReader), '直接開刪除的文件顯示垃圾桶裡的閱讀頁，不能編輯，側欄標示垃圾桶，返回到垃圾桶頁',
       { id: 'delete.direct-url.trashed', expected: expectedReader, actual: trashReader });
     const state = await waitFor(async () => {
       const current = await instance.state();

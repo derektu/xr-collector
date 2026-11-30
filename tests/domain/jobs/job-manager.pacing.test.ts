@@ -55,7 +55,7 @@ class MemoryVault implements DocumentVault {
     const document: SavedDocument = {
       id: `youtube:${capture.videoId}`, type: 'Transcript', title: capture.title, sourceUrl: capture.sourceUrl,
       sourceType: 'youtube', sourceId: capture.videoId, publisher: { id: capture.channelId, name: capture.channelTitle },
-      publishedAt: null, collectedAt: new Date(T0).toISOString(), status: 'published',
+      publishedAt: null, collectedAt: new Date(T0).toISOString(), updatedAt: new Date(T0).toISOString(), status: 'published',
       youtube: { languageCode: capture.languageCode, languageName: null, subtitleKind: 'automatic' }, bodyMarkdown: capture.bodyMarkdown,
     };
     this.documents.set(capture.videoId, document);
@@ -64,6 +64,7 @@ class MemoryVault implements DocumentVault {
   async list(): Promise<DocumentSummary[]> { return []; }
   async read(id: string) { return [...this.documents.values()].find((document) => document.id === id) ?? null; }
   readonly writeStatus = unusedVaultWrite;
+  readonly writeContent = unusedVaultWrite;
   readonly trash = EMPTY_TRASH;
   readonly now = () => new Date();
 }

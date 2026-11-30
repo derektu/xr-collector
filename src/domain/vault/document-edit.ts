@@ -1,7 +1,10 @@
 import { isMap, isNode, isScalar, parseDocument, stringify, type Pair, type YAMLMap } from 'yaml';
 import type { DocumentStatus } from '../../shared/documents/document-types.js';
+import { keepUneditedBlocks } from './markdown-blocks.js';
 
 export interface DocumentEdit {
+  title?: string;
+  bodyMarkdown?: string;
   status?: DocumentStatus;
   updatedAt?: string;
   deletedAt?: string | null;
@@ -14,11 +17,16 @@ interface TextEdit {
 }
 
 const DOCUMENT_FILE = /^---\n([\s\S]*?)\n---/u;
+const CLOSING_FENCE = '\n---\n';
 
 export function editDocumentText(text: string, edit: DocumentEdit): string | null {
   const frontmatter = text.match(DOCUMENT_FILE)?.[1];
   if (frontmatter === undefined) return null;
-  return `---\n${editFrontmatter(frontmatter, edit)}${text.slice(4 + frontmatter.length)}`;
+  const rest = text.slice(4 + frontmatter.length);
+  const fence = rest.startsWith(CLOSING_FENCE) ? CLOSING_FENCE : rest.slice(0, 4);
+  const body = rest.slice(fence.length);
+  const editedBody = edit.bodyMarkdown === undefined ? body : keepUneditedBlocks(body, edit.bodyMarkdown);
+  return `---\n${editFrontmatter(frontmatter, edit)}${fence}${editedBody}`;
 }
 
 export function editFrontmatter(frontmatter: string, edit: DocumentEdit): string {
@@ -29,6 +37,10 @@ export function editFrontmatter(frontmatter: string, edit: DocumentEdit): string
   const collector = collectorPair.value;
   const edits: Array<TextEdit | null> = [];
 
+  if (edit.title !== undefined) {
+    const titlePair = pairOf(root, 'title');
+    edits.push(titlePair ? valueEdit(frontmatter, titlePair, edit.title) : null);
+  }
   if (edit.status !== undefined) {
     const statusPair = pairOf(root, 'status');
     edits.push(statusPair ? valueEdit(frontmatter, statusPair, edit.status) : lineBefore(frontmatter, collectorPair, `status: ${scalar(edit.status)}`));
@@ -60,6 +72,7 @@ export function editFrontmatter(frontmatter: string, edit: DocumentEdit): string
 
 function rewritten(frontmatter: string, edit: DocumentEdit): string {
   const document = parseDocument(frontmatter);
+  if (edit.title !== undefined) document.set('title', edit.title);
   if (edit.status !== undefined) document.set('status', edit.status);
   if (edit.updatedAt !== undefined) document.setIn(['collector', 'updated_at'], edit.updatedAt);
   if (edit.deletedAt === null) document.deleteIn(['collector', 'deleted_at']);
@@ -70,7 +83,8 @@ function rewritten(frontmatter: string, edit: DocumentEdit): string {
 function holds(text: string, edit: DocumentEdit): boolean {
   const document = parseDocument(text);
   if (document.errors.length > 0) return false;
-  const value = document.toJS() as { status?: unknown; collector?: { updated_at?: unknown; deleted_at?: unknown } } | null;
+  const value = document.toJS() as { title?: unknown; status?: unknown; collector?: { updated_at?: unknown; deleted_at?: unknown } } | null;
+  if (edit.title !== undefined && value?.title !== edit.title) return false;
   if (edit.status !== undefined && value?.status !== edit.status) return false;
   if (edit.updatedAt !== undefined && value?.collector?.updated_at !== edit.updatedAt) return false;
   if (edit.deletedAt === null) return value?.collector !== undefined && !('deleted_at' in value.collector);
