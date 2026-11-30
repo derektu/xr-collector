@@ -76,6 +76,22 @@ describe('editing a document over HTTP', () => {
     expect(events.map(({ eventType, documentId }) => [eventType, documentId])).toEqual([['document.edited', ID]]);
   });
 
+  it('leaves the file, updated_at, search and activity alone when the title and body sent say what the document already says', async () => {
+    const { http, clock, events, changes, indexed, file } = await setup();
+    const loaded = (await http.inject({ url: documentUrl(ID), headers: agent })).json().document as SavedDocument;
+    const before = await readFile(file, 'utf8');
+    clock.now = new Date('2026-11-02T00:00:00.000Z');
+
+    const resent = await http.inject({
+      method: 'PATCH', url: documentUrl(ID), headers: agent,
+      payload: { title: loaded.title, bodyMarkdown: '\\>> 第一段 \\[music]。\n\n第二段。\n', updatedAt: loaded.updatedAt },
+    });
+    expect(resent.statusCode).toBe(200);
+    expect(resent.json().document.updatedAt).toBe(loaded.updatedAt);
+    expect(await readFile(file, 'utf8')).toBe(before);
+    expect([indexed, changes, events]).toEqual([[], [], []]);
+  });
+
   it('refuses an edit started from an older version with document_changed and leaves the file as the newer change wrote it', async () => {
     const { http, clock, collector, file } = await setup();
     const loaded = await collector.read(ID);
