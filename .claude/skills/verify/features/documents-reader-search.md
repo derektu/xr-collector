@@ -5,13 +5,13 @@
 ## Sub-features
 
 - `docs-list`：列表、摘要「共 n 份文件」、每頁 20 份的分頁。
-- `docs-filter`：來源選單 `documents-source`（「全部（n）」、各頻道與 feed、已移除的訂閱；筆記沒有發布者，只有一個「筆記（n）」）。
+- `docs-filter`：來源選單 `documents-source`（「全部（n）」；每個類型一組，有發布者的類型先列「<類型>・全部（n）」，例如「YouTube・全部（4）」，再列各頻道與 feed、已移除的訂閱；筆記沒有發布者，只有一個「筆記（n）」）。
 - `docs-search`：搜尋框，結果與「沒有符合「<搜尋詞>」的文件」。
 - `docs-search-normalization`：query 與 title、publisher、body 共用完整 NFKC、ASCII 小寫、簡轉繁／繁體字形與 Unicode 空白正規化；地區用詞不互換。列表、摘要與閱讀頁顯示 Vault 原文，正文命中標記映回原始字元。
 - `docs-search-fragments`：COCT 分詞後的每個中文詞或查詢片段，各自在單一欄位連續出現；多個群組採 AND，可分處不同位置或欄位。詞內任意連續片段可召回；引號要求整段正規化文字連同空白、標點連續出現。
 - `docs-search-unavailable`：搜尋引擎不可用時的提示。
 - `docs-status`：搜尋列下方的「全部／正式／草稿」切換 `documents-status`（各附篇數，跟著來源篩選與搜尋詞），草稿列標題前的「草稿」標記，每列 `document-more` 選單的「發布」／「改回草稿」，閱讀頁日期前的「草稿」標記與 `reader-status` 按鈕（草稿為主要按鈕「發布」，正式為一般按鈕「改回草稿」）。
-- `reader-view`：閱讀頁內文、發布者、原始來源連結。筆記的發布者位置是筆記圖示與「筆記」，日期是「建立 YYYY-MM-DD HH:MM」，沒有原始來源連結；列表的來源是「筆記」，日期只有「建立 MM-DD」。
+- `reader-view`：閱讀頁內文、發布者、原始來源連結。筆記的發布者位置是筆記圖示與「筆記」，日期是「建立 YYYY-MM-DD HH:MM」，沒有原始來源連結；列表的來源是「筆記」，日期只有「建立 MM-DD」。開啟不存在的 ID 顯示 `reader-missing`「找不到這份文件」。
 - `reader-edit`：閱讀頁直接編輯。標題是 `reader-title-input`（純文字，Enter 移到內文），內文是 `reader-body`（所見即所得，Milkdown），上方固定的 `editor-toolbar` 依序是復原、重做｜內文、H1、H2、H3｜粗體、斜體、刪除線｜項目符號清單、編號清單、核取清單｜程式碼區塊（`format-<動作>`，游標所在處的格式 `aria-pressed="true"`）。有未儲存的修改時 `reader` 的 `data-dirty` 為 `true`，按鈕列取代發布、開啟原始來源與刪除：草稿是 `reader-discard`「捨棄修改」、`reader-save`「存成草稿」與主要按鈕 `reader-publish`「發布」，正式文件是 `reader-discard` 與 `reader-save`「儲存」（存完仍是正式）；存檔按鈕的 `data-status` 是存完的狀態。⌘S 與 `reader-save` 相同；儲存失敗（例如文件已在別處修改）顯示 `reader-save-problem`，修改保留。有修改時離開閱讀頁（返回、側欄、發布者連結）先出現 `confirm-leave`「修改還沒儲存」：`leave-cancel`、`leave-discard`「捨棄修改」、`leave-save`（草稿為「存成草稿」，正式為「儲存」，`data-status` 是存完的狀態）；已經沒有未儲存的修改時，`leave-save` 直接離開。工具列提示的快捷鍵在 Mac 是 ⌘，其他平台是 Ctrl。垃圾桶裡的文件不能編輯。
 - `note-write`：文件頁 `add-document` → `add-item-note`「寫筆記」開 `/documents/new` 的空白筆記頁（`reader` 帶 `data-new-note`），標題 `reader-title-input` 的 placeholder 是「標題」，內文是空的編輯區。按鈕是 `reader-save`「存成草稿」與主要按鈕 `reader-publish`「發布」，標題空白時不能按；第一次存檔才建立 `documents/note/<16 位十六進位>.md`，網址換成該文件的閱讀頁（取代歷史紀錄，返回回到原入口），仍可繼續編輯。有內容時離開先出現 `confirm-leave`：`leave-discard`「捨棄」不留下文件，`leave-save`「存成草稿」；沒有輸入任何內容時直接離開。沒有網路時「寫筆記」照常可用。
 - `reader-delete`：閱讀頁或列表更多動作的刪除確認；確認後回原列表，文件在垃圾桶。
@@ -37,7 +37,7 @@ Preconditions:
 - **文字等價與原文。** 執行 `search-normalization`：查台積電／台积电／臺積電、ＡＩ／AI、CoWoS／cowos、００５０／0050，命中同組 ID；50 不等於 0050，服务器不替換為伺服器。純 Unicode 空白回到瀏覽。檢查簡體正文的原文 mark、ﬃ→ffi 的長度映射，並開 Reader 比對簡體、連字與 emoji。
 - **詞界與連續片段。** 半導／導體找到半導體，股找到個股，金找到現金流量；觀光不能從直觀與賣光、觀 光、觀、光或分散於不同欄位的觀與光拼成。無空白的「離岸風電」依 COCT 得到多詞 AND，可命中「離岸設備帶動風電」；`"離岸風電"` 則要求字面連續。顯式「半 導」是兩個 AND 群組，與單一片段「半導」不同。`"半導體、個股"` 與 `"半導體 個股"` 的分隔字元須分別符合原文。
 - **召回與條件。** 用 21 份同來源「晶片」文件查片段「晶」，UI 依來源篩選後兩頁為 20＋1，ID 不重複、total 為 21；另以 API 單獨驗日期排除。逐題從 run-private UI 取得 Agent 連線資料，對照授權 Agent 的完整回應，重啟後重新取得連線資料。
-- **草稿與正式。** 收集的文件都是正式：`documents-status-all`／`-published`／`-draft` 的 `.count` 為 22／22／0。D 的影片列 `document-more` →「改回草稿」（`document-status-action`），該列標題前出現 `document-draft-chip`，篇數變 22／21／1，Vault frontmatter 的 `status` 為 `draft`、`collector.updated_at` 寫入、正文雜湊不變。按「草稿」只剩這一列，網址帶 `status=draft`；來源選 RSS 時沒有結果，RSS 的篇數 0／16；搜尋 D 的標題仍找到它。開啟它：`reader-draft-chip` 在日期前，`reader-status` 是主要按鈕「發布」；按下後標記消失、按鈕變一般按鈕「改回草稿」，API 與 Vault 為 `published`。返回列表不必重新整理，篇數回到 22／22／0。
+- **草稿與正式。** 前置狀態以預設的正式收集：`documents-status-all`／`-published`／`-draft` 的 `.count` 為 22／22／0。D 的影片列 `document-more` →「改回草稿」（`document-status-action`），該列標題前出現 `document-draft-chip`，篇數變 22／21／1，Vault frontmatter 的 `status` 為 `draft`、`collector.updated_at` 寫入、正文雜湊不變。按「草稿」只剩這一列，網址帶 `status=draft`；來源選 RSS 時沒有結果，RSS 的篇數 0／16；搜尋 D 的標題仍找到它。開啟它：`reader-draft-chip` 在日期前，`reader-status` 是主要按鈕「發布」；按下後標記消失、按鈕變一般按鈕「改回草稿」，API 與 Vault 為 `published`。返回列表不必重新整理，篇數回到 22／22／0。
 - **閱讀。** 點 A 第 1 集。`reader-body` 含「【合成字幕】」，`reader-publisher` 顯示頻道，`reader-source-link` 指向影片網址。
 - **編輯。** 執行 `document-editing`：收一支 D 的影片，把正文換成含 `\>\>`、`\[music\]`、表格、`~~~` 程式碼區塊、HTML 與清單的內容，在閱讀頁點段落打字，`reader` 的 `data-dirty` 變 `true`；⌘S 後讀 Vault 檔案，只有那一段改變、frontmatter 只多 `collector.updated_at`，`GET /api/search` 找得到新字。工具列以 `format-h2`、`format-bullet`、`format-bold` 套用後存檔，檔案有 `## `、清單與 `**`。離開確認的三個選項、`reader-discard` 回到儲存的內容，以及編輯中以 `PATCH /api/documents/:id` 改同一份後按儲存出現 `reader-save-problem`、檔案是 API 寫入的版本。
 - **寫筆記。** 執行 `note-writing`：文件頁新增選單的「寫筆記」，空白筆記頁在存檔前 Vault 沒有筆記檔；填標題與內文按 `reader-save`，網址換成 `/documents/note%3A…`，Vault 多一份 `status: draft`、沒有 `resource` 的筆記，`GET /api/documents` 的 `statusCounts.draft` 與列表的 `documents-status-draft` 篇數加一。開啟它改內文後按 `reader-publish`，API 與 Vault 都是 `published`、內容有改過的字。另開一份打字後返回，`leave-discard` 後文件數與筆記檔數不變；沒輸入就返回不出現 `confirm-leave`。

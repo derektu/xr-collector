@@ -4,11 +4,11 @@
 
 ## Sub-features
 
-- `vault-info`：`settings-vault` 的 `vault-path` 與 `vault-counts`。
+- `vault-info`：`settings-vault` 的 `vault-path` 與 `vault-counts`。同一張卡片的「垃圾桶保留」屬於 [垃圾桶](documents-reader-search.md) 的 `docs-trash`。
 - `vault-actions`：一般寬度單排；左側「建立新的知識庫…」「開啟既有知識庫…」及桌面版 Finder／檔案總管入口，右側「匯入…」「匯出…」。窄視窗可換行，鍵盤順序與畫面一致。
 - `vault-native-dialogs`：Desktop 的「開啟既有知識庫…」直接開原生資料夾選擇器（從目前知識庫的上一層開始），匯入開啟檔案、匯出儲存檔案。
 - `vault-export`：匯出 zip，檔案已存在時選擇「覆蓋」（`export-replace`）或「取消」（`export-keep`）。
-- `vault-import-merge`：預覽差異後以較新為準合併。另一台較新的刪除讓本機文件進垃圾桶；本機沒有的項目帶來的已清除紀錄計入「刪除」，只有紀錄時也走同樣的預覽、「取消」與「匯入」。
+- `vault-import-merge`：預覽差異後以較新為準合併。另一台較新的刪除讓本機文件進垃圾桶，匯出檔較新的文件讓本機垃圾桶裡的同一份回到文件；本機沒有的項目帶來的已清除紀錄計入「刪除」，只有紀錄時也走同樣的預覽、「取消」與「匯入」。
 - `vault-import-replace`：預覽選「完全取代」後，上方數量改為完全取代的變更，按鈕為「取消」「取代」，按「取代」直接套用。本機有、匯出檔沒有的文件進垃圾桶；本機沒有的項目帶來的已清除紀錄同樣計入上方的「刪除」。
 - `vault-import-nothing`：沒有需要匯入的內容，只有「完成」（`import-close`），不寫入。本機有較新的修改或刪除時另顯示筆數與「完全取代…」，按下進入已選「完全取代」的預覽。
 - `vault-import-partial`：套用時檔案放到定位途中失敗，顯示「匯入未完成」與匯入前備份的路徑，Desktop 另有「顯示位置」（`src/transport/web/vault/VaultExchange.tsx`、`src/domain/vault/vault-operations.ts`）。放到定位之前失敗時回到輸入階段，顯示「匯入失敗，知識庫未變更。」。
@@ -63,5 +63,5 @@ Preconditions:
 - `vault-fixed`：沒有流程；固定位置時建立與開啟其他知識庫被拒在 `tests/app/runtime/vault-workspace.open.test.ts` 與 `tests/app/runtime/collector-runtime.test.ts`，畫面只是把 API 的拒絕原因顯示出來。
 
 - `vault-import-partial`：沒有流程；放到定位途中失敗的狀態在 `vault-operations` 的單元測試，狀態歸類為未變更或部分套用在 `transfer-presentation` 的單元測試；對話框的文字與 `import-partial`／`import-backup-path` 沒有測試。
-- `vault-import-merge`：預覽的筆數與同 ID 更新後的確切文件內容，不只比對筆數。
+- `vault-import-merge`：預覽的筆數與同 ID 更新後的確切文件內容，不只比對筆數；合併時刪除進垃圾桶與從垃圾桶回到文件兩個方向，規則在 `tests/domain/vault/vault-merge.test.ts`，畫面沒有流程。
 - `vault-native-dialogs`：原生選檔／選資料夾的參數、取消沒有副作用與完成結果，以 Desktop 控制驗證；reveal 路徑與對話框種類已有斷言，不驗 Finder 與對話框外觀。

@@ -32,6 +32,7 @@ Preconditions:
 
 ## Gotchas
 
+- 設定頁不放背景執行與打包限制的長說明：正常狀態只由開關表達，錯誤與系統核准的操作指引仍顯示。
 - 開發版 Electron 與瀏覽器不是安裝版，不能用它們證明 OS 登入項目真的生效。
 - macOS ad-hoc 簽章（`electron-builder.yml` 的 `identity: "-"`）的 App 可能回 `requires-approval` 或設定後 read-back 仍為關閉；這是要呈現的 OS 狀態，不可當作成功。
 - 真登入案例會登出 VM，會中斷該 VM 的其他驗收；先與使用者確認時段。
@@ -40,8 +41,6 @@ Preconditions:
 ## Regression flows
 
 - `login-startup`：斷言 `login-startup-setting`、`login-startup-unavailable`。Web 設定頁讀到不支援、開關停用；再以清楚標示的 run-local 平台 fixture 實際點擊開啟，開關與平台 read-back 都是開啟。fixture 不代表真實 OS 已註冊。兩個 listener 拒絕開發版寫入在 tests/transport/server/routes/device.login-startup.test.ts。
-
-設定頁不常駐背景執行與打包限制的長說明。正常狀態由開關表達；錯誤與系統核准的操作指引仍顯示。
 
 ## Backlog
 
