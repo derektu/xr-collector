@@ -82,8 +82,8 @@ describe('JsonSubscriptionStore', () => {
     const settings = { intervalMinutes: 15, backfillDays: 7, backfillMaxItems: 5, documentStatus: 'published' as const };
     await first.add({ ...row('UCa'), settings });
     await first.add({ ...row('UCb'), settings });
-    await first.setEnabled('UCa', false);
-    expect(await first.updateMany(new Map([['UCa', { nextCheckAt: null }], ['UCmissing', { nextCheckAt: null }]]))).toHaveLength(1);
+    await first.update('UCa', { enabled: false });
+    expect(await first.updateWith(() => new Map([['UCa', { nextCheckAt: null }], ['UCmissing', { nextCheckAt: null }]]))).toHaveLength(1);
 
     const restarted = new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube');
     expect(await restarted.list()).toEqual([
@@ -164,7 +164,7 @@ describe('subscription change and removal times', () => {
     let previous = await stamp();
     for (const change of [
       () => store.update('UC123', { title: '新名稱' }), () => store.update('UC123', { url: 'https://www.youtube.com/@new' }),
-      () => store.setEnabled('UC123', false), () => store.update('UC123', { settings: { ...settings, backfillMaxItems: 5 } }),
+      () => store.update('UC123', { enabled: false }), () => store.update('UC123', { settings: { ...settings, backfillMaxItems: 5 } }),
     ]) {
       day += 1;
       await change();

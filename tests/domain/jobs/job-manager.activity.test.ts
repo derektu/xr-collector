@@ -3,7 +3,8 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { SubscriptionService, SubscriptionServices } from '../../../src/domain/subscriptions/subscription-service.js';
+import { SubscriptionService } from '../../../src/domain/subscriptions/subscription-service.js';
+import { SubscriptionServices } from '../../../src/domain/subscriptions/subscription-services.js';
 import { DEFAULT_POLICY } from '../../../src/domain/sources/youtube/settings.js';
 import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
 import { Collector } from '../../../src/domain/vault/documents/collector.js';
@@ -255,7 +256,7 @@ describe('manual retry (A-T9)', () => {
     source.discoverFailures.push(new CollectorError('capture_failed', '字幕取得失敗，請稍後再試。'));
     const [second] = await service.startRun({ trigger: 'manual', subscriptionIds: ['UC2'] });
     const failedAgain = await manager.whenSettled(second!.job.id);
-    await channelStore.setEnabled('UC2', false);
+    await channelStore.update('UC2', { enabled: false });
     await expect(manager.retry(failedAgain.id)).rejects.toMatchObject({ code: 'subscription_paused' });
     await channelStore.remove('UC2');
     await expect(manager.retry(failedAgain.id)).rejects.toMatchObject({ code: 'subscription_not_found' });

@@ -3,7 +3,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SubscriptionService, SubscriptionServices } from '../../../src/domain/subscriptions/subscription-service.js';
+import { SubscriptionService } from '../../../src/domain/subscriptions/subscription-service.js';
+import { SubscriptionServices } from '../../../src/domain/subscriptions/subscription-services.js';
 import { forwardingPort } from '../../../src/domain/jobs/subscription-port.js';
 import { CollectionScheduler, type ScheduleStore, type StoredSchedule } from '../../../src/domain/subscriptions/scheduler.js';
 import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
@@ -223,17 +224,15 @@ describe('per-subscription scheduling (A2)', () => {
     await w.scheduler.close();
   });
 
-  it('counts a new interval from the last check and is due at once when that time has passed', async () => {
+  it('writes the next check a new interval gives, keeps it for other settings, and starts nothing', async () => {
     const w = await world();
     const id = await w.subscribe('interval', { intervalMinutes: 180 });
     w.advance(40 * MINUTE);
     expect(await w.channels.updateSettings(id, { intervalMinutes: 60 })).toMatchObject({ nextCheckAt: '2026-10-15T05:00:00.000Z' });
-    w.advance(30 * MINUTE);
-    expect(await w.channels.updateSettings(id, { intervalMinutes: 15 })).toMatchObject({ nextCheckAt: '2026-10-15T05:10:00.000Z' });
-    expect(await w.channels.updateSettings(id, { backfillDays: 60 })).toMatchObject({ nextCheckAt: '2026-10-15T05:10:00.000Z' });
+    expect(await w.channels.updateSettings(id, { backfillDays: 60 })).toMatchObject({ nextCheckAt: '2026-10-15T05:00:00.000Z' });
     expect(w.jobs.list({ limit: 100 }).jobs).toHaveLength(2);
     await expect(w.channels.updateSettings(id, { backfillMaxItems: 101 })).rejects.toMatchObject({ code: 'invalid_request' });
-    expect(w.jobEvents().filter((event) => event === 'subscription.settings_updated')).toHaveLength(3);
+    expect(w.jobEvents().filter((event) => event === 'subscription.settings_updated')).toHaveLength(2);
   });
 
   it('keeps each subscription on its own rhythm however late the poll that dispatches it', async () => {

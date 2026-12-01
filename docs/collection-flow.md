@@ -12,8 +12,9 @@
 | 等待條件與其計時器 | `src/domain/jobs/job-waits.ts` |
 | 請求通道與冷卻 | `src/domain/pacing/pacing-gate.ts` |
 | 斷網與睡眠 | `src/domain/jobs/connectivity.ts`、`src/shared/jobs/collection-pause.ts`；桌面版另有 `src/desktop/electron/sleep-watch.ts` |
-| 檢查結束、項目失敗與連續失敗的計入 | `src/domain/subscriptions/subscription-service.ts` |
-| 狀態 | `src/domain/jobs/job-board.ts`（`workStatus`）、`subscription-service.ts`（`checkStatus`） |
+| 檢查結束、項目失敗與連續失敗的計入 | `src/domain/subscriptions/collection-progress.ts` 的規則，由 `subscription-service.ts` 讀出、套用、寫回 |
+| 下次檢查時間 | `src/domain/subscriptions/check-times.ts` |
+| 狀態 | `src/domain/jobs/job-board.ts`（`workStatus`）、`src/domain/subscriptions/subscription-list.ts`（`checkStatus`） |
 
 ## 工作
 

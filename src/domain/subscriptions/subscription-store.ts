@@ -16,11 +16,10 @@ export type SubscriptionPatch = Partial<Omit<SubscriptionRecord, 'id' | 'addedAt
 
 export interface SubscriptionStore {
   list(): Promise<SubscriptionRecord[]>;
-  updateMany(patches: Map<string, SubscriptionPatch>): Promise<SubscriptionRecord[]>;
+  get(id: string): Promise<SubscriptionRecord | null>;
   updateWith(change: (subscriptions: readonly SubscriptionRecord[]) => Map<string, SubscriptionPatch>): Promise<SubscriptionRecord[]>;
   add(subscription: SubscriptionRecord): Promise<SubscriptionRecord>;
   remove(id: string): Promise<boolean>;
-  setEnabled(id: string, enabled: boolean): Promise<SubscriptionRecord | null>;
   update(id: string, patch: SubscriptionPatch): Promise<SubscriptionRecord | null>;
   removals?(): Promise<SubscriptionRemoval[]>;
 }
@@ -41,6 +40,10 @@ export class JsonSubscriptionStore implements SubscriptionStore {
   async list(): Promise<SubscriptionRecord[]> {
     await this.mutation;
     return this.readSubscriptions();
+  }
+
+  async get(id: string): Promise<SubscriptionRecord | null> {
+    return (await this.list()).find((subscription) => subscription.id === id) ?? null;
   }
 
   async removals(): Promise<SubscriptionRemoval[]> {
@@ -72,10 +75,6 @@ export class JsonSubscriptionStore implements SubscriptionStore {
     });
   }
 
-  setEnabled(id: string, enabled: boolean): Promise<SubscriptionRecord | null> {
-    return this.update(id, { enabled });
-  }
-
   update(id: string, patch: SubscriptionPatch): Promise<SubscriptionRecord | null> {
     return this.mutate(async () => {
       const subscriptions = await this.readSubscriptions();
@@ -88,10 +87,6 @@ export class JsonSubscriptionStore implements SubscriptionStore {
       await this.write([id], subscriptions);
       return updated;
     });
-  }
-
-  updateMany(patches: Map<string, SubscriptionPatch>): Promise<SubscriptionRecord[]> {
-    return this.updateWith(() => patches);
   }
 
   updateWith(change: (subscriptions: readonly SubscriptionRecord[]) => Map<string, SubscriptionPatch>): Promise<SubscriptionRecord[]> {
