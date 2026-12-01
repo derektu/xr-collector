@@ -4,7 +4,7 @@ import { SubscriptionService, SubscriptionServices } from '../../../src/domain/s
 import { forwardingPort } from '../../../src/domain/jobs/subscription-port.js';
 import type { SubscriptionPatch, SubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
 import { DEFAULT_POLICY } from '../../../src/domain/sources/youtube/settings.js';
-import { Collector } from '../../../src/domain/vault/collector.js';
+import { Collector } from '../../../src/domain/vault/documents/collector.js';
 import type { DocumentVault } from '../../../src/shared/documents/document-vault.js';
 import { withoutDocumentChanges } from '../../support/document-vault-stubs.js';
 import type { SubscriptionRecord } from '../../../src/shared/subscriptions/subscription-types.js';

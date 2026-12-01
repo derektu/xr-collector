@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
-import { Collector } from '../../../../src/domain/vault/collector.js';
+import { Collector } from '../../../../src/domain/vault/documents/collector.js';
 import { JobManager } from '../../../../src/domain/jobs/job-manager.js';
 import { memoryJobRecords } from '../../../../src/app/runtime/job-records.js';
 import { PacingGate } from '../../../../src/domain/pacing/pacing-gate.js';
@@ -16,7 +16,7 @@ import { CollectionScheduler, type ScheduleStore, type StoredSchedule } from '..
 import { SubscriptionService, SubscriptionServices } from '../../../../src/domain/subscriptions/subscription-service.js';
 import { forwardingPort } from '../../../../src/domain/jobs/subscription-port.js';
 import { JsonSubscriptionStore } from '../../../../src/domain/subscriptions/subscription-store.js';
-import { MarkdownVault } from '../../../../src/domain/vault/markdown-vault.js';
+import { MarkdownVault } from '../../../../src/domain/vault/documents/markdown-vault.js';
 import { createFakePlugin, FAKE, FAKE_DEFAULTS, FakeSource } from '../../../support/fake-source-plugin.js';
 import { productSourcesWith } from '../../../support/product-sources.js';
 import { SyntheticYouTube } from '../../../support/synthetic-youtube.js';

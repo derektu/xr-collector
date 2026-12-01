@@ -7,7 +7,7 @@ import type {
 } from '../../shared/vault/vault-types.js';
 import { checkNewVault, createNewVault, DEFAULT_VAULT_NAME, describePackage, newVaultFolder } from './new-vault.js';
 import { createVaultDirectory, inspectVaultDirectory, notAVault } from './vault-directory.js';
-import { importNewVault } from './vault-import.js';
+import { importNewVault } from './exchange/vault-import.js';
 import { VaultSelection } from './vault-selection.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
 

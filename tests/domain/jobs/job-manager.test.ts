@@ -3,7 +3,7 @@ import { appendFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'no
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Collector } from '../../../src/domain/vault/collector.js';
+import { Collector } from '../../../src/domain/vault/documents/collector.js';
 import type { DocumentVault } from '../../../src/shared/documents/document-vault.js';
 import { EMPTY_TRASH, unusedVaultWrite } from '../../support/document-vault-stubs.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';

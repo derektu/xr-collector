@@ -1,6 +1,6 @@
 // Broken, subscriptions count failures against themselves that they should not, or miss ones they should.
 import { describe, expect, it } from 'vitest';
-import { Collector } from '../../../src/domain/vault/collector.js';
+import { Collector } from '../../../src/domain/vault/documents/collector.js';
 import type { DocumentVault } from '../../../src/shared/documents/document-vault.js';
 import { withoutDocumentChanges } from '../../support/document-vault-stubs.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';

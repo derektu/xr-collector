@@ -7,7 +7,7 @@
 // there is something left to save. Without it a user's edit does not reach the file, a save rewrites the whole document,
 // a discard leaves part of the edit, leaving drops an edit without asking, or a save from the screen
 // overwrites what an Agent wrote. The block-keeping rule and the API's checks are in
-// tests/domain/vault/markdown-blocks.test.ts and tests/transport/server/routes/documents.edit.test.ts;
+// tests/domain/vault/documents/markdown-blocks.test.ts and tests/transport/server/routes/documents.edit.test.ts;
 // this flow proves the editor, the Reader and the server composing them. Links in the body: a plain click
 // keeps editing and ⌘ or Ctrl with a click hands the address to window.open, which the desktop app passes
 // to the system browser; which clicks open is in tests/transport/web/documents/link-opening.test.ts.

@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { SubscriptionRecord } from '../../../src/shared/subscriptions/subscription-types.js';
 import { protectSecret } from '../../../src/shared/lib/redact.js';
 import { NotificationCenter, type SystemNotificationAdapter } from '../../../src/domain/notifications/notification-center.js';
-import { notificationNavigation } from '../../../src/desktop/electron/notification-navigation.js';
+import { notificationNavigation } from '../../../src/desktop/electron/notifications/notification-navigation.js';
 import { recordingLog } from '../../support/log.js';
 
 const record = (at = '2026-10-28T01:00:00.000Z'): SubscriptionRecord => ({

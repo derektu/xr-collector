@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { transcriptDocument } from '../../../src/domain/sources/youtube/server.js';
 import { MeilisearchBackend } from '../../../src/domain/search/meilisearch-backend.js';
-import { MarkdownVault } from '../../../src/domain/vault/markdown-vault.js';
+import { MarkdownVault } from '../../../src/domain/vault/documents/markdown-vault.js';
 import { VaultFileWriter } from '../../../src/domain/vault/vault-files.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';
 

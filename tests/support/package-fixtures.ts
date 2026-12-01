@@ -9,7 +9,7 @@ import yazl from 'yazl';
 import { FORMAT_VERSION, VAULT_MARKER, writeVaultMarker } from '../../src/domain/vault/vault-directory.js';
 import {
   checkPackageContent, MANIFEST, openPackage, PACKAGE_FORMAT, unpackPackage, writePackage, type PackageReader,
-} from '../../src/domain/vault/vault-package.js';
+} from '../../src/domain/vault/exchange/vault-package.js';
 import type { SourceRegistry } from '../../src/shared/sources/source-registry.js';
 import { PRODUCT_SOURCES } from './product-sources.js';
 

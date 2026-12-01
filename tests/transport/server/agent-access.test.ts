@@ -8,7 +8,7 @@ import { createServer, type Server } from 'node:net';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Collector } from '../../../src/domain/vault/collector.js';
+import { Collector } from '../../../src/domain/vault/documents/collector.js';
 import { JobManager } from '../../../src/domain/jobs/job-manager.js';
 import { windowsPowerShellEnvironment } from '../../../scripts/lib/windows-powershell.mjs';
 import { memoryJobRecords } from '../../../src/app/runtime/job-records.js';
@@ -18,7 +18,7 @@ import { loadSearchLexicon } from '../../../src/domain/search/search-lexicon.js'
 import { startMeilisearchProcess } from '../../../src/domain/search/meilisearch-process.js';
 import { createHttpApp } from '../../../src/transport/server/app.js';
 import { startAgentAccess, acceptsBearer } from '../../support/agent-access.js';
-import { MarkdownVault } from '../../../src/domain/vault/markdown-vault.js';
+import { MarkdownVault } from '../../../src/domain/vault/documents/markdown-vault.js';
 import type { CapturedTranscript } from '../../../src/domain/sources/youtube/adapter.js';
 import { youtubePlugin } from '../../../src/domain/sources/youtube/server.js';
 import { transcriptDocument } from '../../../src/domain/sources/youtube/server.js';

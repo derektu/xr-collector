@@ -1,11 +1,11 @@
 import type { TranscriptSearch } from '../../shared/api/search-types.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import type { SourceRegistry } from '../../shared/sources/source-registry.js';
-import { Collector, type CollectorOptions } from './collector.js';
-import { MarkdownVault } from './markdown-vault.js';
+import { Collector, type CollectorOptions } from './documents/collector.js';
+import { MarkdownVault } from './documents/markdown-vault.js';
 import { readVaultId } from './vault-directory.js';
 import { VaultFileWriter } from './vault-files.js';
-import { removeImportStaging } from './vault-import.js';
+import { removeImportStaging } from './exchange/vault-import.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
 
 export interface OpenedVault {

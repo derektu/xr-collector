@@ -80,11 +80,11 @@ Vault 是正式資料，Meilisearch 是可重建的搜尋投影。本文件描�
   "files": [{ "path": "documents/youtube/<來源 ID>.md", "size": 0, "sha256": "<hex>" }] }
 ```
 
-`formatVersion` 是上一節的格式版本，每個匯出檔都用程式的版本，與匯出檔帶了哪些文件、訂閱或已清除紀錄無關。讀取時接受 1 到程式的版本，較新的版本拒絕匯入。`source` 是匯出的知識庫 ID、機器名稱與資料夾名稱，資料夾名稱是從匯出檔建立知識庫時的預設名稱，其餘供查問題；匯入只比對檔案本身，文件、訂閱與紀錄各自帶有時間。機器名稱取 `XR_COLLECTOR_MACHINE_NAME`，未設定時取主機名稱（去掉 macOS 的 `.local`）。匯入畫面只顯示檔名與 `exportedAt`；機器名稱、`createdBy` 與 `summary` 留在匯出檔與 API 回應中供查問題，畫面不顯示；讀取時忽略 manifest 中不認得的欄位。實作在 `src/domain/vault/vault-package.ts`，以 `yazl`／`yauzl` 讀寫。
+`formatVersion` 是上一節的格式版本，每個匯出檔都用程式的版本，與匯出檔帶了哪些文件、訂閱或已清除紀錄無關。讀取時接受 1 到程式的版本，較新的版本拒絕匯入。`source` 是匯出的知識庫 ID、機器名稱與資料夾名稱，資料夾名稱是從匯出檔建立知識庫時的預設名稱，其餘供查問題；匯入只比對檔案本身，文件、訂閱與紀錄各自帶有時間。機器名稱取 `XR_COLLECTOR_MACHINE_NAME`，未設定時取主機名稱（去掉 macOS 的 `.local`）。匯入畫面只顯示檔名與 `exportedAt`；機器名稱、`createdBy` 與 `summary` 留在匯出檔與 API 回應中供查問題，畫面不顯示；讀取時忽略 manifest 中不認得的欄位。實作在 `src/domain/vault/exchange/vault-package.ts`，以 `yazl`／`yauzl` 讀寫。
 
 匯出檔只放 Vault 登記的檔案，內容由 Vault 的紀錄決定，不掃描資料夾：
 
-- 文件：`MarkdownVault.list` 列得出的文件，也就是 `documents/` 裡的文件；垃圾桶的內容不放入。只有檔名是 `documents/<來源類型>/<來源 ID>.md`（由 `src/domain/vault/document-paths.ts` 依各來源的 ID 規則判斷）的檔案才是文件；這類檔案讀不出文件格式，或 frontmatter 的 ID 與檔名不符時，列表與匯出失敗並指出該檔案。
+- 文件：`MarkdownVault.list` 列得出的文件，也就是 `documents/` 裡的文件；垃圾桶的內容不放入。只有檔名是 `documents/<來源類型>/<來源 ID>.md`（由 `src/domain/vault/documents/document-paths.ts` 依各來源的 ID 規則判斷）的檔案才是文件；這類檔案讀不出文件格式，或 frontmatter 的 ID 與檔名不符時，列表與匯出失敗並指出該檔案。
 - 設定：各已登錄來源類型的訂閱檔（YouTube 為 `settings/youtube-channels.json`）、`settings/youtube-schedule.json`，存在時才放入。
 - 刪除狀態：匯出檔的 `settings/purged-documents.json` 是本機的已清除紀錄，加上垃圾桶每份文件的 ID，以刪除時間作為 `purgedAt`；有其中任一項時才放入。對另一台而言，沒有內容的刪除就是已清除。同時在 `documents/` 的項目不列入，所以匯出檔不會同時有一份文件與它的刪除。
 

@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { SavedDocument } from '../../../src/shared/documents/document-types.js';
 import type { TranscriptSearch } from '../../../src/shared/api/search-types.js';
 import { openJobRecords, type JobRecords } from '../../../src/app/runtime/job-records.js';
-import { MarkdownVault } from '../../../src/domain/vault/markdown-vault.js';
+import { MarkdownVault } from '../../../src/domain/vault/documents/markdown-vault.js';
 import { createVaultDirectory, inspectVaultDirectory, readVaultId, VAULT_MARKER } from '../../../src/domain/vault/vault-directory.js';
 import { VaultSelection } from '../../../src/domain/vault/vault-selection.js';
 import { VaultWorkspace, type WorkspaceOptions } from '../../../src/app/runtime/vault-workspace.js';

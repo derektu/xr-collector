@@ -8,7 +8,7 @@ import type { ImportMode } from '../../src/shared/vault/vault-types.js';
 import type { SavedDocument } from '../../src/shared/documents/document-types.js';
 import type { TranscriptSearch } from '../../src/shared/api/search-types.js';
 import type { SubscriptionRecord } from '../../src/shared/subscriptions/subscription-types.js';
-import { MarkdownVault } from '../../src/domain/vault/markdown-vault.js';
+import { MarkdownVault } from '../../src/domain/vault/documents/markdown-vault.js';
 import { VaultSelection } from '../../src/domain/vault/vault-selection.js';
 import { VaultWorkspace, type WorkspaceOptions } from '../../src/app/runtime/vault-workspace.js';
 import { ensureMarker } from './package-fixtures.js';

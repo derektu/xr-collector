@@ -7,7 +7,7 @@ import { SubscriptionService, SubscriptionServices } from '../../../src/domain/s
 import { forwardingPort } from '../../../src/domain/jobs/subscription-port.js';
 import { DEFAULT_POLICY, type CollectionPolicy } from '../../../src/domain/sources/youtube/settings.js';
 import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
-import { Collector } from '../../../src/domain/vault/collector.js';
+import { Collector } from '../../../src/domain/vault/documents/collector.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import type { CollectionJob } from '../../../src/shared/jobs/job-types.js';
 import { JobManager } from '../../../src/domain/jobs/job-manager.js';
