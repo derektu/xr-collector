@@ -24,7 +24,7 @@ import { CollectorError } from '../../../shared/lib/collector-error.js';
 import { documentExcerpt } from '../../../shared/documents/document-text.js';
 import type { CapturedDocument } from '../../../shared/sources/source-contract.js';
 import { documentId } from '../../../shared/documents/document-id.js';
-import type { NewJobEvent } from '../../../shared/activity/activity-types.js';
+import type { VaultEventRecorder } from '../../../shared/activity/activity-types.js';
 import { NO_PUBLISHER_ID, type DocumentVault } from '../../../shared/documents/document-vault.js';
 import type { DocumentCollector, IndexOutcome, SaveIntent } from '../../../shared/documents/document-collector.js';
 import type { LogWriter } from '../../../shared/log/log-types.js';
@@ -41,7 +41,7 @@ export interface TypeSubscriptions {
 
 export interface CollectorOptions {
   log: LogWriter;
-  recordEvent?: (entry: Omit<NewJobEvent, 'vaultPath' | 'jobId'>) => void;
+  recordEvent?: VaultEventRecorder;
   noteChange?: NoteChange;
 }
 

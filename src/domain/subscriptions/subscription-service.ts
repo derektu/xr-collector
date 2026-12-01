@@ -12,7 +12,9 @@ import {
 } from './collection-progress.js';
 import { checkAfter, nextCheckAfterDispatch, nextCheckAfterIntervalChange, plannedCheck, type DispatchTrigger } from './check-times.js';
 import { subscriptionList } from './subscription-list.js';
-import type { JobManager, CheckEnd, CheckPlan, CheckReport, SubscribeResult } from '../jobs/index.js';
+import type { CheckEnd, CheckPlan, CheckReport, SubscribeResult } from '../jobs/index.js';
+import type { SubscriptionJobs } from './subscription-jobs.js';
+import type { VaultEventRecorder } from '../../shared/activity/activity-types.js';
 import type { SourceRegistry } from '../../shared/sources/source-registry.js';
 import type {
   FailureClass, ItemDeclaration, SubscriptionDefinition, SubscriptionTarget, UrlCollectionDefinition,
@@ -45,6 +47,7 @@ export interface SubscriptionRemovalResult {
 export interface SubscriptionServiceOptions {
   sources: SourceRegistry;
   log: LogWriter;
+  recordEvent: VaultEventRecorder;
   autoCollection: () => Promise<boolean>;
   resolveTarget: (url: string, signal: AbortSignal) => Promise<SubscriptionTarget>;
   documents: () => Promise<DocumentMetadata[]>;
@@ -79,7 +82,7 @@ export class SubscriptionService {
   constructor(
     readonly type: string,
     private readonly store: SubscriptionStore,
-    private readonly jobs: JobManager,
+    private readonly jobs: SubscriptionJobs,
     private readonly options: SubscriptionServiceOptions,
   ) {
     this.now = options.now ?? (() => new Date());
@@ -153,7 +156,7 @@ export class SubscriptionService {
       return new Map(current ? [[id, settingsPatch(current, { ...current.settings, ...patch } as SubscriptionSettings, now)]] : []);
     });
     if (!record) throw this.notFound();
-    this.jobs.recordEvent({ eventType: 'subscription.settings_updated', message: `已更新「${record.title}」的收集設定。`, ...this.subject(id, record.title) });
+    this.options.recordEvent({ eventType: 'subscription.settings_updated', message: `已更新「${record.title}」的收集設定。`, ...this.subject(id, record.title) });
     return record;
   }
 
@@ -170,7 +173,7 @@ export class SubscriptionService {
     });
     if (!source) throw this.notFound();
     const paused = updated.filter((record) => !record.enabled).length;
-    this.jobs.recordEvent({
+    this.options.recordEvent({
       eventType: 'subscription.settings_applied',
       message: `已把「${source.title}」的收集設定套用到其他 ${updated.length} 個 ${this.options.sources.subscriptionKindLabel(this.type)}。`, ...this.subject(id, source.title),
     });
@@ -193,7 +196,7 @@ export class SubscriptionService {
       const record = await this.store.update(id, { enabled: false, nextCheckAt: null, autoPausedAt: undefined });
       if (!record) throw this.notFound();
       this.jobs.stopSubscription(this.type, id, 'subscription_paused');
-      this.jobs.recordEvent({ eventType: 'subscription.paused', message: `已暫停「${record.title}」。`, ...this.subject(id, record.title) });
+      this.options.recordEvent({ eventType: 'subscription.paused', message: `已暫停「${record.title}」。`, ...this.subject(id, record.title) });
       return { subscription: record, submission: null };
     }
     const now = this.now();
@@ -202,7 +205,7 @@ export class SubscriptionService {
       lastDispatchedAt: now.toISOString(), nextCheckAt: checkAfter(now, current.settings.intervalMinutes).toISOString(),
     });
     if (!record) throw this.notFound();
-    this.jobs.recordEvent({ eventType: 'subscription.resumed', message: `已恢復「${record.title}」。`, ...this.subject(id, record.title) });
+    this.options.recordEvent({ eventType: 'subscription.resumed', message: `已恢復「${record.title}」。`, ...this.subject(id, record.title) });
     const submission = await this.jobs.submitCheck(this.type, record, 'resume');
     return { subscription: record, submission };
   }
@@ -234,7 +237,7 @@ export class SubscriptionService {
     const message = removing === 'keep' ? `已移除「${record.title}」，文件保留。`
       : failed > 0 ? `已移除「${record.title}」，刪除 ${deleted} 份文件，${failed} 份無法刪除。`
         : `已移除「${record.title}」，並刪除 ${deleted} 份文件。`;
-    this.jobs.recordEvent({
+    this.options.recordEvent({
       severity: failed > 0 ? 'warning' : 'info', eventType: 'subscription.removed', message,
       ...this.subject(id, record.title),
     });
@@ -316,7 +319,7 @@ export class SubscriptionService {
     });
     if (!paused || !record) return;
     this.jobs.stopSubscription(this.type, id, 'subscription_paused');
-    this.jobs.recordEvent({
+    this.options.recordEvent({
       eventType: 'subscription.auto_paused',
       message: `「${record.title}」連續 ${paused.count} 次檢查失敗，已自動暫停：${paused.error.message}`,
       errorCode: paused.error.code, ...this.subject(id, record.title),
@@ -353,7 +356,7 @@ export class SubscriptionService {
       id: target.id, title: target.title, url: target.url, enabled: true, addedAt: now.toISOString(), updatedAt: now.toISOString(), lastCheckedAt: null,
       settings: { ...settings }, lastDispatchedAt: now.toISOString(), nextCheckAt: checkAfter(now, settings.intervalMinutes).toISOString(),
     });
-    this.jobs.recordEvent({ eventType: 'subscription.added', message: `已訂閱「${subscription.title}」。`, ...this.subject(subscription.id, subscription.title) });
+    this.options.recordEvent({ eventType: 'subscription.added', message: `已訂閱「${subscription.title}」。`, ...this.subject(subscription.id, subscription.title) });
     const check = await this.jobs.submitCheck(this.type, subscription, 'subscribe');
     return { subscription, outcome: 'created', check };
   }

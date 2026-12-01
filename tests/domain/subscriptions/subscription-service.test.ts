@@ -10,6 +10,7 @@ import type { DocumentVault } from '../../../src/shared/documents/document-vault
 import { withoutDocumentChanges } from '../../support/document-vault-stubs.js';
 import type { SubscriptionRecord } from '../../../src/shared/subscriptions/subscription-types.js';
 import { JobManager } from '../../../src/domain/jobs/job-manager.js';
+import { vaultEventRecorder } from '../../../src/domain/activity/vault-events.js';
 import { memoryJobRecords } from '../../../src/app/runtime/job-records.js';
 import type { YouTubeSource } from '../../../src/domain/sources/youtube/adapter.js';
 import { youtubePlugin } from '../../../src/domain/sources/youtube/server.js';
@@ -69,11 +70,12 @@ const emptyVault: DocumentVault = {
 
 function setup(source: Partial<YouTubeSource> = {}) {
   const store = new MemoryChannelStore();
+  const jobStore = memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog() }).jobs;
   const jobs: JobManager = new JobManager({
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
     vaultPath: '/vault', vaultId: 'vault-id',
-    store: memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog() }).jobs,
+    store: jobStore,
     plugins: [youtubePlugin({
       resolveChannel: async () => { throw new Error('not used'); },
       discover: async () => [],
@@ -86,6 +88,7 @@ function setup(source: Partial<YouTubeSource> = {}) {
   const channels = new SubscriptionService('youtube', store, jobs, {
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
+    recordEvent: vaultEventRecorder({ vaultPath: '/vault', vaultId: 'vault-id' }, jobStore),
     autoCollection: async () => true,
     resolveTarget: async () => { throw new Error('not used'); },
     documents: async () => [],

@@ -1,4 +1,4 @@
-import type { NewJobEvent } from '../../shared/activity/activity-types.js';
+import type { NewJobEvent, VaultEvent } from '../../shared/activity/activity-types.js';
 import type { CollectionJob, JobError, JobPhase, JobResult, JobRole, JobStopKind, SkipReason } from '../../shared/jobs/job-types.js';
 import type { PacingEvent } from '../pacing/index.js';
 import { resumeMessage } from './job-recovery.js';
@@ -25,7 +25,7 @@ const SKIP_MESSAGES: Record<SkipReason, string> = {
   out_of_range: '超出收集範圍', subscription_paused: '訂閱已暫停', subscription_removed: '訂閱已移除', deleted: '文件已刪除',
 };
 
-export function rateLimitedEvent(group: string, label: string, event: Extract<PacingEvent, { type: 'rate_limited' }>): JobEventEntry {
+export function rateLimitedEvent(group: string, label: string, event: Extract<PacingEvent, { type: 'rate_limited' }>): VaultEvent {
   return {
     severity: 'warning', eventType: `${group}.rate_limited`,
     message: `${label} 暫時限制連線，${clockTime(event.until)} 前暫停所有 ${label} 請求。`,
@@ -33,7 +33,7 @@ export function rateLimitedEvent(group: string, label: string, event: Extract<Pa
   };
 }
 
-export function cooldownEndedEvent(group: string, label: string): JobEventEntry {
+export function cooldownEndedEvent(group: string, label: string): VaultEvent {
   return { severity: 'info', eventType: `${group}.cooldown_ended`, message: `${label} 限制已解除，繼續收集。` };
 }
 

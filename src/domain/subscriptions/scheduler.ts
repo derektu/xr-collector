@@ -1,5 +1,5 @@
 import type { StartRunRequest } from './subscription-service.js';
-import type { NewJobEvent } from '../../shared/activity/activity-types.js';
+import type { VaultEventRecorder } from '../../shared/activity/activity-types.js';
 import { PAUSE_MESSAGES, type CollectionPause } from '../../shared/jobs/collection-pause.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import { systemTimers } from '../../shared/lib/time.js';
@@ -28,7 +28,7 @@ export interface SchedulerOptions {
   now?: () => Date;
   pollIntervalMs?: number;
   setTimer?: (poll: () => Promise<void>, ms: number) => () => void;
-  recordEvent?: (entry: Omit<NewJobEvent, 'vaultPath' | 'jobId'>) => void;
+  recordEvent?: VaultEventRecorder;
   pause?: CollectionPause;
 }
 

@@ -177,6 +177,7 @@ describe('YouTube request channel (P-T3)', () => {
     const subscriptions = new SubscriptionService('youtube', store, {} as never, {
       log: recordingLog(),
       sources: PRODUCT_SOURCES,
+      recordEvent: () => undefined,
       autoCollection: async () => true,
       documents: async () => [],
       previewTimeoutMs,

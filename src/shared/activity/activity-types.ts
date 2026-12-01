@@ -71,6 +71,12 @@ export interface EventRecorder {
   event(entry: NewJobEvent): void;
 }
 
+/** An event of one Vault that belongs to no job, as its emitter gives it; the Vault's recorder adds the Vault. */
+export type VaultEvent = Omit<NewJobEvent, 'vaultPath' | 'vaultId' | 'jobId'>;
+
+/** Records an event of the Vault it was made for. */
+export type VaultEventRecorder = (event: VaultEvent) => void;
+
 /** Filters of an activity query; every filter given must match. */
 export interface ActivityQuery {
   /** Undefined means `raw`. */

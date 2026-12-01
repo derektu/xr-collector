@@ -24,7 +24,7 @@ export interface CheckActivity {
   total: number;
 }
 
-interface SubscriptionWork {
+export interface SubscriptionWork {
   check: CheckActivity | null;
   capturing: boolean;
 }

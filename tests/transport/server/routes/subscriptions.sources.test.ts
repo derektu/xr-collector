@@ -11,6 +11,8 @@ import { Collector } from '../../../../src/domain/vault/documents/collector.js';
 import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
 import type { SavedDocument } from '../../../../src/shared/documents/document-types.js';
 import { JobManager } from '../../../../src/domain/jobs/job-manager.js';
+import { vaultEventRecorder } from '../../../../src/domain/activity/vault-events.js';
+import { itemPreviewer } from '../../../../src/domain/sources/item-preview.js';
 import { memoryJobRecords } from '../../../../src/app/runtime/job-records.js';
 import { createHttpApp } from '../../../../src/transport/server/app.js';
 import { MemoryDocuments, SyntheticYouTube } from '../../../support/synthetic-youtube.js';
@@ -34,19 +36,22 @@ async function world() {
   const documents = new MemoryDocuments(now);
   const collector = new Collector(documents, undefined, { log: recordingLog() });
   const channelStore = new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube');
+  const store = memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog(), now }).jobs;
+  const plugins = [youtubePlugin(source)];
   const jobs: JobManager = new JobManager({
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
-    vaultPath: root, vaultId: 'vault-id', store: memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog(), now }).jobs, plugins: [youtubePlugin(source)], documents: collector, subscriptions: forwardingPort(() => new SubscriptionServices(PRODUCT_SOURCES, [channels])), now,
+    vaultPath: root, vaultId: 'vault-id', store, plugins, documents: collector, subscriptions: forwardingPort(() => new SubscriptionServices(PRODUCT_SOURCES, [channels])), now,
     limits: { discovery: 1, capture: 4 },
     retry: { maxAttempts: 1 },
   });
   const channels = new SubscriptionService('youtube', channelStore, jobs, {
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
+    recordEvent: vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, store),
     autoCollection: async () => true, resolveTarget: (url) => source.resolveChannel(url), documents: () => collector.list(), now,
   });
-  const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector, jobs, subscriptions: [channels], agentAuthorize: acceptsBearer('agent-token') });
+  const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector, jobs, previewItem: itemPreviewer(plugins), subscriptions: [channels], agentAuthorize: acceptsBearer('agent-token') });
   const get = async (url: string) => {
     const response = await app.inject({ method: 'GET', url, headers: { authorization: 'Bearer agent-token' } });
     return { status: response.statusCode, body: response.json() };
