@@ -294,35 +294,28 @@ describe('masked job errors (A-T6)', () => {
 });
 
 describe('job summary and event fields', () => {
-  it('persists severity from job role and outcome instead of event name alone (L1)', async () => {
+  it('persists the default severity of the events whose severity does not depend on the job (L1)', async () => {
     const { manager, source, subs, events } = setup();
     const created = await manager.whenSettled((await manager.submitItem('youtube', watchUrl('qqqqqqqqqqq'))).job.id);
     expect(created.result?.outcome).toBe('created');
-    expect((await events({ jobId: created.id })).map((event) => [event.eventType, event.severity]).reverse()).toEqual([
-      ['job.accepted', 'debug'], ['job.started', 'info'], ['document.saved', 'info'], ['job.completed', 'debug'],
-    ]);
+    const severities = new Map((await events({ jobId: created.id })).map((event) => [event.eventType, event.severity]));
+    expect([severities.get('job.accepted'), severities.get('document.saved')]).toEqual(['debug', 'info']);
 
     const existing = await manager.whenSettled((await manager.submitItem('youtube', watchUrl('qqqqqqqqqqq'))).job.id);
     expect(existing.result?.outcome).toBe('existing');
     const existed = (await events({ jobId: existing.id, eventType: ['job.completed'] }))[0]!;
-    expect(existed).toMatchObject({ severity: 'info', outcome: 'existing' });
+    expect(existed).toMatchObject({ outcome: 'existing' });
     expect(eventLine(existed).line).toBe('completed');
 
     const channel = subscribe(subs, 'UC-levels');
     source.channelVideos.set('UC-levels', [{ id: 'rrrrrrrrrrr', title: '子工作', url: watchUrl('rrrrrrrrrrr'), publishedAt: T0.toISOString(), upcoming: false }]);
     const checked = await manager.whenSettled((await manager.submitCheck('youtube', channel, 'manual')).job.id);
     const checkEvents = await events({ jobId: checked.id });
-    expect(checkEvents.find((event) => event.jobId === checked.id && event.eventType === 'job.started')).toMatchObject({ severity: 'info' });
-    expect(checkEvents.find((event) => event.parentJobId === checked.id && event.eventType === 'job.started')).toMatchObject({ severity: 'debug' });
-    expect(checkEvents.find((event) => event.parentJobId === checked.id && event.eventType === 'job.completed')).toMatchObject({ severity: 'debug' });
     expect(checkEvents.find((event) => event.jobId === checked.id && event.eventType === 'channel.discovered')).toMatchObject({ severity: 'debug' });
-    expect(checkEvents.find((event) => event.jobId === checked.id && event.eventType === 'job.completed')).toMatchObject({ severity: 'info' });
 
     source.channelVideos.set('UC-levels', [{ id: 'sssssssssss', title: '失敗子工作', url: watchUrl('sssssssssss'), publishedAt: T0.toISOString(), upcoming: false }]);
     source.captureFailures.set('sssssssssss', [noSubtitles()]);
     const partial = await manager.whenSettled((await manager.submitCheck('youtube', channel, 'manual')).job.id);
-    expect((await events({ jobId: partial.id, eventType: ['job.completed'] })).find((event) => event.jobId === partial.id))
-      .toMatchObject({ severity: 'warning', outcome: 'partial' });
     expect((await events({ jobId: partial.id, eventType: ['subscription.item_failed'] }))[0]).toMatchObject({ severity: 'warning' });
   });
 

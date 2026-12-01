@@ -5,7 +5,9 @@
 | 部分 | 程式 |
 | --- | --- |
 | 排程 | `src/domain/subscriptions/scheduler.ts` |
-| 工作的執行與回報 | `src/domain/jobs/job-manager.ts`；回報給訂閱的內容在 `src/domain/jobs/subscription-reports.ts` |
+| 工作的執行與回報 | `src/domain/jobs/job-manager.ts`；回報給訂閱的內容在 `src/domain/jobs/subscription-reports.ts`，活動記錄的文字與嚴重度在 `src/domain/jobs/job-activity.ts` |
+| 檢查跟隨它的項目（等待、重試、完成） | `src/domain/jobs/check-items.ts` |
+| 去重的工作鍵 | `src/domain/jobs/job-keys.ts` |
 | 佇列與 lane 的順序 | `src/domain/jobs/job-queue.ts` |
 | 重啟接續 | `src/domain/jobs/job-recovery.ts` |
 | 檢查收集哪些項目（候選規則） | `src/domain/subscriptions/candidates.ts` |
@@ -25,6 +27,8 @@
 - `item`：收集一個項目，保存文件並更新搜尋。
 
 同一個項目、訂閱或訂閱網址同時只有一個未結束的工作，重複送出時併入進行中的那個，包括使用者直接送出一個檢查正在收集的項目：它仍是那個檢查的項目，隨訂閱暫停或移除而略過，也照收集範圍略過。要另外收集，等檢查結束後再送出一次。
+
+檢查結束後，到結束紀錄寫入訂閱之前仍佔著它的工作鍵，所以這段時間再送出的檢查併入它，不會在訂閱還沒記下上一次結束時開始下一次。訂閱暫停或移除時，進行中的檢查（包括在等結束紀錄的）讓出工作鍵，之後恢復或重新訂閱所送出的檢查立即成為新的工作，不併入那個即將結束的檢查。
 
 ## 排程
 
