@@ -13,7 +13,8 @@ import { YOUTUBE_PACING, youtubePlugin } from '../../../../src/domain/sources/yo
 import { DEFAULT_POLICY } from '../../../../src/domain/sources/youtube/settings.js';
 import { createHttpApp, type ConnectivityAccess } from '../../../../src/transport/server/app.js';
 import { CollectionScheduler, type ScheduleStore, type StoredSchedule } from '../../../../src/domain/subscriptions/scheduler.js';
-import { SubscriptionService, SubscriptionServices } from '../../../../src/domain/subscriptions/subscription-service.js';
+import { SubscriptionService } from '../../../../src/domain/subscriptions/subscription-service.js';
+import { SubscriptionServices } from '../../../../src/domain/subscriptions/subscription-services.js';
 import { forwardingPort } from '../../../../src/domain/jobs/subscription-port.js';
 import { JsonSubscriptionStore } from '../../../../src/domain/subscriptions/subscription-store.js';
 import { MarkdownVault } from '../../../../src/domain/vault/documents/markdown-vault.js';

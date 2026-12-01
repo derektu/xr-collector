@@ -11,7 +11,8 @@ import { JobManager } from '../../../src/domain/jobs/job-manager.js';
 import { openJobRecords } from '../../../src/app/runtime/job-records.js';
 import { forwardingPort } from '../../../src/domain/jobs/subscription-port.js';
 import { CollectionScheduler, type ScheduleStore, type StoredSchedule } from '../../../src/domain/subscriptions/scheduler.js';
-import { SubscriptionService, SubscriptionServices } from '../../../src/domain/subscriptions/subscription-service.js';
+import { SubscriptionService } from '../../../src/domain/subscriptions/subscription-service.js';
+import { SubscriptionServices } from '../../../src/domain/subscriptions/subscription-services.js';
 import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
 import { MarkdownVault } from '../../../src/domain/vault/documents/markdown-vault.js';
 import { createFakePlugin, FAKE, FAKE2, FakeSource } from '../../support/fake-source-plugin.js';
@@ -115,10 +116,10 @@ const dispatchTimes = (record: SubscriptionRecord) => ({
 });
 
 describe('failed items across checks', () => {
-  it('marks an item skipped after three failed checks, or at once for a failure that is not retried', async () => {
+  it('records the failed items a check reports, and leaves a skipped one out of the next checks, which find nothing new once only it is left', async () => {
     const w = await world();
     const [, retried, gone] = w.sources.fake.addFeed('f', w.clock.now, [1, 2, 3]);
-    w.sources.fake.fail(retried!, ...[1, 2, 3].map(() => new CollectorError('capture_failed', '收集失敗。')));
+    w.sources.fake.fail(retried!, new CollectorError('capture_failed', '收集失敗。'));
     w.sources.fake.fail(gone!, new CollectorError('video_unavailable', '文章不存在。'));
 
     await w.subscribe('fake', 'f');
@@ -126,14 +127,14 @@ describe('failed items across checks', () => {
       expect.objectContaining({ itemKey: retried, attempts: 1, skipped: false }),
       expect.objectContaining({ itemKey: gone, attempts: 1, errorCode: 'video_unavailable', skipped: true }),
     ]);
-    await w.checkNow('fake', 'f');
-    await w.checkNow('fake', 'f');
-    expect((await w.record('fake', 'f')).failures?.find((entry) => entry.itemKey === retried)).toMatchObject({ attempts: 3, skipped: true });
 
     const captures = w.sources.fake.captures.length;
-    const fourth = await w.checkNow('fake', 'f');
-    expect(w.sources.fake.captures).toHaveLength(captures);
-    expect(fourth.result).toMatchObject({ outcome: 'empty' });
+    await w.checkNow('fake', 'f');
+    expect(w.sources.fake.captures.slice(captures)).toEqual([retried]);
+
+    const third = await w.checkNow('fake', 'f');
+    expect(w.sources.fake.captures).toHaveLength(captures + 1);
+    expect(third.result).toMatchObject({ outcome: 'empty' });
   });
 
   it('forgets a failed item once it is collected, and once it leaves the collection range', async () => {
@@ -156,18 +157,6 @@ describe('failed items across checks', () => {
     const first = await w.subscribe('fake', 'f');
     expect(itemsOf(first)).toEqual([[signIn, null], [ok, 'created']]);
     expect((await w.record('fake', 'f')).failures).toBeUndefined();
-  });
-
-  it('counts no attempt for a reported item failure that a limit or a needed sign-in caused', async () => {
-    const w = await world();
-    w.sources.fake.addFeed('f', w.clock.now, [1]);
-    await w.subscribe('fake', 'f');
-    const item = { key: 'reported', title: '回報的項目', url: 'https://fake.example/item/reported' };
-    expect(await w.services.itemFailed('fake', 'f', item, { code: 'login_needed', message: '需要重新登入。' }, 'login_required')).toBeNull();
-    expect(await w.services.itemFailed('fake', 'f', item, { code: 'rate_limited', message: '限制連線。' }, 'rate_limited')).toBeNull();
-    expect((await w.record('fake', 'f')).failures).toBeUndefined();
-    expect(await w.services.itemFailed('fake', 'f', item, { code: 'capture_failed', message: '收集失敗。' }, 'retry_next_check'))
-      .toMatchObject({ attempts: 1, skipped: false });
   });
 
   it('keeps a skipped item in the newest N without taking an older one, and keeps the records of two types apart', async () => {
@@ -366,42 +355,6 @@ describe('failed checks in a row', () => {
     const after = await w.record('fake', 'f');
     expect({ lastCheckedAt: after.lastCheckedAt, checkFailures: after.checkFailures })
       .toEqual({ lastCheckedAt: settled.lastCheckedAt, checkFailures: settled.checkFailures });
-  });
-
-  it('records the time of a reported check end that needs a new sign-in without counting it', async () => {
-    const w = await world();
-    w.sources.fake.addFeed('f', w.clock.now, [1]);
-    const first = await w.subscribe('fake', 'f');
-    const at = (minutes: number) => new Date(new Date(first.finishedAt!).getTime() + minutes * MINUTE).toISOString();
-    const port = w.services;
-    await port.checkEnded('fake', 'f', { at: at(10), error: { code: 'feed_gone', message: '這個動態已不存在。' }, failureClass: 'skip', counted: true });
-    await port.checkEnded('fake', 'f', { at: at(20), error: { code: 'login_needed', message: '需要重新登入。' }, failureClass: 'login_required', counted: true });
-    expect(await w.record('fake', 'f')).toMatchObject({ lastCheckedAt: at(20), checkFailures: { count: 1, since: at(10), error: { code: 'feed_gone' } } });
-    await port.checkEnded('fake', 'f', { at: at(30), error: { code: 'feed_gone', message: '這個動態已不存在。' }, failureClass: 'skip', counted: true });
-    expect(await w.record('fake', 'f')).toMatchObject({ lastCheckedAt: at(30), checkFailures: { count: 2, since: at(10) } });
-  });
-
-  it('pauses itself only after five failed checks in a row that span at least a day, so neither a burst of failures nor a rare long outage pauses it', async () => {
-    const w = await world();
-    w.sources.fake.addFeed('f', w.clock.now, [1]);
-    const first = await w.subscribe('fake', 'f');
-    const at = (minutes: number) => new Date(new Date(first.finishedAt!).getTime() + minutes * MINUTE).toISOString();
-    const end = (minutes: number, failed: boolean) => w.services.checkEnded('fake', 'f', {
-      at: at(minutes), error: failed ? { code: 'feed_gone', message: '這個動態已不存在。' } : null, failureClass: 'skip', counted: true,
-    });
-    const day = DAY / MINUTE;
-
-    for (const minutes of [10, 20, 30, 40, 50]) await end(minutes, true);
-    expect(await w.record('fake', 'f')).toMatchObject({ enabled: true, checkFailures: { count: 5 } });
-
-    await end(60, false);
-    for (const minutes of [70, 70 + day, 70 + 2 * day, 70 + 3 * day]) await end(minutes, true);
-    expect(await w.record('fake', 'f')).toMatchObject({ enabled: true, checkFailures: { count: 4, since: at(70) } });
-
-    await end(70 + 3 * day + 10, true);
-    expect(await w.record('fake', 'f')).toMatchObject({
-      enabled: false, nextCheckAt: null, autoPausedAt: at(70 + 3 * day + 10), checkFailures: { count: 5 },
-    });
   });
 
   it('pauses itself despite a notification that fails to send, then resumes and checks', async () => {

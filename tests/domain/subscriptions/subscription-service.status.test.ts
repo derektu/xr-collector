@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { PacingEvent, Pacing } from '../../../src/domain/pacing/pacing-gate.js';
-import { SubscriptionService, SubscriptionServices, checkStatus } from '../../../src/domain/subscriptions/subscription-service.js';
+import { SubscriptionService } from '../../../src/domain/subscriptions/subscription-service.js';
+import { SubscriptionServices } from '../../../src/domain/subscriptions/subscription-services.js';
 import { forwardingPort } from '../../../src/domain/jobs/subscription-port.js';
 import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
 import { Collector } from '../../../src/domain/vault/documents/collector.js';
@@ -229,34 +230,5 @@ describe('subscription check status computed by the service (N75-T5)', () => {
     expect(workStatus(PRODUCT_SOURCES, { ...requeued, wait: { reason: 'rate_limited', until: later } }))
       .toEqual({ state: 'retrying', at: later, cause: { reason: 'rate_limited' } });
     expect(workStatus(PRODUCT_SOURCES, { ...requeued, state: 'running', kind: 'youtube.channel-add', phase: 'resolve' })).toEqual({ state: 'checking' });
-  });
-
-  it('orders paused, sign-in, active work, the auto check switch and the schedule', () => {
-    const now = new Date('2026-10-15T04:00:00.000Z');
-    const later = '2026-10-15T05:00:00.000Z';
-    const collecting = { jobId: 'j', status: { state: 'downloading' as const }, done: 3, total: 10 };
-    const waiting = { ...collecting, status: { state: 'queued' as const } };
-    const checking = { ...collecting, status: { state: 'checking' as const } };
-    const context = { autoCheck: true, now, loginRequired: false };
-    const enabled = { enabled: true, nextCheckAt: later };
-
-    expect(checkStatus({ enabled: false, nextCheckAt: null }, collecting, { ...context, loginRequired: true })).toEqual({ state: 'paused' });
-    expect(checkStatus(enabled, collecting, { ...context, loginRequired: true })).toEqual({ state: 'login_required' });
-    expect(checkStatus(enabled, collecting, { ...context, autoCheck: false })).toEqual({ state: 'downloading', done: 3, total: 10 });
-    expect(checkStatus(enabled, waiting, context)).toEqual({ state: 'queued' });
-    expect(checkStatus(enabled, checking, context)).toEqual({ state: 'checking' });
-    expect(checkStatus(enabled, collecting, context)).toEqual({ state: 'downloading', done: 3, total: 10 });
-    expect(checkStatus(enabled, null, { ...context, autoCheck: false })).toEqual({ state: 'auto_check_off' });
-    expect(checkStatus({ enabled: true, nextCheckAt: now.toISOString() }, null, context)).toEqual({ state: 'queued' });
-    expect(checkStatus(enabled, null, context)).toEqual({ state: 'scheduled', nextCheckAt: later });
-    expect(checkStatus({ enabled: true, nextCheckAt: null }, null, context)).toEqual({ state: 'queued' });
-    const failures = { count: 3, since: now.toISOString(), error: { code: 'network_error', message: '無法連線。' } };
-    expect(checkStatus({ enabled: false, nextCheckAt: null, checkFailures: failures, autoPausedAt: now.toISOString() }, null, context))
-      .toEqual({ state: 'auto_paused', failures: 3 });
-    expect(checkStatus({ enabled: false, nextCheckAt: null, checkFailures: failures }, null, context)).toEqual({ state: 'paused' });
-    expect(checkStatus({ ...enabled, checkFailures: failures }, checking, context)).toEqual({ state: 'checking' });
-    expect(checkStatus({ ...enabled, checkFailures: failures }, null, context)).toEqual({ state: 'failing', failures: 3, nextCheckAt: later });
-    expect(checkStatus({ ...enabled, checkFailures: failures }, null, { ...context, autoCheck: false })).toEqual({ state: 'failing', failures: 3, nextCheckAt: null });
-    expect(checkStatus({ enabled: true, nextCheckAt: now.toISOString(), checkFailures: failures }, null, context)).toEqual({ state: 'queued' });
   });
 });

@@ -1,6 +1,7 @@
 // Broken, adding, checking, pausing or removing a YouTube subscription fails.
 import { describe, expect, it } from 'vitest';
-import { SubscriptionService, SubscriptionServices } from '../../../src/domain/subscriptions/subscription-service.js';
+import { SubscriptionService } from '../../../src/domain/subscriptions/subscription-service.js';
+import { SubscriptionServices } from '../../../src/domain/subscriptions/subscription-services.js';
 import { forwardingPort } from '../../../src/domain/jobs/subscription-port.js';
 import type { SubscriptionPatch, SubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
 import { DEFAULT_POLICY } from '../../../src/domain/sources/youtube/settings.js';
@@ -36,17 +37,13 @@ class MemoryChannelStore implements SubscriptionStore {
     return true;
   }
 
-  async setEnabled(id: string, enabled: boolean): Promise<SubscriptionRecord | null> {
-    return this.update(id, { enabled });
+  async get(id: string): Promise<SubscriptionRecord | null> {
+    return (await this.list()).find((channel) => channel.id === id) ?? null;
   }
 
   async updateWith(change: (channels: readonly SubscriptionRecord[]) => Map<string, SubscriptionPatch>): Promise<SubscriptionRecord[]> {
-    return this.updateMany(change(await this.list()));
-  }
-
-  async updateMany(patches: Map<string, SubscriptionPatch>): Promise<SubscriptionRecord[]> {
     const updated: SubscriptionRecord[] = [];
-    for (const [id, patch] of patches) {
+    for (const [id, patch] of change(await this.list())) {
       const channel = await this.update(id, patch);
       if (channel) updated.push(channel);
     }
