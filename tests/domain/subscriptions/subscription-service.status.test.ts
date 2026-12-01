@@ -7,7 +7,7 @@ import type { PacingEvent, Pacing } from '../../../src/domain/pacing/pacing-gate
 import { SubscriptionService, SubscriptionServices, checkStatus } from '../../../src/domain/subscriptions/subscription-service.js';
 import { forwardingPort } from '../../../src/domain/jobs/subscription-port.js';
 import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
-import { Collector } from '../../../src/domain/vault/collector.js';
+import { Collector } from '../../../src/domain/vault/documents/collector.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import type { CollectionJob, PacingStatus } from '../../../src/shared/jobs/job-types.js';
 import { workStatus } from '../../../src/domain/jobs/job-board.js';

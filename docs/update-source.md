@@ -1,8 +1,8 @@
 # App 更新來源
 
-App 更新整套交給 electron-updater：macOS 用 `MacUpdater`（由 Squirrel.Mac 驗證並替換 App），Windows 用 `NsisUpdater`（執行 NSIS 安裝檔）。更新服務（`src/domain/updates/`）只負責什麼時候檢查、使用者選了哪個版本、安裝前後的紀錄；它透過 `AppUpdater` 介面驅動 electron-updater（`src/desktop/electron/app-updater.ts`），所以服務本身不需要 Electron 也能測試。
+App 更新整套交給 electron-updater：macOS 用 `MacUpdater`（由 Squirrel.Mac 驗證並替換 App），Windows 用 `NsisUpdater`（執行 NSIS 安裝檔）。更新服務（`src/domain/updates/`）只負責什麼時候檢查、使用者選了哪個版本、安裝前後的紀錄；它透過 `AppUpdater` 介面驅動 electron-updater（`src/desktop/electron/updates/app-updater.ts`），所以服務本身不需要 Electron 也能測試。
 
-檢查更新在啟動 30 秒後自動執行一次，之後最多每 24 小時一次（`src/desktop/electron/update-check-scheduler.ts`，只在打包的 Mac 與 Windows App 啟用），使用者也可以在設定頁手動檢查。下載與安裝只由使用者觸發：electron-updater 的 `autoDownload` 與 `autoInstallOnAppQuit` 都關閉，正常結束 App 不會安裝。
+檢查更新在啟動 30 秒後自動執行一次，之後最多每 24 小時一次（`src/desktop/electron/updates/update-check-scheduler.ts`，只在打包的 Mac 與 Windows App 啟用），使用者也可以在設定頁手動檢查。下載與安裝只由使用者觸發：electron-updater 的 `autoDownload` 與 `autoInstallOnAppQuit` 都關閉，正常結束 App 不會安裝。
 
 版本更新不送作業系統通知。可用版本、下載與安裝結果只透過設定頁、側欄、原生選單、系統匣圖示、裝置更新 API 與持久事件呈現。
 

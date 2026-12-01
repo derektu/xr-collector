@@ -3,7 +3,7 @@
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createHttpApp } from '../../../../src/transport/server/app.js';
-import { MarkdownVault } from '../../../../src/domain/vault/markdown-vault.js';
+import { MarkdownVault } from '../../../../src/domain/vault/documents/markdown-vault.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
 import { transcriptDocument } from '../../../../src/domain/sources/youtube/server.js';
 import { cleanUp, fileOf, machine, open, seed, temp, video } from '../../../support/exchange-fixtures.js';

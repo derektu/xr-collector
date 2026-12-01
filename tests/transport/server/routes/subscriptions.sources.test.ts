@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SubscriptionService, SubscriptionServices } from '../../../../src/domain/subscriptions/subscription-service.js';
 import { forwardingPort } from '../../../../src/domain/jobs/subscription-port.js';
 import { JsonSubscriptionStore } from '../../../../src/domain/subscriptions/subscription-store.js';
-import { Collector } from '../../../../src/domain/vault/collector.js';
+import { Collector } from '../../../../src/domain/vault/documents/collector.js';
 import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
 import type { SavedDocument } from '../../../../src/shared/documents/document-types.js';
 import { JobManager } from '../../../../src/domain/jobs/job-manager.js';

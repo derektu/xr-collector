@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { PacingGate } from '../../../src/domain/pacing/pacing-gate.js';
 import { YOUTUBE_PACING } from '../../../src/domain/sources/youtube/server.js';
-import { Collector } from '../../../src/domain/vault/collector.js';
+import { Collector } from '../../../src/domain/vault/documents/collector.js';
 import type { DocumentVault } from '../../../src/shared/documents/document-vault.js';
 import { EMPTY_TRASH, unusedVaultWrite } from '../../support/document-vault-stubs.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';

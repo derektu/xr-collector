@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 import { fetchFeed, rssPlugin, subscriptionId } from '../../../../src/domain/sources/rss/server.js';
 import { fetchPage, webDefinition, webPlugin } from '../../../../src/domain/sources/web/server.js';
-import { MarkdownVault } from '../../../../src/domain/vault/markdown-vault.js';
+import { MarkdownVault } from '../../../../src/domain/vault/documents/markdown-vault.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
 import type { SourcePlugin } from '../../../../src/shared/sources/source-contract.js';
 import type { UrlRecognition } from '../../../../src/shared/sources/source-info-types.js';

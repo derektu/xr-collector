@@ -7,7 +7,7 @@ import { SubscriptionService, SubscriptionServices } from '../../../src/domain/s
 import { forwardingPort } from '../../../src/domain/jobs/subscription-port.js';
 import { CollectionScheduler, type ScheduleStore, type StoredSchedule } from '../../../src/domain/subscriptions/scheduler.js';
 import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
-import { Collector } from '../../../src/domain/vault/collector.js';
+import { Collector } from '../../../src/domain/vault/documents/collector.js';
 import { JobManager } from '../../../src/domain/jobs/job-manager.js';
 import { CollectionPause } from '../../../src/shared/jobs/collection-pause.js';
 import { Connectivity } from '../../../src/domain/jobs/connectivity.js';

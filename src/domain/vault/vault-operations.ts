@@ -10,20 +10,20 @@ import type { SourceRegistry } from '../../shared/sources/source-registry.js';
 import type {
   ChangeCounts, ExportSuggestion, ImportMode, ImportPreview, TransferOperation, TransferResult, TransferStatus,
 } from '../../shared/vault/vault-types.js';
-import { documentIdFromPath } from './document-paths.js';
-import { MarkdownVault } from './markdown-vault.js';
+import { documentIdFromPath } from './documents/document-paths.js';
+import { MarkdownVault } from './documents/markdown-vault.js';
 import { createNewVault, newVaultFolder } from './new-vault.js';
 import type { OpenedVault } from './opened-vault.js';
 import {
   VaultOperationLock, type OperationCompletion, type OperationReporter, type OperationTerminal,
 } from './operation-lock.js';
-import { backupFileName, checkExportFile, checkPackageFile, exportFileName, isSameFolder } from './transfer-files.js';
+import { backupFileName, checkExportFile, checkPackageFile, exportFileName, isSameFolder } from './exchange/transfer-files.js';
 import { inspectVaultDirectory, notAVault } from './vault-directory.js';
-import { stageImport } from './vault-import.js';
-import { chosenKeys, compareItems, itemStates, planChanges, type Comparison } from './vault-merge.js';
+import { stageImport } from './exchange/vault-import.js';
+import { chosenKeys, compareItems, itemStates, planChanges, type Comparison } from './exchange/vault-merge.js';
 import {
   checkPackageContent, machineName, openPackage, registeredFiles, registeredSource, vaultFiles, writePackage, type PackageReader,
-} from './vault-package.js';
+} from './exchange/vault-package.js';
 import type { VaultSelection } from './vault-selection.js';
 import { errorCode } from './errno.js';
 import type { LogWriter } from '../../shared/log/log-types.js';

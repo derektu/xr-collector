@@ -6,9 +6,9 @@ import { productFiles } from '../support/source-imports.js';
 const VAULT_FILE_STORES = [
   'src/domain/subscriptions/subscription-store.ts',
   'src/domain/subscriptions/schedule-store.ts',
-  'src/domain/vault/markdown-vault.ts',
-  'src/domain/vault/purged-documents.ts',
-  'src/domain/vault/trash-settings.ts',
+  'src/domain/vault/documents/markdown-vault.ts',
+  'src/domain/vault/documents/purged-documents.ts',
+  'src/domain/vault/documents/trash-settings.ts',
 ];
 
 const WRITE_FUNCTIONS = /\b(?:writeFile|writeJsonFile|replaceFile|rename|copyFile|rm|unlink|appendFile|mkdir|open)\b/u;

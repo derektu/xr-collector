@@ -13,7 +13,7 @@ function presentationTests(): string[] {
   const web = readdirSync('tests/transport/web', { recursive: true, encoding: 'utf8' })
     .filter((name) => name.endsWith('-presentation.test.ts'))
     .map((name) => path.posix.join('tests/transport/web', name.split(path.sep).join('/')));
-  return [...web, 'tests/desktop/electron/tray-menu.test.ts', 'tests/desktop/electron/tray.test.ts'].sort();
+  return [...web, 'tests/desktop/electron/tray/tray-menu.test.ts', 'tests/desktop/electron/tray/tray.test.ts'].sort();
 }
 
 function argumentsAt(source: string, start: number): string {

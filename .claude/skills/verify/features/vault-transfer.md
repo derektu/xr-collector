@@ -63,5 +63,5 @@ Preconditions:
 - `vault-fixed`：沒有流程；固定位置時建立與開啟其他知識庫被拒在 `tests/app/runtime/vault-workspace.open.test.ts` 與 `tests/app/runtime/collector-runtime.test.ts`，畫面只是把 API 的拒絕原因顯示出來。
 
 - `vault-import-partial`：沒有流程；放到定位途中失敗的狀態在 `vault-operations` 的單元測試，狀態歸類為未變更或部分套用在 `transfer-presentation` 的單元測試；對話框的文字與 `import-partial`／`import-backup-path` 沒有測試。
-- `vault-import-merge`：預覽的筆數與同 ID 更新後的確切文件內容，不只比對筆數；合併時刪除進垃圾桶與從垃圾桶回到文件兩個方向，規則在 `tests/domain/vault/vault-merge.test.ts`，畫面沒有流程。
+- `vault-import-merge`：預覽的筆數與同 ID 更新後的確切文件內容，不只比對筆數；合併時刪除進垃圾桶與從垃圾桶回到文件兩個方向，規則在 `tests/domain/vault/exchange/vault-merge.test.ts`，畫面沒有流程。
 - `vault-native-dialogs`：原生選檔／選資料夾的參數、取消沒有副作用與完成結果，以 Desktop 控制驗證；reveal 路徑與對話框種類已有斷言，不驗 Finder 與對話框外觀。

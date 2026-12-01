@@ -1,6 +1,6 @@
 // Broken, the sidebar and the tray name an update step differently, or show a download percent before the size is known.
 import { describe, expect, it } from 'vitest';
-import { trayLabelText, trayModel } from '../../../src/desktop/electron/tray-menu.js';
+import { trayLabelText, trayModel } from '../../../src/desktop/electron/tray/tray-menu.js';
 import type { DeviceUpdateStatus, UpdatePhase } from '../../../src/shared/api/update-types.js';
 import { sidebarUpdateLabel } from '../../../src/transport/web/settings/update-presentation.js';
 

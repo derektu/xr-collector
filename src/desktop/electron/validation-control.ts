@@ -1,8 +1,8 @@
 import type { DeviceUpdateStatus } from '../../shared/api/update-types.js';
-import type { MainWindow } from './main-window.js';
-import type { AppTray } from './tray.js';
-import type { TrayAction } from './tray-menu.js';
-import type { NotificationTarget } from './notification-navigation.js';
+import type { MainWindow } from './window/main-window.js';
+import type { AppTray } from './tray/tray.js';
+import type { TrayAction } from './tray/tray-menu.js';
+import type { NotificationTarget } from './notifications/notification-navigation.js';
 
 export interface ValidationControlOptions {
   tray: AppTray;

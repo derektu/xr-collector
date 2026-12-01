@@ -46,9 +46,9 @@ Preconditions:
 
 ## Regression flows
 
-- `tray`：斷言 `tray-menu`、`tray-hide`、`tray-actions`、`tray-open`、`tray-hint`、`tray-second-launch`、`tray-quit`。閒置選單的圖示、項目與順序、自動檢查勾選，關閉後隱藏且 Agent API 的 instanceId 不變、隱藏時立即檢查的圖示序列與文件數、自動檢查的切換、經 API 關閉自動檢查與開始檢查時畫出的選單自己更新、閒置 10 秒不讀狀態、工作／記錄／開啟的頁面且沒有重新載入、提示只出現一次（重新啟動後也不再出現）、第二次啟動叫出原視窗、檢查中結束後 Meilisearch 也結束且重啟後接續完成。選單文字在 tests/desktop/electron/tray-menu.test.ts。Desktop 流程，視窗隱藏時以 App 的顯示紀錄判斷；TRAY-D2、TRAY-D5、TRAY-D6、TRAY-D7 以 --visible 再核對畫面上的視窗。
+- `tray`：斷言 `tray-menu`、`tray-hide`、`tray-actions`、`tray-open`、`tray-hint`、`tray-second-launch`、`tray-quit`。閒置選單的圖示、項目與順序、自動檢查勾選，關閉後隱藏且 Agent API 的 instanceId 不變、隱藏時立即檢查的圖示序列與文件數、自動檢查的切換、經 API 關閉自動檢查與開始檢查時畫出的選單自己更新、閒置 10 秒不讀狀態、工作／記錄／開啟的頁面且沒有重新載入、提示只出現一次（重新啟動後也不再出現）、第二次啟動叫出原視窗、檢查中結束後 Meilisearch 也結束且重啟後接續完成。選單文字在 tests/desktop/electron/tray/tray-menu.test.ts。Desktop 流程，視窗隱藏時以 App 的顯示紀錄判斷；TRAY-D2、TRAY-D5、TRAY-D6、TRAY-D7 以 --visible 再核對畫面上的視窗。
 - `notification-clicks`：斷言 `tray-menu`、`tray-open` 的 attention 優先圖示、需處理子選單、點通知顯示隱藏的視窗及訂閱入口；移除最後一筆後清除。Desktop 流程，聚焦與最小化還原以 --visible 驗證。
 
 ## Backlog
 
-- `tray-open`：若視窗聚焦列為必要結果，把選單列流程目前只記為 note 的聚焦改成斷言。離線、重試、排隊等純選單狀態留在 `tests/desktop/electron/tray-menu.test.ts`。macOS 點 Dock 叫出視窗（登入自啟時啟動完成前不叫出）沒有流程，規則在 `tests/desktop/electron/main-window.test.ts`。
+- `tray-open`：若視窗聚焦列為必要結果，把選單列流程目前只記為 note 的聚焦改成斷言。離線、重試、排隊等純選單狀態留在 `tests/desktop/electron/tray/tray-menu.test.ts`。macOS 點 Dock 叫出視窗（登入自啟時啟動完成前不叫出）沒有流程，規則在 `tests/desktop/electron/window/main-window.test.ts`。

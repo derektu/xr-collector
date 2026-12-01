@@ -12,7 +12,7 @@ import type { TranscriptSearch } from '../../../src/shared/api/search-types.js';
 import { startCollectorServer, type CollectorServer, type CollectorServerOptions } from '../../../src/transport/server/collector-server.js';
 import { CollectorRuntime, type RuntimeServices } from '../../../src/app/runtime/collector-runtime.js';
 import { writeVaultMarker } from '../../../src/domain/vault/vault-directory.js';
-import { MarkdownVault } from '../../../src/domain/vault/markdown-vault.js';
+import { MarkdownVault } from '../../../src/domain/vault/documents/markdown-vault.js';
 import { VaultSelection } from '../../../src/domain/vault/vault-selection.js';
 import { JsonScheduleStore } from '../../../src/domain/subscriptions/schedule-store.js';
 import { manifestOf, packageBytes, zipEntries } from '../../support/package-fixtures.js';

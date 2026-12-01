@@ -9,9 +9,9 @@ import { PacingGate, type PacingEvent } from '../../../../src/domain/pacing/paci
 import { createRssPlugin, FEED_CACHE_MS, fetchFeed, rssDefinition, rssPlugin, subscriptionId } from '../../../../src/domain/sources/rss/server.js';
 import type { PluginRuntime } from '../../../../src/shared/sources/source-contract.js';
 import type { SourcePlugin } from '../../../../src/shared/sources/source-contract.js';
-import { MarkdownVault } from '../../../../src/domain/vault/markdown-vault.js';
-import { importNewVault } from '../../../../src/domain/vault/vault-import.js';
-import { openPackage } from '../../../../src/domain/vault/vault-package.js';
+import { MarkdownVault } from '../../../../src/domain/vault/documents/markdown-vault.js';
+import { importNewVault } from '../../../../src/domain/vault/exchange/vault-import.js';
+import { openPackage } from '../../../../src/domain/vault/exchange/vault-package.js';
 import { VaultSelection } from '../../../../src/domain/vault/vault-selection.js';
 import type { VaultWorkspace } from '../../../../src/app/runtime/vault-workspace.js';
 import { atom, page, rss2, type SyntheticArticle, SyntheticFeeds } from '../../../support/synthetic-feeds.js';

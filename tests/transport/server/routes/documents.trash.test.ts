@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { Collector } from '../../../../src/domain/vault/collector.js';
+import { Collector } from '../../../../src/domain/vault/documents/collector.js';
 import type { SearchResponse, TranscriptSearch } from '../../../../src/shared/api/search-types.js';
 import { transcriptDocument } from '../../../../src/domain/sources/youtube/server.js';
 import { ManagedTranscriptSearch } from '../../../../src/domain/search/managed-transcript-search.js';
@@ -12,7 +12,7 @@ import { MeilisearchBackend } from '../../../../src/domain/search/meilisearch-ba
 import { startMeilisearchProcess } from '../../../../src/domain/search/meilisearch-process.js';
 import { loadSearchLexicon } from '../../../../src/domain/search/search-lexicon.js';
 import { createHttpApp } from '../../../../src/transport/server/app.js';
-import { MarkdownVault } from '../../../../src/domain/vault/markdown-vault.js';
+import { MarkdownVault } from '../../../../src/domain/vault/documents/markdown-vault.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
 import { video } from '../../../support/exchange-fixtures.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';

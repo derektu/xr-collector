@@ -7,7 +7,7 @@
 ## Sub-features
 
 - `update-discovery`：檢查最新穩定版的本平台 feed，區分有新版本、已是最新版與錯誤；本平台沒有 feed 時視為已是最新版。只顯示版本號，不自動下載。
-- `update-auto-check`：打包的 Mac／Windows App 啟動 30 秒後自動檢查一次，之後最多每 24 小時一次，喚醒時到期也會檢查（`src/desktop/electron/update-check-scheduler.ts`）。
+- `update-auto-check`：打包的 Mac／Windows App 啟動 30 秒後自動檢查一次，之後最多每 24 小時一次，喚醒時到期也會檢查（`src/desktop/electron/updates/update-check-scheduler.ts`）。
 - `update-download`：下載時顯示進度及取消；sha512 吻合才發布 ready，失敗進 `error`（`update_download_failed`），畫面顯示短訊息、原文在 `detail`，同一版本可直接重新下載。
 - `update-install`：ready 由使用者再次確認後進 installing，走一般的結束流程再交給安裝程式；installing 不提供任何更新操作，下次啟動依執行中的版本記為 `installed` 或 `incomplete`。
 - `update-agent`：授權 Agent 與 UI 使用同一組查詢、檢查、下載、套用及取消 API，selection 只接受 `{version}`。

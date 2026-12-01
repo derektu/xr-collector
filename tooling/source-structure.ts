@@ -63,7 +63,7 @@ export function isEntry(file: string): boolean {
 
 /** One import or re-export in a product file, with its relative target resolved to a repo path. */
 export interface SourceImport {
-  /** The importing file, as a repo path such as `src/domain/vault/collector.ts`. */
+  /** The importing file, as a repo path such as `src/domain/vault/documents/collector.ts`. */
   from: string;
   /** The specifier as written, such as `../jobs/job-store.js` or `node:fs`. */
   specifier: string;

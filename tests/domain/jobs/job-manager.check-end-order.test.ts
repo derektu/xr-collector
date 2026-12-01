@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { ChangeFeed } from '../../../src/app/runtime/change-feed.js';
 import type { ChangeBatch } from '../../../src/shared/api/changes.js';
-import { Collector } from '../../../src/domain/vault/collector.js';
+import { Collector } from '../../../src/domain/vault/documents/collector.js';
 import type { DocumentVault } from '../../../src/shared/documents/document-vault.js';
 import { withoutDocumentChanges } from '../../support/document-vault-stubs.js';
 import { JobManager } from '../../../src/domain/jobs/job-manager.js';

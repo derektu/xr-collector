@@ -5,8 +5,8 @@ import path from 'node:path';
 import type { SourceRegistry } from '../../shared/sources/source-registry.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import type { VaultInspection } from '../../shared/vault/vault-types.js';
-import { PURGED_FILE, purgedFromJson } from './purged-documents.js';
-import { TRASH_SETTINGS_FILE, retentionFromJson } from './trash-settings.js';
+import { PURGED_FILE, purgedFromJson } from './documents/purged-documents.js';
+import { TRASH_SETTINGS_FILE, retentionFromJson } from './documents/trash-settings.js';
 import { errorCode } from './errno.js';
 
 export const VAULT_MARKER = 'xr-collector-vault.json';
