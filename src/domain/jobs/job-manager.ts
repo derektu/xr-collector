@@ -3,7 +3,7 @@ import type { DocumentCollector } from '../../shared/documents/document-collecto
 import type { DocumentStatus } from '../../shared/documents/document-types.js';
 import type { CollectionPause } from '../../shared/jobs/collection-pause.js';
 import type { Connectivity } from './connectivity.js';
-import { isRetryable, jobEventSubject, jobKey, roleOf, roleView, subscriptionOf, workKey } from '../../shared/jobs/job-role.js';
+import { isRetryable, jobEventSubject, jobKey, roleOf, subscriptionOf, workKey } from '../../shared/jobs/job-role.js';
 import { collectsByUrl, type SourceDeclarations, type SourceRegistry } from '../../shared/sources/source-registry.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import type {
@@ -15,16 +15,14 @@ import type {
   JobPage,
   JobPhase,
   JobResult,
-  JobRole,
   JobStopKind,
   JobSubmission,
   JobView,
   JobSummary,
   SkipReason,
 } from '../../shared/jobs/job-types.js';
-import type { NewJobEvent } from '../../shared/activity/activity-types.js';
 import type { JobListQuery } from '../../shared/api/api-routes.js';
-import type { SubscriptionSettings, WorkStatus } from '../../shared/subscriptions/subscription-types.js';
+import type { SubscriptionSettings } from '../../shared/subscriptions/subscription-types.js';
 import type { Pacing, PacingEvent } from '../pacing/index.js';
 import type {
   FailureClass, ItemPreview, ItemRef, SourcePlugin, SubscriptionPlugin, SubscriptionTarget, UrlCollectingPlugin,
@@ -32,14 +30,21 @@ import type {
 import { limitText, redact } from '../../shared/lib/redact.js';
 import { systemTimers, type Timers } from '../../shared/lib/time.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
-import { failedJobs, jobOverview, workStatus } from './job-board.js';
+import {
+  checkJobsBySubscription, failedJobs, isRole, jobOverview, jobPage, jobSummary, jobView, subscriptionWork, type SubscriptionWorkReport,
+} from './job-board.js';
 import type { JobStore } from './job-store.js';
 import type { SubscriptionPort } from './subscription-port.js';
 import { JobWaits, type WaitCondition } from './job-waits.js';
 import { JobQueue, type QueuePlace } from './job-queue.js';
-import { type InterruptedJob, resumeInterrupted, resumedRecord, resumeMessage } from './job-recovery.js';
+import { type InterruptedJob, resumeInterrupted, resumedRecord } from './job-recovery.js';
 import { SubscriptionReports } from './subscription-reports.js';
-import { ACTIVE, progressOf, settledItem } from './check-items.js';
+import { CheckItems } from './check-items.js';
+import { JobKeys } from './job-keys.js';
+import {
+  attemptsExhaustedError, cooldownEndedEvent, deferredEvent, discoveredEvent, rateLimitedEvent, resumedEvent, retryRequestedEvent,
+  retryScheduledEvent, settledEvent, startedEvent, type JobEventEntry, type SourceWords,
+} from './job-activity.js';
 
 export interface JobLimits {
   discovery: number;
@@ -81,40 +86,6 @@ export interface JobManagerOptions {
   connectivity?: Pick<Connectivity, 'confirm'>;
 }
 
-export interface CheckActivity {
-  jobId: string;
-  status: WorkStatus;
-  done: number;
-  total: number;
-}
-
-export interface SubscriptionWork {
-  check: CheckActivity | null;
-  capturing: boolean;
-}
-
-export interface SubscriptionRequestWork {
-  jobId: string;
-  url: string;
-  targetId: string | null;
-  title: string | null;
-  status: WorkStatus;
-}
-
-export interface SubscriptionWorkReport {
-  subscriptions: Map<string, SubscriptionWork>;
-  adds: SubscriptionRequestWork[];
-}
-
-export function checkActivity(sources: SourceDeclarations, job: CollectionJob): CheckActivity {
-  return {
-    jobId: job.id,
-    status: workStatus(sources, job),
-    done: job.progress?.done ?? 0,
-    total: job.progress?.total ?? 0,
-  };
-}
-
 export class JobManager {
   private readonly limits: JobLimits;
   private readonly retryPolicy: RetryPolicy;
@@ -122,17 +93,15 @@ export class JobManager {
   private readonly now: () => Date;
   private readonly createId: () => string;
   private readonly jobs = new Map<string, CollectionJob>();
-  private readonly keys = new Map<string, string>();
-  private readonly activeByKey = new Map<string, string>();
+  private readonly keys = new JobKeys();
+  private readonly checkItems: CheckItems;
   private readonly queue = new JobQueue();
   private readonly reports: SubscriptionReports;
   private runningDiscovery = 0;
   private runningCapture = 0;
   private readonly running = new Set<Promise<void>>();
-  private readonly watchers = new Map<string, Set<string>>();
   private readonly settleWaiters = new Map<string, Array<(job: JobView) => void>>();
   private readonly stoppedRunning = new Map<string, SkipReason>();
-  private readonly endingChecks = new Map<string, CollectionJob>();
   private closed = false;
   private resuming = false;
   private holds = 0;
@@ -166,6 +135,11 @@ export class JobManager {
       stoppedCheck: (id) => this.stoppedRunning.has(id),
       event: (job, entry) => this.event(job, entry),
     });
+    this.checkItems = new CheckItems({
+      unfinished: (id) => this.jobs.get(id),
+      update: (job, patch) => this.update(job, patch),
+      complete: (check, result) => this.finish(check, 'completed', result, null),
+    });
     for (const plugin of options.plugins.filter(collectsByUrl)) this.plugins.set(plugin.id, plugin);
     for (const gate of options.pacing ?? []) {
       this.gates.set(gate.group, gate);
@@ -183,20 +157,21 @@ export class JobManager {
     if (this.closed) return;
     const label = this.options.sources.pacingLabel(group);
     if (event.type === 'rate_limited') {
-      this.recordEvent({
-        severity: 'warning', eventType: `${group}.rate_limited`,
-        message: `${label} 暫時限制連線，${clockTime(event.until)} 前暫停所有 ${label} 請求。`,
-        until: event.until, level: event.level, ...(event.detail ? { detail: event.detail } : {}),
-      });
+      this.recordEvent(rateLimitedEvent(group, label, event));
       this.enterCooldown(group, event.until);
       return;
     }
-    this.recordEvent({ severity: 'info', eventType: `${group}.cooldown_ended`, message: `${label} 限制已解除，繼續收集。` });
+    this.recordEvent(cooldownEndedEvent(group, label));
     this.endCooldown(group);
   }
 
   private plugin(type: string): UrlCollectingPlugin | undefined {
     return this.plugins.get(type);
+  }
+
+  private wordsOf(type: string): SourceWords | undefined {
+    const plugin = this.plugin(type);
+    return plugin && { ...plugin.item, targetNoun: plugin.urlCollection.subscription?.targetNoun };
   }
 
   private requirePlugin(type: string): UrlCollectingPlugin {
@@ -233,7 +208,7 @@ export class JobManager {
     const until = group ? this.waits.cooldownUntil(group) : null;
     if (!until || job.wait?.until === until) return;
     this.update(job, { wait: { reason: 'rate_limited', until } });
-    this.syncItemWait(job);
+    this.checkItems.waitChanged(job);
   }
 
   private endCooldown(group: string): void {
@@ -250,22 +225,7 @@ export class JobManager {
     if (!job.wait) return;
     delete job.wait;
     this.update(job, {});
-    this.syncItemWait(job);
-  }
-
-  private syncItemWait(child: CollectionJob): void {
-    for (const checkId of this.watchers.get(child.id) ?? []) {
-      const check = this.jobs.get(checkId);
-      if (!check?.items) continue;
-      this.update(check, {
-        items: check.items.map((item) => {
-          if (item.jobId !== child.id) return item;
-          const next = { ...item };
-          delete next.wait;
-          return child.wait ? { ...next, wait: child.wait } : next;
-        }),
-      });
-    }
+    this.checkItems.waitChanged(job);
   }
 
   get vaultPath(): string { return this.options.vaultPath; }
@@ -342,71 +302,26 @@ export class JobManager {
   }
 
   list(query: JobListQuery = {}): JobPage {
-    const limit = query.limit ?? 20;
-    let jobs = this.options.store.list(this.options.vaultPath, this.vaultId).filter((job) => job.parentId === null);
-    if (query.state === 'active') jobs = jobs.filter((job) => ACTIVE.has(job.state));
-    if (query.cursor) {
-      const index = jobs.findIndex((job) => job.id === query.cursor);
-      if (index < 0) throw new CollectorError('invalid_request', '分頁位置已失效，請重新讀取第一頁。');
-      jobs = jobs.slice(index + 1);
-    }
-    const page = jobs.slice(0, limit).map((job) => this.withLiveItems(jobView(job)));
-    return { jobs: page, nextCursor: jobs.length > limit ? page[page.length - 1]!.id : null };
+    return jobPage(this.stored(), query, (job) => this.checkItems.live(job));
   }
 
   /** Grouped by subscription ID, each group newest first. */
   checkJobs(type: string): Map<string, JobView[]> {
-    const bySubscription = new Map<string, JobView[]>();
-    for (const job of this.options.store.list(this.options.vaultPath, this.vaultId)) {
-      if (!isRole(this.options.sources, job, type, 'check') || !job.source.id) continue;
-      const jobs = bySubscription.get(job.source.id) ?? [];
-      jobs.push(jobView(job));
-      bySubscription.set(job.source.id, jobs);
-    }
-    return bySubscription;
+    return checkJobsBySubscription(this.options.sources, this.stored(), type);
   }
 
   /** `adds` are the subscription requests still resolving or subscribing, oldest first. */
   subscriptionWork(type: string): SubscriptionWorkReport {
-    const subscriptions = new Map<string, SubscriptionWork>();
-    const entry = (id: string): SubscriptionWork => {
-      let work = subscriptions.get(id);
-      if (!work) subscriptions.set(id, work = { check: null, capturing: false });
-      return work;
-    };
-    for (const job of this.jobs.values()) {
-      if (!isRole(this.options.sources, job, type, 'check') || !job.source.id) continue;
-      const work = entry(job.source.id);
-      if (!this.stoppedRunning.has(job.id) && !work.check) work.check = checkActivity(this.options.sources, this.withLiveItems(job));
-    }
-    for (const job of this.jobs.values()) {
-      if (!isRole(this.options.sources, job, type, 'item')) continue;
-      const subscriptionId = subscriptionOf(this.options.sources, job, this.parentOf);
-      if (subscriptionId) entry(subscriptionId).capturing = true;
-    }
-    const adds = [...this.jobs.values()]
-      .filter((job) => isRole(this.options.sources, job, type, 'add'))
-      .sort((left, right) => left.createdAt.localeCompare(right.createdAt))
-      .map((job): SubscriptionRequestWork => {
-        const view = roleView(this.options.sources, job);
-        const request = view?.role === 'add' ? view : null;
-        return {
-          jobId: job.id, url: job.source.url,
-          targetId: request?.subscriptionId ?? null,
-          title: request?.title ?? null,
-          status: workStatus(this.options.sources, job),
-        };
-      });
-    return { subscriptions, adds };
+    return subscriptionWork([...this.jobs.values()], type, {
+      sources: this.options.sources,
+      stopped: (id) => this.stoppedRunning.has(id),
+      live: (job) => this.checkItems.live(job),
+      parentOf: this.parentOf,
+    });
   }
 
-  private withLiveItems<T extends JobView>(job: T): T {
-    if (!job.items) return job;
-    return {
-      ...job,
-      items: job.items.map((item) => item.state === 'queued' && item.jobId && this.jobs.get(item.jobId)?.state === 'running'
-        ? { ...item, state: 'running' } : item),
-    };
+  private stored(): CollectionJob[] {
+    return this.options.store.list(this.options.vaultPath, this.vaultId);
   }
 
   stopSubscription(type: string, id: string, reason: SkipReason): void {
@@ -418,8 +333,6 @@ export class JobManager {
         continue;
       }
       this.stoppedRunning.set(job.id, reason);
-      const key = this.keys.get(job.id);
-      if (key && this.activeByKey.get(key) === job.id) this.activeByKey.delete(key);
     }
     for (const item of [...this.jobs.values()]) {
       if (!isRole(this.options.sources, item, type, 'item') || subscriptionOf(this.options.sources, item, this.parentOf) !== id) continue;
@@ -430,7 +343,7 @@ export class JobManager {
         this.stoppedRunning.set(item.id, reason);
       }
     }
-    this.releaseEndingCheckKeys(type, id);
+    this.keys.yieldStoppedCheck(workKey(type, 'check', id));
     void this.options.store.flush().catch((error: unknown) => this.options.log.write({ level: 'error', source: 'jobs', message: 'Job store flush failed', error }));
   }
 
@@ -468,17 +381,13 @@ export class JobManager {
     }
     this.updateStored(job, { retriedBy: submission.job.id, updatedAt: this.now().toISOString() });
     const retried = this.jobs.get(submission.job.id) ?? this.requireStored(submission.job.id);
-    this.event(retried, {
-      eventType: 'job.retry_requested', retryOf: job.id,
-      message: submission.deduplicated ? '已手動重試，併入進行中的工作。' : '已手動重試，重新排入收集。',
-    });
+    this.event(retried, retryRequestedEvent(job.id, submission.deduplicated));
     await this.flushThenPump();
     return submission;
   }
 
   async overview(): Promise<JobOverview> {
-    const jobs = this.options.store.list(this.options.vaultPath, this.vaultId)
-      .map((job) => this.withLiveItems(jobView(this.jobs.get(job.id) ?? job)));
+    const jobs = this.stored().map((job) => this.checkItems.live(jobView(this.jobs.get(job.id) ?? job)));
     return jobOverview(jobs, {
       now: this.now(),
       sources: this.options.sources,
@@ -490,7 +399,7 @@ export class JobManager {
   async dismiss(id: string): Promise<JobView> {
     const job = this.options.store.get(id);
     if (!job || !this.owns(job)) throw new CollectorError('job_not_found', '找不到這個收集工作。');
-    const listed = await failedJobs(this.options.store.list(this.options.vaultPath, this.vaultId), {
+    const listed = await failedJobs(this.stored(), {
       sources: this.options.sources, now: this.now(), hasDocument: (type, key) => this.hasDocument(type, key),
     });
     if (!listed.some((candidate) => candidate.id === id)) {
@@ -508,19 +417,10 @@ export class JobManager {
   }
 
   summary(since: string): JobSummary {
-    const bound = new Date(since).toISOString();
-    const summary: JobSummary = { active: 0, completed: 0, failed: 0, since: bound };
-    for (const job of this.options.store.list(this.options.vaultPath, this.vaultId)) {
-      if (job.parentId !== null) continue;
-      if (ACTIVE.has(job.state)) summary.active += 1;
-      else if (!job.finishedAt || job.finishedAt < bound) continue;
-      else if (job.state === 'completed') summary.completed += 1;
-      else if (job.state === 'failed' && !job.retriedBy && !job.dismissedAt) summary.failed += 1;
-    }
-    return summary;
+    return jobSummary(this.stored(), since);
   }
 
-  recordEvent(entry: Omit<NewJobEvent, 'vaultPath' | 'jobId'>): void {
+  recordEvent(entry: JobEventEntry): void {
     this.options.store.event({ ...entry, vaultPath: this.options.vaultPath, vaultId: this.vaultId, jobId: null });
   }
 
@@ -541,14 +441,6 @@ export class JobManager {
     };
     while (this.running.size > 0) await Promise.allSettled([...this.running]);
     return release;
-  }
-
-  private releaseEndingCheckKeys(type: string, id: string): void {
-    for (const job of this.endingChecks.values()) {
-      if (!isRole(this.options.sources, job, type, 'check') || job.source.id !== id) continue;
-      const key = this.keys.get(job.id);
-      if (key && this.activeByKey.get(key) === job.id) this.activeByKey.delete(key);
-    }
   }
 
   private requireStored(id: string): CollectionJob {
@@ -585,7 +477,7 @@ export class JobManager {
 
   /** Resolves when the job finishes, fails or is interrupted. */
   whenSettled(id: string): Promise<JobView> {
-    if (!this.jobs.has(id) && !this.endingChecks.has(id)) return Promise.resolve(this.get(id));
+    if (!this.jobs.has(id) && !this.keys.awaitsRecord(id)) return Promise.resolve(this.get(id));
     return new Promise((resolve) => {
       const waiters = this.settleWaiters.get(id) ?? [];
       waiters.push(resolve);
@@ -601,7 +493,7 @@ export class JobManager {
       await resumeInterrupted({
         sources: this.options.sources,
         log: this.options.log,
-        stored: () => this.options.store.list(this.options.vaultPath, this.vaultId),
+        stored: () => this.stored(),
         runs: (type) => this.plugin(type) !== undefined,
         stopped: (type, id) => this.subscriptions.stopped(type, id),
         settle: (job, state, result, error) => {
@@ -619,10 +511,8 @@ export class JobManager {
 
   private restore(stored: InterruptedJob): void {
     const job = resumedRecord(this.options.sources, stored, this.now().toISOString());
-    const key = jobKey(this.options.sources, job);
     this.jobs.set(job.id, job);
-    this.keys.set(job.id, key);
-    this.activeByKey.set(key, job.id);
+    this.keys.take(job.id, jobKey(this.options.sources, job));
     const waits = this.waits.unexpiredWaitsOf(job);
     const group = this.groupOf(job);
     if (job.wait) {
@@ -630,10 +520,7 @@ export class JobManager {
       else delete job.wait;
     }
     this.options.store.put(job);
-    const stopReason = job.recovery.lastStop;
-    this.event(job, {
-      severity: job.parentId ? 'debug' : 'info', eventType: 'job.resumed', stopReason, message: resumeMessage(stopReason),
-    });
+    this.event(job, resumedEvent(job.parentId, job.recovery.lastStop));
     this.markWaiting(job);
     if (waits.retry) this.waitFor(job, waits.retry);
     else this.requeue(job);
@@ -688,7 +575,7 @@ export class JobManager {
     extra: Pick<CollectionJob, 'scope' | 'publishedNotBefore' | 'documentStatus' | 'checkpoint' | 'retryOf'> = {},
   ): JobSubmission {
     if (this.closed) throw new CollectorError('vault_busy', '服務正在停止，無法接受新的收集工作。');
-    const activeId = this.activeByKey.get(key);
+    const activeId = this.keys.holder(key);
     if (activeId) return { job: this.get(activeId), deduplicated: true };
     if (this.queue.size >= this.limits.maxQueued) {
       throw new CollectorError('queue_full', '等待中的收集工作已達上限，請等目前的工作完成後再試。');
@@ -714,8 +601,7 @@ export class JobManager {
       error: null,
     };
     this.jobs.set(job.id, job);
-    this.keys.set(job.id, key);
-    this.activeByKey.set(key, job.id);
+    this.keys.take(job.id, key);
     this.requeue(job);
     this.markWaiting(job);
     this.options.store.put(job);
@@ -737,7 +623,7 @@ export class JobManager {
       this.waits.startRetry(job.id, condition.until);
       return;
     }
-    this.syncItemWait(job);
+    this.checkItems.waitChanged(job);
     this.requeue(job, true);
   }
 
@@ -759,11 +645,8 @@ export class JobManager {
       ?? new Date(this.now().getTime() + COOLDOWN_WITHOUT_END_MS).toISOString();
     if (group) this.enterCooldown(group, until);
     this.update(job, { state: 'queued', wait: { reason: 'rate_limited', until } });
-    this.event(job, {
-      eventType: 'job.deferred',
-      message: `${group ? this.options.sources.pacingLabel(group) : this.plugin(job.source.type)?.label ?? job.source.type} 暫時限制連線，約 ${clockTime(until)} 自動繼續。`,
-      until, ...(job.phase ? { phase: job.phase } : {}),
-    });
+    const label = group ? this.options.sources.pacingLabel(group) : this.plugin(job.source.type)?.label ?? job.source.type;
+    this.event(job, deferredEvent(label, until, job.phase));
     this.waitFor(job, { kind: 'cooldown', until });
   }
 
@@ -912,36 +795,19 @@ export class JobManager {
     const maxAttempts = this.retryPolicy.maxAttempts;
     if (attempts >= maxAttempts) {
       this.update(job, { retry: { attempts, maxAttempts, nextAttemptAt: null, lastError: error } });
-      this.notifyItemRetry(job);
+      this.checkItems.retryChanged(job);
       await this.reports.failed(job, error, 'retry_next_check');
       if (this.jobs.get(job.id) !== job) return;
-      const message = attempts > 1 ? `${error.message}（已嘗試 ${attempts} 次）` : error.message;
-      this.finish(job, 'failed', { outcome: 'failed' }, { code: error.code, message }, detail);
+      this.finish(job, 'failed', { outcome: 'failed' }, attemptsExhaustedError(error, attempts), detail);
       return;
     }
     const delays = this.retryPolicy.delaysMs;
     const delay = delays[Math.min(attempts - 1, delays.length - 1)] ?? 0;
     const nextAttemptAt = new Date(this.now().getTime() + delay).toISOString();
     this.update(job, { state: 'queued', retry: { attempts, maxAttempts, nextAttemptAt, lastError: error } });
-    this.event(job, {
-      eventType: 'job.retry_scheduled',
-      message: `第 ${attempts} 次嘗試失敗，稍後自動重試：${error.message}`,
-      errorCode: error.code, attempt: attempts, nextAttemptAt, ...(job.phase ? { phase: job.phase } : {}),
-      ...(detail ? { detail } : {}),
-    });
-    this.notifyItemRetry(job);
+    this.event(job, retryScheduledEvent(error, attempts, nextAttemptAt, job.phase, detail));
+    this.checkItems.retryChanged(job);
     this.waitFor(job, { kind: 'retry', until: nextAttemptAt });
-  }
-
-  private notifyItemRetry(child: CollectionJob): void {
-    if (!child.retry) return;
-    for (const checkId of this.watchers.get(child.id) ?? []) {
-      const check = this.jobs.get(checkId);
-      if (!check?.items) continue;
-      this.update(check, {
-        items: check.items.map((item) => item.jobId === child.id ? { ...item, retry: child.retry! } : item),
-      });
-    }
   }
 
   private async addSubscription(job: CollectionJob, signal: AbortSignal): Promise<void> {
@@ -984,9 +850,7 @@ export class JobManager {
       this.finish(job, 'completed', { outcome: 'skipped', skipReason: reason }, null);
       return;
     }
-    this.event(job, {
-      eventType: 'channel.discovered', message: `發現 ${discovery.items.length} ${item.measureWord}${item.noun}。`, phase: 'discover',
-    });
+    this.event(job, discoveredEvent(discovery.items.length, item));
     const items: JobItem[] = discovery.items.map((found) => {
       const title = found.title ?? '';
       const item: JobItem = {
@@ -999,56 +863,26 @@ export class JobManager {
         item.jobId = submission.job.id;
         item.state = submission.job.state;
         if (submission.job.wait) item.wait = submission.job.wait;
-        const watching = this.watchers.get(submission.job.id) ?? new Set<string>();
-        watching.add(job.id);
-        this.watchers.set(submission.job.id, watching);
       } catch (error) {
         item.state = 'failed';
         item.error = redactedJobError(error);
       }
       return item;
     });
-    this.update(job, { phase: 'capture', items, progress: progressOf(items) });
+    this.update(job, { phase: 'capture', ...this.checkItems.follow(job, items) });
     await this.options.store.flush();
     if (this.stoppedRunning.has(job.id)) {
-      this.completeCheckIfDone(job);
+      this.checkItems.completeIfDone(job);
       return;
     }
     const stopped = await this.subscriptions.checked(type, id, {
       candidates: new Set(discovery.candidates), collecting: new Set(discovery.items.map((item) => item.key)),
     });
     if (stopped) this.stopSubscription(type, id, stopped);
-    if (this.jobs.has(job.id)) this.completeCheckIfDone(job);
+    if (this.jobs.has(job.id)) this.checkItems.completeIfDone(job);
   }
 
   private readonly parentOf = (id: string): CollectionJob | undefined => this.jobs.get(id) ?? this.options.store.get(id);
-
-  private onItemSettled(child: CollectionJob): void {
-    const watching = this.watchers.get(child.id);
-    if (!watching) return;
-    this.watchers.delete(child.id);
-    for (const checkId of watching) {
-      const check = this.jobs.get(checkId);
-      if (!check?.items) continue;
-      const items = check.items.map((item) => item.jobId === child.id ? settledItem(item, child) : item);
-      this.update(check, { items, progress: progressOf(items) });
-      this.completeCheckIfDone(check);
-    }
-  }
-
-  private completeCheckIfDone(job: CollectionJob): void {
-    const items = job.items ?? [];
-    if (items.some((item) => ACTIVE.has(item.state))) return;
-    const progress = progressOf(items);
-    if (items.length === 0) {
-      this.finish(job, 'completed', { outcome: 'empty' }, null);
-    } else {
-      const outcome = progress.failed > 0 ? 'partial' : progress.created > 0 ? 'created'
-        : progress.existing > 0 ? 'existing' : 'skipped';
-      const skipReason = outcome === 'skipped' ? items.find((item) => item.skipReason)?.skipReason : undefined;
-      this.finish(job, 'completed', { outcome, ...(skipReason ? { skipReason } : {}) }, null);
-    }
-  }
 
   private start(job: CollectionJob, phase: JobPhase): void {
     const timestamp = this.now().toISOString();
@@ -1058,11 +892,9 @@ export class JobManager {
       state: 'running', phase, startedAt: job.startedAt ?? timestamp,
       ...(job.retry ? { retry: { ...job.retry, nextAttemptAt: null } } : {}),
     });
-    this.notifyItemRetry(job);
-    this.syncItemWait(job);
-    const role = roleOf(this.options.sources, job);
-    const majorStart = firstStart && role !== 'add' && !(role === 'item' && job.parentId !== null);
-    this.event(job, { severity: majorStart ? 'info' : 'debug', eventType: 'job.started', message: '開始執行收集工作。', phase });
+    this.checkItems.retryChanged(job);
+    this.checkItems.waitChanged(job);
+    this.event(job, startedEvent(roleOf(this.options.sources, job), job.parentId, firstStart, phase));
   }
 
   private finish(job: CollectionJob, state: 'completed' | 'failed', result: JobResult, error: JobError | null, detail?: string): void {
@@ -1072,51 +904,25 @@ export class JobManager {
       this.settle(job, state, result, error, finishedAt, detail);
       return;
     }
-    const key = this.keys.get(job.id);
+    this.keys.holdUntilRecorded(job.id);
     this.release(job);
-    if (key) { this.keys.set(job.id, key); this.activeByKey.set(key, job.id); }
-    this.endingChecks.set(job.id, job);
     this.track(Promise.resolve()
       .then(() => this.subscriptions.checkEnded(job.source.type, job.source.id!, end))
       .catch((reason: unknown) => this.options.log.write({ level: 'error', source: 'jobs', message: 'Subscription check record update failed', error: reason }))
       .then(() => {
-        this.endingChecks.delete(job.id);
+        this.keys.recorded(job.id);
         this.settle(job, state, result, error, finishedAt, detail);
       }));
   }
 
   private settle(job: CollectionJob, state: 'completed' | 'failed', result: JobResult, error: JobError | null, finishedAt: string, detail?: string): void {
     this.update(job, { state, result, error, finishedAt });
-    const progress = job.progress ?? { total: 0, done: 0, created: 0, existing: 0, failed: 0, skipped: 0 };
-    const check = roleOf(this.options.sources, job) === 'check' && job.scope ? {
-      trigger: job.scope.trigger,
-      result: (state === 'failed' && error?.code === 'network_error' ? 'network_error'
-        : state === 'completed' && result.outcome !== 'skipped'
-          && progress.created === 0 && progress.failed === 0 && progress.skipped === 0
-          ? 'empty' : 'other') as 'empty' | 'network_error' | 'other',
-      created: progress.created, existing: progress.existing, failed: progress.failed, skipped: progress.skipped,
-    } : undefined;
-    const role = roleOf(this.options.sources, job);
-    const completedSeverity = role === 'check'
-      ? (result.outcome === 'partial' || progress.failed > 0 ? 'warning' : result.outcome === 'skipped' ? 'debug' : 'info')
-      : role === 'add' || job.parentId !== null || result.outcome === 'created' || result.outcome === 'skipped'
-        ? 'debug' : 'info';
-    this.event(job, state === 'completed'
-      ? {
-        severity: completedSeverity, eventType: 'job.completed', message: this.completionMessage(job, result), outcome: result.outcome,
-        ...(check ? { check } : {}),
-        ...(result.skipReason ? { skipReason: result.skipReason } : {}),
-        ...(result.documentId ? { documentId: result.documentId } : {}),
-        ...(role === 'item' && result.indexed === false ? { indexed: false as const } : {}),
-      }
-      : {
-        eventType: 'job.failed', message: error?.message ?? '收集工作失敗。', outcome: result.outcome,
-        ...(check ? { check } : {}),
-        ...(error ? { errorCode: error.code } : {}), ...(detail ? { detail } : {}),
-      });
+    this.event(job, settledEvent({
+      job, role: roleOf(this.options.sources, job), words: this.wordsOf(job.source.type), state, result, error, detail,
+    }));
     this.release(job);
     const settled = this.requireStored(job.id);
-    this.onItemSettled(settled);
+    this.checkItems.settled(settled);
     this.notifySettled(settled);
   }
 
@@ -1125,9 +931,7 @@ export class JobManager {
     this.jobs.delete(job.id);
     this.stoppedRunning.delete(job.id);
     this.queue.forget(job.id);
-    const key = this.keys.get(job.id);
-    this.keys.delete(job.id);
-    if (key && this.activeByKey.get(key) === job.id) this.activeByKey.delete(key);
+    this.keys.release(job.id);
   }
 
   private notifySettled(job: CollectionJob): void {
@@ -1141,60 +945,19 @@ export class JobManager {
     this.options.store.put(job);
   }
 
-  private event(job: CollectionJob, entry: Omit<NewJobEvent, 'vaultPath' | 'jobId'>): void {
+  private event(job: CollectionJob, entry: JobEventEntry): void {
     this.options.store.event({ ...entry, ...jobEventSubject(this.options.sources, job, this.parentOf) });
   }
 
   private classify(job: CollectionJob, error: { code: string }): FailureClass {
     return this.plugin(job.source.type)?.urlCollection.classifyFailure(error) ?? 'skip';
   }
-
-  private completionMessage(job: CollectionJob, result: JobResult): string {
-    if (result.outcome === 'skipped') return `略過：${SKIP_MESSAGES[result.skipReason ?? 'out_of_range']}。`;
-    const role = roleOf(this.options.sources, job);
-    const plugin = this.plugin(job.source.type);
-    if (role === 'item') {
-      const stored = result.outcome === 'created' ? '收集完成' : '文件已存在';
-      return result.indexed === false ? `${stored}，搜尋更新失敗。` : `${stored}。`;
-    }
-    if (role === 'add') {
-      return result.outcome === 'created' ? '已新增訂閱。' : `這個${plugin?.urlCollection.subscription?.targetNoun ?? '訂閱'}已在訂閱清單中。`;
-    }
-    if (result.outcome === 'empty') return `收集完成，沒有新${plugin?.item.noun ?? '項目'}。`;
-    const progress = job.progress;
-    if (!progress) return '收集完成。';
-    const count = (value: number) => `${value}${plugin ? ` ${plugin.item.measureWord}${plugin.item.noun}` : ''}`;
-    const parts = progress.created ? [`新增 ${count(progress.created)}`] : [];
-    if (progress.existing) parts.push(`已存在 ${count(progress.existing)}`);
-    if (progress.skipped) parts.push(`略過 ${count(progress.skipped)}`);
-    if (progress.failed) parts.push(`失敗 ${count(progress.failed)}`);
-    if (parts.length === 0) return '收集完成。';
-    return `收集完成：${parts.join('・')}。`;
-  }
-}
-
-function clockTime(value: string): string {
-  const date = new Date(value);
-  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
-}
-
-function jobView(job: CollectionJob): JobView {
-  const { checkpoint: _checkpoint, ...view } = job;
-  return view;
 }
 
 function itemRefOf(job: CollectionJob, plugin: UrlCollectingPlugin): ItemRef {
   if (job.source.id) return { key: job.source.id, url: job.source.url, title: job.source.title };
   return plugin.urlCollection.parseItem(job.source.url);
 }
-
-function isRole(sources: SourceDeclarations, job: CollectionJob, type: string, role: JobRole): boolean {
-  return job.source.type === type && roleOf(sources, job) === role;
-}
-
-const SKIP_MESSAGES: Record<SkipReason, string> = {
-  out_of_range: '超出收集範圍', subscription_paused: '訂閱已暫停', subscription_removed: '訂閱已移除', deleted: '文件已刪除',
-};
 
 function explicitRequestTime(sources: SourceDeclarations, job: CollectionJob): string | null {
   return roleOf(sources, job) === 'item' && job.parentId === null ? job.createdAt : null;
