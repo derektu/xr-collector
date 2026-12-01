@@ -13,6 +13,7 @@ import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import type { CollectionJob, PacingStatus } from '../../../src/shared/jobs/job-types.js';
 import { workStatus } from '../../../src/domain/jobs/job-board.js';
 import { JobManager } from '../../../src/domain/jobs/job-manager.js';
+import { vaultEventRecorder } from '../../../src/domain/activity/vault-events.js';
 import { memoryJobRecords } from '../../../src/app/runtime/job-records.js';
 import { MemoryDocuments, SyntheticYouTube } from '../../support/synthetic-youtube.js';
 import { youtubePlugin } from '../../../src/domain/sources/youtube/server.js';
@@ -54,10 +55,11 @@ async function world(options: { maxAttempts?: number; capture?: number } = {}) {
   const channelStore = new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube');
   const pacing = new ScriptedPacing();
   let autoCheck = true;
+  const store = memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog(), now }).jobs;
   const jobs: JobManager = new JobManager({
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
-    vaultPath: root, vaultId: 'vault-id', store: memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog(), now }).jobs, plugins: [youtubePlugin(source)], documents: collector,
+    vaultPath: root, vaultId: 'vault-id', store, plugins: [youtubePlugin(source)], documents: collector,
     subscriptions: forwardingPort(() => new SubscriptionServices(PRODUCT_SOURCES, [channels])), now, pacing: [pacing],
     limits: { discovery: 1, capture: options.capture ?? 4 },
     retry: { maxAttempts: options.maxAttempts ?? 1, delaysMs: [5 * MINUTE] },
@@ -66,6 +68,7 @@ async function world(options: { maxAttempts?: number; capture?: number } = {}) {
   const channels = new SubscriptionService('youtube', channelStore, jobs, {
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
+    recordEvent: vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, store),
     autoCollection: async () => autoCheck, resolveTarget: (url) => source.resolveChannel(url), documents: () => collector.list(), now,
   });
   const subscribe = async (name: string): Promise<{ id: string; first: CollectionJob }> => {

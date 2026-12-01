@@ -4,7 +4,6 @@ import { CollectorError } from '../../../shared/lib/collector-error.js';
 import type { JobOverview, JobPage, JobSubmission, JobSummary, JobView } from '../../../shared/jobs/job-types.js';
 import type { DocumentStatus } from '../../../shared/documents/document-types.js';
 import type { SourceTypeDeclaration } from '../../../domain/sources/index.js';
-import type { ItemPreview, ItemRef } from '../../../shared/sources/source-contract.js';
 import { serve } from '../api-route.js';
 import { ownedAddress, requiredUrl } from './addresses.js';
 import type { NetworkGuard } from './network.js';
@@ -13,7 +12,6 @@ import { isInstant, pagination, requestedStatus, singleValues } from './query-pa
 export interface CollectionJobs {
   submit(type: string, url: string, documentStatus: DocumentStatus): Promise<JobSubmission>;
   submitItem(type: string, url: string, documentStatus: DocumentStatus): Promise<JobSubmission>;
-  previewItem(type: string, ref: ItemRef, cancel?: AbortSignal): Promise<ItemPreview | null>;
   get(id: string): JobView;
   list(query: { state?: 'active' | 'all'; limit?: number; cursor?: string }): JobPage;
   summary(since: string): JobSummary;

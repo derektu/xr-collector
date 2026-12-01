@@ -10,6 +10,7 @@ import { forwardingPort } from '../../../../src/domain/jobs/subscription-port.js
 import { JsonSubscriptionStore } from '../../../../src/domain/subscriptions/subscription-store.js';
 import { Collector } from '../../../../src/domain/vault/documents/collector.js';
 import { JobManager } from '../../../../src/domain/jobs/job-manager.js';
+import { vaultEventRecorder } from '../../../../src/domain/activity/vault-events.js';
 import { memoryJobRecords } from '../../../../src/app/runtime/job-records.js';
 import { createHttpApp } from '../../../../src/transport/server/app.js';
 import { MarkdownVault } from '../../../../src/domain/vault/documents/markdown-vault.js';
@@ -33,7 +34,8 @@ async function world(options: { failDeleting?: (id: string) => boolean } = {}) {
   const records = memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog(), now });
   const store = records.jobs;
   const search = { index: async () => undefined, remove: async () => undefined };
-  const collector: Collector = new Collector(new MarkdownVault(new VaultFileWriter(root, PRODUCT_SOURCES), { now }), search, { log: recordingLog(), recordEvent: (entry) => jobs.recordEvent(entry) });
+  const recordEvent = vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, store);
+  const collector: Collector = new Collector(new MarkdownVault(new VaultFileWriter(root, PRODUCT_SOURCES), { now }), search, { log: recordingLog(), recordEvent });
   const channelStore = new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube', now);
   const jobs: JobManager = new JobManager({
     log: recordingLog(),
@@ -44,6 +46,7 @@ async function world(options: { failDeleting?: (id: string) => boolean } = {}) {
   const channels = new SubscriptionService('youtube', channelStore, jobs, {
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
+    recordEvent,
     autoCollection: async () => true, resolveTarget: (url) => source.resolveChannel(url), documents: () => collector.list(), now,
     deleteDocument: async (id) => {
       if (options.failDeleting?.(id)) throw new Error('disk error');

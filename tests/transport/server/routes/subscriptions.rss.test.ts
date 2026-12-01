@@ -4,6 +4,7 @@ import { fetchFeed, rssPlugin, subscriptionId } from '../../../../src/domain/sou
 import { fetchPage, webPlugin } from '../../../../src/domain/sources/web/server.js';
 import type { SourcePlugin } from '../../../../src/shared/sources/source-contract.js';
 import { createHttpApp } from '../../../../src/transport/server/app.js';
+import { itemPreviewer } from '../../../../src/domain/sources/item-preview.js';
 import { page, rss2, SyntheticFeeds } from '../../../support/synthetic-feeds.js';
 import { youtubePlugins } from '../../../support/youtube-sources.js';
 import { cleanUp, machine, open, seed, temp } from '../../../support/exchange-fixtures.js';
@@ -24,11 +25,12 @@ const ago = (days: number) => new Date(Date.now() - days * 86_400_000);
 async function world() {
   const at = await machine('A', await temp());
   await seed(at.vault);
-  const workspace = await open(at, { plugins: [
+  const plugins = [
     ...youtubePlugins(), webPlugin((url, context) => fetchPage(url, context.signal)), rssPlugin((url, context) => fetchFeed(url, context.signal)) as unknown as SourcePlugin,
-  ] });
+  ];
+  const workspace = await open(at, { plugins });
   const options = {
-    collector: workspace.collector, jobs: workspace.jobs, subscriptions: workspace.subscriptions.all(), schedule: workspace.schedule,
+    collector: workspace.collector, jobs: workspace.jobs, previewItem: itemPreviewer(plugins), subscriptions: workspace.subscriptions.all(), schedule: workspace.schedule,
   };
   const agent = await createHttpApp({ sources: PRODUCT_SOURCES, ...options, agentAuthorize: acceptsBearer(TOKEN) });
   const send = async (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, payload?: unknown) => {

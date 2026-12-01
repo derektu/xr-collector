@@ -23,12 +23,14 @@ import type { Pacing } from '../../domain/pacing/index.js';
 import type { CollectionPause } from '../../shared/jobs/collection-pause.js';
 import type { SourcePlugin } from '../../shared/sources/source-contract.js';
 import { backgroundTimers, type Timers } from '../../shared/lib/time.js';
-import { ActivityLog } from '../../domain/activity/index.js';
+import { ActivityLog, vaultEventRecorder } from '../../domain/activity/index.js';
 import { startSearchRuntime, type SearchRuntime } from '../../domain/search/index.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
+import type { VaultEventRecorder } from '../../shared/activity/activity-types.js';
 
 interface Bundle {
   vault: OpenedVault;
+  recordEvent: VaultEventRecorder;
   collector: Collector;
   subscriptions: SubscriptionServices;
   jobs: JobManager;
@@ -204,7 +206,8 @@ export class VaultWorkspace {
       ...(port ? { port } : {}),
       statusChanged: searchChanged,
     });
-    const collector = vault.collector(runtime.search, { recordEvent: (entry) => jobs.recordEvent(entry), noteChange: this.noteChange });
+    const recordEvent = vaultEventRecorder({ vaultPath: root, vaultId: vault.vaultId }, this.jobStore);
+    const collector = vault.collector(runtime.search, { recordEvent, noteChange: this.noteChange });
     const plugins = this.options.plugins;
     const recentTargets = new RecentTargets();
     const subscribed = plugins.filter(subscribes)
@@ -233,6 +236,7 @@ export class VaultWorkspace {
       return new SubscriptionService(plugin.id, store, jobs, {
         sources: this.options.sources,
         log: this.options.log,
+        recordEvent,
         autoCollection,
         resolveTarget: async (url, signal) => {
           const target = await subscription.resolveTarget(url, { priority: 'interactive', signal });
@@ -249,7 +253,7 @@ export class VaultWorkspace {
         ...(onAutoPaused ? { onAutoPaused: (record) => onAutoPaused(vault.vaultId, plugin.id, record) } : {}),
       });
     }));
-    const partial = { vault, runtime, collector, subscriptions, jobs };
+    const partial = { vault, runtime, collector, subscriptions, jobs, recordEvent };
     const bundle: Bundle = { ...partial, schedule: makeScheduler(partial, this.options, this.noteChange) };
     return bundle;
   }
@@ -273,11 +277,11 @@ export class VaultWorkspace {
 }
 
 function makeScheduler(
-  bundle: Pick<Bundle, 'vault' | 'subscriptions' | 'jobs'>, { pause, scheduleTimer, log }: Pick<WorkspaceOptions, 'pause' | 'scheduleTimer' | 'log'>, noteChange: NoteChange,
+  bundle: Pick<Bundle, 'vault' | 'subscriptions' | 'recordEvent'>, { pause, scheduleTimer, log }: Pick<WorkspaceOptions, 'pause' | 'scheduleTimer' | 'log'>, noteChange: NoteChange,
 ): CollectionScheduler {
   return new CollectionScheduler(bundle.subscriptions.all(), new JsonScheduleStore(bundle.vault.files, noteChange), {
     log,
-    recordEvent: (entry) => bundle.jobs.recordEvent(entry),
+    recordEvent: bundle.recordEvent,
     ...(pause ? { pause } : {}),
     ...(scheduleTimer ? { setTimer: scheduleTimer } : {}),
   });

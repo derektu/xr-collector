@@ -13,12 +13,11 @@ import type {
   SubscriptionRecord,
   SubscriptionSettings,
 } from '../../../shared/subscriptions/subscription-types.js';
-import { SourceCatalog, recognizeUrl, sourceTypeInfo, type SourceTypeDeclaration } from '../../../domain/sources/index.js';
+import { SourceCatalog, recognizeUrl, sourceTypeInfo, type ItemPreviewer, type SourceTypeDeclaration } from '../../../domain/sources/index.js';
 import { startChecks } from '../../../domain/subscriptions/index.js';
 import { serve } from '../api-route.js';
 import type { ActivityAccess } from '../../../shared/activity/activity-types.js';
 import { ownedAddress, requestedIntent, requiredUrl } from './addresses.js';
-import type { CollectionJobs } from './jobs.js';
 import type { NetworkGuard } from './network.js';
 import { singleValues } from './query-params.js';
 import type { ScheduleManagement } from './schedule.js';
@@ -44,7 +43,7 @@ export interface SubscriptionRouteOptions {
   sources: SourceRegistry;
   subscriptions: readonly SubscriptionCollection[];
   recognizers: readonly SourceTypeDeclaration[];
-  jobs?: Pick<CollectionJobs, 'previewItem'>;
+  previewItem?: ItemPreviewer;
   network: NetworkGuard;
   closing: AbortSignal;
   schedule?: ScheduleManagement;
@@ -154,8 +153,8 @@ export function registerSubscriptionRoutes(app: FastifyInstance, options: Subscr
       network.confirmingNetwork(() => collectionOf(type).collection.preview(url, closing));
 
     const previewItem = async (type: string, ref: ItemRef): Promise<ItemPreview | null> => {
-      const jobs = options.jobs;
-      return jobs ? network.confirmingNetwork(() => jobs.previewItem(type, ref, closing)) : null;
+      const preview = options.previewItem;
+      return preview ? network.confirmingNetwork(() => preview(type, ref, closing)) : null;
     };
 
     serve(app, API_ROUTES.recognizeUrl, async (request: FastifyRequest<{ Body: { url?: unknown; intent?: unknown } }>) => {

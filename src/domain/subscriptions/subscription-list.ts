@@ -1,17 +1,12 @@
-import type { CheckActivity } from '../jobs/index.js';
+import type { CheckActivity, SubscriptionWork } from '../jobs/index.js';
 import type { DocumentMetadata } from '../../shared/documents/document-types.js';
 import type { Subscription, SubscriptionCheckStatus, SubscriptionRecord } from '../../shared/subscriptions/subscription-types.js';
-
-export interface SubscriptionWorkFacts {
-  check: CheckActivity | null;
-  capturing: boolean;
-}
 
 export interface SubscriptionListInput {
   type: string;
   records: readonly SubscriptionRecord[];
   documents: readonly DocumentMetadata[];
-  work: ReadonlyMap<string, SubscriptionWorkFacts>;
+  work: ReadonlyMap<string, SubscriptionWork>;
   autoCheck: boolean;
   now: Date;
   loginRequired: (record: SubscriptionRecord) => boolean;

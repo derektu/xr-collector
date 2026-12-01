@@ -24,8 +24,9 @@ import type {
 import type { JobListQuery } from '../../shared/api/api-routes.js';
 import type { SubscriptionSettings } from '../../shared/subscriptions/subscription-types.js';
 import type { Pacing, PacingEvent } from '../pacing/index.js';
+import type { VaultEvent } from '../../shared/activity/activity-types.js';
 import type {
-  FailureClass, ItemPreview, ItemRef, SourcePlugin, SubscriptionPlugin, SubscriptionTarget, UrlCollectingPlugin,
+  FailureClass, ItemRef, SourcePlugin, SubscriptionPlugin, SubscriptionTarget, UrlCollectingPlugin,
 } from '../../shared/sources/source-contract.js';
 import { limitText, redact } from '../../shared/lib/redact.js';
 import { systemTimers, type Timers } from '../../shared/lib/time.js';
@@ -157,11 +158,11 @@ export class JobManager {
     if (this.closed) return;
     const label = this.options.sources.pacingLabel(group);
     if (event.type === 'rate_limited') {
-      this.recordEvent(rateLimitedEvent(group, label, event));
+      this.vaultEvent(rateLimitedEvent(group, label, event));
       this.enterCooldown(group, event.until);
       return;
     }
-    this.recordEvent(cooldownEndedEvent(group, label));
+    this.vaultEvent(cooldownEndedEvent(group, label));
     this.endCooldown(group);
   }
 
@@ -254,12 +255,6 @@ export class JobManager {
     const submission = this.enqueueItem(type, this.requirePlugin(type).urlCollection.parseItem(url), { parentId: null, documentStatus });
     await this.flushThenPump();
     return submission;
-  }
-
-  /** Reads an item's address before it is collected, ahead of background work; null for a type that reads nothing first. */
-  async previewItem(type: string, ref: ItemRef, cancel?: AbortSignal): Promise<ItemPreview | null> {
-    const collection = this.requirePlugin(type).urlCollection;
-    return collection.previewItem ? collection.previewItem(ref, { priority: 'interactive', ...(cancel ? { signal: cancel } : {}) }) : null;
   }
 
   /**
@@ -418,10 +413,6 @@ export class JobManager {
 
   summary(since: string): JobSummary {
     return jobSummary(this.stored(), since);
-  }
-
-  recordEvent(entry: JobEventEntry): void {
-    this.options.store.event({ ...entry, vaultPath: this.options.vaultPath, vaultId: this.vaultId, jobId: null });
   }
 
   /**
@@ -943,6 +934,10 @@ export class JobManager {
   private update(job: CollectionJob, patch: Partial<CollectionJob>): void {
     Object.assign(job, patch, { updatedAt: this.now().toISOString() });
     this.options.store.put(job);
+  }
+
+  private vaultEvent(entry: VaultEvent): void {
+    this.options.store.event({ ...entry, vaultPath: this.options.vaultPath, vaultId: this.vaultId, jobId: null });
   }
 
   private event(job: CollectionJob, entry: JobEventEntry): void {

@@ -25,6 +25,7 @@ import { DEVELOPMENT_AGENT_PORT } from './agent-connection-defaults.js';
 import { DeviceVaults, type Collector, type VaultOperations } from '../../domain/vault/index.js';
 import { forwarding, subscriptionCollections, VaultWorkspace, type WorkspaceOptions } from './vault-workspace.js';
 import type { Pacing } from '../../domain/pacing/index.js';
+import { itemPreviewer, type ItemPreviewer } from '../../domain/sources/index.js';
 import type { CollectionScheduler, SubscriptionService } from '../../domain/subscriptions/index.js';
 import { NotificationCenter, type SystemNotificationAdapter } from '../../domain/notifications/index.js';
 import type { EventType } from '../../shared/activity/event-catalog.js';
@@ -66,6 +67,7 @@ export interface RuntimeServices {
   updates?: UpdateAccess;
   collector?: Collector;
   jobs?: JobManager;
+  previewItem?: ItemPreviewer;
   transfer?: VaultOperations;
   subscriptions?: SubscriptionService[];
   schedule?: CollectionScheduler;
@@ -192,6 +194,7 @@ export class CollectorRuntime<L extends RuntimeListeners = RuntimeListeners> {
     const services = options.workspace ? {
       collector: forwarding(() => current().collector),
       jobs: forwarding(() => current().jobs),
+      previewItem: itemPreviewer(options.workspace.plugins),
       transfer: forwarding(() => current().operations),
       subscriptions: subscriptionCollections(sources, () => current().subscriptions),
       schedule: forwarding(() => current().schedule),

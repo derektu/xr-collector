@@ -10,7 +10,7 @@ import { maskSecrets, redact } from '../../shared/lib/redact.js';
 import type { LoginStartupAccess } from '../../shared/api/login-startup.js';
 import { loadBuildInfo, type UpdateAccess } from '../../domain/updates/index.js';
 import type { SourceRegistry } from '../../shared/sources/source-registry.js';
-import { sourceTypeDeclarations } from '../../domain/sources/index.js';
+import { sourceTypeDeclarations, type ItemPreviewer } from '../../domain/sources/index.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import type { CollectorRuntimeStatus, NotificationAccess } from '../../shared/api/device-types.js';
 import type { ActivityAccess } from '../../shared/activity/activity-types.js';
@@ -44,6 +44,7 @@ export interface HttpAppOptions {
   changes?: ChangeFeed;
   collector?: Collector;
   jobs?: CollectionJobs;
+  previewItem?: ItemPreviewer;
   activity?: ActivityAccess;
   transfer?: VaultOperations;
   subscriptions?: readonly SubscriptionCollection[];
@@ -187,7 +188,7 @@ export async function createHttpApp(options: HttpAppOptions): Promise<FastifyIns
   registerSubscriptionRoutes(app, {
     sources: options.sources, subscriptions, network, closing,
     recognizers,
-    ...(options.jobs ? { jobs: options.jobs } : {}),
+    ...(options.previewItem ? { previewItem: options.previewItem } : {}),
     ...(options.schedule ? { schedule: options.schedule } : {}),
     ...(options.collector ? { collector: options.collector } : {}),
     ...(activity ? { activity } : {}),

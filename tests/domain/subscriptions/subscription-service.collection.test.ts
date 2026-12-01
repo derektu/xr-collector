@@ -12,6 +12,7 @@ import { Collector } from '../../../src/domain/vault/documents/collector.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import type { CollectionJob } from '../../../src/shared/jobs/job-types.js';
 import { JobManager } from '../../../src/domain/jobs/job-manager.js';
+import { vaultEventRecorder } from '../../../src/domain/activity/vault-events.js';
 import { memoryJobRecords, openJobRecords } from '../../../src/app/runtime/job-records.js';
 import { MemoryDocuments, SyntheticYouTube, syntheticChannelId } from '../../support/synthetic-youtube.js';
 import { readEventFiles } from '../../support/event-files.js';
@@ -56,6 +57,7 @@ async function world(options: { capture?: number; discovery?: number; maxQueued?
     const channels = new SubscriptionService('youtube', channelStore, jobs, {
       log: recordingLog(),
       sources: PRODUCT_SOURCES,
+      recordEvent: vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, store),
       autoCollection: async () => true, resolveTarget: (url) => source.resolveChannel(url), documents: () => collector.list(), now,
     });
     return { channelStore, jobs, channels };

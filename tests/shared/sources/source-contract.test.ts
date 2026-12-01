@@ -10,6 +10,7 @@ import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import type { CollectionJob } from '../../../src/shared/jobs/job-types.js';
 import type { SubscriptionRecord } from '../../../src/shared/subscriptions/subscription-types.js';
 import { JobManager } from '../../../src/domain/jobs/job-manager.js';
+import { vaultEventRecorder } from '../../../src/domain/activity/vault-events.js';
 import { forwardingPort } from '../../../src/domain/jobs/subscription-port.js';
 import { openJobRecords } from '../../../src/app/runtime/job-records.js';
 import { PacingGate } from '../../../src/domain/pacing/pacing-gate.js';
@@ -81,7 +82,8 @@ async function world(options: { retry?: { maxAttempts: number; delaysMs: number[
     const records = await openJobRecords(jobsDirectory, SOURCES, { log: recordingLog(), now });
     const store = records.jobs;
     const vault = new MarkdownVault(new VaultFileWriter(root, SOURCES), { now });
-    const collector: Collector = new Collector(vault, search, { log: recordingLog(), recordEvent: (entry) => jobs.recordEvent(entry) });
+    const recordEvent = vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, store);
+    const collector: Collector = new Collector(vault, search, { log: recordingLog(), recordEvent });
     const stores = { fake: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake', now), fake2: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake2', now) };
     let services!: Record<'fake' | 'fake2', SubscriptionService>;
     const jobs: JobManager = new JobManager({
@@ -96,6 +98,7 @@ async function world(options: { retry?: { maxAttempts: number; delaysMs: number[
     const service = (type: 'fake' | 'fake2') => new SubscriptionService(type, stores[type], jobs, {
       log: recordingLog(),
       sources: SOURCES,
+      recordEvent,
       autoCollection: () => scheduler.isEnabled(),
       resolveTarget: (url, signal) => plugins.find((plugin) => plugin.id === type)!.urlCollection.subscription.resolveTarget(url, { priority: 'interactive', signal }),
       documents: () => collector.list(),
@@ -234,9 +237,8 @@ describe('subscriptions of a type the core does not name (P-T2)', () => {
 
   it('holds only the requests of the group the source limited', async () => {
     const w = await world();
-    const events: string[] = [];
-    const record = w.jobs.recordEvent.bind(w.jobs);
-    vi.spyOn(w.jobs, 'recordEvent').mockImplementation((entry) => { events.push(entry.eventType); record(entry); });
+    const recorded = vi.spyOn(w.store, 'event');
+    const events = () => recorded.mock.calls.map(([entry]) => entry.eventType);
     w.sources.fake.fail('limited-1', new CollectorError('rate_limited', '來源暫時限制連線。'));
     const limited = await w.jobs.submitItem('fake', itemUrl('fake', 'limited-1'));
     await eventually(() => expect(w.jobs.get(limited.job.id)).toMatchObject({ state: 'queued', wait: { reason: 'rate_limited' } }));
@@ -248,14 +250,14 @@ describe('subscriptions of a type the core does not name (P-T2)', () => {
     expect(await w.jobs.whenSettled(other.job.id)).toMatchObject({ state: 'completed', result: { outcome: 'created' } });
     expect(w.jobs.get(held.job.id).state).toBe('queued');
     expect(w.sources.fake.captures).toEqual(['limited-1']);
-    expect(events).toContain('fake-net.rate_limited');
+    expect(events()).toContain('fake-net.rate_limited');
 
     w.advance(10 * MINUTE);
     w.fire();
     expect(await w.jobs.whenSettled(limited.job.id)).toMatchObject({ state: 'completed', result: { outcome: 'created' } });
     expect(await w.jobs.whenSettled(held.job.id)).toMatchObject({ state: 'completed', result: { outcome: 'created' } });
-    expect(events).toContain('fake-net.cooldown_ended');
-    expect(events.some((event) => event.startsWith('fake2-net.'))).toBe(false);
+    expect(events()).toContain('fake-net.cooldown_ended');
+    expect(events().some((event) => event.startsWith('fake2-net.'))).toBe(false);
     await w.close();
   });
 

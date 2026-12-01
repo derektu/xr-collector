@@ -8,6 +8,7 @@ import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import type { CollectionJob } from '../../../src/shared/jobs/job-types.js';
 import type { SubscriptionRecord } from '../../../src/shared/subscriptions/subscription-types.js';
 import { JobManager } from '../../../src/domain/jobs/job-manager.js';
+import { vaultEventRecorder } from '../../../src/domain/activity/vault-events.js';
 import { openJobRecords } from '../../../src/app/runtime/job-records.js';
 import { forwardingPort } from '../../../src/domain/jobs/subscription-port.js';
 import { CollectionScheduler, type ScheduleStore, type StoredSchedule } from '../../../src/domain/subscriptions/scheduler.js';
@@ -66,6 +67,7 @@ async function world(onAutoPaused?: (type: FakeType, subscription: SubscriptionR
     const service = (type: FakeType) => new SubscriptionService(type, stores[type], jobs, {
       log,
       sources: SOURCES,
+      recordEvent: vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, store),
       autoCollection: async () => true,
       resolveTarget: (url, signal) => plugins.find((plugin) => plugin.id === type)!.urlCollection.subscription.resolveTarget(url, { priority: 'interactive', signal }),
       documents: () => collector.list(),

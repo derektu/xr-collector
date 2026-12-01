@@ -1,5 +1,6 @@
 import type { ChangeFeed, AgentConnectionAccess } from '../../app/runtime/index.js';
 import type { Pacing } from '../../domain/pacing/index.js';
+import type { ItemPreviewer } from '../../domain/sources/index.js';
 import type { FastifyInstance } from 'fastify';
 import type { ActivityAccess, ConnectivityAccess, ScheduleManagement, SubscriptionCollection, CollectionJobs, VaultSetup, NotificationAccess } from './app.js';
 import type { Collector, VaultOperations } from '../../domain/vault/index.js';
@@ -19,6 +20,7 @@ export interface StartServerOptions {
   changes?: ChangeFeed;
   collector?: Collector;
   jobs?: CollectionJobs;
+  previewItem?: ItemPreviewer;
   activity?: ActivityAccess;
   transfer?: VaultOperations;
   subscriptions?: readonly SubscriptionCollection[];
@@ -55,6 +57,7 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
     ...(options.changes ? { changes: options.changes } : {}),
     ...(options.collector ? { collector: options.collector } : {}),
     ...(options.jobs ? { jobs: options.jobs } : {}),
+    ...(options.previewItem ? { previewItem: options.previewItem } : {}),
     ...(options.activity ? { activity: options.activity } : {}),
     ...(options.transfer ? { transfer: options.transfer } : {}),
     ...(options.subscriptions ? { subscriptions: options.subscriptions } : {}),

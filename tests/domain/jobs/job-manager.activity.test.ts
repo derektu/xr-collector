@@ -16,6 +16,7 @@ import type { DocumentSummary, SavedDocument } from '../../../src/shared/documen
 import type { JobEvent } from '../../../src/shared/activity/activity-types.js';
 import type { SubscriptionRecord } from '../../../src/shared/subscriptions/subscription-types.js';
 import { JobManager } from '../../../src/domain/jobs/job-manager.js';
+import { vaultEventRecorder } from '../../../src/domain/activity/vault-events.js';
 import { eventLine, eventText } from '../../../src/transport/web/activity/activity-presentation.js';
 import { forwardingPort, type SubscriptionPort } from '../../../src/domain/jobs/subscription-port.js';
 import { memoryJobRecords, openJobRecords, type JobRecords } from '../../../src/app/runtime/job-records.js';
@@ -150,6 +151,7 @@ async function setupWithService() {
   service = new SubscriptionService('youtube', channelStore, world.manager, {
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
+    recordEvent: vaultEventRecorder({ vaultPath: VAULT, vaultId: VAULT_ID }, world.store),
     autoCollection: async () => true, resolveTarget: (url) => world.source.resolveChannel(url), documents: async () => [], now: clock,
   });
   return { ...world, channelStore, service };

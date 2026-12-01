@@ -12,6 +12,7 @@ import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
 import type { SourcePlugin } from '../../../../src/shared/sources/source-contract.js';
 import type { UrlRecognition } from '../../../../src/shared/sources/source-info-types.js';
 import { createHttpApp } from '../../../../src/transport/server/app.js';
+import { itemPreviewer } from '../../../../src/domain/sources/item-preview.js';
 import { addMismatch } from '../../../../src/transport/web/adding/add-menu.js';
 import { cleanUp, importFile, machine, open, seed, temp, type Machine } from '../../../support/exchange-fixtures.js';
 import { PRODUCT_DECLARATIONS, PRODUCT_SOURCES } from '../../../support/product-sources.js';
@@ -45,7 +46,7 @@ async function world(at: Machine) {
   ];
   const workspace = await open(at, { plugins, jobRetry: { delaysMs: [0, 0] } });
   const app = await createHttpApp({
-    sources: PRODUCT_SOURCES, collector: workspace.collector, jobs: workspace.jobs, subscriptions: workspace.subscriptions.all(), schedule: workspace.schedule,
+    sources: PRODUCT_SOURCES, collector: workspace.collector, jobs: workspace.jobs, previewItem: itemPreviewer(plugins), subscriptions: workspace.subscriptions.all(), schedule: workspace.schedule,
   });
   const send = async (method: 'GET' | 'POST' | 'DELETE', url: string, payload?: object) => {
     const response = await app.inject({ method, url, ...(payload ? { payload } : {}) });

@@ -61,9 +61,11 @@ async function world(schedule: StoredSchedule = { enabled: true }, pause?: Colle
   const events: string[] = [];
   const eventRecords: Array<{ eventType: string; severity: string }> = [];
   let scheduler!: CollectionScheduler;
+  const vaultEvents: string[] = [];
   const channels = new SubscriptionService('youtube', channelStore, jobs, {
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
+    recordEvent: (entry) => vaultEvents.push(entry.eventType),
     autoCollection: () => scheduler.isEnabled(), resolveTarget: (url) => source.resolveChannel(url), documents: () => collector.list(), now,
   });
   scheduler = new CollectionScheduler([channels], scheduleStore, {
@@ -71,10 +73,9 @@ async function world(schedule: StoredSchedule = { enabled: true }, pause?: Colle
     now, pollIntervalMs: 24 * 60 * MINUTE, recordEvent: (entry) => { events.push(entry.eventType); eventRecords.push({ ...entry, severity: entry.severity ?? eventSpec(entry.eventType)!.severity }); }, ...(pause ? { pause } : {}),
   });
   const runs = vi.spyOn(channels, 'startRun');
-  const jobEvents = vi.spyOn(jobs, 'recordEvent');
   return {
     root, clock, source, jobs, channels, channelStore, scheduler, scheduleStore, events, eventRecords, runs,
-    jobEvents: () => jobEvents.mock.calls.map(([entry]) => entry.eventType),
+    vaultEvents: () => vaultEvents,
     advance(ms: number) { clock.now = new Date(clock.now.getTime() + ms); },
     async start() {
       await scheduler.start();
@@ -232,7 +233,7 @@ describe('per-subscription scheduling (A2)', () => {
     expect(await w.channels.updateSettings(id, { backfillDays: 60 })).toMatchObject({ nextCheckAt: '2026-10-15T05:00:00.000Z' });
     expect(w.jobs.list({ limit: 100 }).jobs).toHaveLength(2);
     await expect(w.channels.updateSettings(id, { backfillMaxItems: 101 })).rejects.toMatchObject({ code: 'invalid_request' });
-    expect(w.jobEvents().filter((event) => event === 'subscription.settings_updated')).toHaveLength(2);
+    expect(w.vaultEvents().filter((event) => event === 'subscription.settings_updated')).toHaveLength(2);
   });
 
   it('keeps each subscription on its own rhythm however late the poll that dispatches it', async () => {
@@ -403,8 +404,8 @@ describe('lost network (#128)', () => {
     const { w, connectivity, quarter, hourly, stalled, reconnect } = await offlineWithStalledCheck();
 
     expect(w.events).toEqual(['schedule.dispatched', 'collection.paused']);
-    expect(w.jobEvents()).not.toContain('job.failed');
-    expect(w.jobEvents()).not.toContain('job.retry_scheduled');
+    expect(w.vaultEvents()).not.toContain('job.failed');
+    expect(w.vaultEvents()).not.toContain('job.retry_scheduled');
 
     await reconnect();
     await eventually(() => expect(w.events).toEqual(['schedule.dispatched', 'collection.paused', 'collection.resumed', 'schedule.dispatched']));
@@ -457,7 +458,7 @@ describe('apply settings to the same type (A5)', () => {
     expect(await w.channel(other)).toMatchObject({ settings, enabled: true, nextCheckAt: '2026-10-15T05:00:00.000Z' });
     expect(await w.channel(paused)).toMatchObject({ settings, enabled: false, nextCheckAt: null });
     expect(w.jobs.list({ limit: 100 }).jobs).toHaveLength(jobsBefore);
-    expect(w.jobEvents()).toContain('subscription.settings_applied');
+    expect(w.vaultEvents()).toContain('subscription.settings_applied');
     await expect(w.channels.applySettingsToAll('UCmissing')).rejects.toMatchObject({ code: 'subscription_not_found' });
   });
 });

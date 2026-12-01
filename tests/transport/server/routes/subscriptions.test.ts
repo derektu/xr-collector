@@ -7,6 +7,8 @@ import type { FastifyInstance } from 'fastify';
 import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
 import { Collector } from '../../../../src/domain/vault/documents/collector.js';
 import { JobManager } from '../../../../src/domain/jobs/job-manager.js';
+import { vaultEventRecorder } from '../../../../src/domain/activity/vault-events.js';
+import { itemPreviewer } from '../../../../src/domain/sources/item-preview.js';
 import { memoryJobRecords } from '../../../../src/app/runtime/job-records.js';
 import { PacingGate } from '../../../../src/domain/pacing/pacing-gate.js';
 import { YOUTUBE_PACING, youtubePlugin } from '../../../../src/domain/sources/youtube/server.js';
@@ -68,16 +70,18 @@ async function world(connectivity?: ConnectivityAccess) {
   const plugins = [youtubePlugin(youtube), createFakePlugin(FAKE, fake, gates[1])];
   const collector = new Collector(new MarkdownVault(new VaultFileWriter(root, SOURCES), { now }), undefined, { log: recordingLog() });
   const stores = { youtube: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'youtube', now), fake: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake', now) };
+  const store = memoryJobRecords(SOURCES, { log: recordingLog(), now }).jobs;
   const jobs: JobManager = new JobManager({
     log: recordingLog(),
     sources: SOURCES,
-    vaultPath: root, vaultId: 'vault-id', store: memoryJobRecords(SOURCES, { log: recordingLog(), now }).jobs, plugins, documents: collector, subscriptions: forwardingPort(() => new SubscriptionServices(SOURCES, services)), now,
+    vaultPath: root, vaultId: 'vault-id', store, plugins, documents: collector, subscriptions: forwardingPort(() => new SubscriptionServices(SOURCES, services)), now,
     pacing: gates, limits: { discovery: 1, capture: 2 }, retry: { maxAttempts: 1 },
   });
   let scheduler!: CollectionScheduler;
   const service = (type: 'youtube' | 'fake') => new SubscriptionService(type, stores[type], jobs, {
     log: recordingLog(),
     sources: SOURCES,
+    recordEvent: vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, store),
     autoCollection: () => scheduler.isEnabled(),
     resolveTarget: (url, signal) => plugins.find((plugin) => plugin.id === type)!.urlCollection.subscription.resolveTarget(url, { priority: 'interactive', signal }),
     documents: () => collector.list(),
@@ -86,7 +90,7 @@ async function world(connectivity?: ConnectivityAccess) {
   });
   const services = [service('youtube'), service('fake')];
   scheduler = new CollectionScheduler(services, new MemoryScheduleStore(), { log: recordingLog(), now, pollIntervalMs: 24 * 60 * 60_000 });
-  const options = { sources: SOURCES, collector, jobs, subscriptions: services, schedule: scheduler, pacing: gates, ...(connectivity ? { connectivity } : {}) };
+  const options = { sources: SOURCES, collector, jobs, previewItem: itemPreviewer(plugins), subscriptions: services, schedule: scheduler, pacing: gates, ...(connectivity ? { connectivity } : {}) };
   const ui = await createHttpApp(options);
   const agent = await createHttpApp({ ...options, agentAuthorize: acceptsBearer(TOKEN) });
   const send = async (method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', url: string, payload?: unknown, app: FastifyInstance = agent) => {
