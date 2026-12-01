@@ -4,7 +4,7 @@ import type { ActivityCheckSummary } from '../../../shared/activity/activity-typ
 import { CollectorError } from '../../../shared/lib/collector-error.js';
 import type { Collector } from '../../../domain/vault/index.js';
 import type { JobSubmission, JobView } from '../../../shared/jobs/job-types.js';
-import type { SubscriptionDeclaration } from '../../../shared/sources/source-contract.js';
+import type { ItemPreview, ItemRef, SubscriptionDeclaration } from '../../../shared/sources/source-contract.js';
 import type { SourceRegistry } from '../../../shared/sources/source-registry.js';
 import type {
   PendingSubscription,
@@ -17,7 +17,8 @@ import { SourceCatalog, recognizeUrl, sourceTypeInfo, type SourceTypeDeclaration
 import { startChecks } from '../../../domain/subscriptions/index.js';
 import { serve } from '../api-route.js';
 import type { ActivityAccess } from '../../../shared/activity/activity-types.js';
-import { ownedAddress, requiredUrl } from './addresses.js';
+import { ownedAddress, requestedIntent, requiredUrl } from './addresses.js';
+import type { CollectionJobs } from './jobs.js';
 import type { NetworkGuard } from './network.js';
 import { singleValues } from './query-params.js';
 import type { ScheduleManagement } from './schedule.js';
@@ -43,6 +44,7 @@ export interface SubscriptionRouteOptions {
   sources: SourceRegistry;
   subscriptions: readonly SubscriptionCollection[];
   recognizers: readonly SourceTypeDeclaration[];
+  jobs?: Pick<CollectionJobs, 'previewItem'>;
   network: NetworkGuard;
   closing: AbortSignal;
   schedule?: ScheduleManagement;
@@ -61,7 +63,7 @@ export function registerSubscriptionRoutes(app: FastifyInstance, options: Subscr
   };
 
   const subscriptionAddress = (url: unknown): { type: string; input: string } & ReturnType<typeof collectionOf> => {
-    const { type, input } = ownedAddress(recognizers, requiredUrl(url, '請貼上要訂閱的網址。'));
+    const { type, input } = ownedAddress(recognizers, requiredUrl(url, '請貼上要訂閱的網址。'), 'subscribe');
     if (!subscriptions.some((candidate) => candidate.type === type)) {
       throw new CollectorError('invalid_subscription', '這個網址不能訂閱。');
     }
@@ -151,12 +153,18 @@ export function registerSubscriptionRoutes(app: FastifyInstance, options: Subscr
     const previewSubscription = (type: string, url: string): Promise<SubscriptionPreview> =>
       network.confirmingNetwork(() => collectionOf(type).collection.preview(url, closing));
 
-    serve(app, API_ROUTES.recognizeUrl, async (request: FastifyRequest<{ Body: { url?: unknown } }>) => {
+    const previewItem = async (type: string, ref: ItemRef): Promise<ItemPreview | null> => {
+      const jobs = options.jobs;
+      return jobs ? network.confirmingNetwork(() => jobs.previewItem(type, ref, closing)) : null;
+    };
+
+    serve(app, API_ROUTES.recognizeUrl, async (request: FastifyRequest<{ Body: { url?: unknown; intent?: unknown } }>) => {
       if (typeof request.body?.url !== 'string' || request.body.url.trim() === '') {
         throw new CollectorError('invalid_request', '請貼上要加入的網址。');
       }
+      const intent = requestedIntent(request.body.intent);
       network.requireOnline();
-      return { recognition: await recognizeUrl(request.body.url, recognizers, { previewSubscription }) };
+      return { recognition: await recognizeUrl(request.body.url, recognizers, { previewSubscription, previewItem }, intent) };
     });
 
     serve(app, API_ROUTES.subscriptions, async (request: FastifyRequest<{ Querystring: Record<string, unknown> }>) => {

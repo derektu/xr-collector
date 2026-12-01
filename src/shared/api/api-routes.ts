@@ -36,7 +36,7 @@ import type {
 } from '../documents/document-types.js';
 import type { TrashRetentionDays } from '../documents/trash-retention.js';
 import type { SearchResponse, SearchStatusReport } from './search-types.js';
-import type { SourceTypeInfo, UrlRecognition } from '../sources/source-info-types.js';
+import type { RecognitionIntent, SourceTypeInfo, UrlRecognition } from '../sources/source-info-types.js';
 import type { LogPage, PageLogEntry } from '../log/log-types.js';
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -197,7 +197,7 @@ export const API_ROUTES = {
   activityGroup: json<ActivityGroupPage, undefined, ActivityGroupQuery>()({ method: 'GET', path: '/api/activity/groups/:groupId', access: 'device-data' }),
 
   sourceTypes: json<{ sourceTypes: SourceTypeInfo[] }>()({ method: 'GET', path: '/api/source-types' }),
-  recognizeUrl: json<{ recognition: UrlRecognition }, UrlRequest>()({ method: 'POST', path: '/api/url-recognitions' }),
+  recognizeUrl: json<{ recognition: UrlRecognition }, UrlRequest & { intent?: RecognitionIntent }>()({ method: 'POST', path: '/api/url-recognitions' }),
   previewSubscription: json<{ preview: SubscriptionPreview }, UrlRequest>()({ method: 'POST', path: '/api/subscription-previews' }),
   subscribe: json<JobSubmission, UrlRequest & { settings?: Partial<SubscriptionSettings> }>()({ method: 'POST', path: '/api/subscriptions', status: 202 }),
   subscriptions: json<SubscriptionList, undefined, { type?: string }>()({ method: 'GET', path: '/api/subscriptions' }),

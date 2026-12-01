@@ -55,6 +55,22 @@ Content-Type: application/json
 ```
 
 ```http
+POST /api/url-recognitions
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{"url":"https://news.example.com/2026/11/story?utm_source=newsletter","intent":"collect"}
+```
+
+```http
+POST /api/items
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{"url":"https://news.example.com/2026/11/story"}
+```
+
+```http
 GET /api/jobs/<job-id>
 Authorization: Bearer <token>
 ```
@@ -79,8 +95,8 @@ Content-Type: application/json
 
 ## 操作與判讀
 
-- 文件欄位不分類型：`id`（穩定 ID，例如 `youtube:<videoId>`、`rss:<key>`、`note:<16 位十六進位>`）、`sourceType`、`sourceId`、`sourceUrl`（筆記為 null）、`title`、`publisher`（`id`、`name`；舊文件的 `id` 可能是 null；筆記沒有發布者，整個欄位是 null）、`publishedAt`（未知為 null）、`collectedAt`、`status`（`draft` 草稿或 `published` 正式；Vault 中沒有寫狀態的文件是 `published`）。`GET /api/documents/:id` 另有 `updatedAt`（App 最後修改這份文件的時間，沒有修改過時等於 `collectedAt`；編輯時帶回去）與 `contentExtent`：`full` 為完整內容，`summary` 為只有摘要（RSS feed 只提供摘要的文章）。字幕語言與人工／自動字幕只在 YouTube 文件的 `youtube`（`languageCode`、`languageName`、`subtitleKind`）。
-- 文件篩選使用穩定 ID：`sourceType`（`youtube`、`rss` 或 `note`）與 `publisherId`（頻道 ID；沒有頻道 ID 的舊文件用 `none`），`publisherId` 必須搭配 `sourceType`；`status`（`draft` 或 `published`，不給為全部，其他值回 400 `invalid_request`）。browse 與 search 接受相同篩選，回應的 `statusCounts`（`draft`、`published`）是套用狀態以外所有條件（含搜尋詞）時各狀態的篇數，`total` 是套用狀態篩選後的篇數。頻道名稱只是顯示文字，`channel` 參數回 400 `invalid_request`。`GET /api/documents/sources` 回傳 `sources.total` 與 `sources.groups`：每種類型的 `count` 及 `publishers`（`id`、`name`、`count`、`subscribed`、`removed`）；筆記沒有發布者，`publishers` 是空陣列。`subscribed: false` 表示頻道不在訂閱清單，包括已移除訂閱及只以單支影片收集的頻道，`null` 表示無頻道 ID；`removed: true` 表示該頻道的訂閱已移除、文件保留，名稱取自移除紀錄。這份統計直接讀 Vault，不受搜尋索引狀態影響。
+- 文件欄位不分類型：`id`（穩定 ID，例如 `youtube:<videoId>`、`rss:<key>`、`web:<key>`、`note:<16 位十六進位>`）、`sourceType`、`sourceId`、`sourceUrl`（筆記為 null）、`title`、`publisher`（`id`、`name`；舊文件的 `id` 可能是 null；筆記沒有發布者，整個欄位是 null）、`publishedAt`（未知為 null）、`collectedAt`、`status`（`draft` 草稿或 `published` 正式；Vault 中沒有寫狀態的文件是 `published`）。`GET /api/documents/:id` 另有 `updatedAt`（App 最後修改這份文件的時間，沒有修改過時等於 `collectedAt`；編輯時帶回去）與 `contentExtent`：`full` 為完整內容，`summary` 為只有摘要（RSS feed 只提供摘要的文章）。字幕語言與人工／自動字幕只在 YouTube 文件的 `youtube`（`languageCode`、`languageName`、`subtitleKind`）。
+- 文件篩選使用穩定 ID：`sourceType`（`youtube`、`note`、`web` 或 `rss`）與 `publisherId`（YouTube 是頻道 ID，RSS 是訂閱 ID，網頁是網域；沒有發布者 ID 的舊文件用 `none`），`publisherId` 必須搭配 `sourceType`；`status`（`draft` 或 `published`，不給為全部，其他值回 400 `invalid_request`）。browse 與 search 接受相同篩選，回應的 `statusCounts`（`draft`、`published`）是套用狀態以外所有條件（含搜尋詞）時各狀態的篇數，`total` 是套用狀態篩選後的篇數。頻道名稱只是顯示文字，`channel` 參數回 400 `invalid_request`。`GET /api/documents/sources` 回傳 `sources.total` 與 `sources.groups`：每種類型的 `count` 及 `publishers`（`id`、`name`、`count`、`subscribed`、`removed`）；筆記沒有發布者，`publishers` 是空陣列。`subscribed: false` 表示頻道不在訂閱清單，包括已移除訂閱及只以單支影片收集的頻道，`null` 表示無頻道 ID；`removed: true` 表示該頻道的訂閱已移除、文件保留，名稱取自移除紀錄。這份統計直接讀 Vault，不受搜尋索引狀態影響。
 - Browse 回傳 `documents`、`total`、`statusCounts`、`offset`、`limit`、`nextOffset`；每份文件附 `excerpt`（正文開頭的純文字，不是摘要）。把下一頁的 `offset` query 設為 `nextOffset`，直到回傳 null。依收集時間新到舊、同時間依 ID 排序；收集中翻頁可能遇到移動的結果，跨頁以 ID 去重。
 - Search 使用 `q` query，支援上述篩選、`publishedFrom`／`publishedTo`（YYYY-MM-DD）、`offset`、`limit`；`offset` 必須是 `limit` 的整數倍。`q` 與 UI、文件 title、publisher name、body 共用完整 NFKC、ASCII 小寫、依詞組判斷的簡轉繁、常見繁體異體（含臺／台）與 Unicode 空白正規化；不轉換地區用詞，也不擴張公司或概念別名。中文使用 COCT 詞界，多詞為 AND；詞內片段可命中較長詞，但每個片段必須在 title、publisher name 或 body 的其中一個欄位連續出現，不能用不同位置或不同欄位的散字拼成；引號內文字整段連續。Latin 查詢仍由 Meilisearch 處理 typo 與 prefix。依相關度排序，回傳 `hits`、`total`（精確命中數，最多計到 10000）、`statusCounts`、`offset`、`limit`；欄位與摘要仍顯示原文。`hits[].snippet` 是命中附近的片段，命中詞以 `<mark>`／`</mark>` 標出，引用時去掉標記。列表可瀏覽全部文件。空結果只表示此條件目前沒有命中。
 - Read 使用 browse/search 回傳的穩定 `id`，取得 `document.bodyMarkdown` 全文與上述欄位。根據全文回答並附 `sourceUrl`（筆記沒有，改附標題）；未知日期維持未知，不以收集時間替代發布時間。
@@ -90,7 +106,7 @@ Content-Type: application/json
 - 刪除文件：先向使用者確認，再以 `DELETE /api/documents/:id` 刪除，回傳 200 `{"deleted":{"id","sourceType","sourceId","title","deletedAt"},"indexed":true|false}`。刪除後 browse、read、search、頻道統計與文件數都不再包含這份文件，訂閱不受影響。`indexed: true` 表示搜尋已排除這份文件，索引項目在背景移除，不需要重建；`indexed: false` 表示搜尋服務沒有執行，下次啟動搜尋時會排除它。刪除的文件進垃圾桶（見下一條），保留原本的狀態。垃圾桶內與已清除的項目：之後的排程、立即檢查、恢復後的檢查、頻道工作的失敗重試都不收這支影片，對應影片工作結束為 `skipped`，`skipReason` 為 `deleted`。只有在刪除之後以單支網址明確收集（`POST /api/submissions` 或 `POST /api/items` 帶影片網址，或重試單支影片的工作）並保存成功，才會重新收集成新文件，並移除垃圾桶裡那份與已清除紀錄；同一支影片的工作還在進行時再次送出會併入那個工作，以它建立的時間為準；那個工作建立於刪除之前時會以 `skipped`（`deleted`）結束，等它結束後再送一次即可重新收集。收集失敗時垃圾桶與已清除紀錄不變。刪除之前接受的工作，即使在重啟後接續，也不會讓文件回來。
 - 垃圾桶：`GET /api/trash` 回傳 `documents`，每份是文件欄位加上 `deletedAt`，依刪除時間新到舊，不分頁。`GET /api/trash/:id` 回傳 `document`（含 `bodyMarkdown` 與 `deletedAt`），不在垃圾桶回 404 `document_not_found`；垃圾桶內的文件以 `GET /api/documents/:id` 讀取得到 404 `document_deleted`。還原：`POST /api/trash/:id/restore` 回傳 `document`，文件回到 browse、search 與統計，狀態與刪除前相同。永久刪除：先向使用者確認，再以 `DELETE /api/trash/:id`，回傳 `{"purged":{"id","sourceType","sourceId","title","purgedAt"}}`；清空：先告知份數並取得同意，再以 `DELETE /api/trash`，回傳 `{"purged":<份數>}`。永久刪除後無法還原，Vault 留下已清除紀錄，只有明確收集會讓它回來。垃圾桶的文件超過保留天數後自動清除（啟動時一次，之後每天一次）；`GET /api/trash-retention` 回傳 `{"retentionDays":30}`，`PUT /api/trash-retention` body `{"retentionDays":7}` 只接受 7、30、90，其他值回 400 `invalid_request`，只在使用者要求時修改。保留天數屬於這個 Vault，不隨匯出檔帶走，匯入也不改變它。
 - `GET /api/search/status` 回傳 `status`：`state`、`indexedDocuments`（索引內篇數）、`vaultDocuments`（Vault 篇數）、`lastRebuiltAt`（上次從 Vault 全量重建的時間，含啟動時的重建；未曾重建為 null）及錯誤時的 `message`。`starting`、`updating`、`rebuilding`、`error` 或 `unavailable` 時，搜尋會回報 503 `search_unavailable`，不代表知識庫沒有資料；此時 browse/read 仍可使用。需要搜尋時稍後重試，持續 `error` 請使用者在 UI 檢查或重建。`unavailable` 表示搜尋引擎無法啟動，重建沒有作用，告知使用者搜尋目前無法使用；原因寫在程式 log，見「讀程式 log」。
-- 收集是背景工作。`POST /api/submissions` `{"url":"..."}` 依網址決定類型與做法：單篇網址建立收集單篇的工作；可訂閱的網址建立新增訂閱的工作，解析後訂閱，再以 `result.followUpJobId` 指向的檢查工作做首次檢查（見「訂閱與自動檢查」），`result.subscriptionId` 是訂閱的 ID；已在訂閱清單時結果為 `existing`，不另外收集，也不改變暫停狀態。YouTube 的影片網址（含帶 `list` 參數的觀看網址，只收該支影片）是單篇，工作種類為 `youtube.video`；頻道網址或 `@handle` 是訂閱，新增與檢查的工作種類為 `youtube.channel-add` 與 `youtube.channel`。純播放清單網址回 400 `unsupported_url`；沒有任何類型接受的網址回 400 `unsupported_url`，不是網址的文字回 400 `invalid_url`。`POST /api/items` 只接受單篇網址，`POST /api/subscriptions` 只接受可訂閱的網址，結果形狀相同。`POST /api/submissions` 與 `POST /api/items` 可帶 `status`（`published` 或 `draft`，不帶為 `published`）指定單篇收集的文件狀態，其他值回 400 `invalid_request`；單篇即使屬於已訂閱的頻道，也照請求的 `status`，不看訂閱的 `documentStatus`。`POST /api/submissions` 送出可訂閱的網址時不使用 `status`，訂閱的狀態以 `POST /api/subscriptions` 的 `settings.documentStatus` 設定。文件已存在時不改它的狀態；重試單篇工作與重啟後接續沿用原本的 `status`。同一篇的工作還在排隊或進行時再次送出會併入那個工作（`deduplicated: true`），文件照那個工作的狀態存檔，包括訂閱檢查派出的項目照訂閱的 `documentStatus`；要不同的狀態，等它結束後以 `PUT /api/documents/:id/status` 修改。
+- 收集是背景工作。`POST /api/submissions` `{"url":"..."}` 依網址決定類型與做法：單篇網址建立收集單篇的工作；可訂閱的網址建立新增訂閱的工作，解析後訂閱，再以 `result.followUpJobId` 指向的檢查工作做首次檢查（見「訂閱與自動檢查」），`result.subscriptionId` 是訂閱的 ID；已在訂閱清單時結果為 `existing`，不另外收集，也不改變暫停狀態。YouTube 的影片網址（含帶 `list` 參數的觀看網址，只收該支影片）是單篇，工作種類為 `youtube.video`；頻道網址或 `@handle` 是訂閱，新增與檢查的工作種類為 `youtube.channel-add` 與 `youtube.channel`。其他 http(s) 網址是單篇網頁，工作種類為 `web.page`（見「網頁」）；`POST /api/submissions` 不會把網站網址當成 RSS 訂閱，訂閱網站用 `POST /api/subscriptions`。純播放清單網址回 400 `unsupported_url`；沒有任何類型接受的網址回 400 `unsupported_url`，不是網址的文字回 400 `invalid_url`。`POST /api/items` 只接受單篇網址，`POST /api/subscriptions` 只接受可訂閱的網址，結果形狀相同。`POST /api/submissions` 與 `POST /api/items` 可帶 `status`（`published` 或 `draft`，不帶為 `published`）指定單篇收集的文件狀態，其他值回 400 `invalid_request`；單篇即使屬於已訂閱的頻道，也照請求的 `status`，不看訂閱的 `documentStatus`。`POST /api/submissions` 送出可訂閱的網址時不使用 `status`，訂閱的狀態以 `POST /api/subscriptions` 的 `settings.documentStatus` 設定。文件已存在時不改它的狀態；重試單篇工作與重啟後接續沿用原本的 `status`。同一篇的工作還在排隊或進行時再次送出會併入那個工作（`deduplicated: true`），文件照那個工作的狀態存檔，包括訂閱檢查派出的項目照訂閱的 `documentStatus`；要不同的狀態，等它結束後以 `PUT /api/documents/:id/status` 修改。
 - 提交回傳 202 `{"job":{...},"deduplicated":false}`，表示工作已持久接受，不代表已完成。同一 Vault 中同一影片或頻道已有排隊／執行中的工作時，回傳該工作並標示 `deduplicated: true`，不會重複擷取。等待工作結束用 `GET /api/changes`（見「等待變動」），收到該工作的 `completed` 或 `failed` 變動後讀 `GET /api/jobs/:id`；不要以固定間隔反覆查詢。訂閱的檢查工作讀到 `completed` 或 `failed` 時，該訂閱的 `lastCheckedAt` 已經寫入。
 - 工作欄位：`kind`；`state`（`queued`／`running`／`completed`／`failed`／`interrupted`）；執行中的 `phase`（`resolve`、`discover`、`capture`、`save`、`index`）；`source`（`id`、`url`、`title`）；`result.outcome`（`created`、`existing`、`partial`、`failed`、`empty`、`skipped`）；失敗或中斷時的 `error`；單篇工作（含檢查派出的項目）的 `documentStatus` 是文件存成的狀態。影片結果以 `result.saved` 與 `result.indexed` 分開表示保存與搜尋索引：`saved: true, indexed: false` 表示文件已在 Vault 可讀，只是搜尋尚未更新，可呼叫重建索引，不需重新收集。頻道工作的 `items` 列出發現的影片及其 `jobId`、狀態（影片工作執行中時為 `running`）、`outcome`（`created`／`existing`／`skipped`）與錯誤，`progress` 是 `total`／`done`／`created`／`existing`／`failed`／`skipped` 計數。`skipped` 是刻意不收，原因在 `skipReason`：`out_of_range`（精確發布時間早於收集範圍）、`subscription_paused`、`subscription_removed`、`deleted`（使用者刪除過這份文件）。頻道工作的 `scope.trigger` 說明工作為何執行（`subscribe`、`resume`、`scheduled`、`manual`）；收集範圍在開始探索時依訂閱當時的設定與時間決定，不記在 `scope`。
 - 服務停止或異常結束時，未完成的工作在 Vault 再次開啟時自動接續，不需要重新提交：單支影片接著做，已保存的文件不重新下載，只補搜尋索引；頻道工作與新增訂閱的工作從頭再跑一次，頻道工作以接續當下的時間與訂閱當下的設定重新探索，已收集的影片不重做；新增訂閱的工作若中斷前已建立訂閱，接續後以 `result.outcome: existing` 結束，不派首次檢查。接續後的工作有 `recovery`：`resumedCount`（接續次數）、`uncleanStops`（異常結束時正在執行步驟的次數）、`lastInterruptedAt`、`lastResumedAt`、`lastStop`（上次停止的方式：`shutdown`、`crash` 或 `vault_switch`）。`interrupted` 只出現在等待所屬 Vault 再次開啟的工作。接續時訂閱已暫停或移除的頻道工作結束為 `skipped`，不會重新啟用訂閱；同一工作在執行中異常結束達 3 次時不再接續，結束為 `failed`，`error.code` 為 `interrupted_repeatedly`，可重新提交。
@@ -161,20 +177,30 @@ Content-Type: application/json
 
 ### RSS
 
-- RSS 只有訂閱，沒有單篇收集。訂閱網址可以是 RSS 2.0、RSS 1.0 或 Atom feed 的網址，也可以是以 `<link rel="alternate">` 宣告 feed 的網站網址；沒有其他類型接受的 http(s) 網址都交給 RSS 辨識，預覽時連線查詢，找不到 feed 時辨識結果為 `unsupported`，訂閱回 400 `invalid_subscription`（「這個網址沒有 RSS feed。」）。`POST /api/items` 對 RSS 網址回 400 `invalid_url`。
-- 訂閱的 `type` 為 `"rss"`，`id` 由 feed 網址算出；`preview.target.url` 是實際的 feed 網址，以它訂閱。設定欄位與上下限與 YouTube 相同：`intervalMinutes`、`backfillDays`、`backfillMaxItems`，新訂閱預設 60 分、7 天、30 篇。每次檢查讀一次 feed，依發布時間取範圍內最新的文章；沒有發布時間的文章視為最新。文章內容取自 feed，HTML 轉為 Markdown，圖片保留為遠端連結。
+- RSS 只有訂閱，沒有單篇收集。訂閱網址可以是 RSS 2.0、RSS 1.0 或 Atom feed 的網址，也可以是以 `<link rel="alternate">` 宣告 feed 的網站網址；訂閱時（`POST /api/subscriptions`、`POST /api/subscription-previews`、`intent: "subscribe"` 的辨識）沒有其他類型接受的 http(s) 網址都交給 RSS，預覽時連線查詢，找不到 feed 時辨識結果為 `unsupported`，訂閱回 400 `invalid_subscription`（「這個網址沒有 RSS feed。」）。`POST /api/items` 把同一個網址當成網頁收集。
+- 訂閱的 `type` 為 `"rss"`，`id` 由 feed 網址算出；`preview.target.url` 是實際的 feed 網址，以它訂閱。設定欄位與上下限與 YouTube 相同：`intervalMinutes`、`backfillDays`、`backfillMaxItems`，新訂閱預設 60 分、7 天、30 篇。每次檢查讀一次 feed，依發布時間取範圍內最新的文章；沒有發布時間的文章視為最新。文章內容取自 feed，HTML 轉為 Markdown，不含圖片。
 - 文章以 feed 內的 guid（Atom 為 `id`）識別，沒有時依序用文章網址、標題加發布時間；同一篇文章出現在兩個 RSS 訂閱時各存一份。文件 ID 為 `rss:<16 位十六進位>`，`publisher` 是 feed 名稱與訂閱 ID。訂閱的 `outOfRange`、`failures` 以 `articleKey` 記文章，`failures` 另帶 `url`。
 - 錯誤碼：`network_error`（連線失敗、逾時或網站 5xx，自動重試）、`rate_limited`（網站回 429）、`feed_not_found`（404、410）、`feed_unavailable`（其他拒絕或內容超過 5 MB）、`feed_invalid`（不是可讀的 feed）、`article_missing`（文章已不在 feed）。後五者讓該次檢查失敗或該篇文章留到下次檢查再試；檢查失敗計入該訂閱的 `checkFailures`。
 - 所有 RSS 請求經過同一條 `rss` 請求通道（`GET /api/pacing` 的 `group` 為 `rss`），只負責間隔請求，不冷卻：每個訂閱是不同網站，一個網站回 429 只讓它自己這次檢查失敗，其他 RSS 訂閱照常檢查，`state` 不會是 `cooldown`。一直回 429 的網站依連續失敗的門檻自動暫停。多個 feed 放在同一個平台時，平台的限制讓這些訂閱各自記一次失敗。
 
+### 網頁
+
+- 網頁只有單篇收集，沒有訂閱。`POST /api/items`（或 `POST /api/submissions`）帶 YouTube 以外的 http(s) 網址時，下載網頁 HTML、擷取正文轉成 Markdown，去掉導覽、廣告、留言等區塊與圖片；擷取不到正文時改用頁面 JSON-LD 宣告的 `articleBody`；工作種類為 `web.page`。只送 GET，也接受公司內網的網址。
+- 網址先正規化：去掉 `#` 之後的部分與 `utm_*`、`fbclid`、`gclid` 參數，主機改小寫、去掉預設 port、合併路徑中連續的 `/`；保留 `www.`、結尾的 `/` 與其餘參數的順序，所以這些不同的網址各算一頁。文件 ID 為 `web:<16 位十六進位>`，由正規化後的網址算出，所以同一網址只加上追蹤參數時回傳既有文件（`result.outcome: existing`），不再下載。直接 `POST /api/items` 時以送來的網址算；經 `POST /api/url-recognitions` 時，`collect` 動作的網址是頁面宣告的 canonical 網址（只有與實際網址同一主機、忽略 `www.`，且是 http(s) 時採用；指向首頁而實際網址不是首頁時不採用；否則是實際網址），換了網址的同一篇文章也能去重。要去重時先辨識再照 `collect` 動作送出。
+- 文件：`type` 是 `Article`，`sourceUrl` 是 canonical 網址，`publisher.id` 是去掉 `www.` 的網域，`publisher.name` 是網站名稱（沒有時是網域），`publishedAt` 是頁面標示的發布時間（沒有時為 null），`contentExtent` 是 `full`。刪除後再收集照「刪除文件」的規則。
+- 錯誤碼：`network_error`（連線失敗、逾時或網站 5xx，自動重試）、`rate_limited`（網站回 429，自動重試）、`page_not_found`（404、410）、`page_refused`（401、403 等拒絕讀取，可能需要登入）、`not_web_page`（PDF 等不是 HTML 的內容，或網址本身是 RSS feed）、`no_content`（正文少於約 200 字）、`page_too_large`（超過 5 MB）。後五者不重試，工作結束為 `failed`，不產生文件。
+- 已知限制：需要 JavaScript 才顯示內容或需要登入的網頁抓不到正文；付費牆只露出開頭的文章存下看得到的部分；同一篇文章已經由 RSS 訂閱收過，再以網址加入時另存一份網頁文件；少數列表式的頁面會擷取到另一段內容，正文後的「相關文章」清單與以 CSS 隱藏的文字可能一起存進文件，回答前以 `sourceUrl` 核對有疑慮的內容。
+- 所有網頁請求經過同一條 `web` 請求通道（`GET /api/pacing` 的 `group` 為 `web`），相鄰請求間隨機等待 1–3 秒，不冷卻。
+
 ## 訂閱清單與網址辨識
 
-- `GET /api/source-types` 回傳 `sourceTypes`：每種類型的 `id`（`youtube`、`note`、`rss`；`note` 是使用者寫的筆記，`kinds` 與 `settings` 是空陣列，不能收集或訂閱，以 `POST /api/documents` 建立）、`label`、`icon`、`kinds`（`id`、`label`、`capability`：`single` 單篇收集或 `subscription` 訂閱、`itemNoun`）、`requiresLogin` 與每個訂閱的收集設定欄位 `settings`：每欄有 `input`、`key`、`label`、`default`；`input` 為 `choice` 的欄位以 `options`（`value`、`label`）列出可用值，為 `number` 的欄位接受 `min` 到 `max` 的整數，`unit` 是數字的單位（例如 `天`、`支影片`）。
-- 使用者貼上網址而不確定要做什麼時，先呼叫 `POST /api/url-recognitions` `{"url":"..."}`。只有缺少或空白的 `url` 回 400 `invalid_request`；其他情況一律回 200 的 `recognition`。沒有 scheme 的 YouTube 網址（`youtube.com/watch?v=…`、`youtu.be/…`、`www.youtube.com/@…`）視為 https://，`recognition.url` 是補上 scheme 後的網址；其他沒有 scheme、但形如網域加路徑的字串（`example.com/blog`）同樣補上 https:// 交給 RSS；其餘為 `unsupported`。以 `status` 判讀：
-  - `ready`：可操作。`kind` 為 `video` 或 `channel`，`target` 是影片或頻道（影片不連線查詢，`title` 為 null）。頻道會同步解析（最多約 60 秒），`subscription` 是既有訂閱（`id`、`enabled`、`settings`），`settings` 是新訂閱的預設設定，`autoCollection` 是自動檢查總開關。
+- `GET /api/source-types` 回傳 `sourceTypes`：每種類型的 `id`（`youtube`、`note`、`web`、`rss`；`note` 是使用者寫的筆記，`kinds` 與 `settings` 是空陣列，不能收集或訂閱，以 `POST /api/documents` 建立）、`label`、`icon`、`kinds`（`id`、`label`、`capability`：`single` 單篇收集或 `subscription` 訂閱、`itemNoun`）、`requiresLogin` 與每個訂閱的收集設定欄位 `settings`：每欄有 `input`、`key`、`label`、`default`；`input` 為 `choice` 的欄位以 `options`（`value`、`label`）列出可用值，為 `number` 的欄位接受 `min` 到 `max` 的整數，`unit` 是數字的單位（例如 `天`、`支影片`）。
+- 使用者貼上網址而不確定要做什麼時，先呼叫 `POST /api/url-recognitions` `{"url":"...","intent":"collect"}`。`intent` 是使用者的意圖：`collect`（加入一次）只交給能收集單篇的類型，`subscribe`（訂閱）只交給能訂閱的類型；不帶時與 `collect` 相同。同一個網站網址，`collect` 辨識為網頁、`subscribe` 辨識為 RSS 訂閱。缺少或空白的 `url`、不是這兩個值的 `intent` 回 400 `invalid_request`；其他情況一律回 200 的 `recognition`。沒有 scheme 的 YouTube 網址（`youtube.com/watch?v=…`、`youtu.be/…`、`www.youtube.com/@…`）視為 https://，`recognition.url` 是補上 scheme 後的網址；其他沒有 scheme、但形如網域加路徑的字串（`example.com/blog`）同樣補上 https://；其餘為 `unsupported`。以 `status` 判讀：
+  - `ready`：可操作。`kind` 為 `video`、`page`、`channel` 或 `feed`，`target` 是影片、網頁、頻道或 feed。影片不連線查詢，`title` 為 null；網頁會讀一次頁面，`title` 是網頁標題，`target.url` 是 canonical 網址。頻道與 feed 會同步解析（最多約 60 秒），`subscription` 是既有訂閱（`id`、`enabled`、`settings`），`settings` 是新訂閱的預設設定，`autoCollection` 是自動檢查總開關。以 `collect` 辨識 YouTube 頻道或 RSS feed 網址時，結果是該訂閱的辨識（`kind` 為 `channel` 或 `feed`，動作是 `subscribe`），向使用者確認要改為訂閱再送出。
+  - `alternative`：同一網址用另一個意圖時可做的事，沒有時為 null。網頁宣告了 RSS feed 時是 `{"intent":"subscribe","sourceType":"rss","kind":"feed","kindLabel":"RSS"}`：可照常收集這一頁，使用者想訂閱整個網站時，以 `intent: "subscribe"` 再辨識一次。
   - `login_required`：該類型需要登入，`login` 說明要登入的服務；目前沒有這類網址。
   - `unsupported`：播放清單、不是 http(s) 網址、不是網址，或該類型確認網址不是可訂閱的目標（不存在的頻道、沒有 feed 的網頁；此時 `sourceType` 仍是該類型），`message` 說明原因。
-  - `unavailable`：暫時無法解析，例如連線逾時或冷卻中，`message` 說明原因，可稍後重試。
+  - `unavailable`：暫時無法解析，例如連線逾時或冷卻中，`message` 說明原因，可稍後重試。網頁讀取失敗（找不到網頁、拒絕讀取、不是網頁）也是 `unavailable`，`message` 說明原因。
 - `recognition.actions` 列出可做的動作：`collect`（收集單篇，`POST /api/items`）、`subscribe`（訂閱，`POST /api/subscriptions`）、`resume`（恢復已暫停的訂閱，`PATCH /api/subscriptions/:type/:id`）。每個動作附 `request`（`method`、`path`、`body`），向使用者確認後照原樣送出即可。已訂閱且啟用中的目標沒有動作。
 - `GET /api/subscriptions` 回傳 `subscriptions`（每個訂閱一筆，欄位見「訂閱與自動檢查」）、`pending`（已接受、還在解析的訂閱請求，舊到新：`type`、`jobId`、`url`、`title`（以預覽回傳的 `target.url` 訂閱時，從接受起就是預覽的名稱；否則解析前為 null）與 `checkStatus`（`{"state":"queued"}`、解析中的 `{"state":"adding"}`，或等待重試的 `retrying`）；訂閱完成後改列在 `subscriptions`，解析失敗時消失，原因見該工作的 `error` 與記錄）、`unsubscribed`（不屬於任何目前訂閱的文件：單篇收集、已移除訂閱留下的文件、沒有發布者 ID 的文件；`documentCount`、`lastCollectedAt`）與 `types`（各類型的訂閱數）。query `type` 只列該類型，`pending`、`unsubscribed` 與 `types` 也只計該類型；不支援的類型回 400 `invalid_request`。單篇收集的項目若屬於已訂閱的發布者，計入該訂閱。文件數依發布者 ID 計算，`lastCollectedAt` 是收集時間，不是發布時間。
 - `GET /api/subscriptions/:type/:id` 回傳 `subscription`（同上一筆）與 `collection`：UI「收集紀錄」的同一份列表，新到舊，最多 30 筆。每支影片一筆，取目前狀態，以 `kind` 區分：
@@ -300,7 +326,7 @@ Collector 在資料變動時發布變動，每一批有一個 revision，格式�
 | `POST /api/subscription-checks` | 無 body 檢查全部訂閱；或 `{"subscriptions":[{"type":"...","id":"..."}]}`；202 回傳 `submissions` |
 | `GET`／`PUT /api/schedule` | GET 回傳總開關、`lastCheck`、`nextCheck`、`connectivity`；PUT 只接受 `{"enabled":true|false}` |
 | `GET /api/source-types` | 類型宣告：`kinds`、`requiresLogin`、`settings` |
-| `POST /api/url-recognitions` | `{"url":"..."}`；回傳 `recognition`（`status`、`target`、`subscription`、`actions`） |
+| `POST /api/url-recognitions` | `{"url":"...","intent":"collect"}`，`intent` 是 `collect` 或 `subscribe`，選填；回傳 `recognition`（`status`、`target`、`subscription`、`actions`、`alternative`） |
 | `GET /api/search`、`GET /api/search/status` | query `q`、`sourceType`、`publisherId`、`status`、`publishedFrom`、`publishedTo`、`offset`、`limit`，回傳含 `statusCounts`；讀取索引狀態 |
 | `POST /api/search/rebuild` | 等待重建完成並回傳搜尋狀態 |
 | `GET /api/vault/setup` | Vault 位置狀態：`state`（`ready`／`not_ready`）、`vaultPath`、`newVault`（`location`、`name`）、`failure` |

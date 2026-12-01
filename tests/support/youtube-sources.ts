@@ -4,6 +4,7 @@ import type { VaultServiceOptions } from '../../src/app/runtime/collector-runtim
 import type { WorkspaceOptions } from '../../src/app/runtime/vault-workspace.js';
 import { createNotePlugin } from '../../src/domain/sources/note/server.js';
 import { rssPlugin } from '../../src/domain/sources/rss/server.js';
+import { webPlugin } from '../../src/domain/sources/web/server.js';
 import { youtubePlugin } from '../../src/domain/sources/youtube/server.js';
 
 /** A test's YouTube capture and channel source, from which the YouTube plugin of a workspace is built. */
@@ -25,11 +26,12 @@ export function youtubePlugins(capture: YouTubeCapture = unusedCapture, channelS
 
 /**
  * The product's plugins, the YouTube one over a test capture and channel source, in the registered
- * order: a runtime starts only with every registered type's plugin. The RSS plugin reaches no feed.
+ * order: a runtime starts only with every registered type's plugin. The web and RSS plugins reach no site.
  */
 export function productPlugins(capture?: YouTubeCapture, channelSource?: YouTubeChannelSource): SourcePlugin[] {
-  const offline = rssPlugin(async () => { throw new Error('feed fetcher not provided'); });
-  return [...youtubePlugins(capture, channelSource), createNotePlugin(), offline];
+  const pages = webPlugin(async () => { throw new Error('page fetcher not provided'); });
+  const feeds = rssPlugin(async () => { throw new Error('feed fetcher not provided'); });
+  return [...youtubePlugins(capture, channelSource), createNotePlugin(), pages, feeds];
 }
 
 type YouTubeOptions<O extends { plugins: readonly SourcePlugin[] }> = Omit<O, 'plugins'> & { plugins?: O['plugins'] } & YouTubeTestSources;

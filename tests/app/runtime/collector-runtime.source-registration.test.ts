@@ -47,10 +47,10 @@ async function start(sources: SourceRegistry, plugins: readonly SourcePlugin[]):
 describe('a runtime and its source types', () => {
   it('does not start with plugins other than its types, in their order, and opens nothing', async () => {
     const missing = await options(PRODUCT_SOURCES, youtubePlugins());
-    await expect(startCollectorServer(missing)).rejects.toThrow('The plugins (youtube) are not the registered source types (youtube, note, rss)');
+    await expect(startCollectorServer(missing)).rejects.toThrow('The plugins (youtube) are not the registered source types (youtube, note, web, rss)');
     expect(await readdir(path.dirname(missing.profilePath))).toEqual([]);
     const reordered = await options(PRODUCT_SOURCES, [...productPlugins()].reverse());
-    await expect(startCollectorServer(reordered)).rejects.toThrow('The plugins (rss, note, youtube) are not the registered source types (youtube, note, rss)');
+    await expect(startCollectorServer(reordered)).rejects.toThrow('The plugins (rss, web, note, youtube) are not the registered source types (youtube, note, web, rss)');
   });
 
   it('runs beside a runtime of other types in the same process, each with its own', async () => {
@@ -63,7 +63,7 @@ describe('a runtime and its source types', () => {
     const types = async (runtime: CollectorServer) =>
       ((await (await get(runtime, '/api/source-types')).json()) as { sourceTypes: { id: string }[] }).sourceTypes.map((type) => type.id);
 
-    expect(await types(product)).toEqual(['youtube', 'note', 'rss']);
+    expect(await types(product)).toEqual(['youtube', 'note', 'web', 'rss']);
     expect(await types(fake)).toEqual(['fake']);
     const subscriptionTypes = async (runtime: CollectorServer) =>
       ((await (await get(runtime, '/api/subscriptions')).json()) as { types: { type: string }[] }).types.map((entry) => entry.type);
@@ -72,9 +72,9 @@ describe('a runtime and its source types', () => {
 
     const item = 'https://fake.example/item/one-1';
     expect((await post(fake, '/api/items', { url: item })).status).toBe(202);
-    const refused = await post(product, '/api/items', { url: item });
-    expect(refused.status).toBe(400);
-    expect((await refused.json()).error.code).toBe('invalid_url');
+    const asPage = await post(product, '/api/items', { url: item });
+    expect(asPage.status).toBe(202);
+    expect((await asPage.json()).job.kind).toBe('web.page');
     await eventually(async () => {
       const page = await (await get(fake, '/api/documents?sourceType=fake')).json() as { documents: { id: string }[] };
       expect(page.documents.map((document) => document.id)).toEqual(['fake:one-1']);

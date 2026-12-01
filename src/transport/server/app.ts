@@ -187,6 +187,7 @@ export async function createHttpApp(options: HttpAppOptions): Promise<FastifyIns
   registerSubscriptionRoutes(app, {
     sources: options.sources, subscriptions, network, closing,
     recognizers,
+    ...(options.jobs ? { jobs: options.jobs } : {}),
     ...(options.schedule ? { schedule: options.schedule } : {}),
     ...(options.collector ? { collector: options.collector } : {}),
     ...(activity ? { activity } : {}),

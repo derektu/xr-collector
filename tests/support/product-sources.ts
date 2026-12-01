@@ -10,11 +10,10 @@ export const PRODUCT_DECLARATIONS = new SourceDeclarations(SOURCE_DECLARATIONS);
 export const PRODUCT_SOURCES = sourceRegistry();
 
 /**
- * The product's source types with `extra` before RSS, the last product type: RSS owns every web
- * address, so a type that owns some of them comes before it.
+ * The product's source types with `extra` before web and RSS: those two own every web address, so a type
+ * that owns some of them comes before them.
  */
 export function productSourcesWith(...extra: SourceDefinition[]): SourceRegistry {
-  const product = [...SOURCE_DEFINITIONS];
-  const last = product.pop()!;
-  return sourceRegistry([...product, ...extra, last]);
+  const general = SOURCE_DEFINITIONS.findIndex((definition) => definition.id === 'web');
+  return sourceRegistry([...SOURCE_DEFINITIONS.slice(0, general), ...extra, ...SOURCE_DEFINITIONS.slice(general)]);
 }

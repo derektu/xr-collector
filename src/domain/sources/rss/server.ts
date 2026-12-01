@@ -13,12 +13,10 @@ import type {
   SubscriptionTarget,
   UrlCollectionDefinition,
 } from '../../../shared/sources/source-contract.js';
-import { findFeedLinks } from './discovery.js';
-import { type Feed, type FeedEntry, looksLikeFeed, parseFeed } from './feed.js';
-import { htmlToMarkdown } from './html.js';
-import { fetchText, type FetchedText } from './http.js';
+import { fetchText, findFeedLinks, htmlToMarkdown, looksLikeFeed, type FetchedText, type Refusal } from '../../content/index.js';
+import { type Feed, type FeedEntry, parseFeed } from './feed.js';
 import type { RssSettings } from './settings.js';
-import { rssDeclaration, rssUrlCollection } from './shared.js';
+import { isWebAddress, rssDeclaration, rssUrlCollection } from './shared.js';
 
 const FAILURES: Readonly<Record<string, FailureClass>> = {
   network_error: 'retry_now',
@@ -50,6 +48,20 @@ const RSS_SUBSCRIPTION: SubscriptionDefinition<RssSettings> = {
 
 const RSS_COLLECTION: UrlCollectionDefinition<RssSettings> & { subscription: SubscriptionDefinition<RssSettings> } = {
   ...rssUrlCollection,
+  classify(input) {
+    let url: URL;
+    try {
+      url = new URL(input.trim());
+    } catch {
+      throw new CollectorError('invalid_url', '請輸入有效的網址。');
+    }
+    if (!isWebAddress(url)) throw new CollectorError('unsupported_url', '只支援 http 或 https 網址。');
+    url.hash = '';
+    return { kind: 'subscription', url: url.href };
+  },
+  parseItem() {
+    throw new CollectorError('invalid_url', 'RSS 文章只能透過訂閱收集。');
+  },
   classifyFailure: (error) => FAILURES[error.code] ?? 'skip',
   pacing: RSS_PACING,
   subscription: RSS_SUBSCRIPTION,
@@ -66,6 +78,18 @@ export const rssDefinition: SubscribingDefinition<RssSettings> = {
 };
 
 export type FeedFetcher = (url: string, context: RequestContext) => Promise<FetchedText>;
+
+const FEED_ACCEPT = 'application/rss+xml, application/atom+xml, application/rdf+xml, application/xml;q=0.9, text/xml;q=0.9, text/html;q=0.8, */*;q=0.5';
+
+function feedRefusal({ reason, status }: Refusal): CollectorError {
+  if (reason === 'not_found') return new CollectorError('feed_not_found', '找不到這個 feed。');
+  if (reason === 'too_large') return new CollectorError('feed_unavailable', '這個網址的內容太大，無法讀取。');
+  return new CollectorError('feed_unavailable', `網站拒絕讀取（HTTP ${status}）。`);
+}
+
+export function fetchFeed(url: string, signal?: AbortSignal): Promise<FetchedText> {
+  return fetchText(url, { userAgent: 'XR-Collector (RSS reader)', accept: FEED_ACCEPT, signal, refused: feedRefusal });
+}
 
 export const FEED_CACHE_MS = 10 * 60_000;
 
@@ -173,5 +197,5 @@ export function rssPlugin(fetcher: FeedFetcher, options: { now?: () => number } 
 export function createRssPlugin(runtime: PluginRuntime): SubscribingPlugin<RssSettings> {
   const gate = runtime.gate(RSS_PACING.group);
   return rssPlugin((url, context) =>
-    gate.run(context.priority ?? 'background', () => fetchText(url, context.signal), context.signal));
+    gate.run(context.priority ?? 'background', () => fetchFeed(url, context.signal), context.signal));
 }

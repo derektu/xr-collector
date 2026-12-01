@@ -1,7 +1,7 @@
 import { XMLParser } from 'fast-xml-parser';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
 import type { ContentExtent } from '../../../shared/documents/document-types.js';
-import { htmlToText } from './html.js';
+import { htmlToText } from '../../content/index.js';
 
 export interface FeedEntry {
   identity: string;
@@ -33,11 +33,6 @@ const parser = new XMLParser({
   stopNodes: ['*.description', '*.content:encoded', '*.content', '*.summary'],
   isArray: (name) => name === 'item' || name === 'entry' || name === 'link',
 });
-
-export function looksLikeFeed(text: string): boolean {
-  const start = text.slice(0, 2048).replace(/^﻿/u, '');
-  return /<(rss|feed|rdf:RDF)[\s>]/u.test(start);
-}
 
 export function parseFeed(xml: string, feedUrl: string): Feed {
   let document: XmlNode;

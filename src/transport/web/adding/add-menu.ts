@@ -1,5 +1,5 @@
 import type { SourceDeclarations, UrlCollectingDeclaration } from '../../../shared/sources/source-registry.js';
-import type { SourceKindInfo, UrlRecognition } from '../../../shared/sources/source-info-types.js';
+import type { RecognitionIntent, SourceKindInfo, UrlRecognition } from '../../../shared/sources/source-info-types.js';
 
 export type AddMode = 'url' | `${string}-${string}`;
 
@@ -101,6 +101,22 @@ export function addMismatch(declarations: SourceDeclarations, mode: AddMode, rec
     return { message: `這是單${declaration.item.measureWord}${declaration.item.noun}，要改為加入一次嗎？`, action: '改為加入一次', switchTo: 'url' };
   }
   return null;
+}
+
+export interface AddAlternative {
+  message: string;
+  action: string;
+  switchTo: AddMode;
+}
+
+export function addAlternative(mode: AddMode, recognition: Pick<UrlRecognition, 'alternative'>): AddAlternative | null {
+  const alternative = recognition.alternative;
+  if (mode !== 'url' || alternative?.intent !== 'subscribe') return null;
+  return { message: `這個網站有 ${alternative.kindLabel}`, action: '改為訂閱', switchTo: `${alternative.sourceType}-${alternative.kind}` };
+}
+
+export function recognitionIntent(mode: AddMode): RecognitionIntent {
+  return mode === 'url' ? 'collect' : 'subscribe';
 }
 
 export const UNSUPPORTED_URL = '目前還不支援這個網址。';

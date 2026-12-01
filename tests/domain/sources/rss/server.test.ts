@@ -1,13 +1,10 @@
 // Broken, a subscribed site's articles do not land in the Vault with their body.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { findFeedLinks } from '../../../../src/domain/sources/rss/discovery.js';
-import { decode, fetchText } from '../../../../src/domain/sources/rss/http.js';
-import { articleKey, FEED_CACHE_MS, rssDefinition, rssPlugin, subscriptionId } from '../../../../src/domain/sources/rss/server.js';
+import { articleKey, FEED_CACHE_MS, fetchFeed, rssDefinition, rssPlugin, subscriptionId } from '../../../../src/domain/sources/rss/server.js';
 import { rssUrlCollection } from '../../../../src/domain/sources/rss/shared.js';
-import type { ListedItem, SourcePluginDeclaration, SubscribingPlugin, SubscriptionTarget } from '../../../../src/shared/sources/source-contract.js';
-import { SOURCE_DECLARATIONS } from '../../../../src/app/plugins/declarations.js';
-import { addressOwner, sourceTypeDeclarations } from '../../../../src/domain/sources/source-types.js';
-import { SourceDeclarations } from '../../../../src/shared/sources/source-registry.js';
+import type { ListedItem, SubscribingPlugin, SubscriptionTarget } from '../../../../src/shared/sources/source-contract.js';
+import { addressOwner, forIntent, sourceTypeDeclarations, type SourceTypeDeclaration } from '../../../../src/domain/sources/source-types.js';
+import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
 import { atom, page, rss2, SyntheticFeeds } from '../../../support/synthetic-feeds.js';
 
 let feeds: SyntheticFeeds;
@@ -16,7 +13,7 @@ afterEach(async () => { await feeds.close(); });
 
 const now = Date.now();
 const ago = (days: number) => new Date(now - days * 86_400_000);
-const plugin = (clock?: { now: number }) => rssPlugin((url, context) => fetchText(url, context.signal), clock ? { now: () => clock.now } : {});
+const plugin = (clock?: { now: number }) => rssPlugin((url, context) => fetchFeed(url, context.signal), clock ? { now: () => clock.now } : {});
 
 async function listed(source: SubscribingPlugin, target: SubscriptionTarget): Promise<ListedItem[]> {
   const items: ListedItem[] = [];
@@ -25,14 +22,6 @@ async function listed(source: SubscribingPlugin, target: SubscriptionTarget): Pr
 }
 
 describe('finding the feed of an address (R11-T4)', () => {
-  it('finds the feeds a page announces, relative addresses resolved against the page or its base', () => {
-    expect(findFeedLinks(page('站', [{ href: '/feed.xml' }, { href: 'atom.xml', type: 'application/atom+xml' }, { href: '/feed.xml' }]), 'https://example.com/blog/'))
-      .toEqual(['https://example.com/feed.xml', 'https://example.com/blog/atom.xml']);
-    expect(findFeedLinks('<html><head><base href="https://cdn.example/x/"><link rel="alternate" type="application/rss+xml" href="f.xml"></head></html>', 'https://example.com/'))
-      .toEqual(['https://cdn.example/x/f.xml']);
-    expect(findFeedLinks('<html><head><link rel="stylesheet" href="a.css"><link rel="alternate" type="text/html" href="/en"></head></html>', 'https://example.com/')).toEqual([]);
-  });
-
   it('subscribes to a feed address directly and to the first feed a site page announces', async () => {
     feeds.set('/feed.xml', { body: rss2('【合成】部落格', [{ title: '文一', guid: 'g1', publishedAt: ago(1) }]) });
     feeds.set('/', { body: page('首頁', [{ href: '/feed.xml' }]), contentType: 'text/html; charset=utf-8' });
@@ -59,21 +48,21 @@ describe('finding the feed of an address (R11-T4)', () => {
     expect(own('https://www.youtube.com/@someone')).toBe(true);
     expect(own('ftp://example.com/feed')).toBe(false);
     expect(own('not a url')).toBe(false);
-    expect(rssUrlCollection.classify('https://example.com/feed#top')).toEqual({ kind: 'subscription', url: 'https://example.com/feed' });
-    expect(() => rssUrlCollection.parseItem('https://example.com/a')).toThrow(expect.objectContaining({ code: 'invalid_url' }));
+    expect(rssDefinition.urlCollection.classify('https://example.com/feed#top')).toEqual({ kind: 'subscription', url: 'https://example.com/feed' });
+    expect(() => rssDefinition.urlCollection.parseItem('https://example.com/a')).toThrow(expect.objectContaining({ code: 'invalid_url' }));
   });
 });
 
 describe('the type an address belongs to', () => {
-  it('is the first type in the list that owns it, so RSS, last in the product list, keeps no address another type owns', () => {
-    const owner = (input: string, list: readonly SourcePluginDeclaration[] = SOURCE_DECLARATIONS) =>
-      addressOwner(input, sourceTypeDeclarations(new SourceDeclarations(list))).owner?.id;
-    expect(SOURCE_DECLARATIONS.at(-1)?.id).toBe('rss');
+  it('is the first type in the list that owns it, so RSS, last of the subscribing types, keeps no address another of them owns', () => {
+    const subscribing = forIntent(sourceTypeDeclarations(PRODUCT_SOURCES), 'subscribe');
+    const owner = (input: string, list: readonly SourceTypeDeclaration[] = subscribing) => addressOwner(input, list).owner?.id;
+    expect(subscribing.at(-1)?.id).toBe('rss');
     expect(owner('https://www.youtube.com/@someone')).toBe('youtube');
     expect(owner('https://www.youtube.com/watch?v=dQw4w9WgXcQ')).toBe('youtube');
     expect(owner('youtu.be/dQw4w9WgXcQ')).toBe('youtube');
     expect(owner('https://example.com/feed')).toBe('rss');
-    expect(owner('https://www.youtube.com/@someone', [...SOURCE_DECLARATIONS].reverse())).toBe('rss');
+    expect(owner('https://www.youtube.com/@someone', [...subscribing].reverse())).toBe('rss');
   });
 });
 
@@ -92,18 +81,10 @@ describe('reading a feed over HTTP (R11-T6)', () => {
     expect((await code('/gone')).code).toBe('feed_not_found');
     expect((await code('/forbidden')).code).toBe('feed_unavailable');
     expect((await code('/junk')).code).toBe('feed_invalid');
-    await expect(fetchText('http://127.0.0.1:9/feed')).rejects.toMatchObject({ code: 'network_error' });
+    await expect(fetchFeed('http://127.0.0.1:9/feed')).rejects.toMatchObject({ code: 'network_error' });
     expect(['network_error', 'rate_limited', 'feed_not_found', 'feed_unavailable', 'feed_invalid', 'article_missing', 'whatever']
       .map((errorCode) => rssDefinition.urlCollection.classifyFailure({ code: errorCode })))
       .toEqual(['retry_now', 'retry_next_check', 'retry_next_check', 'retry_next_check', 'retry_next_check', 'retry_next_check', 'skip']);
-  });
-
-  it('decodes the charset the response or the document declares', () => {
-    const big5 = new Uint8Array([0xa4, 0xa4, 0xa4, 0xe5]);
-    expect(decode(big5, 'application/rss+xml; charset=big5')).toBe('中文');
-    const declared = new Uint8Array([...new TextEncoder().encode('<?xml version="1.0" encoding="big5"?>'), ...big5]);
-    expect(decode(declared, 'application/xml')).toContain('中文');
-    expect(decode(new TextEncoder().encode('中文'), null)).toBe('中文');
   });
 });
 

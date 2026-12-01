@@ -3,7 +3,8 @@
 //
 // Data modes (XR_VERIFY_DATA):
 //   synthetic  YouTube goes through synthetic channels read from <run>/catalog.json in place of yt-dlp;
-//              RSS is the real plugin reading the synthetic feeds this process serves on the feeds port.
+//              RSS and web pages are the real plugins reading the synthetic feeds and pages this process
+//              serves on the feeds port.
 //   real       the product's plugins as the development server assembles them: yt-dlp, Deno, live feeds.
 //
 // Synthetic catalog (<run>/catalog.json, read again on every request so a flow edits it between steps):
@@ -13,7 +14,10 @@
 //   youtube.rateLimitNext  true makes the next capture fail with rate_limited, then clears itself; the
 //                        YouTube request channel then cools down until youtube.endCooldown
 //   youtube.captureDelayMs  how long each capture takes (600 ms by default)
-//   feeds["/path"]       { kind: 'rss2' | 'atom' | 'page', title, articles?, feeds?, status? }
+//   feeds["/path"]       { kind: 'rss2' | 'atom' | 'page', title, articles?, feeds?, status? },
+//                        { kind: 'article', title, siteName?, publishedAt?, canonical?, feeds?, paragraphs? }
+//                        for a web article (four paragraphs about its title when none are given),
+//                        { kind: 'nav', title } for a page of links only,
 //                        or { status, body, contentType } for a literal answer
 //   network              'offline' cuts the device off: synthetic YouTube requests fail with network_error,
 //                        and the feeds port, which also answers the runtime's network probe at /connectivity,
@@ -59,10 +63,11 @@ const { youtubeSource } = await load('src/domain/sources/youtube/adapter.ts');
 const { youtubePlugin, YOUTUBE_PACING } = await load('src/domain/sources/youtube/server.ts');
 const { createRssPlugin, rssDefinition } = await load('src/domain/sources/rss/server.ts');
 const { createNotePlugin } = await load('src/domain/sources/note/server.ts');
+const { createWebPlugin, webDefinition } = await load('src/domain/sources/web/server.ts');
 const { createVaultDirectory } = await load('src/domain/vault/vault-directory.ts');
 const { VaultSelection } = await load('src/domain/vault/vault-selection.ts');
 const { exportFolder, backupFolder } = await load('src/domain/vault/transfer-files.ts');
-const { rss2, atom, page } = await load('tests/support/synthetic-feeds.ts');
+const { rss2, atom, page, webArticle, navigationPage, paragraphsAbout } = await load('tests/support/synthetic-feeds.ts');
 const { UpdateService } = await load('src/domain/updates/update-service.ts');
 const { backgroundTimers, systemTimers } = await load('src/shared/lib/time.ts');
 const { parse: parseYaml, stringify: stringifyYaml } = await import('yaml');
@@ -238,8 +243,14 @@ function syntheticFeedServer() {
       const body = route.kind === 'rss2' ? rss2(route.title, revive(route.articles))
         : route.kind === 'atom' ? atom(route.title, revive(route.articles), route.base)
           : route.kind === 'page' ? page(route.title, route.feeds ?? [])
-            : route.body;
-      const type = route.contentType ?? (route.kind === 'page' ? 'text/html; charset=utf-8' : 'application/rss+xml; charset=utf-8');
+            : route.kind === 'article' ? webArticle({
+              ...route, publishedAt: route.publishedAt ? new Date(route.publishedAt) : undefined,
+              paragraphs: route.paragraphs ?? paragraphsAbout(route.title, 4),
+            })
+              : route.kind === 'nav' ? navigationPage(route.title)
+                : route.body;
+      const html = route.kind === 'page' || route.kind === 'article' || route.kind === 'nav';
+      const type = route.contentType ?? (html ? 'text/html; charset=utf-8' : 'application/rss+xml; charset=utf-8');
       response.writeHead(route.status ?? 200, { 'content-type': type }).end(body);
     };
     void hold(`feed:${pathname}`, () => catalog().feeds?.[pathname]?.hold === true, () => response.destroyed)
@@ -270,7 +281,8 @@ async function syntheticSources() {
     },
   });
   const rssGate = await PacingGate.open(rssDefinition.urlCollection.pacing, fast);
-  const gates = new Map([[youtubeGate.group, youtubeGate], [rssGate.group, rssGate]]);
+  const webGate = await PacingGate.open(webDefinition.urlCollection.pacing, fast);
+  const gates = new Map([[youtubeGate.group, youtubeGate], [webGate.group, webGate], [rssGate.group, rssGate]]);
   const youtube = () => catalog().youtube ?? { channels: [] };
 
   const channels = {
@@ -326,11 +338,8 @@ async function syntheticSources() {
       }, options.signal);
     },
   };
-  const rss = createRssPlugin({
-    profilePath, env: process.env, program,
-    gate: (group: string) => gates.get(group)!,
-  });
-  const plugins = [youtubePlugin(youtubeSource(capture, channels)), createNotePlugin(), rss];
+  const runtime = { profilePath, env: process.env, program, gate: (group: string) => gates.get(group)! };
+  const plugins = [youtubePlugin(youtubeSource(capture, channels)), createNotePlugin(), createWebPlugin(runtime), createRssPlugin(runtime)];
   return { registry: sourceRegistry(plugins), plugins, pacing: [...gates.values()] };
 }
 

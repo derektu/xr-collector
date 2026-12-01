@@ -27,7 +27,7 @@ import type { JobListQuery } from '../../shared/api/api-routes.js';
 import type { SubscriptionSettings, WorkStatus } from '../../shared/subscriptions/subscription-types.js';
 import type { Pacing, PacingEvent } from '../pacing/index.js';
 import type {
-  FailureClass, ItemRef, SourcePlugin, SubscriptionPlugin, SubscriptionTarget, UrlCollectingPlugin,
+  FailureClass, ItemPreview, ItemRef, SourcePlugin, SubscriptionPlugin, SubscriptionTarget, UrlCollectingPlugin,
 } from '../../shared/sources/source-contract.js';
 import { limitText, redact } from '../../shared/lib/redact.js';
 import { systemTimers, type Timers } from '../../shared/lib/time.js';
@@ -294,6 +294,12 @@ export class JobManager {
     const submission = this.enqueueItem(type, this.requirePlugin(type).urlCollection.parseItem(url), { parentId: null, documentStatus });
     await this.flushThenPump();
     return submission;
+  }
+
+  /** Reads an item's address before it is collected, ahead of background work; null for a type that reads nothing first. */
+  async previewItem(type: string, ref: ItemRef, cancel?: AbortSignal): Promise<ItemPreview | null> {
+    const collection = this.requirePlugin(type).urlCollection;
+    return collection.previewItem ? collection.previewItem(ref, { priority: 'interactive', ...(cancel ? { signal: cancel } : {}) }) : null;
   }
 
   /**

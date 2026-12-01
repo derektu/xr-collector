@@ -8,7 +8,9 @@
 // a discard leaves part of the edit, leaving drops an edit without asking, or a save from the screen
 // overwrites what an Agent wrote. The block-keeping rule and the API's checks are in
 // tests/domain/vault/markdown-blocks.test.ts and tests/transport/server/routes/documents.edit.test.ts;
-// this flow proves the editor, the Reader and the server composing them.
+// this flow proves the editor, the Reader and the server composing them. Links in the body: a plain click
+// keeps editing and ⌘ or Ctrl with a click hands the address to window.open, which the desktop app passes
+// to the system browser; which clicks open is in tests/transport/web/documents/link-opening.test.ts.
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { collect, idle } from '../scripts/lib/seed.mjs';
@@ -16,7 +18,7 @@ import { writeText } from './lib/files.mjs';
 
 export const name = 'document-editing';
 export const title = '閱讀頁編輯：儲存、未編輯段落不變、工具列格式、捨棄、離開確認、別處修改';
-export const covers = ['reader-edit'];
+export const covers = ['reader-edit', 'reader-links'];
 
 const BODY = `The model isn't predictable. It's kind of like Snape's potions class.
 
@@ -234,5 +236,47 @@ export async function run({ instance, page, record, waitFor }) {
     await by('page-trash').waitFor();
     const asked = await by('confirm-leave').count();
     expect(asked === 0, '文件在別處被刪除後，離開不再詢問', { id: 'edit.leave.deleted-elsewhere', expected: 0, actual: asked });
+  });
+
+  await record.scenario('EDIT-7', '內文連結：一般點擊留在編輯，⌘／Ctrl＋點擊交給瀏覽器開啟，停留時顯示網址', async ({ expect, themed }) => {
+    const linked = catalog.youtube.channels.find((source) => source.handle === 'verify-d').videos[1];
+    const linkedId = `youtube:${linked.id}`;
+    const target = 'https://example.com/report?id=7';
+    await collect(instance, `https://www.youtube.com/watch?v=${linked.id}`);
+    await idle(instance);
+    const linkedFile = path.join(vaultRoot, 'documents', 'youtube', `${linked.id}.md`);
+    const text = await readFile(linkedFile, 'utf8');
+    await writeText(linkedFile, `${frontmatterOf(text)}\n這一段有一個[報告連結](${target})，以及後面的文字。\n\nThe second paragraph links to [the source](https://example.org/source) as well.\n`);
+    await page.goto(`${instance.url}/documents/${encodeURIComponent(linkedId)}`);
+    const link = page.locator('[data-testid="reader-body"] a', { hasText: '報告連結' });
+    await link.waitFor();
+    await page.evaluate(() => {
+      window.__opened = [];
+      window.open = (...args) => { window.__opened.push(args); return null; };
+    });
+    const opened = () => page.evaluate(() => window.__opened);
+    const before = page.url();
+    await link.click();
+    const plain = { opened: await opened(), url: page.url(), focusInBody: await page.evaluate(() => document.activeElement?.getAttribute('data-testid') === 'reader-body') };
+    expect(plain.opened.length === 0 && plain.url === before && plain.focusInBody, '一般點擊不開啟連結，游標留在內文',
+      { id: 'reader.link.plain-click', expected: { opened: [], url: before, focusInBody: true }, actual: plain });
+    const selectionBefore = await page.evaluate(() => window.getSelection()?.toString());
+    await link.click({ modifiers: ['ControlOrMeta'] });
+    const withModifier = await opened();
+    const selectionAfter = await page.evaluate(() => window.getSelection()?.toString());
+    expect(selectionAfter === selectionBefore, '⌘／Ctrl＋點擊連結不改變內文的選取', { id: 'reader.link.modifier-keeps-selection', expected: selectionBefore, actual: selectionAfter });
+    expect(JSON.stringify(withModifier) === JSON.stringify([[target, '_blank', 'noopener']]), '⌘／Ctrl＋點擊以網址呼叫 window.open',
+      { id: 'reader.link.modifier-click', expected: [[target, '_blank', 'noopener']], actual: withModifier });
+    await page.mouse.move(0, 0);
+    await by('link-tip').waitFor({ state: 'detached' });
+    await themed('link-rest');
+    await link.hover();
+    await by('link-tip').waitFor();
+    const tipUrl = await by('link-tip').locator('.link-tip-url').innerText();
+    expect(tipUrl === target, '停留在連結上顯示完整網址', { id: 'reader.link.hover-url', expected: target, actual: tipUrl });
+    await themed('link-hover');
+    await page.keyboard.type('x');
+    const afterTyping = await by('link-tip').count();
+    expect(afterTyping === 0, '打字時網址卡片消失', { id: 'reader.link.hover-hides-on-typing', expected: 0, actual: afterTyping });
   });
 }

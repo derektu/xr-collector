@@ -39,6 +39,9 @@ export interface SourceTypeInfo {
   settings: SourceSettingField[];
 }
 
+/** What the person means to do with an address: collect it once, or subscribe to it. */
+export type RecognitionIntent = 'collect' | 'subscribe';
+
 export type RecognitionStatus = 'ready' | 'login_required' | 'unsupported' | 'unavailable';
 
 export interface RecognitionAction {
@@ -63,4 +66,6 @@ export interface UrlRecognition {
   actions: RecognitionAction[];
   login: { sourceType: DocumentSourceType; label: string; message: string } | null;
   message: string | null;
+  /** The kind that handles the same address with the other intent, when the address offers one; a page that announces a feed offers its site's subscription. */
+  alternative: { intent: RecognitionIntent; sourceType: DocumentSourceType; kind: string; kindLabel: string } | null;
 }

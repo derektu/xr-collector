@@ -1,5 +1,6 @@
 import { useCallback, useState, type ReactNode, type RefObject } from 'react';
 import { Icon } from '../shell/icons.js';
+import { ReaderLinks } from './ReaderLinks.js';
 import { modifierKeys, shortcutLabel, type Shortcut } from './shortcuts.js';
 import { createMarkdownEditor, NO_FORMATS, type ActiveFormats, type EditorAction, type MarkdownEditor } from './markdown-editor.js';
 
@@ -80,6 +81,6 @@ export function DocumentEditor({ markdown, editor, onEdited }: {
         })}
       </span>)}
     </div>
-    <div ref={mount} className="reader-sheet-body" />
+    <ReaderLinks><div ref={mount} className="reader-sheet-body" /></ReaderLinks>
   </div>;
 }

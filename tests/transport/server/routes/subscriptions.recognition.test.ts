@@ -28,9 +28,10 @@ function channelsWith(previews: Record<string, { enabled: boolean } | null>, fai
   return { channels, preview };
 }
 
-async function recognize(url: unknown, channels: SubscriptionCollection, sources: SourceRegistry = PRODUCT_SOURCES) {
+async function recognize(url: unknown, channels: SubscriptionCollection, sources: SourceRegistry = PRODUCT_SOURCES, intent?: string) {
   const app = await createHttpApp({ sources, subscriptions: [channels] });
-  const response = await app.inject({ method: 'POST', url: '/api/url-recognitions', payload: url === undefined ? {} : { url } });
+  const payload = { ...(url === undefined ? {} : { url }), ...(intent === undefined ? {} : { intent }) };
+  const response = await app.inject({ method: 'POST', url: '/api/url-recognitions', payload });
   await app.close();
   return response;
 }
@@ -43,7 +44,7 @@ describe('source type declarations (T-01)', () => {
 
     expect(response.statusCode).toBe(200);
     const { sourceTypes } = response.json();
-    expect(sourceTypes.map((type: { id: string }) => type.id)).toEqual(['youtube', 'note', 'rss']);
+    expect(sourceTypes.map((type: { id: string }) => type.id)).toEqual(['youtube', 'note', 'web', 'rss']);
     const [youtube] = sourceTypes;
     expect(youtube).toMatchObject({
       label: 'YouTube', icon: 'youtube', requiresLogin: false,
@@ -78,7 +79,7 @@ describe('URL recognition (T-02 to T-05)', () => {
       status: 'ready', sourceType: 'youtube', kind: 'video', kindLabel: 'YouTube 影片',
       url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
       target: { id: 'dQw4w9WgXcQ', title: null, url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' },
-      subscription: null, settings: null, autoCollection: null, login: null, message: null,
+      subscription: null, settings: null, autoCollection: null, login: null, message: null, alternative: null,
       actions: [{
         id: 'collect', label: '收集影片', primary: true,
         request: { method: 'POST', path: '/api/items', body: { url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' } },
@@ -153,7 +154,7 @@ describe('URL recognition (T-02 to T-05)', () => {
 
     expect(recognition).toEqual({
       status: 'login_required', sourceType: 'fixture', kind: null, kindLabel: null, url: 'https://fixture.example/page',
-      target: null, subscription: null, settings: null, autoCollection: null, actions: [], message: null,
+      target: null, subscription: null, settings: null, autoCollection: null, actions: [], message: null, alternative: null,
       login: { sourceType: 'fixture', label: '登入測試', message: '需要先登入 登入測試 才能收集這個網址的內容。' },
     });
     expect(classifyFixture).not.toHaveBeenCalled();
@@ -164,12 +165,12 @@ describe('URL recognition (T-02 to T-05)', () => {
     ['https://example.com/article', 'https://example.com/article'],
     ['example.com/article', 'https://example.com/article'],
     ['www.youtube.com.evil.example/watch?v=dQw4w9WgXcQ', 'https://www.youtube.com.evil.example/watch?v=dQw4w9WgXcQ'],
-  ])('hands %s, a web address no other type owns, to RSS to look for a feed', async (input, resolved) => {
+  ])('hands %s, a web address no other type owns, to RSS to look for a feed when subscribing', async (input, resolved) => {
     const preview = vi.fn(async (): Promise<SubscriptionPreview> => {
       throw new CollectorError('invalid_subscription', '這個網址沒有 RSS feed。');
     });
     const feeds = { type: 'rss', preview, listSubscriptions: async () => [], checkJobs: () => [] } as unknown as SubscriptionCollection;
-    const recognition = (await recognize(input, feeds)).json().recognition;
+    const recognition = (await recognize(input, feeds, PRODUCT_SOURCES, 'subscribe')).json().recognition;
 
     expect(preview).toHaveBeenCalledWith(resolved, expect.any(AbortSignal));
     expect(recognition).toMatchObject({ status: 'unsupported', sourceType: 'rss', kind: 'feed', actions: [], message: '這個網址沒有 RSS feed。' });
@@ -181,7 +182,7 @@ describe('URL recognition (T-02 to T-05)', () => {
       type: 'rss', target, subscription: null, settings: { intervalMinutes: 60, backfillDays: 30, backfillMaxItems: 10, documentStatus: 'published' }, autoCollection: true,
     }));
     const feeds = { type: 'rss', preview, listSubscriptions: async () => [], checkJobs: () => [] } as unknown as SubscriptionCollection;
-    const recognition = (await recognize('https://example.com/', feeds)).json().recognition;
+    const recognition = (await recognize('https://example.com/', feeds, PRODUCT_SOURCES, 'subscribe')).json().recognition;
 
     expect(recognition).toMatchObject({
       status: 'ready', sourceType: 'rss', kind: 'feed', kindLabel: 'RSS', target,
@@ -191,7 +192,7 @@ describe('URL recognition (T-02 to T-05)', () => {
 
   it('lets the first declaration that owns an address recognize it', async () => {
     const { channels } = channelsWith({});
-    const recognition = await recognizeUrl(' https://youtu.be/dQw4w9WgXcQ ', sourceTypeDeclarations(PRODUCT_SOURCES), { previewSubscription: (_type, url) => channels.preview(url) });
+    const recognition = await recognizeUrl(' https://youtu.be/dQw4w9WgXcQ ', sourceTypeDeclarations(PRODUCT_SOURCES), { previewSubscription: (_type, url) => channels.preview(url), previewItem: async () => null });
     expect(recognition).toMatchObject({ status: 'ready', kind: 'video' });
   });
 });

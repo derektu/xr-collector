@@ -10,6 +10,7 @@
 | --- | --- | --- |
 | `youtube` | `Transcript` | 影片 ID（11 個 `[A-Za-z0-9_-]` 字元） |
 | `rss` | `Article` | 訂閱 ID 與文章在 feed 中的識別合併後取 SHA-256 的前 16 個十六進位字元；訂閱 ID 是 feed 網址的同一種雜湊 |
+| `web` | `Article` | 正規化後的網址取 SHA-256 的前 16 個十六進位字元，規則見下方「網頁」 |
 | `note` | `Note` | 建立時隨機產生的 16 個小寫十六進位字元，跟 Vault 裡與垃圾桶、已清除紀錄中的 ID 都不重複，所以兩台裝置各自寫的筆記匯入彼此時不互相覆蓋 |
 
 筆記是使用者在 App 裡寫的文件（`POST /api/documents`），不從網址收集：沒有 `resource`、`collector.publisher` 與 `collector.published_at`，`collector.collected_at` 是建立時間，`collector.content_extent` 是 `full`，`status` 是建立時選的狀態。
@@ -19,22 +20,38 @@
 | 欄位 | 寫入行為 |
 | --- | --- |
 | `type` | 該來源類型的文件類型，見上表 |
-| `title`、`resource` | 標題與來源 URL。RSS 沒有標題時寫「無標題」；文章沒有連結時 `resource` 是 feed 網址。筆記沒有 `resource` |
+| `title`、`resource` | 標題與來源 URL。RSS 與網頁沒有標題時寫「無標題」；RSS 文章沒有連結時 `resource` 是 feed 網址；網頁的 `resource` 是採用的 canonical 網址。筆記沒有 `resource` |
 | `tags` | 初始為空陣列 |
 | `status` | 文件狀態：`draft`（草稿）或 `published`（正式）。訂閱檢查收集的文件寫該訂閱設定的 `documentStatus`，單篇收集寫請求選的狀態，沒有選時寫 `published`；文件已存在時不改它。沒有這個欄位或值不是這兩者的文件是正式 |
 | `collector.id` | 文件 ID |
 | `collector.source`、`collector.source_id` | 來源類型與來源 ID |
-| `collector.publisher` | 發布者名稱：YouTube 是頻道名稱，RSS 是 feed 標題；筆記沒有這個欄位 |
-| `collector.publisher_id` | 有取得時保存：YouTube 是頻道 ID，RSS 是訂閱 ID |
+| `collector.publisher` | 發布者名稱：YouTube 是頻道名稱，RSS 是 feed 標題，網頁是網站名稱，沒有時是去掉 `www.` 的網域；筆記沒有這個欄位 |
+| `collector.publisher_id` | 有取得時保存：YouTube 是頻道 ID，RSS 是訂閱 ID，網頁是去掉 `www.` 的網域 |
 | `collector.published_at` | 有取得發布時間時保存，未知不以收集時間代替 |
 | `collector.collected_at` | 收集時間，筆記是建立時間，ISO 8601 |
 | `collector.updated_at` | 程式修改文件的時間，例如變更 `status`、編輯標題或正文、從垃圾桶還原，ISO 8601；收集時不寫入，沒有這個欄位表示文件自收集後沒有被程式修改 |
 | `collector.deleted_at` | 只在垃圾桶的檔案：刪除時間，ISO 8601；還原時移除 |
-| `collector.content_extent` | 保存的內容範圍：`full`，或 `summary`（feed 只提供摘要，畫面顯示「只有摘要」）。YouTube 一律是 `full`，表示保存了完整字幕，不表示收集了字幕以外的內容 |
+| `collector.content_extent` | 保存的內容範圍：`full`，或 `summary`（feed 只提供摘要，畫面顯示「只有摘要」）。YouTube 一律是 `full`，表示保存了完整字幕，不表示收集了字幕以外的內容；網頁一律是 `full`，付費牆只露出開頭的文章存的是看得到的部分 |
 | `collector.subtitle` | 只有 YouTube：`language_code`、`language_name`（有取得時）與 `kind`（`manual` 或 `automatic`） |
 | `collector.source_tags` | 初始為空陣列 |
 
-YouTube 的正文是整理過空白與段落的字幕文字，保留原文，不做摘要或改寫，不含逐句 timestamp。字幕是純文字，寫入時跳脫 Markdown 語法字元（例如 `28\*28`、行首的 `\#`），以 Markdown 呈現時仍顯示原字；列表節錄與搜尋片段會還原這些跳脫。RSS 的正文是文章 HTML 轉成的 Markdown。
+YouTube 的正文是整理過空白與段落的字幕文字，保留原文，不做摘要或改寫，不含逐句 timestamp。字幕是純文字，寫入時跳脫 Markdown 語法字元（例如 `28\*28`、行首的 `\#`），以 Markdown 呈現時仍顯示原字；列表節錄與搜尋片段會還原這些跳脫。RSS 的正文是文章 HTML 轉成的 Markdown。網頁的正文是擷取出的文章主體（去掉導覽、廣告、留言等區塊）轉成的 Markdown，轉換方式與 RSS 相同；擷取不到夠長的正文時，改用頁面 JSON-LD 宣告的 `articleBody`，每行一段。轉換時去掉圖片與只包著圖片的連結：Reader 不載入外部圖片，留下的圖片標籤只會顯示成破圖，使用者在所見即所得的編輯器裡也刪不乾淨；新聞圖片的說明通常另有一段圖說文字。
+
+## 網頁
+
+網頁的網址先以 WHATWG `URL` 解析（主機轉小寫、去掉預設 port），再以 `normalize-url` 去掉 `#` 之後的部分與 `utm_*`、`fbclid`、`gclid` 參數。正規化後的網址也是實際下載的網址，所以保留 `www.`、結尾的 `/`、其餘參數的順序與目錄索引檔名，這些都可能讓伺服器回不同的內容。`normalize-url` 一定會合併路徑中連續的 `/` 並統一 percent-encoding 的寫法，這兩項無法關閉，少數把它們當成不同網址的網站會讀到另一頁。同一個正規化網址只存一份，再次加入回傳既有文件、不再下載。
+
+頁面宣告的 canonical 網址只在協定是 http／https、主機與實際抓到的網址相同（忽略開頭的 `www.`），而且不是在非首頁的網址上指向首頁（路徑 `/`）時採用，否則用實際網址。頁面可以宣告任意 canonical，直接採用會讓惡意頁面頂替已保存的文章；有些網站讓每一頁的 canonical 都指向首頁，採用它會把所有文章當成首頁那一份。經網址辨識加入時以採用的 canonical 網址算 key，同一篇文章換了網址也只存一份；直接以 `POST /api/items` 加入時以送來的網址算。
+
+網頁先依 HTML 規格解析（夾在 `</head>` 與 `<body>` 之間的元素算進正文所在的 body，與瀏覽器相同），再以 Mozilla Readability 找出正文。標題、網站名稱與發布時間取 Readability 讀到的值（它讀 `og:` 標籤、JSON-LD 與 `<title>`），讀不到時取 JSON-LD 的 `headline`、`publisher.name` 與 `datePublished`；網站名稱都沒有時是去掉 `www.` 的網域。標題前後以分隔符號（`|`、`｜`、`–`、`·` 等，或前後有空白的 `-`、`/`）接著網站名稱時，去掉網站名稱；`Breaking-News` 這種詞裡的 `-` 不算分隔。正文由 Readability 取出，去掉後少於約 200 字時，改用 JSON-LD 類型為 `Article`、`NewsArticle` 或 `BlogPosting`（含 `@graph` 中的）的 `articleBody`；`articleBody` 含 HTML 標籤時取其文字，否則照原文使用。也不夠時判定找不到正文；巢狀太深、解析時超出呼叫堆疊的頁面（標記或 JSON-LD）同樣判定找不到正文。
+
+已知限制：
+
+- 同一篇文章經 RSS 收過、再以網址加入時存成兩份，兩者的來源類型不同。
+- 少數列表式的頁面（例如一頁有多則公告或推薦清單比正文長）會擷取到另一段內容，存下的不是那篇文章。
+- 正文後面的「相關文章」「推薦閱讀」清單可能跟著存進文件。
+- 以 CSS 隱藏的文字仍算正文。
+- 接近 5 MB 上限的頁面擷取約需兩秒，這段時間 server 不回應其他請求。
 
 ## 讀取
 

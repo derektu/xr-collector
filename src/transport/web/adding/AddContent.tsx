@@ -4,7 +4,7 @@ import type { DocumentStatus } from '../../../shared/documents/document-types.js
 import { lastDocumentStatus, rememberDocumentStatus, settingsFor, subscribeWaitsForSettings, type ChosenSettings } from './add-content.js';
 import type { RecognitionAction, SourceSettingField, SourceTypeInfo, UrlRecognition } from '../../../shared/sources/source-info-types.js';
 import type { SubscriptionSettings } from '../../../shared/subscriptions/subscription-types.js';
-import { addDialogTitles, addMismatch, addPlaceholder, isUnsupportedUrl, UNSUPPORTED_URL, type AddMode } from './add-menu.js';
+import { addAlternative, addDialogTitles, addMismatch, addPlaceholder, isUnsupportedUrl, recognitionIntent, UNSUPPORTED_URL, type AddAlternative, type AddMode } from './add-menu.js';
 import { api } from '../api/api-client.js';
 import { CollectionSettingsFields } from '../sources/CollectionSettingsFields.js';
 import { showModalOnMount } from '../infra/dialog.js';
@@ -35,7 +35,8 @@ export function AddContent({ mode: initialMode, sourceTypes, onClose, onDone, on
   const [collectStatus, setCollectStatus] = useState(() => lastDocumentStatus('collect'));
   const typed = url.trim();
   const settled = useDebouncedValue(typed, RECOGNIZE_DELAY_MS);
-  const read = useRead(async (signal) => ({ input: settled, recognition: await api.recognizeUrl(settled, signal) }), [settled], { enabled: settled !== '' });
+  const intent = recognitionIntent(mode);
+  const read = useRead(async (signal) => ({ input: settled, recognition: await api.recognizeUrl(settled, intent, signal) }), [settled, intent], { enabled: settled !== '' });
   const recognizing = typed !== '' && (typed !== settled || read.pending);
   const recognitionError = typed !== '' && !recognizing && read.error ? (read.error instanceof Error ? read.error.message : '無法辨識這個網址。') : null;
 
@@ -63,6 +64,7 @@ export function AddContent({ mode: initialMode, sourceTypes, onClose, onDone, on
   const found = answer?.recognition ?? null;
   const mismatch = found ? addMismatch(declarations, mode, found) : null;
   const unsupported = found !== null && !mismatch && isUnsupportedUrl(found);
+  const alternative = found ? addAlternative(mode, found) : null;
   const primary = !mismatch && !unsupported ? answer?.primary ?? null : null;
   const fields = sourceTypes.find((type) => type.id === found?.sourceType)?.settings ?? [];
   const settings = found ? settingsFor(chosen, found) : null;
@@ -94,6 +96,7 @@ export function AddContent({ mode: initialMode, sourceTypes, onClose, onDone, on
       </div> : null}
       {unsupported ? <p className="add-problem" role="alert" data-testid="add-unsupported">{UNSUPPORTED_URL}</p> : null}
       {found && !mismatch && !unsupported ? <RecognitionCard recognition={found} fields={fields} settings={settings} collectStatus={collectStatus} disabled={busy}
+        alternative={alternative} onSwitch={switchMode}
         onSettings={(patch) => setChosen({ recognition: found, settings: { ...settings!, ...patch } as SubscriptionSettings })}
         onCollectStatus={setCollectStatus} onOpenSource={onOpenSource} /> : null}
       {failure ? <p className="add-problem" role="alert">{failure}</p> : null}
@@ -106,8 +109,10 @@ export function AddContent({ mode: initialMode, sourceTypes, onClose, onDone, on
   </dialog>;
 }
 
-function RecognitionCard({ recognition, fields, settings, collectStatus, disabled, onSettings, onCollectStatus, onOpenSource }: {
+function RecognitionCard({ recognition, fields, settings, collectStatus, disabled, alternative, onSwitch, onSettings, onCollectStatus, onOpenSource }: {
   recognition: UrlRecognition;
+  alternative: AddAlternative | null;
+  onSwitch: (mode: AddMode) => void;
   fields: SourceSettingField[];
   settings: SubscriptionSettings | null;
   collectStatus: DocumentStatus;
@@ -139,8 +144,11 @@ function RecognitionCard({ recognition, fields, settings, collectStatus, disable
       <SourceTypeBadge icon={declaration?.icon ?? 'file'} />
       <div className="card-main">
         <p className="card-kind">{recognition.kindLabel}</p>
-        <p className="card-title">{target.url.replace(/^https:\/\/(www\.)?/u, '')}</p>
-        <p>{collection?.prompts.itemCardText}</p>
+        <p className="card-title" data-testid="recognition-title">{target.title ?? target.url.replace(/^https:\/\/(www\.)?/u, '')}</p>
+        {collection?.prompts.itemCardText ? <p>{collection.prompts.itemCardText}</p> : null}
+        {alternative ? <p className="card-alternative" data-testid="add-alternative">{alternative.message}
+          <button type="button" className="inline-link" disabled={disabled} onClick={() => onSwitch(alternative.switchTo)} data-testid="add-alternative-switch"
+            data-switch-to={alternative.switchTo}>{alternative.action}</button></p> : null}
         <div className="card-settings">
           <div className="collection-settings">
             <div className="policy-row">

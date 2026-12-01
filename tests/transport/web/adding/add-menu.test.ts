@@ -5,6 +5,7 @@ import type { UrlRecognition } from '../../../../src/shared/sources/source-info-
 import { SourceDeclarations } from '../../../../src/shared/sources/source-registry.js';
 import { SOURCE_DECLARATIONS } from '../../../../src/app/plugins/declarations.js';
 import {
+  addAlternative,
   addDialogTitles,
   addMismatch,
   addPlaceholder,
@@ -12,18 +13,18 @@ import {
   isUnsupportedUrl,
   menuIndexForKey,
   menuUnavailableOffline,
+  recognitionIntent,
   subscriptionAddItems,
   UNSUPPORTED_URL,
   unavailableOffline,
   unsupportedText,
 } from '../../../../src/transport/web/adding/add-menu.js';
 import { PRODUCT_DECLARATIONS } from '../../../support/product-sources.js';
-import { fakeDefinition } from '../../../support/fake-source-plugin.js';
 
 function recognition(overrides: Partial<UrlRecognition>): UrlRecognition {
   return {
     status: 'ready', sourceType: 'youtube', kind: null, kindLabel: null, url: 'https://www.youtube.com/@a', target: null,
-    subscription: null, settings: null, autoCollection: null, actions: [], login: null, message: null, ...overrides,
+    subscription: null, settings: null, autoCollection: null, actions: [], login: null, message: null, alternative: null, ...overrides,
   };
 }
 
@@ -58,10 +59,11 @@ describe('add menus (N75-T2)', () => {
 
   it('the URL dialog uses the hint of the one type that adds single items, and a general hint once several do', () => {
     const youtube = PRODUCT_DECLARATIONS.urlCollection('youtube')!;
-    expect(addPlaceholder(PRODUCT_DECLARATIONS, 'url')).toBe(youtube.prompts.itemPlaceholder);
-    const several = new SourceDeclarations([...SOURCE_DECLARATIONS, fakeDefinition('blog', 'blog-net')]);
+    const one = new SourceDeclarations(SOURCE_DECLARATIONS.filter((declaration) => declaration.id !== 'web'));
+    expect(addPlaceholder(one, 'url')).toBe(youtube.prompts.itemPlaceholder);
+    const several = PRODUCT_DECLARATIONS;
     expect(addPlaceholder(several, 'url')).not.toBe(youtube.prompts.itemPlaceholder);
-    expect(addPlaceholder(several, 'url')).not.toBe(several.urlCollection('blog')!.prompts.itemPlaceholder);
+    expect(addPlaceholder(several, 'url')).not.toBe(several.urlCollection('web')!.prompts.itemPlaceholder);
   });
 
   it('moves through the menu with wrapping arrows and jumps with Home and End', () => {
@@ -106,5 +108,26 @@ describe('add dialog mismatch (N75-T3)', () => {
     expect(UNSUPPORTED_URL).toBe('目前還不支援這個網址。');
     expect(isUnsupportedUrl(video)).toBe(false);
     expect(isUnsupportedUrl(recognition({ status: 'unsupported', sourceType: 'youtube', message: '不是有效的 YouTube 網址。' }))).toBe(false);
+  });
+});
+
+describe('the subscription a page offers in the URL dialog', () => {
+  const page = recognition({
+    sourceType: 'web', kind: 'page', url: 'https://news.example/a',
+    alternative: { intent: 'subscribe', sourceType: 'rss', kind: 'feed', kindLabel: 'RSS' },
+  });
+
+  it('switches the URL dialog to subscribing to that kind, while adding the page stays possible', () => {
+    expect(addAlternative('url', page)?.switchTo).toBe('rss-feed');
+    expect(addMismatch(PRODUCT_DECLARATIONS, 'url', page)).toBeNull();
+  });
+
+  it('offers nothing in a subscribe dialog or for a page that announces no feed', () => {
+    expect(addAlternative('rss-feed', page)).toBeNull();
+    expect(addAlternative('url', recognition({ sourceType: 'web', kind: 'page' }))).toBeNull();
+  });
+
+  it('asks the server for single items in the URL dialog and for subscriptions in a subscribe dialog', () => {
+    expect([recognitionIntent('url'), recognitionIntent('rss-feed'), recognitionIntent('youtube-channel')]).toEqual(['collect', 'subscribe', 'subscribe']);
   });
 });

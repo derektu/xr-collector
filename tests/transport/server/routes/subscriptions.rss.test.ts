@@ -1,7 +1,7 @@
 // Broken, an Agent cannot manage RSS subscriptions or read their documents.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { fetchText } from '../../../../src/domain/sources/rss/http.js';
-import { rssPlugin, subscriptionId } from '../../../../src/domain/sources/rss/server.js';
+import { fetchFeed, rssPlugin, subscriptionId } from '../../../../src/domain/sources/rss/server.js';
+import { fetchPage, webPlugin } from '../../../../src/domain/sources/web/server.js';
 import type { SourcePlugin } from '../../../../src/shared/sources/source-contract.js';
 import { createHttpApp } from '../../../../src/transport/server/app.js';
 import { page, rss2, SyntheticFeeds } from '../../../support/synthetic-feeds.js';
@@ -24,7 +24,9 @@ const ago = (days: number) => new Date(Date.now() - days * 86_400_000);
 async function world() {
   const at = await machine('A', await temp());
   await seed(at.vault);
-  const workspace = await open(at, { plugins: [...youtubePlugins(), rssPlugin((url, context) => fetchText(url, context.signal)) as unknown as SourcePlugin] });
+  const workspace = await open(at, { plugins: [
+    ...youtubePlugins(), webPlugin((url, context) => fetchPage(url, context.signal)), rssPlugin((url, context) => fetchFeed(url, context.signal)) as unknown as SourcePlugin,
+  ] });
   const options = {
     collector: workspace.collector, jobs: workspace.jobs, subscriptions: workspace.subscriptions.all(), schedule: workspace.schedule,
   };
@@ -50,14 +52,13 @@ describe('RSS on the shared routes (R11-T9)', () => {
     const w = await world();
     const id = subscriptionId(feeds.url('/feed.xml'));
 
-    const recognition = (await w.send('POST', '/api/url-recognitions', { url: feeds.url('/') })).body.recognition;
+    const recognition = (await w.send('POST', '/api/url-recognitions', { url: feeds.url('/'), intent: 'subscribe' })).body.recognition;
     expect(recognition).toMatchObject({
       status: 'ready', sourceType: 'rss', kind: 'feed', kindLabel: 'RSS', target: { id, title: '【合成】部落格', url: feeds.url('/feed.xml') },
       actions: [{ id: 'subscribe', label: '訂閱網站', request: { method: 'POST', path: '/api/subscriptions', body: { url: feeds.url('/feed.xml') } } }],
     });
     expect((await w.send('POST', '/api/subscription-previews', { url: feeds.url('/') })).body.preview)
       .toMatchObject({ type: 'rss', subscription: null, settings: { intervalMinutes: 60, backfillDays: 7, backfillMaxItems: 30, documentStatus: 'published' } });
-    expect(await w.send('POST', '/api/items', { url: feeds.url('/1') })).toMatchObject({ status: 400, body: { error: { code: 'invalid_url' } } });
 
     const added = await w.settled((await w.send('POST', '/api/subscriptions', { url: feeds.url('/'), settings: { backfillMaxItems: 5 } })).body.job.id);
     expect(added).toMatchObject({ kind: 'rss.feed-add', result: { outcome: 'created' } });

@@ -1,6 +1,6 @@
-// Broken, a saved RSS article loses its formatting, links or images, or keeps scripts and forms.
+// Broken, a saved RSS article or web page loses its formatting or links, keeps scripts and forms, or shows an image it cannot display.
 import { describe, expect, it } from 'vitest';
-import { htmlToMarkdown, htmlToText } from '../../../../src/domain/sources/rss/html.js';
+import { htmlToMarkdown, htmlToText } from '../../../src/domain/content/index.js';
 
 const BASE = 'https://example.com/posts/1';
 
@@ -13,10 +13,15 @@ describe('article HTML as Markdown (R11-T3)', () => {
     )).toBe('## 小標\n\n一段 **粗體** 與 *斜體*。\n\n- 甲\n- 乙\n\n1. 一\n\n```\nconst x = 1;\n```\n\n> 引言');
   });
 
-  it('resolves relative links and images against the base and keeps images as remote images', async () => {
-    expect(await htmlToMarkdown('<p><a href="../about">關於</a> <a href="https://other.example/x">外部</a></p><img src="img/a.png" alt="示意圖">', BASE))
-      .toBe('[關於](https://example.com/about) [外部](https://other.example/x)\n\n![示意圖](https://example.com/posts/img/a.png)');
-    expect(await htmlToMarkdown('<img data-src="/lazy.png" alt="延遲">', BASE)).toBe('![延遲](https://example.com/lazy.png)');
+  it('resolves relative links against the base', async () => {
+    expect(await htmlToMarkdown('<p><a href="../about">關於</a> <a href="https://other.example/x">外部</a></p>', BASE))
+      .toBe('[關於](https://example.com/about) [外部](https://other.example/x)');
+  });
+
+  it('leaves out images and links that only wrap an image, so a document never shows a broken image it cannot remove', async () => {
+    expect(await htmlToMarkdown('<p>前文</p><img src="img/a.png" alt="示意圖"><picture><img data-src="/lazy.png" alt="延遲"></picture>'
+      + '<p><a href="/photo"><img src="/p.png" alt="照片"></a>圖說</p><svg><text>向量</text></svg>', BASE))
+      .toBe('前文\n\n圖說');
   });
 
   it('keeps only the text of links that lead nowhere and leaves out images without an address', async () => {

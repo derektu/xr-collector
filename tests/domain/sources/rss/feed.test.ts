@@ -1,6 +1,6 @@
 // Broken, articles lose their title, link, date or body, or a later check collects them twice.
 import { describe, expect, it } from 'vitest';
-import { looksLikeFeed, parseFeed } from '../../../../src/domain/sources/rss/feed.js';
+import { parseFeed } from '../../../../src/domain/sources/rss/feed.js';
 import { articleKey, subscriptionId } from '../../../../src/domain/sources/rss/server.js';
 import { ARTICLE_KEY_PATTERN } from '../../../../src/domain/sources/rss/shared.js';
 import { atom, rss2 } from '../../../support/synthetic-feeds.js';
@@ -77,10 +77,7 @@ describe('reading RSS 2.0 and Atom (R11-T1)', () => {
     expect(feed.entries.map((entry) => entry.title)).toEqual(['沒日期一', '沒日期二', '有日期']);
   });
 
-  it('tells a feed from a web page and refuses a document that is no feed', () => {
-    expect(looksLikeFeed(rss2('站', []))).toBe(true);
-    expect(looksLikeFeed(atom('站', []))).toBe(true);
-    expect(looksLikeFeed('<!doctype html><html><head></head></html>')).toBe(false);
+  it('refuses a document that is no feed', () => {
     expect(() => parseFeed('<html><body>no</body></html>', FEED)).toThrow(expect.objectContaining({ code: 'feed_invalid' }));
     expect(parseFeed(rss2('', []), FEED).title).toBe('example.com');
   });
