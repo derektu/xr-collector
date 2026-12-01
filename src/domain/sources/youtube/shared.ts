@@ -1,7 +1,7 @@
 import type { SourcePluginDeclaration, SubscriptionDeclaration, UrlCollectionDeclaration } from '../../../shared/sources/source-contract.js';
 import type { SubtitleKind } from './adapter.js';
 import { type CollectionPolicy, YOUTUBE_SETTINGS } from './settings.js';
-import { classifyYouTubeInput, ownsYouTubeInput, parseYouTubeVideoUrl, VIDEO_ID_PATTERN, videoUrl } from './url.js';
+import { ownsYouTubeInput, VIDEO_ID_PATTERN, videoUrl } from './url.js';
 
 export interface YouTubeDocumentMetadata {
   languageCode: string;
@@ -37,16 +37,6 @@ export const youtubeUrlCollection: UrlCollectionDeclaration<CollectionPolicy> & 
     itemCardText: '收集這支影片的字幕，加入知識庫。',
   },
   owns: ownsYouTubeInput,
-  classify(input) {
-    const classified = classifyYouTubeInput(input);
-    return classified.kind === 'video'
-      ? { kind: 'item', ref: { key: classified.video.videoId, url: classified.video.canonicalUrl, title: null } }
-      : { kind: 'subscription', url: classified.url };
-  },
-  parseItem(url) {
-    const video = parseYouTubeVideoUrl(url);
-    return { key: video.videoId, url: video.canonicalUrl, title: null };
-  },
   subscription: {
     targetNoun: '頻道',
     ...YOUTUBE_SETTINGS,

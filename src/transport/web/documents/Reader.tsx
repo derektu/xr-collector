@@ -10,6 +10,7 @@ import {
 import { leaveButtons, readerSaveButtons, type EditSituation, type SaveButton } from './save-actions.js';
 import { Icon } from '../shell/icons.js';
 import { MarkdownBody } from './MarkdownBody.js';
+import { ReaderLinks } from './ReaderLinks.js';
 import { DocumentEditor } from './DocumentEditor.js';
 import { ConfirmLeave } from './ConfirmLeave.js';
 import type { MarkdownEditor } from './markdown-editor.js';
@@ -255,7 +256,7 @@ export function Reader({ id, initial, backLabel, guard, leaving, onBack, onTrash
         ? <p className="add-problem" role="alert" data-testid="reader-save-problem">{saving.message}</p> : null}
       {state.kind === 'trashed' && restoring.failed ? <p className="add-problem" role="alert">{restoring.failed}</p> : null}
       {state.kind === 'trashed' ? <ReaderDocument document={state.document} subscribed={isSubscribed(state.document)} onOpenSource={onOpenSource}
-        body={<div className="reader-body" data-testid="reader-body"><MarkdownBody markdown={state.document.bodyMarkdown} /></div>} /> : null}
+        body={<ReaderLinks><div className="reader-body" data-testid="reader-body"><MarkdownBody markdown={state.document.bodyMarkdown} /></div></ReaderLinks>} /> : null}
       {state.kind === 'ready' && base ? <ReaderDocument document={state.document} subscribed={isSubscribed(state.document)} onOpenSource={onOpenSource}
         title={titleInputField} body={<DocumentEditor markdown={base.bodyMarkdown} editor={editor} onEdited={onBodyEdited} />} /> : null}
       {state.kind === 'new' ? <ReaderDocument document={null} subscribed={false} onOpenSource={onOpenSource}

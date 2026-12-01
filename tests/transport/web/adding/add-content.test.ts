@@ -7,7 +7,7 @@ import { rememberDocumentStatus, settingsFor, subscribeWaitsForSettings } from '
 function recognition(): UrlRecognition {
   return {
     status: 'ready', sourceType: 'youtube', kind: 'channel', kindLabel: 'YouTube 頻道', url: 'https://www.youtube.com/@a', target: null,
-    subscription: null, settings: { intervalMinutes: 60, backfillDays: 7, documentStatus: 'published' }, autoCollection: null, actions: [], login: null, message: null,
+    subscription: null, settings: { intervalMinutes: 60, backfillDays: 7, documentStatus: 'published' }, autoCollection: null, actions: [], login: null, message: null, alternative: null,
   };
 }
 

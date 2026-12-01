@@ -17,11 +17,11 @@ describe('the product\'s source list', () => {
     SOURCES.forEach((source, index) => expect(source.definition).toMatchObject(SOURCE_DECLARATIONS[index]!));
   });
 
-  it('lists the type that owns every web address last, so the first owner of an address is never the catch-all by mistake', () => {
+  it.each(['single', 'subscription'] as const)('lists the %s type that owns every web address last among the types of that capability, so the first owner of an address is never the catch-all by mistake', (capability) => {
     const address = 'https://example.test/any/page';
-    const collecting = SOURCE_DECLARATIONS.filter((declaration) => declaration.urlCollection).map((declaration) => declaration.id);
-    const catchAll = SOURCE_DECLARATIONS.filter((declaration) => declaration.urlCollection?.owns(address, new URL(address))).map((declaration) => declaration.id);
-    expect(catchAll).toEqual([collecting.at(-1)]);
+    const capable = SOURCE_DECLARATIONS.filter((declaration) => declaration.urlCollection?.kinds.some((kind) => kind.capability === capability));
+    const catchAll = capable.filter((declaration) => declaration.urlCollection?.owns(address, new URL(address))).map((declaration) => declaration.id);
+    expect(catchAll).toEqual([capable.at(-1)!.id]);
   });
 
   it('refuses a declared type without a server entry, and a server entry without a declaration', () => {

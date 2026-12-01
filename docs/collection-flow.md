@@ -88,7 +88,7 @@
 
 一個來源限流時，同一通道的其他請求多半也會被限，所以整個通道冷卻：不送任何請求，排隊等通道的請求（包括預覽）立即以 `rate_limited` 失敗。冷卻長度隨連續限流加倍，成功一次或隔得夠久就重來，見 `DEFAULT_COOLDOWN`。冷卻期間，該通道排隊中的工作與新接受的工作都帶 `wait`，其他通道照常。冷卻狀態存在 profile，重啟後沿用。
 
-RSS 的每個 feed 是不同的網站，一個 feed 限流不代表其他 feed 也會，所以 RSS 通道不冷卻（`cooldown: false`）：限流只讓那一個請求失敗，分類為 `retry_next_check`。
+RSS 的每個 feed 是不同的網站，一個 feed 限流不代表其他 feed 也會，所以 RSS 通道不冷卻（`cooldown: false`）：限流只讓那一個請求失敗，分類為 `retry_next_check`。網頁通道同理不冷卻，網頁的限流分類為 `retry_now`，由同一個工作稍後重試。
 
 ### 斷網與睡眠
 

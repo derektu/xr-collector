@@ -1,10 +1,9 @@
-import { CollectorError } from '../../../shared/lib/collector-error.js';
 import type { SourcePluginDeclaration, SubscriptionDeclaration, UrlCollectionDeclaration } from '../../../shared/sources/source-contract.js';
 import { RSS_SETTINGS, type RssSettings } from './settings.js';
 
 export const ARTICLE_KEY_PATTERN = /^[0-9a-f]{16}$/u;
 
-function isWebAddress(url: URL | null): url is URL {
+export function isWebAddress(url: URL | null): url is URL {
   return url !== null && (url.protocol === 'http:' || url.protocol === 'https:');
 }
 
@@ -21,20 +20,6 @@ export const rssUrlCollection: UrlCollectionDeclaration<RssSettings> & { subscri
     itemCardText: '',
   },
   owns: (_input, url) => isWebAddress(url),
-  classify(input) {
-    let url: URL;
-    try {
-      url = new URL(input.trim());
-    } catch {
-      throw new CollectorError('invalid_url', '請輸入有效的網址。');
-    }
-    if (!isWebAddress(url)) throw new CollectorError('unsupported_url', '只支援 http 或 https 網址。');
-    url.hash = '';
-    return { kind: 'subscription', url: url.href };
-  },
-  parseItem() {
-    throw new CollectorError('invalid_url', 'RSS 文章只能透過訂閱收集。');
-  },
   subscription: {
     targetNoun: '網站',
     ...RSS_SETTINGS,

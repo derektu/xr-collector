@@ -10,6 +10,7 @@
 | 工作頁 | [jobs.md](jobs.md) | Web | `subscribe-a-b`、`youtube-cooldown`、`workspace-content`、`rss-rate-limit`、`live-updates` |
 | 文件、閱讀與搜尋 | [documents-reader-search.md](documents-reader-search.md) | Web | `core-journey`、`subscription-remove`、`documents-reader-search`、`document-editing`、`note-writing`、`workspace-content`、`search-normalization`、`live-updates` |
 | RSS | [rss.md](rss.md) | Web | `rss-rate-limit`、`workspace-content` |
+| 收集網頁 | [web-pages.md](web-pages.md) | Web | `workspace-content` |
 | 開始使用 | [onboarding.md](onboarding.md) | Web；原生選擇器需 Electron | `onboarding` |
 | Vault 建立、開啟、匯出與匯入 | [vault-transfer.md](vault-transfer.md) | Web；原生對話框需 Electron | `vault-transfer`、`vault-actions`、`onboarding`、`live-updates` |
 | 選單列／系統匣 | [tray.md](tray.md) | 原生 Desktop（視窗隱藏；部分 scenario 需顯示視窗） | `tray`、`notification-clicks` |
@@ -34,7 +35,7 @@
 
 - 以 `verify.mjs launch --issue <N>` 啟動新的 instance：合成資料、`selected` Vault、空的 profile。
 - `launch` 回傳時 health 成功、搜尋為 `ready`；`state --run <runDir>` 的 `vault.path` 在 run 目錄內。
-- 合成資料：頻道 A（5 支）、B（3 支）、D（3 支，單支加入用）；feed `/feed.xml`、`/atom.xml`、`/blog`。網址見 `launch` 輸出的 `synthetic`。
+- 合成資料：頻道 A（5 支）、B（3 支）、D（3 支，單支加入用）；feed `/feed.xml`、`/atom.xml`、`/blog`；網頁文章 `/news/web-1`。網址見 `launch` 輸出的 `synthetic`。
 - 不操作不是本次啟動的 instance。
 
 ## 操作慣例

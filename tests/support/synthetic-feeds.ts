@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
  */
 export interface Route {
   status?: number;
-  body: string;
+  body: string | Uint8Array;
   contentType?: string;
   delayMs?: number;
 }
@@ -107,4 +107,65 @@ ${entries}
 export function page(title: string, feeds: Array<{ href: string; type?: string }>): string {
   const links = feeds.map((feed) => `<link rel="alternate" type="${feed.type ?? 'application/rss+xml'}" href="${escape(feed.href)}">`).join('');
   return `<!doctype html><html><head><title>${escape(title)}</title>${links}</head><body><p>${escape(title)}</p></body></html>`;
+}
+
+export interface SyntheticWebArticle {
+  title: string;
+  /** `og:site_name`; absent leaves the page without a site name. */
+  siteName?: string;
+  /** `article:published_time`. */
+  publishedAt?: Date;
+  /** `<link rel="canonical">`, possibly relative. */
+  canonical?: string;
+  /** Feeds the page announces, as `page` takes them. */
+  feeds?: Array<{ href: string; type?: string }>;
+  paragraphs: string[];
+}
+
+/**
+ * An article page in the usual shape: metadata in `<meta>` tags, the body in `<article>` between a
+ * navigation bar, an aside and a footer that are not part of it.
+ */
+export function webArticle(article: SyntheticWebArticle): string {
+  const head = [
+    `<title>${escape(article.title)}${article.siteName ? ` | ${escape(article.siteName)}` : ''}</title>`,
+    article.siteName ? `<meta property="og:site_name" content="${escape(article.siteName)}">` : '',
+    article.publishedAt ? `<meta property="article:published_time" content="${article.publishedAt.toISOString()}">` : '',
+    article.canonical ? `<link rel="canonical" href="${escape(article.canonical)}">` : '',
+    ...(article.feeds ?? []).map((feed) => `<link rel="alternate" type="${feed.type ?? 'application/rss+xml'}" href="${escape(feed.href)}">`),
+  ].join('');
+  const body = article.paragraphs.map((paragraph) => `<p>${escape(paragraph)}</p>`).join('');
+  return `<!doctype html><html><head><meta charset="utf-8">${head}</head><body>`
+    + '<nav><a href="/">首頁</a> <a href="/news">新聞</a> <a href="/about">關於我們</a></nav>'
+    + `<article><h1>${escape(article.title)}</h1>${body}</article>`
+    + '<aside><p>熱門文章：其他網站的推薦連結</p></aside><footer><p>© 合成網站</p></footer></body></html>';
+}
+
+/**
+ * An article whose title, site and publish time are only in schema.org JSON-LD, and whose body is
+ * paragraphs of plain `div`s nested several levels deep, with no `<article>` or `<p>`.
+ */
+export function jsonLdArticle(article: { headline: string; publisher: string; publishedAt: Date; paragraphs: string[] }): string {
+  const data = {
+    '@context': 'https://schema.org', '@type': 'NewsArticle', headline: article.headline,
+    datePublished: article.publishedAt.toISOString(), publisher: { '@type': 'Organization', name: article.publisher },
+  };
+  const body = article.paragraphs.map((paragraph) => `<div><div>${escape(paragraph)}</div></div>`).join('');
+  return '<!doctype html><html><head><meta charset="utf-8"><title>untitled</title>'
+    + `<script type="application/ld+json">${JSON.stringify(data)}</script></head><body>`
+    + '<div class="menu"><a href="/">首頁</a></div>'
+    + `<div class="wrap"><div class="main"><div class="content">${body}</div></div></div></body></html>`;
+}
+
+/** A page of navigation links only, with no body text. */
+export function navigationPage(title: string): string {
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${escape(title)}</title></head><body>`
+    + '<nav><ul><li><a href="/a">分類甲</a></li><li><a href="/b">分類乙</a></li><li><a href="/c">分類丙</a></li></ul></nav>'
+    + '<footer><a href="/privacy">隱私權</a></footer></body></html>';
+}
+
+/** `count` paragraphs of about 60 characters each, numbered after `topic`. */
+export function paragraphsAbout(topic: string, count: number): string[] {
+  return Array.from({ length: count }, (_, index) =>
+    `${topic}第 ${index + 1} 段：這是驗證用的合成正文，內容夠長，讓擷取器能把它認成文章主體，並轉成 Markdown 保存下來。`);
 }

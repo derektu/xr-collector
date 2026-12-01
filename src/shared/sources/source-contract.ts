@@ -124,10 +124,6 @@ export interface UrlCollectionDeclaration<S extends SourceSettings = SourceSetti
   jobKindNames: JobKindNames;
   /** Whether the input belongs to this type, decided by syntax alone. */
   owns(input: string, url: URL | null): boolean;
-  /** What an owned address asks for; throws `invalid_url` or `unsupported_url` with the reason. */
-  classify(input: string): InputClass;
-  /** A single item's address as an item; throws `invalid_url` with the reason when it is not one. */
-  parseItem(url: string): ItemRef;
   subscription?: SubscriptionDeclaration<S>;
 }
 
@@ -182,6 +178,10 @@ export interface SubscriptionDefinition<S extends SourceSettings = SourceSetting
 }
 
 export interface UrlCollectionDefinition<S extends SourceSettings = SourceSettings> extends Omit<UrlCollectionDeclaration<S>, 'subscription'> {
+  /** What an owned address asks for; throws `invalid_url` or `unsupported_url` with the reason. */
+  classify(input: string): InputClass;
+  /** A single item's address as an item; throws `invalid_url` with the reason when it is not one. */
+  parseItem(url: string): ItemRef;
   classifyFailure(error: { code: string }): FailureClass;
   pacing: PacingDeclaration | null;
   subscription?: SubscriptionDefinition<S>;
@@ -202,6 +202,14 @@ export interface SourceLogin {
   status(): 'signed_in' | 'required';
 }
 
+/**
+ * What reading an item's address before collecting it found: the item as its page names it, whose `url`
+ * is the address to collect; or that the address is a subscription source rather than an item.
+ */
+export type ItemPreview =
+  | { kind: 'item'; ref: ItemRef; subscribable: boolean }
+  | { kind: 'subscription' };
+
 export interface SubscriptionPlugin<S extends SourceSettings = SourceSettings> extends SubscriptionDefinition<S> {
   resolveTarget(url: string, context: RequestContext): Promise<SubscriptionTarget>;
   /** The target's items, newest first; the core stops reading once it has what one check needs. */
@@ -210,6 +218,8 @@ export interface SubscriptionPlugin<S extends SourceSettings = SourceSettings> e
 
 export interface UrlCollectionPlugin<S extends SourceSettings = SourceSettings> extends Omit<UrlCollectionDefinition<S>, 'subscription'> {
   captureItem(ref: ItemRef, context: RequestContext): Promise<CapturedItem>;
+  /** Reads an item's address once before it is collected; a type without it is recognized from the address alone. */
+  previewItem?(ref: ItemRef, context: RequestContext): Promise<ItemPreview>;
   login?: SourceLogin;
   subscription?: SubscriptionPlugin<S>;
 }

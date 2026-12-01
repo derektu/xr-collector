@@ -6,7 +6,7 @@ App Shell 負責側欄的頂層頁面（訂閱、文件、工作、記錄，垃�
 
 來源類型的加入方式見 [架構](architecture.md#來源類型與-plugin)：宣告在 `src/app/plugins/declarations.ts`，server 項目在 `src/app/plugins/index.ts`，圖示在 `src/transport/web/plugins.tsx` 的 `SOURCE_ICONS`，徽章顏色在 `src/transport/web/plugins.css`。畫面上與類型有關的文字、類型標籤、辨識卡片標題與新增訂閱選單都由宣告產生，新類型不需要改 Shell。
 
-網址辨識由 `src/domain/sources/source-types.ts` 依 plugin 的 `owns` 與 `classify` 產生，回傳的 `UrlRecognition` 在 `actions` 中帶著要送出的 HTTP 請求；新增對話框與 Agent 照原樣送出這個請求，所以新類型的網址種類不需要畫面分支。宣告 `requiresLogin: true` 的類型在辨識前就回 `status: 'login_required'`。`GET /api/source-types` 對 UI 與 Agent 提供各類型的 `id`、`label`、`icon`、`kinds`、`requiresLogin` 與 `settings`。
+網址辨識由 `src/domain/sources/source-types.ts` 依 plugin 的 `owns` 與 `classify` 產生；新增對話框依 `mode` 送出意圖（`url` 是 `collect`，訂閱對話框是 `subscribe`），只有具備對應能力的類型會接手。回傳的 `UrlRecognition` 在 `actions` 中帶著要送出的 HTTP 請求，`alternative` 指出同一網址用另一個意圖時接手的種類，畫面據此顯示「改為訂閱」；新增對話框與 Agent 照原樣送出這個請求，所以新類型的網址種類不需要畫面分支。宣告 `requiresLogin: true` 的類型在辨識前就回 `status: 'login_required'`。`GET /api/source-types` 對 UI 與 Agent 提供各類型的 `id`、`label`、`icon`、`kinds`、`requiresLogin` 與 `settings`。
 
 ## 新增選單
 

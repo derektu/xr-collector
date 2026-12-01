@@ -4,10 +4,9 @@ import { mkdir, readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
-import { fetchText } from '../../../../src/domain/sources/rss/http.js';
 import { memoryJobRecords } from '../../../../src/app/runtime/job-records.js';
 import { PacingGate, type PacingEvent } from '../../../../src/domain/pacing/pacing-gate.js';
-import { createRssPlugin, FEED_CACHE_MS, rssDefinition, rssPlugin, subscriptionId } from '../../../../src/domain/sources/rss/server.js';
+import { createRssPlugin, FEED_CACHE_MS, fetchFeed, rssDefinition, rssPlugin, subscriptionId } from '../../../../src/domain/sources/rss/server.js';
 import type { PluginRuntime } from '../../../../src/shared/sources/source-contract.js';
 import type { SourcePlugin } from '../../../../src/shared/sources/source-contract.js';
 import { MarkdownVault } from '../../../../src/domain/vault/markdown-vault.js';
@@ -33,7 +32,7 @@ afterEach(async () => {
 // External: RSS 2.0 dates follow RFC 822, which carries whole seconds.
 const now = Math.floor(Date.now() / 1000) * 1000;
 const ago = (days: number) => new Date(now - days * 86_400_000);
-const plugins = (): SourcePlugin[] => [...youtubePlugins(), rssPlugin((url, context) => fetchText(url, context.signal)) as unknown as SourcePlugin];
+const plugins = (): SourcePlugin[] => [...youtubePlugins(), rssPlugin((url, context) => fetchFeed(url, context.signal)) as unknown as SourcePlugin];
 
 const BLOG: SyntheticArticle[] = [
   { title: '【合成】全文文章', guid: 'post-3', link: '/posts/3', publishedAt: ago(1), content: '<h2>小標</h2><p>正文 <a href="/about">關於</a></p><table><tr><th>欄</th></tr><tr><td>值</td></tr></table>' },
@@ -202,15 +201,15 @@ describe('a site that limits requests', () => {
       return value;
     };
     const source = rssPlugin(async (url, context) => {
-      if (!limited || !url.endsWith('/a.xml')) return fetchText(url, context.signal);
+      if (!limited || !url.endsWith('/a.xml')) return fetchFeed(url, context.signal);
       reads += 1;
       if (reads % 2 === 1) {
         ageRead = true;
-        return fetchText(url, context.signal);
+        return fetchFeed(url, context.signal);
       }
       feeds.set('/a.xml', { status: 429, body: 'slow down' });
       try {
-        return await fetchText(url, context.signal);
+        return await fetchFeed(url, context.signal);
       } finally {
         feeds.set('/a.xml', { body: limitedBody });
       }

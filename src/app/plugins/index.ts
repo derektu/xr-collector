@@ -4,12 +4,15 @@ import { PacingGate, pacingOptionsFromEnv, pacingStateFile } from '../../domain/
 import type { SourceDefinition, SourceEntry, SourcePlugin, SourcePluginDeclaration } from '../../shared/sources/source-contract.js';
 import { SOURCE_DECLARATIONS } from './declarations.js';
 import { subscriptionFileExchange } from '../../domain/subscriptions/index.js';
-import { createNotePlugin, createRssPlugin, noteDefinition, rssDefinition, createYouTubePlugin, youtubeDefinition } from '../../domain/sources/server-entries.js';
+import {
+  createNotePlugin, createRssPlugin, createWebPlugin, createYouTubePlugin, noteDefinition, rssDefinition, webDefinition, youtubeDefinition,
+} from '../../domain/sources/server-entries.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
 
 const SERVER_ENTRIES: Readonly<Record<string, SourceEntry>> = {
   youtube: { definition: youtubeDefinition, create: createYouTubePlugin },
   note: { definition: noteDefinition, create: createNotePlugin },
+  web: { definition: webDefinition, create: createWebPlugin },
   rss: { definition: rssDefinition as SourceDefinition, create: createRssPlugin },
 };
 

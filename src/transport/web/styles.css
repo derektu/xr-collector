@@ -176,6 +176,7 @@ dialog::backdrop { background:var(--overlay); }
 .card-kind { display:flex; align-items:center; gap:6px; color:var(--text-muted)!important; font-size:12px!important; }
 .recognition-card.problem .card-kind { color:var(--warning)!important; font-weight:600; }
 .card-title { display:flex; flex-wrap:wrap; align-items:center; gap:8px; overflow-wrap:anywhere; color:var(--primary)!important; font-size:16px!important; font-weight:600; }
+.card-alternative .inline-link { margin-left:8px; }
 .dialog-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:10px; }
 .confirm-dialog { width:min(440px, calc(100vw - 32px)); padding:22px; }
 .confirm-dialog h2 { margin:0; font-size:17px; }
@@ -432,6 +433,13 @@ dialog::backdrop { background:var(--overlay); }
 .reader-body pre { padding:14px; overflow:auto; border-radius:6px; background:var(--card); }
 .reader-body pre code { padding:0; background:transparent; }
 .reader-body table { border-collapse:collapse; }
+.reader-body a { color:var(--accent); text-decoration:underline; text-decoration-color:color-mix(in srgb, var(--accent) 45%, transparent); text-decoration-thickness:1px; text-underline-offset:3px; }
+.reader-body a:hover,.reader-links.opening .reader-body a { text-decoration-color:var(--accent); }
+.reader-links.opening .reader-body a { cursor:pointer; }
+.reader-links { position:relative; }
+.link-tip { position:absolute; z-index:2; max-width:min(320px, calc(100% - 16px)); padding:7px 10px; border:1px solid var(--border); border-radius:8px; background:var(--card); color:var(--text-body); font-size:13px; line-height:1.45; box-shadow:0 4px 14px rgba(0,0,0,.18); pointer-events:none; }
+.link-tip-url { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--primary); }
+.link-tip-how { display:block; color:var(--text-muted); font-size:12px; }
 .reader-body th,.reader-body td { padding:6px 10px; border:1px solid var(--border); }
 .reader-missing p { color:var(--secondary); line-height:1.7; }
 .reader-article.editing .reader-header { margin-bottom:22px; padding-bottom:0; border-bottom:0; }

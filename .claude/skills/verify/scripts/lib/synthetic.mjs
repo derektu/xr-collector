@@ -31,8 +31,8 @@ export function articles(prefix, count, now = Date.now()) {
 
 /**
  * The catalog every synthetic launch starts with: channels A (5 videos) and B (3) to subscribe to,
- * channel D whose videos are collected one at a time, an RSS 2.0 feed, an Atom feed, and a page that
- * announces the RSS feed.
+ * channel D whose videos are collected one at a time, an RSS 2.0 feed, an Atom feed, a page that
+ * announces the RSS feed, and a web article that announces it too.
  */
 export function defaultCatalog(now = Date.now()) {
   return {
@@ -44,6 +44,10 @@ export function defaultCatalog(now = Date.now()) {
       '/feed.xml': { kind: 'rss2', title: '【合成】RSS 部落格', articles: articles('RSS 部落格', 4, now) },
       '/atom.xml': { kind: 'atom', title: '【合成】Atom 部落格', articles: articles('Atom 部落格', 3, now) },
       '/blog': { kind: 'page', title: '【合成】部落格首頁', feeds: [{ href: '/feed.xml' }] },
+      '/news/web-1': {
+        kind: 'article', title: '【合成】網頁文章', siteName: '【合成】新聞', publishedAt: new Date(now - DAY).toISOString(),
+        canonical: '/news/web-1', feeds: [{ href: '/feed.xml' }],
+      },
     },
   };
 }

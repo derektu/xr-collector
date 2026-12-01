@@ -3,7 +3,7 @@ import path from 'node:path';
 import { articles, channel, idle } from '../scripts/lib/index.mjs';
 
 export const name = 'workspace-content';
-export const title = '單篇類型切換、工作操作、RSS 設定、刪除後分頁與搜尋不可用';
+export const title = '單篇類型切換、工作操作、RSS 設定、刪除後分頁、搜尋不可用與加入網頁';
 export const covers = [
   'collect-add',
   'collect-mismatch',
@@ -24,6 +24,7 @@ export const covers = [
   'rss-add-page',
   'rss-articles',
   'rss-settings',
+  'web-add',
 ];
 
 export async function run({ instance, page, record, waitFor }) {
@@ -251,5 +252,20 @@ export async function run({ instance, page, record, waitFor }) {
     } finally {
       await page.unroute(pattern);
     }
+  });
+
+  await scenario('CONTENT-7', '加入一篇網頁文章，文件出現在列表', async ({ expect, shot }) => {
+    await add(instance.feedsOrigin + '/news/web-1?utm_source=verify');
+    const web = await waitFor(
+      async () => (await instance.api('/api/documents?sourceType=web')).documents.find((x) => x.title === '【合成】網頁文章') ?? null,
+      'web page collected'
+    );
+    expect(web.sourceUrl === instance.feedsOrigin + '/news/web-1', '網頁文件的來源是去掉追蹤參數的 canonical 網址',
+      { id: 'web.source-url', expected: instance.feedsOrigin + '/news/web-1', actual: web.sourceUrl });
+    await go('/documents');
+    const row = page.locator(`a.document-row[href="/documents/${encodeURIComponent(web.id)}"]`);
+    await row.waitFor();
+    expect((await row.count()) === 1, '網頁文件出現在文件列表');
+    await shot('web-listed');
   });
 }

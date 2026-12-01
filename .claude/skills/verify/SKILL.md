@@ -1,6 +1,6 @@
 ---
 name: verify
-description: 以使用者的方式操作 XR Collector（local-first 的 YouTube 字幕／RSS 收集桌面 App）並留下證據。Web 模式（Mac）用 headless Playwright 操作隔離的 runtime 與合成資料，需要 Electron 或平台能力時用 Playwright _electron 背景模式（Mac 與 Windows），也能啟動 npm run package:mac 的 .app 與 npm run package:win 的 .exe。驗證票的 scenario、確認畫面或 API 行為、驗證打包版、Windows 驗收、截圖交付、重現使用者回報的問題時使用。
+description: 以使用者的方式操作 XR Collector（local-first 的 YouTube 字幕／RSS／網頁收集桌面 App）並留下證據。Web 模式（Mac）用 headless Playwright 操作隔離的 runtime 與合成資料，需要 Electron 或平台能力時用 Playwright _electron 背景模式（Mac 與 Windows），也能啟動 npm run package:mac 的 .app 與 npm run package:win 的 .exe。驗證票的 scenario、確認畫面或 API 行為、驗證打包版、Windows 驗收、截圖交付、重現使用者回報的問題時使用。
 ---
 
 # verify：操作 XR Collector 並留證據
@@ -43,8 +43,8 @@ node .claude/skills/verify/scripts/verify.mjs launch --issue 91 --evidence /tmp/
 
 | `--data` | YouTube | RSS |
 | --- | --- | --- |
-| `synthetic`（預設） | 合成頻道，讀 `catalog.json`，不連網 | 真的 RSS plugin，讀這個 instance 在 feeds port 提供的合成 feed |
-| `real` | yt-dlp＋Deno，連 YouTube | 真的 plugin 讀網路上的 feed |
+| `synthetic`（預設） | 合成頻道，讀 `catalog.json`，不連網 | 真的 RSS 與網頁 plugin，讀這個 instance 在 feeds port 提供的合成 feed 與網頁 |
+| `real` | yt-dlp＋Deno，連 YouTube | 真的 plugin 讀網路上的 feed 與網頁 |
 
 **Vault 模式**：`selected`（預設）建立 Vault 並寫進 profile 的 `vault-selection.json`，與使用者選過 Vault 的狀態相同，開啟其他知識庫可用。`fixed` 走 `XR_COLLECTOR_VAULT`，開啟其他知識庫顯示「這次啟動指定了固定的知識庫位置」。`none` 不建立 Vault，畫面從 Onboarding 開始。
 
@@ -53,6 +53,7 @@ node .claude/skills/verify/scripts/verify.mjs launch --issue 91 --evidence /tmp/
 - 頻道 A（`@verify-a`，5 支）、B（`@verify-b`，3 支）：訂閱用。
 - 頻道 D（`@verify-d`，3 支，影片 `vD000000001`…）：單支加入用。
 - feed：`<feedsOrigin>/feed.xml`（RSS 2.0，4 篇）、`/atom.xml`（Atom，3 篇）、`/blog`（以 `<link rel="alternate">` 宣告 `/feed.xml` 的網頁）。
+- 網頁：`<feedsOrigin>/news/web-1`（一般文章，宣告 `/feed.xml`）。`feeds` 的 `kind: 'article'` 是文章頁、`kind: 'nav'` 是只有導覽的頁面，格式見 `scripts/server.mts` 開頭。
 - 失敗注入：在流程中以 `instance.updateCatalog(c => { c.youtube.failVideo = '<id>'; })` 改 `catalog.json`，server 每次請求重讀。欄位：`youtube.failListing`（頻道 ID，列出影片失敗）、`youtube.failVideo`（影片 ID，收集失敗）、`youtube.rateLimitNext`（下一次收集回 `rate_limited`，YouTube 通道開始冷卻）、`youtube.captureDelayMs`（每支收集的時間，預設 600 ms）、`feeds["/path"].status`。新增影片或文章同樣改 catalog。
 - 停住與放行：「進行中」「冷卻中」要持續多久由流程決定，不靠調慢或固定秒數。設下列旗標停住，改回來放行：`youtube.holdCaptures`（收集停在送出前，YouTube 請求通道保持空閒，key `capture:<影片 ID>`）、`youtube.endCooldown`（冷卻持續到它為 true，key `cooldown`）、`updates.holdPayload`（更新檔傳到 62 % 停住，key `payload`）、`feeds["/path"].hold`（feed 等放行才回應，回應內容在放行時讀，key `feed:/path`）、`holdRetries`（到期的工作重試等放行，key `retry`）。`instance.held()` 讀 run 目錄的 `held.json`，回傳目前停住的請求數 `{ <key>: 數量 }`，流程等請求真的停住再操作。
 
@@ -153,7 +154,7 @@ node $V flows run --desktop --visible --issue 91 --label visible     # 有 visib
 - **同時執行**：`--jobs <N>`（預設 1，最多等於 slot 數 10）讓最多 N 支流程同時跑，每支仍是自己的 instance 與 slot，依列出順序開始；Desktop 流程獨自執行，前面的流程結束才開始，後面的等它結束。一支失敗或中途丟出例外不影響其他流程跑完。N 大於 1 時每行 log 以 `[<流程名>]` 開頭。slot 被其他 run 佔滿時，流程等 slot 空出來。結束時印出通過的支數與失敗的流程名。
 - **時間上限**：整個 `flows run` 有時間上限，超過時結束還在跑的流程與它們啟動的 server、Electron、Meilisearch，exit code 為 1；上限、收拾範圍與已知限制見 [專案驗證設定](../../../docs/project-validation.md#自動檢查)。
 - **核心旅程**：`core-journey` 一次走過訂閱、文件頁新增單支影片、來源篩選與搜尋、閱讀、列表暫停與恢復、閱讀頁刪除確認；`subscription-remove` 是移除訂閱保留文件的資料安全代表。其他流程不重複斷言它們已斷言的操作。
-- **內容操作**：`workspace-content` 串接訂閱入口的類型切換、失敗工作重試／移除、RSS 設定、RSS 刪除與最後一頁刪除回退、搜尋不可用；從空的合成 instance 執行，文件數足以驗到第二頁。
+- **內容操作**：`workspace-content` 串接訂閱入口的類型切換、失敗工作重試／移除、RSS 設定、RSS 刪除與最後一頁刪除回退、搜尋不可用、加入網頁文章；從空的合成 instance 執行，文件數足以驗到第二頁。
 - **斷言讀什麼**：比對 API 的值與產品元素的 `data-*`（例如狀態的 `data-phase`、文件摘要的 `data-mode`／`data-total`、檢查紀錄的 `data-job`），不比對整句中文；文字與排版規則放在下層的單元測試。外觀（焦點框、置中、背景延伸、tooltip 位置、窄視窗換行）不在流程裡斷言。
 - **等畫面換狀態**：等的是只有新狀態才有的標記，通常是讀取那段畫面的元素自己的 `data-phase` 之類屬性，標記與內容由同一次 render 寫入，看到標記時內容也已經是新狀態。前後兩個狀態都有的按鈕或元素不能當訊號，它在畫面換之前就已經成立。
 - **流程的形式**：export `name`、`title`、`covers`（涵蓋的功能地圖子功能 ID），與 `run({ instance, page, openPage, record, waitFor, observeFor })`。每支流程各自 launch 一個合成資料的 instance，跑完就 stop。export `desktop = true` 的流程改以 `launchElectron` 啟動受測 checkout 的開發版 Electron，視窗隱藏：`instance` 是 Electron 的 handle（`api()` 經 App 自己的 API），`page` 是主視窗，沒有 `openPage`，`visible` 是視窗是否在畫面上。視窗隱藏時，`windowState()` 的 `shown` 記錄 App 最後一次顯示或隱藏視窗，`shownIn(state, visible)` 以它判斷；視窗在畫面上時，`visible` 也必須一致，否則兩種答案都不成立。需要畫面上視窗的檢查（聚焦、最小化還原）只在 `visible` 時執行，所在 scenario 列進流程的 `visibleScenarios`；`flows run --desktop --visible` 以顯示的視窗跑這些流程，視窗會跳出來，先提醒使用者，並和其他會跳視窗的驗證集中一次跑。`openPage(route)` 另開分頁，console error 一併收集。頁面未捕捉的例外（`pageerror`）讓流程失敗；console error 只記錄。`results.json` 在 server 停止或 App 結束之後才寫，收尾失敗時記為 `cleanupError`，流程不通過。共用的輔助在 `flows/lib/`：`files.mjs` 改 App 擁有的檔案時寫暫存檔再 rename，App 不會讀到寫了一半的檔；`watch.mjs` 在頁內以 MutationObserver 記錄畫面每一次變化（取樣函式只讀 DOM），`status-sequence.mjs` 判斷訂閱狀態序列與工作頁分區，`document-ids.mjs` 從 `instance.state()` 分別讀出 API、Vault、垃圾桶、索引的文件 ID 與已清除紀錄，`requests.mjs` 的 `pageTurn(page)` 等頁面處理完呼叫前已到達的回應（證明晚到的回應沒有改變畫面時，之後再檢查），`recordRequests(page, method, prefix)` 記錄頁面送出的請求，證明取消之類的操作什麼都沒送，`agentClient(instance)` 以 run 自己的金鑰呼叫 Agent 埠；`scripts/lib/drive.mjs` 的 `painted(page)` 等頁面套用目前的樣式、轉場結束後再截圖。合成資料的 run 裡，寫入 run 目錄的 `schedule-trigger` 會立刻觸發一次排程輪詢，輪詢結束後 server 把同一個值寫進 `schedule-trigger.done`，流程等這個值，不用固定時間等輪詢。
@@ -209,12 +210,12 @@ node $V snapshot --run <runDir> --name N91-overview --route /documents [--theme 
 node $V state --run <runDir>
 ```
 
-網址含 `?`，在 zsh 必須加引號。`seed` 走 `POST /api/url-recognitions` 再執行辨識結果提供的 `subscribe`／`collect` 動作，與新增對話框送出的請求相同。`snapshot` 存 `<name>.png` 與 `<name>.state.json`（`apiState`）。
+網址含 `?`，在 zsh 必須加引號。`seed` 走 `POST /api/url-recognitions`（`intent` 是 `subscribe` 或 `collect`）再執行辨識結果提供的 `subscribe`／`collect` 動作，與新增對話框送出的請求相同。`snapshot` 存 `<name>.png` 與 `<name>.state.json`（`apiState`）。
 
 ### 畫面上的穩定把手
 
 - 頁面根元素 `page-sources`／`page-documents`／`page-jobs`／`page-activity`／`page-settings`／`page-reader`／`page-source-detail`；側欄 `nav-sources`、`nav-documents`、`nav-jobs`、`nav-activity`、`nav-settings`。路由 `/`、`/documents`、`/documents/<id>`、`/jobs`、`/activity`、`/settings`、`/sources/<type>/<id>`。
-- 新增：訂閱頁 `add-subscription` → `add-item-youtube-channel`／`add-item-rss-feed`；文件頁 `add-document` → `add-item-url`。對話框 `add-dialog`、`add-url`、`add-confirm`（文字「加入」或「訂閱」且 enabled 才可按）、`add-mismatch`、`add-switch`、`add-unsupported`。
+- 新增：訂閱頁 `add-subscription` → `add-item-youtube-channel`／`add-item-rss-feed`；文件頁 `add-document` → `add-item-url`。對話框 `add-dialog`、`add-url`、`add-confirm`（文字「加入」或「訂閱」且 enabled 才可按）、`add-mismatch`、`add-switch`、`add-unsupported`；單篇卡片的標題 `recognition-title`，網頁宣告 feed 時的 `add-alternative` 與 `add-alternative-switch`（`data-switch-to` 是切換後的對話框）。
 - 其餘見各功能檔。優先用 `data-testid` 與 role＋名稱，不用座標。
 
 ### 原生 Desktop（Electron）

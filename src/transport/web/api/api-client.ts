@@ -34,7 +34,7 @@ import type {
   SubscriptionDetail,
   SubscriptionList,
 } from '../../../shared/subscriptions/subscription-types.js';
-import type { RecognitionAction, SourceTypeInfo, UrlRecognition } from '../../../shared/sources/source-info-types.js';
+import type { RecognitionAction, RecognitionIntent, SourceTypeInfo, UrlRecognition } from '../../../shared/sources/source-info-types.js';
 import type {
   LoginStartupStatus,
   AgentConnection,
@@ -299,8 +299,8 @@ export const api = {
     return (await call(API_ROUTES.sourceTypes)).sourceTypes;
   },
 
-  async recognizeUrl(url: string, signal?: AbortSignal): Promise<UrlRecognition> {
-    return (await call(API_ROUTES.recognizeUrl, { body: { url }, signal })).recognition;
+  async recognizeUrl(url: string, intent: RecognitionIntent, signal?: AbortSignal): Promise<UrlRecognition> {
+    return (await call(API_ROUTES.recognizeUrl, { body: { url, intent }, signal })).recognition;
   },
 
   performAction(action: RecognitionAction): Promise<unknown> {

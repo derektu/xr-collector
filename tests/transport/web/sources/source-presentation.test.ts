@@ -202,7 +202,7 @@ describe('source presentation (T-09)', () => {
     const recognition: UrlRecognition = {
       status: 'ready', sourceType: 'youtube', kind: 'video', kindLabel: 'YouTube 影片', url: 'https://www.youtube.com/watch?v=aaaaaaaaaaa',
       target: { id: 'aaaaaaaaaaa', title: null, url: 'https://www.youtube.com/watch?v=aaaaaaaaaaa' },
-      subscription: null, settings: null, autoCollection: null, actions: [collect], login: null, message: null,
+      subscription: null, settings: null, autoCollection: null, actions: [collect], login: null, message: null, alternative: null,
     };
     const answer = { input: 'youtu.be/aaaaaaaaaaa', recognition };
     expect(currentRecognition(answer, '  youtu.be/aaaaaaaaaaa ')).toEqual({ recognition, primary: collect });

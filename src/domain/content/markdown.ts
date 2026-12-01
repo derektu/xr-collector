@@ -9,6 +9,8 @@ const DROPPED = new Set(['script', 'style', 'noscript', 'template', 'form', 'inp
 
 const EMBEDDED = new Set(['iframe', 'video', 'audio']);
 
+const IMAGES = new Set(['img', 'picture', 'svg']);
+
 export async function htmlToMarkdown(html: string, base: string): Promise<string> {
   if (!html.trim()) return '';
   const tree = unified().use(rehypeParse, { fragment: true }).parse(html);
@@ -30,7 +32,7 @@ function prepare(parent: Root | Element, base: string): void {
       if (child.type === 'text') children.push(child);
       continue;
     }
-    if (DROPPED.has(child.tagName)) continue;
+    if (DROPPED.has(child.tagName) || IMAGES.has(child.tagName)) continue;
     if (child.tagName === 'table' && isComplexTable(child)) {
       children.push(...tableRows(child, base));
       continue;
@@ -50,12 +52,8 @@ function prepare(parent: Root | Element, base: string): void {
       }
       child.properties.href = href;
     }
-    if (child.tagName === 'img') {
-      const source = absolute(child.properties.src, base) ?? absolute(child.properties.dataSrc, base);
-      if (!source) continue;
-      child.properties.src = source;
-    }
     prepare(child, base);
+    if (child.tagName === 'a' && !textOf(child).trim()) continue;
     children.push(child);
   }
   parent.children = children as never;

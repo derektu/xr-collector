@@ -15,6 +15,7 @@ import type {
 import { youtubeSource, type CapturedTranscript, type DiscoveredYouTubeVideo, type RequestOptions, type YouTubeSource } from './adapter.js';
 import type { CollectionPolicy } from './settings.js';
 import { youtubeDeclaration, youtubeUrlCollection, type YouTubeDocumentMetadata } from './shared.js';
+import { classifyYouTubeInput, parseYouTubeVideoUrl } from './url.js';
 import { YtDlpCapture } from './ytdlp-capture.js';
 import { YtDlpChannelSource } from './ytdlp-channel-source.js';
 
@@ -55,6 +56,16 @@ const YOUTUBE_SUBSCRIPTION: SubscriptionDefinition<CollectionPolicy> = {
 
 const YOUTUBE_COLLECTION: UrlCollectionDefinition<CollectionPolicy> & { subscription: SubscriptionDefinition<CollectionPolicy> } = {
   ...youtubeUrlCollection,
+  classify(input) {
+    const classified = classifyYouTubeInput(input);
+    return classified.kind === 'video'
+      ? { kind: 'item', ref: { key: classified.video.videoId, url: classified.video.canonicalUrl, title: null } }
+      : { kind: 'subscription', url: classified.url };
+  },
+  parseItem(url) {
+    const video = parseYouTubeVideoUrl(url);
+    return { key: video.videoId, url: video.canonicalUrl, title: null };
+  },
   classifyFailure: (error) => FAILURES[error.code] ?? 'skip',
   pacing: YOUTUBE_PACING,
   subscription: YOUTUBE_SUBSCRIPTION,
