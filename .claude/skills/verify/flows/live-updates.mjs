@@ -110,11 +110,11 @@ export async function run({ instance, page, record, waitFor }) {
       return current.indexed === vault.documents && current.vault === vault.documents;
     }, 'search card counts after the deletions');
     const shownSearch = await searchCounts();
-    const index = (await instance.state()).index.indexes.find((candidate) => candidate.uid === 'documents');
+    const { index } = await instance.state();
     const expectedSearch = { indexed: vault.documents, vault: vault.documents, engine: vault.documents };
-    const actualSearch = { ...shownSearch, engine: index?.numberOfDocuments ?? null, api: { indexed: search.indexedDocuments, vault: search.vaultDocuments } };
+    const actualSearch = { ...shownSearch, engine: index.documents ?? null, api: { indexed: search.indexedDocuments, vault: search.vaultDocuments } };
     expect(shownSearch.indexed === vault.documents && shownSearch.vault === vault.documents && search.vaultDocuments === vault.documents
-      && index?.numberOfDocuments === vault.documents, '不離開設定，搜尋卡、搜尋狀態 API 與引擎實際索引數都等於文件數', {
+      && index.documents === vault.documents, '不離開設定，搜尋卡、搜尋狀態 API 與搜尋資料庫的文件數都等於文件數', {
       id: 'live.search-counts', expected: expectedSearch, actual: actualSearch,
     });
     await shot('settings-counts');

@@ -1,6 +1,6 @@
 // Guards the developer, not the user.
-// The port slots: verify runs take ten groups of four ports inside the registry's 7250–7289, dev
-// instances six groups of three of their own, and no port belongs to both. A claim takes a slot whose
+// The port slots: verify runs take ten slots of three ports inside the registry's 7250–7289, dev
+// instances six slots of two of their own, and no port belongs to both. A claim takes a slot whose
 // lock names a PID that no longer runs and passes over a slot whose holder still runs; a dev start
 // gets back the slot its worktree had last time while it is free.
 import { readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -24,7 +24,7 @@ afterAll(() => rmSync(home, { recursive: true, force: true }));
 describe('port slots', () => {
   it('give verify 7250–7289 and dev its own ports, never sharing one', () => {
     const verify = portsOf(VERIFY_POOL);
-    expect(verify).toHaveLength(40);
+    expect(verify).toHaveLength(30);
     expect(Math.min(...verify)).toBe(7250);
     expect(Math.max(...verify)).toBe(7289);
     const all = [...verify, ...portsOf(DEV_POOL)];

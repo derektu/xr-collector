@@ -36,7 +36,6 @@ const runtime = await startCollectorServer({
       resolve: async () => ({ id: 'UC-runtime', title: 'Runtime', url: 'https://www.youtube.com/channel/UC-runtime' }),
       listVideos: async () => [],
     },
-    searchBinary: 'unused',
     searchLexicon: 'unused',
     searchData: path.join(profilePath, 'search'),
     exportFolder: path.join(profilePath, 'exports'),

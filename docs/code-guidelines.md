@@ -31,7 +31,7 @@ lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](buildin
 | 不直接用 `setTimeout`、`setInterval`（含經 `globalThis`、`window`、`global`、`self`）、`timers` 模組或 Playwright 的 `waitForTimeout`。範圍是 `src`、`tests`、`scripts` 與 `.claude/skills/verify` | lint（`xr-collector/no-timers`） |
 | 產品程式需要時間時（排程、節流、重試間隔、心跳），由呼叫端傳入 `src/shared/lib/time.ts` 的 `Timers`（`after`、`every`），預設 `systemTimers`；不該讓 Node 程序撐著的計時用 `backgroundTimers`。測試傳入自己控制的計時器（`tests/support/timers.ts`） | lint |
 | 外部操作的期限用同檔的 `deadline(ms, reason?)`，它回傳到期中止的 signal；`AbortSignal.timeout` 也是計時器，同樣禁用 | lint |
-| 輪詢外部狀態（程序起來或結束、Meilisearch task、檔案鎖放開）用同檔的 `waitUntil(check, { interval, timeout, label })`，到上限以帶 label 的錯誤結束。`retryOn` 指定哪些錯誤算「還沒好」，到上限時丟出最後一個這類錯誤。時間模組不提供 sleep | lint |
+| 輪詢外部狀態（程序起來或結束、檔案鎖放開）用同檔的 `waitUntil(check, { interval, timeout, label })`，到上限以帶 label 的錯誤結束。`retryOn` 指定哪些錯誤算「還沒好」，到上限時丟出最後一個這類錯誤。時間模組不提供 sleep | lint |
 | 畫面等使用者的計時（停止打字後再查、通知自動消失、hover 延遲關閉）用 `src/transport/web/infra/timing.ts` 的 `useDebouncedValue`、`useTimeout` | lint 擋下直接計時 |
 | 測試的等待方式見 [專案驗證設定](project-validation.md#自動檢查) | lint 擋下睡眠；`tests/tooling/test-waits.test.ts` 擋下直接輪詢與個別上限 |
 | `scripts/` 經 `scripts/lib/wait.mjs` 的 `waitFor`、`deadline`、`raceWithTimeout` 等待；verify skill 的腳本經 `.claude/skills/verify/scripts/lib/wait.mjs`，證明一段時間內某件事沒有發生的觀察窗用其中具名的 `observeFor(ms)`。兩份 `wait.mjs` 各自獨立，不互相 import | lint |

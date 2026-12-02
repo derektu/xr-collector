@@ -16,7 +16,7 @@ Electron 啟動本機 Fastify Web Server，載入 React 畫面；Web 開發模�
 | `src/domain/sources` | 來源類型：網址辨識的分派（`source-types.ts`）、跨類型的訂閱列表（`source-catalog.ts`）、收集前讀取項目網址的預覽（`item-preview.ts` 的 `itemPreviewer`，不建立工作，runtime 交給辨識網址的 route），以及每個類型在自己子目錄的 plugin：`youtube/`（網址辨識、字幕處理、收集設定與 yt-dlp 實作）、`web/`（網址正規化與 key、canonical 的採用規則、網頁的預覽與擷取）、`rss/`（feed 解析、訂閱與收集設定）、`note/`（使用者寫的筆記：沒有網址與收集，只宣告文件類型、ID 格式與名稱）。`index.ts` 匯出跨類型的辨識與列表，server 經它使用來源而不依賴任何一個類型；各類型的 server 入口由 `server-entries.ts` 匯出，只有產品來源清單 `app/plugins` 引用；各類型的宣告由 `declarations.ts` 匯出，這個入口不含 Node 程式，Web 也引用 |
 | `src/domain/vault` | 分成三部分：`documents/` 是 Vault 裡的文件，`exchange/` 是匯出檔與匯入，根目錄是知識庫的建立、選擇、開啟與操作鎖。文件保存與索引（`collector.ts` 的 `Collector`，實作收集工作使用的 `DocumentCollector`，經 `src/shared/documents/document-vault.ts` 的介面讀寫文件與垃圾桶）、Markdown 保存、編輯與垃圾桶（`markdown-vault.ts`；frontmatter 的最小改寫在 `document-edit.ts`，編輯正文時照抄沒改的區塊在 `markdown-blocks.ts`；`documents/` 與 `.trash/` 的檔案、已清除紀錄 `purged-documents.ts`、保留天數 `trash-settings.ts`）、知識庫操作鎖、匯出檔、以較新為準的匯入合併（`vault-merge.ts`）、兩階段的原地套用匯入（`vault-import.ts`：先把要寫入的檔案解開到 Vault 內的暫存資料夾，再逐一改名放到位）。對外入口以三個物件為主：`DeviceVaults`（`device-vaults.ts`：裝置選擇的 Vault、啟動時要開哪個 Vault 與 Onboarding 時的建立、匯入、開啟，連同失敗時的清除）、`openVault`（`opened-vault.ts`：讀出 Vault ID、刪除中斷的匯入留下的 `.xr-collector-import-*` 暫存資料夾，交出服務要用的檔案、文件與 `Collector`）、`VaultOperations`（`vault-operations.ts`：持有知識庫操作鎖與等待套用的匯入比對，在鎖下執行使用中 Vault 的匯出、匯入（比對、備份後原地套用、更新搜尋索引）、建立新的知識庫與開啟其他知識庫；操作結束時等工作紀錄寫出才回報結束）。另外匯出預設的匯出與備份目錄（`exportFolder`、`backupFolder`）、匯出檔名（`exportFileName`），以及 route 與 runtime 用到的型別。需要其他領域模組的部分（建服務、停服務、重排排程、寫活動記錄與工作紀錄）由 `src/app/runtime/vault-workspace.ts` 建立 `VaultOperations` 時傳入的 `OperationsHost` 物件提供 |
 | `src/domain/content` | 讀網頁內容，RSS 與網頁類型共用：`fetch.ts` 以 GET 下載文字內容（User-Agent、Accept 與可讀的媒體類型由呼叫端指定，拒絕的回應以呼叫端的錯誤碼回報；逾時與大小上限是這裡的常數）、`article.ts` 先以 rehype-parse（照 HTML 規格的 parser）解析再序列化，交給 linkedom 建文件，以 Mozilla Readability 擷取正文與 metadata（標題、網站名稱、發布時間），canonical 與宣告的 feed 另外讀取；正文不到 `MIN_ARTICLE_CHARACTERS` 字時改用頁面 JSON-LD 的 `articleBody`（`linked-data.ts`），也不夠時以 `no_content` 失敗、`markdown.ts` 把 HTML 轉成 Markdown、`feeds.ts` 找出頁面宣告的 feed 與判斷內容是不是 feed |
-| `src/domain/search` | Meilisearch 子程序、索引狀態、查詢與重建、索引版本 |
+| `src/domain/search` | SQLite 搜尋索引與它的 worker thread、索引狀態、查詢與重建、索引版本 |
 | `src/domain/activity` | 裝置活動記錄。`activity-log.ts` 只負責事件的儲存、遮蔽、保留與事件 ID：ID 開頭的序號由記錄發出，開啟時從保留中的事件的最大序號接續；`activity-views.ts` 依事件寫入時就帶著的欄位與事件目錄，提供原始分頁與檢查摘要。事件種類與摘要的顯示規則（是否列出、是否列為檢查底下的子列、預設嚴重度）列在 `src/shared/activity/event-catalog.ts`，目錄沒有的種類 typecheck 失敗。收集工作的紀錄只把事件交給活動記錄，不持有它；兩者在 `src/app/runtime/job-records.ts` 組合，記錄補上工作後來得知的標題。不屬於任何工作的 Vault 事件（訂閱、排程、文件與垃圾桶的操作）以 `src/shared/activity/activity-types.ts` 的 `VaultEvent` 表示；`vault-events.ts` 的 `vaultEventRecorder` 依 Vault 的路徑與 ID 建立記錄函式（`VaultEventRecorder`），補上 Vault、把事件交給活動記錄。`src/app/runtime/vault-workspace.ts` 為每個 Vault 建立一個，交給訂閱服務、排程與 `Collector`，它們只依賴 shared 的型別與傳入的函式 |
 | `src/domain/pacing` | 依請求群組排隊、間隔與冷卻的請求通道 |
 | `src/domain/log` | 裝置的程式 log：`openCollectorLog` 交出寫入（`LogWriter`）與讀取（`LogReader`），寫入前遮蔽機密、同時印到 stdout／stderr，檔案與輪替見 [儲存與搜尋](storage-and-search.md)。程序裡只有一份，由 Electron 與開發 server 的組裝處建立後傳給 runtime 與各服務；畫面經只在 UI listener 註冊的 `POST /api/device/log` 寫入，UI 與已授權 Agent 經 `GET /api/device/logs` 讀取 |
@@ -34,9 +34,9 @@ Electron 啟動本機 Fastify Web Server，載入 React 畫面；Web 開發模�
 
 ## 機密遮蔽
 
-兩個 listener 送出的每個文字回應（JSON 或字串，不論是否宣告 content-type）與變動事件中，process 持有的已知機密（Agent 金鑰、Meilisearch 金鑰）都經 `src/shared/lib/redact.ts` 遮蔽，不論來自哪個 route、hook 或沒有對應 route 的回應；Agent 連線資料的成功回應依設計交出金鑰（API 表標 `revealsSecret` 的 route，錯誤回應照常遮蔽），檔案下載與 UI 頁面原樣送出。出口只比對已知機密的字面值，文件內容與網址裡像憑證的字（`bearer`、`?key=`）照原樣送出；憑證樣式（Authorization、cookie、帶密鑰的網址參數）在可能帶外部程式輸出的訊息產生處遮蔽：錯誤回應、工作錯誤、活動記錄、通知與搜尋引擎的啟動失敗。
+兩個 listener 送出的每個文字回應（JSON 或字串，不論是否宣告 content-type）與變動事件中，process 持有的已知機密（Agent 金鑰）都經 `src/shared/lib/redact.ts` 遮蔽，不論來自哪個 route、hook 或沒有對應 route 的回應；Agent 連線資料的成功回應依設計交出金鑰（API 表標 `revealsSecret` 的 route，錯誤回應照常遮蔽），檔案下載與 UI 頁面原樣送出。出口只比對已知機密的字面值，文件內容與網址裡像憑證的字（`bearer`、`?key=`）照原樣送出；憑證樣式（Authorization、cookie、帶密鑰的網址參數）在可能帶外部程式輸出的訊息產生處遮蔽：錯誤回應、工作錯誤、活動記錄、通知與搜尋索引的啟動失敗。
 
-Agent 金鑰在讀出與重設時登記為已知機密；搜尋引擎每次啟動都產生新金鑰，並在啟動時登記。這些訊息遮蔽後再截到長度上限：訊息保留開頭；診斷輸出保留結尾，因為工具把讓它停下的錯誤印在最後。
+Agent 金鑰在讀出與重設時登記為已知機密。這些訊息遮蔽後再截到長度上限：訊息保留開頭；診斷輸出保留結尾，因為工具把讓它停下的錯誤印在最後。
 
 ## 本機網頁的存取
 
@@ -82,10 +82,10 @@ Scheduler 涵蓋所有來源類型的訂閱，到期時經 `SubscriptionService`
 
 ## Runtime binary 與資料
 
-搜尋採 Meilisearch 官方 release binary（版本、asset URL、bytes 與 SHA-256 釘在 `src/domain/search/meilisearch-runtime-pins.json`），由程式管理獨立子程序，監聽 loopback 上隨機分配的 port 並使用隨機 key。App 啟動引擎前執行 `--version`，與 pin 的版本不同時搜尋維持不可用；binary 本身由下載時的 SHA-256 核對保證，App 執行時不核對 bytes 或簽章。啟動前會結束同一 database 上一次執行被強制結束時留下的引擎：database 旁的 pid 檔記錄引擎的程序編號，在 macOS 上，該程序仍在、且 `ps` 讀到的執行檔名稱與引擎相同時結束它；pid 檔隨後刪除，紀錄讀不懂或程序已不是引擎時只刪 pid 檔。Windows 上 libuv 把子程序放進 job object，App 不論怎麼結束都會帶走引擎，所以只刪 pid 檔。每個 Vault 的 database 路徑帶索引版本，版本規則見 [儲存與搜尋](storage-and-search.md#索引版本)。中文查詢的命中範圍由 App 的搜尋正規化、contiguous fragment 查詢與 COCT 詞庫決定；引擎的分詞影響相關度排序，見 [儲存與搜尋](storage-and-search.md#搜尋投影)。
+搜尋索引是每個 Vault 一份的 SQLite 資料庫（FTS5），經 `node:sqlite` 在 server 程序的 worker thread 裡開啟與存取，查詢與重建不佔住主執行緒；App 不啟動搜尋子程序。每個 Vault 的資料庫路徑帶索引版本，版本規則見 [儲存與搜尋](storage-and-search.md#索引版本)。命中範圍與排序由 App 的搜尋正規化、兩字一組的片段索引、COCT 詞庫切出的詞索引與英文查詢規則決定，見 [儲存與搜尋](storage-and-search.md#搜尋投影)。
 
-yt-dlp、Deno 與 Meilisearch 都由 `prepare:runtime` 下載固定版本並核對 SHA-256。Windows 的 Meilisearch 依賴 `vcruntime140.dll`，安裝包附帶 repo 內釘住版本、經 Microsoft 簽章核對的 app-local 副本。終端使用者不需安裝任何 runtime。yt-dlp 採官方資料夾版（執行檔與 `_internal`），放在 runtime 目錄的 `yt-dlp/` 下：單一執行檔版每次執行都要先解壓到新的暫存目錄，系統又會檢查這些新檔案，每次呼叫因此多花數秒。
+yt-dlp 與 Deno 都由 `prepare:runtime` 下載固定版本並核對 SHA-256。終端使用者不需安裝任何 runtime。yt-dlp 採官方資料夾版（執行檔與 `_internal`），放在 runtime 目錄的 `yt-dlp/` 下：單一執行檔版每次執行都要先解壓到新的暫存目錄，系統又會檢查這些新檔案，每次呼叫因此多花數秒。
 
 文件、搜尋與 UI 使用來源無關的文件欄位（文件 ID、來源類型與來源內 ID、publisher、日期），來源專屬資訊放在各自的欄位區塊，例如 YouTube 的字幕語言；篩選以來源類型與 publisher ID 進行，不依賴顯示名稱。
 
-Vault 保存正式文件與可攜設定；搜尋 database 是裝置上的可重建資料。profile、憑證與連線資訊不隨匯出檔交換。格式與恢復責任分別見 [文件格式](document-format.md)、[儲存與搜尋](storage-and-search.md)；原生驗證、CI 與建置方式見 [專案驗證設定](project-validation.md)。
+Vault 保存正式文件與可攜設定；搜尋資料庫是裝置上的可重建資料。profile、憑證與連線資訊不隨匯出檔交換。格式與恢復責任分別見 [文件格式](document-format.md)、[儲存與搜尋](storage-and-search.md)；原生驗證、CI 與建置方式見 [專案驗證設定](project-validation.md)。

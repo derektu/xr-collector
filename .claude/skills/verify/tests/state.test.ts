@@ -1,13 +1,15 @@
 // Guards the developer and the user's secrets.
 // What `state` reads from a run's folders: the Vault's documents with frontmatter and content hash,
-// its other files by format, the profile's records with credentials redacted and without
-// Meilisearch's own files, and nothing written while reading. The API of a stopped run is never
-// read, even when another server answers on its port, and document pages stop when nextOffset does
-// not move forward.
+// its other files by format, the profile's records with credentials redacted and without the
+// search database's files, the document IDs in the search database of the selected Vault, and
+// nothing written while reading. The API of a stopped run is never read, even when another server
+// answers on its port, and document pages stop when nextOffset does not move forward.
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { apiState, readState } from '../scripts/lib/state.mjs';
 import { cleanUp, temp } from './support.js';
@@ -33,7 +35,20 @@ function snapshot(root: string) {
   });
 }
 
-/** A stopped Web run: run.json naming a port nothing listens on, a profile and the Vault it selects. */
+/** Where the runtime keeps the search database of `vault` in `profile`. */
+const searchDatabase = (profile: string, vault: string) =>
+  path.join(profile, `search-${createHash('sha256').update(vault).digest('hex').slice(0, 16)}-v2.sqlite`);
+
+/** A closed search database in WAL mode holding `ids`. */
+function writeSearchDatabase(file: string, ids: string[]) {
+  const db = new DatabaseSync(file);
+  db.exec('pragma journal_mode = wal; create table docs (rowid integer primary key, id text unique not null, ord integer not null)');
+  const insert = db.prepare('insert into docs (id, ord) values (?, ?)');
+  ids.forEach((id, ord) => insert.run(id, ord));
+  db.close();
+}
+
+/** A stopped Web run: run.json naming a port nothing listens on, a profile, the Vault it selects and its search database. */
 function stoppedRun() {
   const runDir = temp('state');
   const vault = path.join(runDir, 'vault');
@@ -49,8 +64,8 @@ function stoppedRun() {
   write(path.join(profile, 'jobs', 'jobs.json'), '{"jobs":[{"id":"j1","state":"done"}]}');
   write(path.join(profile, 'jobs', 'events', '2026-10-23.jsonl'), '{"event":"queued"}\n{"event":"done"}\n');
   write(path.join(profile, 'broken.json'), '{"half":');
-  write(path.join(profile, 'search-0123', 'data.mdb'), 'meilisearch');
-  write(path.join(profile, 'search-0123.pid'), '1');
+  writeSearchDatabase(searchDatabase(profile, vault), ['youtube:b', 'kind:one']);
+  write(searchDatabase(profile, vault).replace(/\.sqlite$/u, '-state.json'), '{"state":"ready"}');
   return { runDir, vault, profile };
 }
 
@@ -79,6 +94,30 @@ describe('readState', () => {
     expect(state.profile.files['jobs/events/2026-10-23.jsonl']).toEqual([{ event: 'queued' }, { event: 'done' }]);
     expect(state.profile.files['broken.json']).toEqual({ error: expect.any(String) });
     expect(state.profile.other).toEqual([]);
+    expect(state.index).toEqual({ file: searchDatabase(profile, vault), documents: 2, ids: ['kind:one', 'youtube:b'] });
+  });
+
+  it('reads the search database while the app holds it open, including writes not yet checkpointed', async () => {
+    const { runDir, vault, profile } = stoppedRun();
+    const app = new DatabaseSync(searchDatabase(profile, vault));
+    try {
+      app.exec("pragma wal_autocheckpoint = 0; insert into docs (id, ord) values ('rss:c', 2)");
+      expect((await stoppedState(runDir)).index).toMatchObject({ documents: 3, ids: ['kind:one', 'rss:c', 'youtube:b'] });
+    } finally {
+      app.close();
+    }
+  });
+
+  it('reports the index as unavailable, without creating it, when the selected Vault has no search database', async () => {
+    const { runDir, profile } = stoppedRun();
+    const other = path.join(runDir, 'other-vault');
+    write(path.join(profile, 'vault-selection.json'), JSON.stringify({ path: other }));
+    const before = snapshot(runDir);
+
+    const state = await stoppedState(runDir);
+
+    expect(state.index).toEqual({ unavailable: expect.stringContaining('search has not opened this Vault') });
+    expect(snapshot(runDir)).toEqual(before);
   });
 
   it('redacts persistent profile credentials from readState and CLI state output', async () => {
@@ -103,7 +142,7 @@ describe('readState', () => {
     expect(JSON.parse(cli).profile.files['agent-settings.json']).toEqual(state.profile.files['agent-settings.json']);
   });
 
-  it('reports a stopped run\'s API and index as unavailable, even when another server answers on its port', async () => {
+  it('reports a stopped run\'s API as unavailable, even when another server answers on its port', async () => {
     const { runDir } = stoppedRun();
     const requests: string[] = [];
     const other = createServer((request, response) => {
@@ -116,7 +155,6 @@ describe('readState', () => {
     try {
       const state = await readState(runDir);
       expect(state.api).toEqual({ unavailable: expect.stringContaining('the run is not running') });
-      expect(state.index).toEqual({ unavailable: expect.stringContaining('no Meilisearch process') });
       expect(requests).toEqual([]);
     } finally {
       await new Promise((resolve) => other.close(resolve));

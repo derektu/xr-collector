@@ -19,9 +19,6 @@ const jobSections = () => Object.fromEntries([...document.querySelectorAll('sect
 /** The sidebar's jobs badge text, or '' when it is not shown; runs inside the page. */
 const badgeText = (page) => page.evaluate(() => document.querySelector('[data-testid="jobs-badge"]')?.textContent?.trim() ?? '');
 
-/** Meilisearch keys are the document IDs in base64url. */
-const fromIndexKey = (key) => Buffer.from(key, 'base64url').toString('utf8');
-
 const difference = (a, b) => [...a].filter((value) => !b.has(value)).sort();
 
 export async function run({ instance, page, openPage, record, waitFor }) {
@@ -143,11 +140,10 @@ export async function run({ instance, page, openPage, record, waitFor }) {
     const api = { onlyInApi: difference(apiIds, vaultIds), onlyInVault: difference(vaultIds, apiIds) };
     expect(!api.onlyInApi.length && !api.onlyInVault.length, 'API 的文件與 Vault 的文件一一對應', { id: 'api.matches-vault', expected: { onlyInApi: [], onlyInVault: [] }, actual: api });
 
-    const index = state.index.indexes?.find((entry) => entry.uid === 'documents') ?? state.index.indexes?.[0];
-    const indexIds = new Set((index?.keys ?? []).map(fromIndexKey));
+    const indexIds = new Set(state.index.ids ?? []);
     const searchable = { onlyInIndex: difference(indexIds, vaultIds), onlyInVault: difference(vaultIds, indexIds) };
-    expect(index !== undefined && !searchable.onlyInIndex.length && !searchable.onlyInVault.length, '索引的文件與 Vault 的文件一一對應',
-      { id: 'index.matches-vault', expected: { onlyInIndex: [], onlyInVault: [] }, actual: index ? searchable : state.index });
+    expect(state.index.ids !== undefined && !searchable.onlyInIndex.length && !searchable.onlyInVault.length, '索引的文件與 Vault 的文件一一對應',
+      { id: 'index.matches-vault', expected: { onlyInIndex: [], onlyInVault: [] }, actual: state.index.ids ? searchable : state.index });
 
     const jobs = state.profile.files?.['jobs/jobs.json']?.jobs;
     const unfinished = (jobs ?? []).filter((job) => job.state === 'queued' || job.state === 'running').map((job) => `${job.kind} ${job.state}`);

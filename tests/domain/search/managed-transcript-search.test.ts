@@ -1,6 +1,5 @@
 // Broken, search results drift from the Vault, missing documents or showing deleted ones.
 import { describe, expect, it } from 'vitest';
-import path from 'node:path';
 import { MAX_PENDING_REMOVALS } from '../../../src/domain/search/managed-transcript-search.js';
 import type { SavedDocument } from '../../../src/shared/documents/document-types.js';
 import {
@@ -8,9 +7,6 @@ import {
   type SearchBackend,
   type SearchStateStore,
 } from '../../../src/domain/search/managed-transcript-search.js';
-import { indexKey, MeilisearchBackend } from '../../../src/domain/search/meilisearch-backend.js';
-import { loadSearchLexicon } from '../../../src/domain/search/search-lexicon.js';
-import { PRODUCT_SOURCES } from '../../support/product-sources.js';
 import { recordingLog } from '../../support/log.js';
 
 const documents: SavedDocument[] = [
@@ -44,7 +40,6 @@ const documents: SavedDocument[] = [
 
 function fakeBackend(current: boolean, rebuilt: SavedDocument[][]): SearchBackend {
   return {
-    initialize: async () => undefined,
     count: async () => documents.length,
     isCurrent: async () => current,
     replaceAll: async (items) => {
@@ -121,184 +116,6 @@ describe('ManagedTranscriptSearch', () => {
     });
     await expect(search.search({ query: '字幕' })).rejects.toMatchObject({ code: 'search_unavailable' });
   });
-
-  it('keys documents by their full ID and filters by stable source and publisher IDs', async () => {
-    const requests: Array<{ url: string; method: string; body: unknown }> = [];
-    const fakeFetch: typeof fetch = async (input, init) => {
-      const url = String(input);
-      const method = init?.method ?? 'GET';
-      const body = typeof init?.body === 'string' ? JSON.parse(init.body) : null;
-      requests.push({ url, method, body });
-
-      if (url.endsWith('/indexes/documents') && method === 'GET') {
-        return Response.json({ uid: 'documents', primaryKey: 'key' });
-      }
-      if (url.endsWith('/indexes/documents/settings') && method === 'PATCH') {
-        return Response.json({ taskUid: 1 }, { status: 202 });
-      }
-      if (url.endsWith('/tasks/1')) {
-        return Response.json({ uid: 1, status: 'succeeded', error: null });
-      }
-      if (url.includes('/indexes/documents/documents?fields=key,contentHash')) {
-        return Response.json({ results: [], total: 0 });
-      }
-      if (url.endsWith('/indexes/documents/documents') && method === 'DELETE') {
-        return Response.json({ taskUid: 1 }, { status: 202 });
-      }
-      if (url.endsWith('/indexes/documents/documents') && method === 'PUT') {
-        return Response.json({ taskUid: 1 }, { status: 202 });
-      }
-      if (url.endsWith('/indexes/documents/search') && method === 'POST') {
-        return Response.json({
-          hits: [{
-            id: documents[0]!.id,
-            type: 'Transcript',
-            sourceType: 'youtube',
-            sourceId: documents[0]!.sourceId,
-            sourceUrl: documents[0]!.sourceUrl,
-            title: documents[0]!.title,
-            publisherId: 'channel-1',
-            publisherName: '測試頻道',
-            publishedAt: documents[0]!.publishedAt,
-            collectedAt: documents[0]!.collectedAt,
-            status: 'published',
-            youtube: documents[0]!.youtube,
-            bodyMarkdown: '關鍵字出現在這裡',
-            _matchesPosition: { searchBodyMarkdown: [{ start: 0, length: 9 }] },
-          }],
-          totalHits: 41,
-          facetDistribution: { status: { published: 41 } },
-          page: 3,
-          hitsPerPage: 20,
-        });
-      }
-      return Response.json({ message: `Unexpected request: ${method} ${url}` }, { status: 500 });
-    };
-    const backend = new MeilisearchBackend({
-      sources: PRODUCT_SOURCES,
-      baseUrl: 'http://127.0.0.1:7177',
-      apiKey: 'test-master-key-at-least-16-bytes',
-      fetch: fakeFetch,
-    });
-    const search = new ManagedTranscriptSearch(backend, async () => documents, recordingLog());
-    await search.start();
-
-    const settings = requests.find(({ url, method }) => url.endsWith('/settings') && method === 'PATCH')?.body as Record<string, unknown>;
-    expect(settings).toEqual({
-      searchableAttributes: ['searchTitle', 'searchPublisherName', 'searchBodyMarkdown'],
-      filterableAttributes: ['id', 'sourceType', 'publisherId', 'publishedAtEpoch', 'status'],
-      pagination: { maxTotalHits: 10_000 },
-    });
-    expect(settings).not.toHaveProperty('localizedAttributes');
-
-    const indexed = requests.find(({ url, method }) => url.endsWith('/documents') && method === 'PUT')?.body as Array<{
-      key: string; searchTitle: string; searchPublisherName: string; searchBodyMarkdown: string;
-    }>;
-    expect(indexed.map(({ key }) => key)).toEqual(documents.map(({ id }) => indexKey(id)));
-    expect(Buffer.from(indexed[0]!.key, 'base64url').toString()).toBe('youtube:dQw4w9WgXcQ');
-    expect(indexed[0]).toMatchObject({
-      searchTitle: '第一支影片', searchPublisherName: '測試頻道', searchBodyMarkdown: '第一份字幕',
-    });
-
-    const result = await search.search({
-      query: '關鍵字',
-      sourceType: 'youtube',
-      publisherId: 'channel-1',
-      publishedFrom: '2026-09-01',
-      publishedTo: '2026-09-30',
-      offset: 40,
-      limit: 20,
-    });
-
-    expect(result).toEqual({
-      hits: [{
-        id: 'youtube:dQw4w9WgXcQ',
-        type: 'Transcript',
-        sourceType: 'youtube',
-        sourceId: 'dQw4w9WgXcQ',
-        sourceUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
-        title: '第一支影片',
-        publisher: { id: 'channel-1', name: '測試頻道' },
-        publishedAt: '2026-09-01T00:00:00.000Z',
-        collectedAt: '2026-09-17T00:00:00.000Z',
-        status: 'published',
-        youtube: { languageCode: 'zh-Hant', languageName: '繁體中文', subtitleKind: 'manual' },
-        snippet: '<mark>關鍵字</mark>出現在這裡',
-      }],
-      total: 41,
-      statusCounts: { draft: 0, published: 41 },
-      offset: 40,
-      limit: 20,
-    });
-    const searchRequest = requests.find(({ url, body }) => url.endsWith('/search')
-      && (body as { q?: unknown } | null)?.q === '關鍵字');
-    expect(searchRequest?.body).toMatchObject({
-      q: '關鍵字',
-      matchingStrategy: 'all',
-      page: 3,
-      hitsPerPage: 20,
-      filter: [
-        'sourceType = "youtube"',
-        'publisherId = "channel-1"',
-        'publishedAtEpoch >= 1788220800000',
-        'publishedAtEpoch <= 1790812799999',
-      ],
-      showMatchesPosition: true,
-      facets: ['status'],
-    });
-
-    await search.search({ query: '關鍵字', sourceType: 'youtube', publisherId: 'none' });
-    expect(requests.filter(({ url }) => url.endsWith('/search')).at(-1)?.body).toMatchObject({
-      filter: ['sourceType = "youtube"', 'publisherId IS NULL'],
-    });
-  });
-
-  it('gives different source types with the same source ID different keys', () => {
-    expect(indexKey('youtube:abc')).not.toBe(indexKey('rss:abc'));
-  });
-
-  it('requests match positions only for the final mixed-query page', async () => {
-    const document = { ...documents[0]!, bodyMarkdown: 'AI半導體供應鏈' };
-    const searchRequests: Array<Record<string, unknown>> = [];
-    const fakeFetch: typeof fetch = async (input, init) => {
-      const url = String(input);
-      const method = init?.method ?? 'GET';
-      const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {};
-      if (url.endsWith('/documents') && ['DELETE', 'PUT'].includes(method)) return Response.json({ taskUid: 1 });
-      if (url.endsWith('/tasks/1')) return Response.json({ uid: 1, status: 'succeeded', error: null });
-      if (url.endsWith('/search')) {
-        searchRequests.push(body);
-        if ((body.attributesToRetrieve as string[]).length === 1) {
-          return Response.json({ hits: [{ id: document.id }], totalHits: 1 });
-        }
-        return Response.json({
-          hits: [{
-            id: document.id, type: document.type, sourceType: document.sourceType,
-            sourceId: document.sourceId, sourceUrl: document.sourceUrl, title: document.title,
-            publisherId: document.publisher?.id ?? null, publisherName: document.publisher?.name ?? null,
-            publishedAt: document.publishedAt, collectedAt: document.collectedAt,
-            youtube: document.youtube, bodyMarkdown: document.bodyMarkdown,
-            _matchesPosition: { searchBodyMarkdown: [{ start: 0, length: 2 }] },
-          }],
-          totalHits: 1,
-        });
-      }
-      return Response.json({ message: `Unexpected request: ${method} ${url}` }, { status: 500 });
-    };
-    const backend = new MeilisearchBackend({
-      sources: PRODUCT_SOURCES,
-      baseUrl: 'http://127.0.0.1:7177', apiKey: 'test-master-key-at-least-16-bytes', fetch: fakeFetch,
-      lexicon: await loadSearchLexicon(path.resolve('resources/search/coct-main.txt')),
-    });
-    await backend.replaceAll([document]);
-    expect((await backend.search({ query: '半導 ai' })).total).toBe(1);
-
-    expect(searchRequests).toHaveLength(3);
-    expect(searchRequests.slice(0, 2).map((request) => request.q)).toEqual(['半導 ai', 'ai']);
-    for (const request of searchRequests.slice(0, 2)) expect(request).not.toHaveProperty('showMatchesPosition');
-    expect(searchRequests[2]).toMatchObject({ q: 'ai', showMatchesPosition: true, matchingStrategy: 'all' });
-    expect(searchRequests[2]!.filter).toEqual([`id IN [${JSON.stringify(document.id)}]`]);
-  });
 });
 
 function recordingBackend(initial: SavedDocument[]) {
@@ -306,7 +123,6 @@ function recordingBackend(initial: SavedDocument[]) {
   const calls = { removes: [] as string[][], excludes: [] as string[][], rebuilds: 0 };
   let removeFails = false;
   const backend: SearchBackend = {
-    initialize: async () => undefined,
     count: async () => held.size,
     isCurrent: async (items) => items.length === held.size && items.every((item) => held.has(item.id)),
     replaceAll: async (items) => { calls.rebuilds += 1; held.clear(); for (const item of items) held.set(item.id, item); },

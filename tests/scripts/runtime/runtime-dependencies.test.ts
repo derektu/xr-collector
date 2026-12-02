@@ -12,16 +12,14 @@ afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { rec
 
 const sha256 = (value: string): string => createHash('sha256').update(value).digest('hex');
 
-it('keeps every production archive and CRT checksum as a full SHA-256 pin', async () => {
+it('keeps every production archive checksum as a full SHA-256 pin', async () => {
   const pins = JSON.parse(await readFile(path.resolve('scripts/runtime/runtime-dependency-pins.json'), 'utf8')) as {
     targets: Record<string, { ytDlp: { sha256: string }; deno: { sha256: string } }>;
-    windowsCrt: { sha256: string };
   };
   for (const target of Object.values(pins.targets)) {
     expect(target.ytDlp.sha256).toMatch(/^[0-9a-f]{64}$/u);
     expect(target.deno.sha256).toMatch(/^[0-9a-f]{64}$/u);
   }
-  expect(pins.windowsCrt.sha256).toMatch(/^[0-9a-f]{64}$/u);
 });
 
 it('repairs a changed runtime file from the verified archive cache', async () => {

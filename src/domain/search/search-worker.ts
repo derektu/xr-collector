@@ -1,0 +1,57 @@
+import { parentPort, workerData } from 'node:worker_threads';
+import { SearchIndex } from './search-index.js';
+import { loadSearchLexicon } from './search-lexicon.js';
+
+export interface SearchWorkerData {
+  databasePath: string;
+  lexiconPath: string;
+}
+
+export type SearchCalls = Pick<SearchIndex, 'count' | 'countCurrent' | 'clear' | 'insert' | 'remove' | 'search' | 'close'>;
+export type SearchMethod = keyof SearchCalls;
+export type SearchWorkerRequest = { [M in SearchMethod]: { id: number; method: M; args: Parameters<SearchCalls[M]> } }[SearchMethod];
+export type SearchWorkerReply = { id: number; value: unknown } | { id: number; error: string };
+export type SearchWorkerStart = { ready: true } | { ready: false; error: string };
+
+const port = parentPort!;
+const { databasePath, lexiconPath } = workerData as SearchWorkerData;
+const index = await openIndex();
+
+if (index) {
+  port.on('message', (request: SearchWorkerRequest) => {
+    try {
+      port.postMessage({ id: request.id, value: handle(index, request) } satisfies SearchWorkerReply);
+    } catch (error) {
+      port.postMessage({ id: request.id, error: messageOf(error) } satisfies SearchWorkerReply);
+    }
+    if (request.method === 'close') port.close();
+  });
+}
+
+async function openIndex(): Promise<SearchIndex | null> {
+  try {
+    const opened = SearchIndex.open(databasePath, await loadSearchLexicon(lexiconPath));
+    port.postMessage({ ready: true } satisfies SearchWorkerStart);
+    return opened;
+  } catch (error) {
+    port.postMessage({ ready: false, error: messageOf(error) } satisfies SearchWorkerStart);
+    port.close();
+    return null;
+  }
+}
+
+function handle(index: SearchIndex, request: SearchWorkerRequest): unknown {
+  switch (request.method) {
+    case 'count': return index.count();
+    case 'countCurrent': return index.countCurrent(...request.args);
+    case 'clear': return index.clear();
+    case 'insert': return index.insert(...request.args);
+    case 'remove': return index.remove(...request.args);
+    case 'search': return index.search(...request.args);
+    case 'close': return index.close();
+  }
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}

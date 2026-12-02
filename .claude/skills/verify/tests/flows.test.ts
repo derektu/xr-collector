@@ -36,7 +36,7 @@ describe('recorder', () => {
 
   it('fails a run whose cleanup failed or whose page threw, though every scenario passed', async () => {
     evidence = await mkdtemp(path.join(os.tmpdir(), 'xr-recorder-after-'));
-    for (const extra of [{ cleanupError: 'The app exited with Meilisearch still running' }, { pageErrors: ['TypeError: x is undefined'] }]) {
+    for (const extra of [{ cleanupError: 'The app did not quit within 60 seconds' }, { pageErrors: ['TypeError: x is undefined'] }]) {
       const record = recorder({ issue: '235', evidence, checkout: '/test', data: 'synthetic' }, {});
       await record.scenario('AFTER-1', 'scenario passed', async ({ expect: check }) => check(true, 'scenario passed', { id: 'x.y', expected: true, actual: true }));
       expect(await record.finish(extra)).toBe(false);

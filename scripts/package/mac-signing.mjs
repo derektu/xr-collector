@@ -406,9 +406,7 @@ export async function signStagedMacRuntimes({ appPath, sourceBin, identitySha1, 
   const bin = path.join(appPath, 'Contents/Resources/bin');
   const dependencyManifestPath = path.join(bin, 'runtime-dependencies.json');
   const sourceDependencyManifestPath = path.join(sourceBin, 'runtime-dependencies.json');
-  const [dependencyManifest, sourceDependencyManifest, meiliManifest] = await Promise.all([
-    readJson(dependencyManifestPath), readJson(sourceDependencyManifestPath), readJson(path.join(sourceBin, 'meilisearch-build.json')),
-  ]);
+  const [dependencyManifest, sourceDependencyManifest] = await Promise.all([readJson(dependencyManifestPath), readJson(sourceDependencyManifestPath)]);
   await timer.time('check runtime provenance (independent archive extraction)', async () => {
     const reconstructed = await (dependencies.mkdtemp ?? mkdtemp)(path.join(tmpdir(), 'xr-runtime-provenance-'));
     try {
@@ -425,11 +423,6 @@ export async function signStagedMacRuntimes({ appPath, sourceBin, identitySha1, 
       await (dependencies.rm ?? rm)(reconstructed, { recursive: true, force: true });
     }
   });
-  const stagedMeili = path.join(bin, 'meilisearch');
-  const sourceMeili = path.join(sourceBin, 'meilisearch');
-  if (!sameFileIdentity(await describeFile(stagedMeili), await describeFile(sourceMeili))) throw new Error('Staged Meilisearch does not match its raw source bytes.');
-  if (!sameFileIdentity(await describeFile(stagedMeili), meiliManifest.binary)) throw new Error('Raw Meilisearch bytes do not match the producer manifest before signing.');
-
   await repairPythonFramework(path.join(bin, 'yt-dlp/_internal/Python.framework'));
   const denoPath = path.join(bin, dependencyManifest.executables.deno);
   const codeFiles = (await listMachOFiles(bin)).filter((file) => file !== denoPath).sort(deepestFirst);

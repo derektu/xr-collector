@@ -10,9 +10,8 @@ import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { checkoutRoot, claimEvidence, cleanEnv, dropUnusedEvidence, commitOf, hasMarker, runMarker, runsRoot, stamp } from './paths.mjs';
 import { VERIFY_POOL } from './slots.mjs';
-import { alive, commandOf, groupAlive, endWindowsTree, processTable, programName, WINDOWS } from './platform.mjs';
+import { alive, commandOf, groupAlive, endWindowsTree, WINDOWS } from './platform.mjs';
 import { readState } from './state.mjs';
-import { runtimeBin } from './target.mjs';
 import { defaultCatalog, syntheticAddresses } from './synthetic.mjs';
 import { waitFor } from './wait.mjs';
 
@@ -98,10 +97,6 @@ export async function launchWeb({ issue, label, evidence, checkout = checkoutRoo
   if (!issue) throw new Error('launchWeb needs an issue (number or label) for the evidence folder');
   if (process.platform !== 'darwin') throw new Error(`Web mode runs on macOS; on ${process.platform} use the Desktop runs (launchElectron)`);
   checkout = path.resolve(checkout);
-  // server.mts runs the checkout's Meilisearch; without it search never becomes ready, so the run
-  // fails here, before it holds an evidence folder or a slot.
-  const meilisearch = path.join(runtimeBin(checkout), 'meilisearch');
-  if (!existsSync(meilisearch)) throw new Error(`${meilisearch} is missing; run npm run download:runtime in ${checkout}`);
   const claimed = claimEvidence(issue, label, { evidence });
   let run;
   try {
@@ -131,7 +126,7 @@ export async function launchWeb({ issue, label, evidence, checkout = checkoutRoo
     await serverReady(record);
     return instance(record);
   } catch (error) {
-    // The server is this launch's own: it leads its own process group, Meilisearch included.
+    // The server is this launch's own: it leads its own process group.
     if (pid) {
       try { process.kill(-pid, 'SIGKILL'); } catch { /* already gone */ }
     }
@@ -152,7 +147,7 @@ function spawnServer(record) {
     cwd: checkout, detached: true, stdio: ['ignore', log, log],
     env: {
       ...cleanEnv(), XR_VERIFY_CHECKOUT: checkout, XR_VERIFY_RUN: runDir, XR_VERIFY_DATA: record.data, XR_VERIFY_VAULT_MODE: record.vault,
-      XR_VERIFY_UI_PORT: String(ports.ui), XR_VERIFY_SEARCH_PORT: String(ports.search),
+      XR_VERIFY_UI_PORT: String(ports.ui),
       XR_VERIFY_AGENT_PORT: String(ports.agent), XR_VERIFY_FEEDS_PORT: String(ports.feeds),
     },
   });
@@ -250,28 +245,18 @@ const programPid = (record) => (record.kind === 'electron' ? record.appPid : rec
 
 /**
  * The live processes of a run: its program (the Web server or the app, while its command line
- * carries the run marker) with role 'server', and on macOS its Meilisearch (data in the run's
- * profile) with role 'search'. Windows does not show Meilisearch's key, so its index is never read
- * and its process is not looked up.
+ * carries the run marker) with role 'server'.
  */
 export function runProcesses(record) {
-  const found = [];
   const pid = programPid(record);
-  if (alive(pid) && hasMarker(commandOf(pid), record.runDir)) found.push({ pid, role: 'server' });
-  if (!WINDOWS) {
-    const database = ` --db-path ${record.profile ?? path.join(record.runDir, 'profile')}/`;
-    for (const entry of processTable()) {
-      if (programName(entry.executable) === 'meilisearch' && ` ${entry.command} `.includes(database)) found.push({ ...entry, role: 'search' });
-    }
-  }
-  return found;
+  return alive(pid) && hasMarker(commandOf(pid), record.runDir) ? [{ pid, role: 'server' }] : [];
 }
 
 /**
  * Ends the run's program through its own SIGTERM shutdown, with SIGKILL after 30 seconds; `kill:
  * true` sends SIGKILL at once, an unclean stop that skips the runtime's shutdown. The detached
- * server and Playwright's Electron each lead their own process group, which holds Meilisearch and
- * the helpers, so the group is signalled. A group outlives its leader while any member runs, and its
+ * server and Playwright's Electron each lead their own process group, which holds the processes
+ * they start, so the group is signalled. A group outlives its leader while any member runs, and its
  * ID is not handed to a new process meanwhile, so a group whose leader died still belongs to the run;
  * a live leader is signalled only while its command line carries the run marker.
  *

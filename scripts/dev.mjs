@@ -10,7 +10,7 @@
 // worktree stops first, so start also restarts after a rebuild. The instance outlives the command;
 // stop ends it. .local/dev.json records the instance; .local/dev-server.log is its output. stop
 // signals only the PID dev.json records, and only while its command line carries this worktree's
-// marker. macOS only: stop ends the server's process group, Meilisearch included.
+// marker. macOS only: stop ends the server's process group.
 import { execFileSync, spawn } from 'node:child_process';
 import { closeSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -37,7 +37,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const LOCAL = path.join(ROOT, '.local');
 const RECORD = path.join(LOCAL, 'dev.json');
 const LOG = path.join(LOCAL, 'dev-server.log');
-/** Meilisearch starts with the server and can take a while on a large Vault. */
+/** How long the server may take to open the Vault and answer. */
 const READY_TIMEOUT_MS = 120_000;
 const EXIT_TIMEOUT_MS = 30_000;
 
@@ -93,7 +93,6 @@ async function start({ vault, build }) {
     env: {
       ...cleanEnv(),
       XR_COLLECTOR_PORT: String(ports.ui),
-      XR_COLLECTOR_MEILISEARCH_PORT: String(ports.search),
       XR_COLLECTOR_AGENT_PORT: String(ports.agent),
       XR_COLLECTOR_VAULT: vault,
     },

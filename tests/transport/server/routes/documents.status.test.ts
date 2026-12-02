@@ -10,15 +10,13 @@ import { Collector } from '../../../../src/domain/vault/documents/collector.js';
 import type { SearchResponse, TranscriptSearch } from '../../../../src/shared/api/search-types.js';
 import { transcriptDocument } from '../../../../src/domain/sources/youtube/server.js';
 import { ManagedTranscriptSearch } from '../../../../src/domain/search/managed-transcript-search.js';
-import { MeilisearchBackend } from '../../../../src/domain/search/meilisearch-backend.js';
-import { startMeilisearchProcess, type RunningMeilisearch } from '../../../../src/domain/search/meilisearch-process.js';
-import { loadSearchLexicon } from '../../../../src/domain/search/search-lexicon.js';
+import type { SqliteSearchBackend } from '../../../../src/domain/search/sqlite-search-backend.js';
 import { createHttpApp } from '../../../../src/transport/server/app.js';
 import { MarkdownVault } from '../../../../src/domain/vault/documents/markdown-vault.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
 import { video } from '../../../support/exchange-fixtures.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
-import { bundledLexicon, bundledMeilisearch, REAL_ENGINE_TAG } from '../../../support/real-engine.js';
+import { openSearchBackend } from '../../../support/search.js';
 import { acceptsBearer } from '../../../support/agent-access.js';
 import { recordingLog } from '../../../support/log.js';
 
@@ -170,26 +168,27 @@ describe('document status over HTTP', () => {
   });
 });
 
-describe('document status in search', { tags: [REAL_ENGINE_TAG] }, () => {
-  async function startSearch(databasePath: string, vault: MarkdownVault): Promise<{ search: ManagedTranscriptSearch; engine: RunningMeilisearch; rebuilds: () => number }> {
-    const engine = await startMeilisearchProcess({ binaryPath: bundledMeilisearch, databasePath });
-    cleanup.push(() => engine.close());
+describe('document status in search', () => {
+  async function startSearch(databasePath: string, vault: MarkdownVault): Promise<{ search: ManagedTranscriptSearch; backend: SqliteSearchBackend; rebuilds: () => number }> {
+    const backend = await openSearchBackend(databasePath);
+    cleanup.push(() => backend.close());
     let rebuilds = 0;
     const search = new ManagedTranscriptSearch(
-      new MeilisearchBackend({ sources: PRODUCT_SOURCES, baseUrl: engine.url, apiKey: engine.apiKey, lexicon: await loadSearchLexicon(bundledLexicon) }),
+      backend,
       async () => Promise.all((await vault.list()).map(async (document) => (await vault.read(document.id))!)),
       recordingLog(),
       { load: async () => ({ lastRebuiltAt: null }), save: async () => { rebuilds += 1; } },
     );
     await search.start();
-    return { search, engine, rebuilds: () => rebuilds };
+    return { search, backend, rebuilds: () => rebuilds };
   }
 
   it('filters search by status with the source filter and query, follows status changes, and keeps them after a rebuild and a restart', async () => {
     const searchRef: { current: TranscriptSearch | null } = { current: null };
     const { root, vault, collector } = await setup({ index: (document) => searchRef.current!.index(document) });
-    const databasePath = path.join(root, '..', `${path.basename(root)}-search`);
-    cleanup.push(() => rm(databasePath, { recursive: true, force: true }));
+    const searchRoot = await mkdtemp(path.join(tmpdir(), 'xr-document-status-search-'));
+    cleanup.push(() => rm(searchRoot, { recursive: true, force: true }));
+    const databasePath = path.join(searchRoot, 'search.sqlite');
     const first = await startSearch(databasePath, vault);
     searchRef.current = first.search;
     const http = await app(collector, first.search);
@@ -230,7 +229,7 @@ describe('document status in search', { tags: [REAL_ENGINE_TAG] }, () => {
     expect((await http.inject({ method: 'POST', url: '/api/search/rebuild', headers: agent })).statusCode).toBe(200);
     expect(await byStatus('q=半導體')).toEqual(followed);
 
-    await first.engine.close();
+    await first.backend.close();
     const second = await startSearch(databasePath, vault);
     searchRef.current = second.search;
     expect(second.rebuilds()).toBe(0);

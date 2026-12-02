@@ -10,8 +10,8 @@
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { clickTray, closeWindow, notifications, shownIn, trayMenu, trayShown, windowState } from '../scripts/lib/electron.mjs';
-import { processTable, programName, WINDOWS } from '../scripts/lib/platform.mjs';
+import { clickTray, closeWindow, leftBehind, notifications, shownIn, trayMenu, trayShown, windowState } from '../scripts/lib/electron.mjs';
+import { WINDOWS } from '../scripts/lib/platform.mjs';
 
 export const name = 'tray';
 export const title = '選單列／系統匣與視窗生命週期';
@@ -267,11 +267,8 @@ export async function run({ instance, record, waitFor, observeFor, visible }) {
       expect(beforeQuit.documents === total && beforeQuit.waiting > 0, '結束時檢查還在進行，文件還沒增加', beforeQuit);
       await clickTray(instance.app, 'quit');
       await instance.exited();
-      const searchProcesses = () => processTable().filter((entry) => programName(entry.executable ?? '') === 'meilisearch' && entry.command.includes(instance.runDir));
-      // The app stops Meilisearch before it exits; the bound only lets the process table catch up.
-      await waitFor(() => searchProcesses().length === 0, 'Meilisearch ends with the app', { timeout: 3_000 }).catch(() => undefined);
-      const search = searchProcesses();
-      expect(search.length === 0, '程序結束，Meilisearch 也結束', search.map((entry) => entry.pid));
+      const leftovers = await leftBehind(instance.runDir);
+      expect(leftovers.length === 0, '程序結束，沒有留下命令列含有 run 目錄的程序', leftovers);
       feed.release();
       await instance.relaunch();
       await waitFor(async () => await documentsTotal() === total + 2 && await idle(), 'the interrupted check finishes after relaunch', { timeout: 90_000 });

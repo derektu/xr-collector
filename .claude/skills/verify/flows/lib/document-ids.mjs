@@ -2,9 +2,6 @@
 // the Vault files and the search index. A flow compares the three to prove a write reached the data,
 // not only the API that the ticket may have changed.
 
-/** Meilisearch keys are the document IDs in base64url. */
-const fromIndexKey = (key) => Buffer.from(key, 'base64url').toString('utf8');
-
 /** The sorted document IDs of the API list. */
 export const apiIds = (state) => (state.api.documents?.documents ?? []).map((document) => document.id).sort();
 
@@ -18,10 +15,7 @@ export const vaultIds = (state) => idsUnder(state, 'documents/');
 export const trashedIds = (state) => idsUnder(state, '.trash/');
 
 /** The sorted document IDs of the search index; null when the index cannot be read. */
-export const indexIds = (state) => {
-  const index = state.index.indexes?.find((entry) => entry.uid === 'documents');
-  return index ? index.keys.map(fromIndexKey).sort() : null;
-};
+export const indexIds = (state) => state.index.ids ?? null;
 
 /** The `sourceType:sourceId` of every purged record in the Vault; an empty list when the file is missing. */
 export const purgedIds = (state) => (state.vault.files?.['settings/purged-documents.json']?.purged ?? [])

@@ -4,7 +4,6 @@ import { CollectorError } from '../../shared/lib/collector-error.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
 
 export interface SearchBackend {
-  initialize(): Promise<void>;
   count(): Promise<number>;
   isCurrent(documents: SavedDocument[]): Promise<boolean>;
   replaceAll(documents: SavedDocument[]): Promise<void>;
@@ -54,7 +53,6 @@ export class ManagedTranscriptSearch implements TranscriptSearch {
       this.setState('starting');
       const stored = await this.stateStore?.load().catch(() => null);
       this.currentStatus = { ...this.currentStatus, lastRebuiltAt: stored?.lastRebuiltAt ?? null };
-      await this.backend.initialize();
       const removed = [...this.pendingRemovals];
       const documents = await this.loadDocuments();
       if (!(await this.backend.isCurrent(documents))) await this.replaceAll(documents);

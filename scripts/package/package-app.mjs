@@ -10,7 +10,6 @@ import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
 import { assertBuildEnvironment } from './build-doctor.mjs';
 import { probePhysicalHost } from '../lib/physical-host.mjs';
-import { TARGETS, validateExecutable } from '../runtime/prepare-meilisearch.mjs';
 import { verifyRuntimeDependencyInstallation } from '../runtime/runtime-dependencies.mjs';
 import { withOwnedDirectoryLock } from '../lib/owned-directory-lock.mjs';
 import { windowsPowerShellEnvironment } from '../lib/windows-powershell.mjs';
@@ -106,11 +105,8 @@ export async function packageApplication(options, dependencies = {}) {
     await timer.time('check build environment', () => (dependencies.assertBuildEnvironment ?? assertBuildEnvironment)({ target: options.target }));
     const targetArg = options.target === 'darwin-arm64' ? 'mac' : 'win';
     // Packaging installs runtimes only from the per-user cache; `npm run prepare:runtime` fills it.
-    await timer.time('runtime: install yt-dlp/Deno and Meilisearch from cache', () => buildLifecycleRun(process.execPath, [
+    await timer.time('runtime: install yt-dlp/Deno from cache', () => buildLifecycleRun(process.execPath, [
       path.join(projectRoot, 'scripts/runtime/prepare-runtime.mjs'), targetArg, '--cache-only']));
-    if (options.target === 'win32-x64') {
-      await timer.time('runtime: verify and install Windows CRT', () => buildLifecycleRun(process.execPath, [path.join(projectRoot, 'scripts/runtime/prepare-windows-crt.mjs')]));
-    }
     await timer.time('build: npm run build', () => buildLifecycleRun(process.execPath, [npmCli, 'run', 'build']));
     await timer.time('build: write BuildInfo', () => buildLifecycleRun(process.execPath, [path.join(projectRoot, 'scripts/package/write-build-info.mjs'), '--kind', 'packaged', '--target', options.target,
       ...(options.validationVersion ? ['--version-override', options.validationVersion] : [])]));
@@ -194,11 +190,7 @@ export async function packageApplication(options, dependencies = {}) {
     const handoff = await writeArtifactHandoff({ outputDir, ...expected, timer, buildInfo: verified.buildInfo, artifacts, host,
       toolVersions, runtimeIdentity: {
         dependencies: verified.dependencyManifest,
-        meilisearch: verified.meiliManifest,
         searchLexicon: verified.lexiconManifest,
-        windowsCrt: options.target === 'win32-x64'
-          ? JSON.parse(await readFile(path.join(projectRoot, 'scripts/runtime/runtime-dependency-pins.json'), 'utf8')).windowsCrt
-          : null,
       },
       signing: signingReceipt ?? (options.target === 'darwin-arm64'
         ? { policy: 'ad-hoc', credentialDiscovery: false, actualVerification: { kind: 'codesign-deep-strict', notarization: 'not-requested', gatekeeperDownload: 'not-trusted' } }
@@ -338,20 +330,6 @@ export async function verifyPackagedApplication({ outputDir, commit, version, ta
     const trustedDependencies = JSON.parse(await readFile(path.join(projectRoot, 'resources/bin/mac/runtime-dependencies.json'), 'utf8'));
     if (dependencyManifest.target !== target || JSON.stringify(dependencyManifest) !== JSON.stringify(trustedDependencies)) throw new Error('Signed package raw runtime producer identity is invalid.');
   } else if (dependencyManifest.target !== target || !await timer.time('yt-dlp/Deno inventory', () => verifyRuntimeDependencyInstallation(bin, dependencyManifest))) throw new Error('Packaged yt-dlp/Deno inventory is invalid.');
-  const meiliManifest = dependencies.trustedManifest
-    ?? JSON.parse(await readFile(path.join(projectRoot, 'resources/bin', target === 'win32-x64' ? 'win' : 'mac', 'meilisearch-build.json'), 'utf8'));
-  if (meiliManifest.target !== target) throw new Error('Prepared Meilisearch target does not match the package target.');
-  const executable = path.join(bin, target === 'win32-x64' ? 'meilisearch.exe' : 'meilisearch');
-  if (signingPolicy !== DEVELOPER_ID_POLICY
-    && await timer.time('hash Meilisearch', async () => (await stat(executable)).size !== meiliManifest.binary.bytes || await sha256(executable) !== meiliManifest.binary.sha256)) throw new Error('Packaged Meilisearch bytes do not match its manifest.');
-  const validateBinary = dependencies.validateBinary ?? validateExecutable;
-  const binaryIdentity = await timer.time('Meilisearch executable identity', () => validateBinary(executable, TARGETS[target], '1.53.2', dependencies.runBinary ?? runForOutput));
-  if (signingPolicy === DEVELOPER_ID_POLICY) {
-    if (binaryIdentity.version !== meiliManifest.binary.version || binaryIdentity.versionOutput !== meiliManifest.binary.versionOutput
-      || binaryIdentity.format !== meiliManifest.binary.format || binaryIdentity.arch !== meiliManifest.binary.arch) {
-      throw new Error('Signed Meilisearch executable semantics do not match its trusted producer manifest.');
-    }
-  } else if (JSON.stringify(binaryIdentity) !== JSON.stringify(meiliManifest.binary)) throw new Error('Packaged Meilisearch executable identity does not match its trusted producer manifest.');
   const lexiconDirectory = path.join(resources, 'search');
   const lexiconManifest = JSON.parse(await readFile(path.join(lexiconDirectory, 'coct-main.json'), 'utf8'));
   const trustedLexiconManifest = dependencies.trustedLexiconManifest
@@ -366,12 +344,7 @@ export async function verifyPackagedApplication({ outputDir, commit, version, ta
   if ((await stat(packagedSkill)).size !== (await stat(sourceSkill)).size || await sha256(packagedSkill) !== await sha256(sourceSkill)) {
     throw new Error('Packaged Agent Skill does not match the source artifact.');
   }
-  const crt = path.join(bin, 'vcruntime140.dll');
-  if (target === 'win32-x64') {
-    const pin = JSON.parse(await readFile(path.join(projectRoot, 'scripts/runtime/runtime-dependency-pins.json'), 'utf8')).windowsCrt;
-    if ((await stat(crt)).size !== pin.bytes || await sha256(crt) !== pin.sha256) throw new Error('Packaged Windows CRT does not match its pin.');
-  } else if (await exists(crt)) throw new Error('Only the Windows package contains vcruntime140.dll.');
-  return { resources, buildInfo, packageMetadata, dependencyManifest, meiliManifest, lexiconManifest };
+  return { resources, buildInfo, packageMetadata, dependencyManifest, lexiconManifest };
 }
 
 export async function verifyMacBundleSignature(appPath, run = runVerificationCommand) {
@@ -679,7 +652,6 @@ function samePath(left, right) {
 
 async function describeFile(filePath) { const info = await stat(filePath); return { bytes: info.size, sha256: await sha256(filePath) }; }
 async function sha256(filePath) { const hash = createHash('sha256'); for await (const chunk of createReadStream(filePath)) hash.update(chunk); return hash.digest('hex'); }
-async function exists(target) { try { await stat(target); return true; } catch (error) { if (error.code === 'ENOENT') return false; throw error; } }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   packageApplication(parsePackageArguments(process.argv.slice(2))).then(({ artifactManifest }) => console.log(`Package handoff ready: ${artifactManifest}`)).catch((error) => {

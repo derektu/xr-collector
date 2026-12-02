@@ -5,7 +5,6 @@ import path from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { startSearchRuntime } from '../../../src/domain/search/runtime.js';
 import type { DocumentVault } from '../../../src/shared/documents/document-vault.js';
-import { PRODUCT_SOURCES } from '../../support/product-sources.js';
 import { recordingLog } from '../../support/log.js';
 
 const roots: string[] = [];
@@ -20,8 +19,7 @@ it('a search engine that cannot start is unavailable rather than failed, since a
   const log = recordingLog();
   const runtime = await startSearchRuntime({
     log,
-    vault: {} as DocumentVault, sources: PRODUCT_SOURCES, binaryPath: path.join(root, 'meilisearch'),
-    lexiconPath, searchData: path.join(root, 'search'), vaultRoot: path.join(root, 'vault'),
+    vault: {} as DocumentVault, lexiconPath, searchData: path.join(root, 'search'), vaultRoot: path.join(root, 'vault'),
   });
   expect(runtime.search.status()).toMatchObject({ state: 'unavailable', message: '無法啟動搜尋引擎。' });
   expect(log.records).toEqual([expect.objectContaining({ level: 'error', message: expect.stringContaining('missing-lexicon.txt') })]);

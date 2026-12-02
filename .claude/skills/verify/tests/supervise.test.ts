@@ -1,5 +1,5 @@
-// Guards the developer: broken, a stuck flows run never ends, and the servers and Meilisearch its
-// flows launched keep running after it is killed.
+// Guards the developer: broken, a stuck flows run never ends, and the servers and apps its flows
+// launched keep running after it is killed.
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';

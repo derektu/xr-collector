@@ -1,6 +1,6 @@
 // Broken, a search misses a document written in full-width forms, another case or Simplified characters.
 import { describe, expect, it } from 'vitest';
-import { originalSnippet } from '../../../src/domain/search/meilisearch-backend.js';
+import { originalSnippet } from '../../../src/domain/search/search-snippet.js';
 import { normalizeSearchText, normalizeSearchTextWithMap } from '../../../src/domain/search/search-normalization.js';
 
 describe('search text normalization', () => {

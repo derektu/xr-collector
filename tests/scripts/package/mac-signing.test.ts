@@ -642,7 +642,6 @@ itOnPosix('repairs the embedded Python framework and signs staged runtime code i
       await mkdir(path.dirname(path.join(base, relative)), { recursive: true });
       await writeFile(path.join(base, relative), bytes, { mode: 0o755 });
     }
-    await writeFile(path.join(base, 'meilisearch'), machO('meili'), { mode: 0o755 });
   }
   const pins = JSON.parse(await readFile('scripts/runtime/runtime-dependency-pins.json', 'utf8')).targets['darwin-arm64'];
   const identity = (bytes: Buffer) => ({ bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') });
@@ -656,7 +655,6 @@ itOnPosix('repairs the embedded Python framework and signs staged runtime code i
     files: [...runtimeFiles].map(([relative, bytes]) => ({ path: relative, ...identity(bytes) })).sort((left, right) => left.path.localeCompare(right.path)),
   };
   for (const base of [sourceBin, appBin]) await writeFile(path.join(base, 'runtime-dependencies.json'), JSON.stringify(dependencies));
-  await writeFile(path.join(sourceBin, 'meilisearch-build.json'), JSON.stringify({ binary: identity(machO('meili')) }));
   const signCalls: string[] = [];
   const finishedSigns: string[] = [];
   let signsInFlight = 0;
@@ -688,23 +686,23 @@ itOnPosix('repairs the embedded Python framework and signs staged runtime code i
       : '' };
   });
   const signing = signStagedMacRuntimes({ appPath: path.join(root, 'XR.app'), sourceBin, identitySha1: 'A'.repeat(40), expectedTeamId: 'ABCDE12345', keychain: '/tmp/keychain' }, { run, prepareRuntimeDependencies: reconstructRuntimeDependencies });
-  await eventually(() => expect(signsInFlight).toBe(3));
+  await eventually(() => expect(signsInFlight).toBe(2));
   releaseSigns();
   const signed = await signing;
   expect(signCalls.at(-1)).toBe(path.join(appBin, 'yt-dlp/_internal/Python.framework'));
-  expect(maxSignsInFlight).toBe(3);
-  expect(leavesFinishedBeforeFramework).toBe(3);
-  expect(signCalls.slice(0, -1).sort()).toEqual(['meilisearch', 'yt-dlp/_internal/Python.framework/Versions/3.14/Python', 'yt-dlp/yt-dlp']
+  expect(maxSignsInFlight).toBe(2);
+  expect(leavesFinishedBeforeFramework).toBe(2);
+  expect(signCalls.slice(0, -1).sort()).toEqual(['yt-dlp/_internal/Python.framework/Versions/3.14/Python', 'yt-dlp/yt-dlp']
     .map((relative) => path.join(appBin, relative)).sort());
-  expect(Object.keys(signed).sort()).toEqual(['deno', 'meilisearch', 'yt-dlp/_internal/Python.framework', 'yt-dlp/_internal/Python.framework/Versions/3.14/Python', 'yt-dlp/yt-dlp']);
+  expect(Object.keys(signed).sort()).toEqual(['deno', 'yt-dlp/_internal/Python.framework', 'yt-dlp/_internal/Python.framework/Versions/3.14/Python', 'yt-dlp/yt-dlp']);
   expect(await readlink(path.join(appBin, 'yt-dlp/_internal/Python.framework/Versions/Current'))).toBe('3.14');
   expect(await readlink(path.join(appBin, 'yt-dlp/_internal/Python.framework/Python'))).toBe('Versions/Current/Python');
-  expect(signed.meilisearch).toMatchObject({ teamId: 'ABCDE12345' });
+  expect(signed['yt-dlp/yt-dlp']).toMatchObject({ teamId: 'ABCDE12345' });
   await expect(verifySignedRuntimeFiles(appBin, 'ABCDE12345', { run: async (command: string, args: string[]) => {
     const result = await run(command, args);
     return args[0] === '-d' ? { stdout: '<dict><key>com.apple.security.cs.allow-jit</key><true/></dict>', stderr: '' } : result;
   } })).rejects.toThrow(/pinned five-key policy/u);
-  expect(await readFile(path.join(sourceBin, 'meilisearch'))).toEqual(machO('meili'));
+  expect(await readFile(path.join(sourceBin, 'yt-dlp/yt-dlp'))).toEqual(machO('yt'));
 
   const tamperedBytes = machO('tampered-yt');
   await writeFile(path.join(sourceBin, 'yt-dlp/yt-dlp'), tamperedBytes, { mode: 0o755 });
@@ -784,19 +782,19 @@ it('requires a hardened outer App, safe JIT entitlements, signed runtime files, 
   roots.push(root);
   const app = path.join(root, 'XR Collector.app');
   const bin = path.join(app, 'Contents/Resources/bin');
-  await mkdir(bin, { recursive: true });
-  await writeFile(path.join(bin, 'meilisearch'), machO('meili'), { mode: 0o755 });
+  await mkdir(path.join(bin, 'yt-dlp'), { recursive: true });
+  await writeFile(path.join(bin, 'yt-dlp/yt-dlp'), machO('yt'), { mode: 0o755 });
   const signature = 'Authority=Developer ID Application: Example (ABCDE12345)\nTeamIdentifier=ABCDE12345\nCodeDirectory=v=20500 flags=0x10000(runtime)\nTimestamp=Oct 28, 2026\n';
   const safeRun = async (_command: string, args: string[]) => ({ stdout: args[0] === '-d' ? '<?xml version="1.0"?><plist version="1.0"><dict><key>com.apple.security.cs.allow-jit</key><true/></dict></plist>' : '', stderr: args[0] === '-dv' ? signature : '' });
-  await expect(verifyDeveloperIdApplication(app, 'ABCDE12345', { run: safeRun })).resolves.toMatchObject({ signature: { teamId: 'ABCDE12345' }, runtime: { meilisearch: { teamId: 'ABCDE12345' } } });
+  await expect(verifyDeveloperIdApplication(app, 'ABCDE12345', { run: safeRun })).resolves.toMatchObject({ signature: { teamId: 'ABCDE12345' }, runtime: { 'yt-dlp/yt-dlp': { teamId: 'ABCDE12345' } } });
   await expect(verifyDeveloperIdApplication(app, 'ABCDE12345', { run: async (command: string, args: string[]) => {
     const result = await safeRun(command, args);
     return args[0] === '-d' ? { stdout: '<?xml version="1.0"?><plist version="1.0"><dict><key>com.apple.security.cs.allow-jit</key><true/><key>com.apple.security.application-groups</key><array><string>unexpected</string></array></dict></plist>', stderr: '' } : result;
   } })).rejects.toThrow(/unexpected entitlements/u);
   await expect(verifyDeveloperIdApplication(app, 'ABCDE12345', { run: async (command: string, args: string[]) => {
     const result = await safeRun(command, args);
-    return args[0] === '-dv' && path.basename(args.at(-1)!) === 'meilisearch' ? { stdout: '', stderr: signature.replaceAll('ABCDE12345', 'ZZZZZ99999') } : result;
-  } })).rejects.toThrow(/meilisearch/u);
+    return args[0] === '-dv' && args.at(-1)! === path.join(bin, 'yt-dlp/yt-dlp') ? { stdout: '', stderr: signature.replaceAll('ABCDE12345', 'ZZZZZ99999') } : result;
+  } })).rejects.toThrow(/yt-dlp\/yt-dlp/u);
 });
 
 function machO(label: string): Buffer {

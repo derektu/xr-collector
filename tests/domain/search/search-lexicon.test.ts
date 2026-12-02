@@ -26,7 +26,7 @@ describe('external COCT search lexicon', () => {
     for (const [text, words] of oracle) expect(lexicon.cut(text).map(({ word }) => word), text).toEqual(words);
   });
 
-  it('uses Jieba words, adjacent unknown Han runs, quotes and Meili-owned Latin terms', async () => {
+  it('uses Jieba words, adjacent unknown Han runs, quotes and Latin terms matched by the word index', async () => {
     const lexicon = await lexiconPromise;
     expect(planFragmentQuery('觀光產業', lexicon)).toMatchObject({ groups: ['觀光', '產業'], latinQuery: '', hasHan: true });
     expect(planFragmentQuery('台越 觀光', lexicon)).toMatchObject({ groups: ['台越', '觀光'] });

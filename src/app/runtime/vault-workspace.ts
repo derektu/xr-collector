@@ -48,10 +48,8 @@ export interface WorkspaceOptions {
   sources: SourceRegistry;
   log: LogWriter;
   plugins: readonly SourcePlugin[];
-  searchBinary: string;
   searchLexicon: string;
   searchData: string;
-  searchPort?: number;
   createSearch?: (root: string, statusChanged: () => void) => Promise<SearchRuntime>;
   jobStore?: JobStore;
   jobLimits?: Partial<JobLimits>;
@@ -132,7 +130,7 @@ export class VaultWorkspace {
 
   static async open(options: WorkspaceOptions): Promise<VaultWorkspace> {
     const workspace = new VaultWorkspace(options);
-    workspace.current = await workspace.makeBundle(options.root, options.searchPort);
+    workspace.current = await workspace.makeBundle(options.root);
     try {
       await workspace.current.jobs.resume();
       await workspace.current.schedule.start();
@@ -197,13 +195,11 @@ export class VaultWorkspace {
     await this.current.schedule.start();
   }
 
-  private async makeBundle(root: string, port?: number): Promise<Bundle> {
+  private async makeBundle(root: string): Promise<Bundle> {
     const vault = await openVault(root, this.options.sources, this.options.log);
     const searchChanged = () => this.noteChange({ kind: 'search' });
     const runtime = this.options.createSearch ? await this.options.createSearch(root, searchChanged) : await startSearchRuntime({
-      vault: vault.documents, sources: this.options.sources, binaryPath: this.options.searchBinary,
-      lexiconPath: this.options.searchLexicon, searchData: this.options.searchData, vaultRoot: root, log: this.options.log,
-      ...(port ? { port } : {}),
+      vault: vault.documents, lexiconPath: this.options.searchLexicon, searchData: this.options.searchData, vaultRoot: root, log: this.options.log,
       statusChanged: searchChanged,
     });
     const recordEvent = vaultEventRecorder({ vaultPath: root, vaultId: vault.vaultId }, this.jobStore);

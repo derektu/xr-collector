@@ -7,7 +7,6 @@ import { describe, expect, it } from 'vitest';
 import { bundledResources, checkoutRoot, type ResourceLayout } from '../../../src/app/runtime/bundled-resources.js';
 
 const OVERRIDES = {
-  XR_COLLECTOR_MEILISEARCH: '/custom/meilisearch',
   XR_COLLECTOR_YTDLP: '/custom/yt-dlp',
   XR_COLLECTOR_DENO: '/custom/deno',
   XR_COLLECTOR_SEARCH_LEXICON: '/custom/lexicon.txt',
@@ -16,7 +15,6 @@ const OVERRIDES = {
 function answers(layout: ResourceLayout, platform: NodeJS.Platform, env: Record<string, string> = {}): Record<string, string> {
   const resources = bundledResources(layout, { platform, env });
   return {
-    meilisearch: resources.searchBinary,
     ytDlp: resources.program('yt-dlp/yt-dlp', 'XR_COLLECTOR_YTDLP'),
     deno: resources.program('deno', 'XR_COLLECTOR_DENO'),
     lexicon: resources.searchLexicon,
@@ -28,7 +26,6 @@ function answers(layout: ResourceLayout, platform: NodeJS.Platform, env: Record<
 describe('the paths of the bundled resources', () => {
   it('reads a Mac development run from the checkout, mac runtime folder', () => {
     expect(answers({ packaged: false, checkout: '/work/xr-collector' }, 'darwin')).toEqual({
-      meilisearch: '/work/xr-collector/resources/bin/mac/meilisearch',
       ytDlp: '/work/xr-collector/resources/bin/mac/yt-dlp/yt-dlp',
       deno: '/work/xr-collector/resources/bin/mac/deno',
       lexicon: '/work/xr-collector/resources/search/coct-main.txt',
@@ -39,7 +36,6 @@ describe('the paths of the bundled resources', () => {
 
   it('reads a Windows development run from the checkout, win runtime folder, with .exe programs', () => {
     expect(answers({ packaged: false, checkout: 'C:\\projects\\xr-collector' }, 'win32')).toEqual({
-      meilisearch: 'C:\\projects\\xr-collector\\resources\\bin\\win\\meilisearch.exe',
       ytDlp: 'C:\\projects\\xr-collector\\resources\\bin\\win\\yt-dlp\\yt-dlp.exe',
       deno: 'C:\\projects\\xr-collector\\resources\\bin\\win\\deno.exe',
       lexicon: 'C:\\projects\\xr-collector\\resources\\search\\coct-main.txt',
@@ -51,7 +47,6 @@ describe('the paths of the bundled resources', () => {
   it('reads a Mac package from its Contents/Resources', () => {
     const resources = '/Applications/XR Collector.app/Contents/Resources';
     expect(answers({ packaged: true, resourcesPath: resources }, 'darwin')).toEqual({
-      meilisearch: `${resources}/bin/meilisearch`,
       ytDlp: `${resources}/bin/yt-dlp/yt-dlp`,
       deno: `${resources}/bin/deno`,
       lexicon: `${resources}/search/coct-main.txt`,
@@ -63,7 +58,6 @@ describe('the paths of the bundled resources', () => {
   it('reads a Windows package from the resources folder beside its .exe', () => {
     const resources = 'C:\\Users\\me\\AppData\\Local\\Programs\\XR Collector\\resources';
     expect(answers({ packaged: true, resourcesPath: resources }, 'win32')).toEqual({
-      meilisearch: `${resources}\\bin\\meilisearch.exe`,
       ytDlp: `${resources}\\bin\\yt-dlp\\yt-dlp.exe`,
       deno: `${resources}\\bin\\deno.exe`,
       lexicon: `${resources}\\search\\coct-main.txt`,
@@ -75,7 +69,6 @@ describe('the paths of the bundled resources', () => {
   it('lets the environment name every program and the lexicon in a development run', () => {
     for (const platform of ['darwin', 'win32'] as const) {
       expect(answers({ packaged: false, checkout: '/work/xr-collector' }, platform, OVERRIDES)).toMatchObject({
-        meilisearch: OVERRIDES.XR_COLLECTOR_MEILISEARCH,
         ytDlp: OVERRIDES.XR_COLLECTOR_YTDLP,
         deno: OVERRIDES.XR_COLLECTOR_DENO,
         lexicon: path[platform === 'win32' ? 'win32' : 'posix'].resolve(OVERRIDES.XR_COLLECTOR_SEARCH_LEXICON),
@@ -85,14 +78,12 @@ describe('the paths of the bundled resources', () => {
 
   it('uses a Mac package\'s own programs and lexicon whatever the environment names', () => {
     expect(answers({ packaged: true, resourcesPath: '/R' }, 'darwin', OVERRIDES)).toMatchObject({
-      meilisearch: '/R/bin/meilisearch', ytDlp: '/R/bin/yt-dlp/yt-dlp', deno: '/R/bin/deno',
       lexicon: '/R/search/coct-main.txt',
     });
   });
 
   it('uses a Windows package\'s own programs and lexicon whatever the environment names', () => {
     expect(answers({ packaged: true, resourcesPath: 'C:\\R' }, 'win32', OVERRIDES)).toMatchObject({
-      meilisearch: 'C:\\R\\bin\\meilisearch.exe', ytDlp: 'C:\\R\\bin\\yt-dlp\\yt-dlp.exe', deno: 'C:\\R\\bin\\deno.exe',
       lexicon: 'C:\\R\\search\\coct-main.txt',
     });
   });

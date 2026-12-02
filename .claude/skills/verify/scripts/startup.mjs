@@ -4,12 +4,11 @@
 // document before launch, and nothing is subscribed or collected. Checks, in order:
 //   STARTUP-01 the app runs the program under test with the run's profile, and its own runtimes;
 //   STARTUP-02 the main window loads with no console error and no uncaught page error;
-//   STARTUP-03 health answers 200 and search is ready, on the Meilisearch of the program's own bin;
+//   STARTUP-03 health answers 200 and search is ready;
 //   STARTUP-04 the Agent API answers 200 with the key and 401 without it, and the build information
 //              names the commit under test;
 //   STARTUP-05 search finds the fixture document;
-//   STARTUP-06 the app quits through its own shutdown with its Meilisearch stopped, and leaves no
-//              process mentioning the run.
+//   STARTUP-06 the app quits through its own shutdown and leaves no process mentioning the run.
 //
 // One command, no interaction, window hidden; exit code 0 only when every check passed. Run from the
 // worktree whose skill and code are under test:
@@ -27,7 +26,7 @@ import { stringify } from 'yaml';
 import { recorder } from './lib/drive.mjs';
 import { launchElectron } from './lib/electron.mjs';
 import { checkoutRoot } from './lib/paths.mjs';
-import { exe, inside, processTable, programName, samePath } from './lib/platform.mjs';
+import { exe, samePath } from './lib/platform.mjs';
 import { desktopTarget, runtimeBin } from './lib/target.mjs';
 import { waitFor } from './lib/wait.mjs';
 
@@ -115,7 +114,7 @@ try {
     await shot('loaded');
   });
 
-  await record.scenario('STARTUP-03', 'health 回 200，搜尋 ready，Meilisearch 來自受測程式的 bin', async ({ expect, note }) => {
+  await record.scenario('STARTUP-03', 'health 回 200，搜尋 ready', async ({ expect }) => {
     const health = await fetch(`${desktop.url}/api/health`);
     expect(health.status === 200, `health 回 ${health.status}`, { id: 'startup.health', expected: 200, actual: health.status });
     const search = await waitFor(async () => {
@@ -123,10 +122,6 @@ try {
       return status?.state === 'ready' ? status : null;
     }, 'search is ready', { timeout: 60_000 }).catch(async () => (await desktop.api('/api/search/status')).status);
     expect(search?.state === 'ready', `搜尋狀態為 ${search?.state}`, { id: 'startup.search-ready', expected: 'ready', actual: search });
-    const meilisearch = processTable().filter((entry) => programName(entry.executable) === 'meilisearch' && entry.command.includes(desktop.profile))
-      .map((entry) => entry.executable);
-    note('meilisearch', meilisearch);
-    expect(meilisearch.length === 1 && inside(meilisearch[0], ownBin), `Meilisearch 從 ${ownBin} 啟動`, { id: 'startup.search-binary', expected: ownBin, actual: meilisearch });
   });
 
   await record.scenario('STARTUP-04', 'Agent 驗金鑰，build 資訊是受測版本', async ({ expect, note }) => {
@@ -150,14 +145,14 @@ try {
     const search = await waitFor(async () => {
       const result = await desktop.api(`/api/search?q=${encodeURIComponent(KEYWORD)}`);
       return result.total >= 1 ? result : null;
-    }, 'Meilisearch indexed the fixture', { timeout: 60_000 }).catch(() => desktop.api(`/api/search?q=${encodeURIComponent(KEYWORD)}`));
+    }, 'search finds the fixture', { timeout: 60_000 }).catch(() => desktop.api(`/api/search?q=${encodeURIComponent(KEYWORD)}`));
     const ids = search.hits.map((hit) => hit.id);
     expect(search.total === 1 && ids[0] === `youtube:${FIXTURE.id}`, `搜尋找到預放的文件：${ids.join('、') || '無'}`, { id: 'startup.search-hit', expected: [`youtube:${FIXTURE.id}`], actual: ids });
   });
 
   await shutDown();
-  await record.scenario('STARTUP-06', '結束時 Meilisearch 已停止，沒有殘留程序', async ({ expect, note }) => {
-    expect(closeFailure === null, `App 經自己的結束流程關閉，Meilisearch 已停止${closeFailure ? `：${closeFailure}` : ''}`, { id: 'startup.quit', expected: null, actual: closeFailure });
+  await record.scenario('STARTUP-06', '經自己的結束流程關閉，沒有殘留程序', async ({ expect }) => {
+    expect(closeFailure === null, `App 經自己的結束流程關閉${closeFailure ? `：${closeFailure}` : ''}`, { id: 'startup.quit', expected: null, actual: closeFailure });
     expect(leftovers.length === 0, `App 結束後命令列含有 run 目錄的程序 ${leftovers.length} 個`, { id: 'startup.leftovers', expected: [], actual: leftovers });
   });
 

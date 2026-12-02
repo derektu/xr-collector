@@ -30,7 +30,7 @@ async function options(sources: SourceRegistry, plugins: readonly SourcePlugin[]
   return {
     profilePath: path.join(root, 'profile'), log: recordingLog(), sources, explicitVaultPath: path.join(root, 'vault'),
     workspace: {
-      plugins, searchBinary: 'unused', searchLexicon: 'unused', searchData: path.join(root, 'search'),
+      plugins, searchLexicon: 'unused', searchData: path.join(root, 'search'),
       exportFolder: path.join(root, 'exports'), backupFolder: path.join(root, 'backups'),
       createSearch: async () => ({ search: new UnavailableTranscriptSearch('test'), close: async () => undefined }),
     },

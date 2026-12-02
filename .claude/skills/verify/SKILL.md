@@ -16,9 +16,9 @@ description: 以使用者的方式操作 XR Collector（local-first 的 YouTube 
 
 ## 隔離與共用規則
 
-- **Port**：port registry 為本 skill 預留 10 個 slot（7250–7289），每個 slot 依序是 UI/API、Meilisearch、Agent API、合成 feed。`launch` 取第一個 lock 沒被占用、四個 port 都空著的 slot。lock 在使用者家目錄的 `.xr-collector/verify-slots/<slot>.json`（Mac 是 `~/.xr-collector`，Windows 是 `%USERPROFILE%\.xr-collector`），跨 worktree 共用，內容是持有者的 PID 與 run 目錄；PID 已不在執行的 lock 由下一個 launch 接手。10 個都忙時 `launch` 等其中一個空出來，最多 10 分鐘。
+- **Port**：port registry 為本 skill 預留 10 個 slot（7250–7289），每個 slot 占四個連續 port：第一個是 UI/API，第三個是 Agent API，第四個是合成 feed，第二個保留不用。`launch` 取第一個 lock 沒被占用、三個使用中的 port 都空著的 slot。lock 在使用者家目錄的 `.xr-collector/verify-slots/<slot>.json`（Mac 是 `~/.xr-collector`，Windows 是 `%USERPROFILE%\.xr-collector`），跨 worktree 共用，內容是持有者的 PID 與 run 目錄；PID 已不在執行的 lock 由下一個 launch 接手。10 個都忙時 `launch` 等其中一個空出來，最多 10 分鐘。
 - **資料**：每次 `launch` 在執行指令的 worktree 建立新的 `.local/verify-runs/<issue>[-<label>]-<本地時間>-<PID>/`，內含 profile、Vault、這次的 Web UI、`catalog.json`、`server.log`、`run.json`。同一 issue 同時啟動也各有自己的目錄。匯出與備份的預設目錄（產品的「XR Collector 匯出／備份」）也在 run 目錄的 `documents/` 內，不碰 `~/Documents`。啟動的程序不繼承 shell 的 `XR_COLLECTOR_*` 設定。
-- **程序**：`run.json` 記錄 run 的程式：Web run 的 `pid` 是 detached 啟動的 server，Electron run 的 `appPid` 是 App。`stop` 只在這個 PID 的命令列帶有 `--xr-verify-run=<run 目錄>/` 標記時才送訊號；Mac 對它的程序群組送訊號，Meilisearch 是同一個群組的子程序，跟著結束。群組的 leader 已結束而群組還有程序（例如剩下的 Meilisearch）時，群組 ID 在群組存在期間不會被新程序使用，所以照樣對群組送訊號。Windows 以 `taskkill /T /F` 結束記錄的 PID 與它啟動的程序。永遠不按程序名稱結束程序，不碰使用者正在用的 App（它用自己的 profile 與 7222／7175 等 port），也不碰命令列只是提到 run 目錄的其他程序（`pgrep -f`、`tail` 它的 log）。
+- **程序**：`run.json` 記錄 run 的程式：Web run 的 `pid` 是 detached 啟動的 server，Electron run 的 `appPid` 是 App。`stop` 只在這個 PID 的命令列帶有 `--xr-verify-run=<run 目錄>/` 標記時才送訊號；Mac 對它的程序群組送訊號，它啟動的程式（例如 yt-dlp）在同一個群組，跟著結束。群組的 leader 已結束而群組還有程序時，群組 ID 在群組存在期間不會被新程序使用，所以照樣對群組送訊號。Windows 以 `taskkill /T /F` 結束記錄的 PID 與它啟動的程序。永遠不按程序名稱結束程序，不碰使用者正在用的 App（它用自己的 profile 與 7222／7175 等 port），也不碰命令列只是提到 run 目錄的其他程序（`pgrep -f`、`tail` 它的 log）。
 - **證據**：預設是執行指令所在 worktree 的 `.local/ticket-artifacts/<issue>/`（gitignored，不 commit），與票的流程腳本放在一起；`--checkout` 只決定受測版本，不影響證據位置。每次 run 都建立新的資料夾 `<issue>/<label>-<本地時間>/`（沒有 label 時是 `<issue>/<本地時間>/`；同一秒的第二個 run 加 `-2`），label（CLI `--label baseline`、`launchWeb({ label })`）只含英數、`.`、`-`、`_`，不能是 `.` 或 `..`。前一次 run 的截圖與 `results.json` 不會混進這一次。實際的資料夾記在 instance 的 `evidence`、`launch` 的輸出；報告引用證據時寫這個路徑。在另一台機器跑完再整批取回時，以 `--evidence <dir>`（函式庫的 `evidence` 選項）指定證據目錄：`results.json`、截圖與 log 只寫進該目錄，預設位置不寫入；目錄必須不存在或是空的，已有檔案時拒絕啟動。`stop` 把 `server.log` 複製進去後才刪 scratch；清理永遠不刪證據。
 - **受測版本**：預設是執行指令所在的 Git worktree，可用 `--checkout` 指定。`run.json` 記錄啟動時的 commit 與未提交內容的雜湊；每次 `launch` 都從受測 checkout build Web UI 進 run 目錄，伺服器用受測 checkout 自己的 `server.mts` 載入它的 `src/`。程式改了（commit 或未提交都算）就重新 `launch`；`check` 會把舊程式的證據列為不計入。
 
@@ -26,7 +26,7 @@ description: 以使用者的方式操作 XR Collector（local-first 的 YouTube 
 
 Web 模式只在 Mac 執行；Windows 用原生 Desktop（見「原生 Desktop」與「平台」）。
 
-前置（每個 checkout 一次，每個 worktree 都要各做一次，`node_modules` 與 `resources/bin` 不共用）：`npm ci`；`npm run download:runtime`（Meilisearch；真實資料與 Electron 另需 yt-dlp 資料夾版與 Deno；Windows 是 `npm run download:runtime:win`，安裝到 `resources/bin/win`；下載與建置結果放在機器共用的 runtime cache，第二個 worktree 只需從 cache 安裝）；`npx playwright install chromium`（Web 模式）。缺少 Meilisearch 時，`launch` 與 `flows run` 在占用 slot、建立證據資料夾之前就失敗，並寫出 `npm run download:runtime` 的修復指令；其他缺少的前置條件同樣由啟動錯誤寫出修正方式。
+前置（每個 checkout 一次，每個 worktree 都要各做一次，`node_modules` 與 `resources/bin` 不共用）：`npm ci`；`npm run download:runtime`（真實資料與 Electron 用的 yt-dlp 資料夾版與 Deno；Windows 是 `npm run download:runtime:win`，安裝到 `resources/bin/win`；下載與建置結果放在機器共用的 runtime cache，第二個 worktree 只需從 cache 安裝）；`npx playwright install chromium`（Web 模式）。缺少的前置條件由啟動錯誤寫出修正方式。
 
 ```sh
 node .claude/skills/verify/scripts/verify.mjs launch --issue 91
@@ -99,25 +99,25 @@ try {
 
 ### State
 
-`instance.state()`（或 `readState(runDir)`、CLI `state --run <runDir>`）一次讀出 run 的資料狀態，四個來源分開列出。只讀：不建目錄、不寫檔，對 Meilisearch 只送 GET；run 執行中或以 `stop --keep` 停止後都能讀。讀不到的來源是 `{ unavailable: <原因> }`。
+`instance.state()`（或 `readState(runDir)`、CLI `state --run <runDir>`）一次讀出 run 的資料狀態，四個來源分開列出。只讀：不建目錄、不寫檔，搜尋資料庫以唯讀開啟；run 執行中或以 `stop --keep` 停止後都能讀。讀不到的來源是 `{ unavailable: <原因> }`。
 
 | 來源 | 內容 |
 | --- | --- |
 | `api` | `apiState`：`/api/vault/status`、`/api/subscriptions`、`/api/jobs/overview`、`/api/documents`、`/api/search/status`；`documents` 依 `nextOffset` 讀完所有分頁，為 `{ documents, total, pages }`，`nextOffset` 缺少或沒有往前時停止並附 `error`。只在 run 記錄的 server 程序存活且帶有 run marker 時才發請求：run 停止後同一個 port 可能已經是取得這個 slot 的另一個 run。run 停止、或是 Electron run（沒有 HTTP 位址）時 unavailable |
 | `vault` | profile 的 `vault-selection.json` 選的 Vault（流程中換過時跟著換），沒有時為 run 目錄的 `vault/`。`documents`：每個 `.md` 的 `path`、`bytes`、`frontmatter`（解析後的物件，沒有時為 null）、`contentHash`（frontmatter 之後正文的 sha256）；`files`：每個 `.json` 解析後的內容、`.jsonl` 逐行解析的陣列；`other`：其他檔案的 `path`、`bytes`、`sha256` |
-| `profile` | 與 `vault` 相同的結構，讀 run 的 profile，例如 `jobs/jobs.json`、`vault-selection.json`、工作事件的 `.jsonl`；Meilisearch 自己的檔案（`search*`）不列，由 `index` 讀 |
-| `index` | run 自己的 Meilisearch：`url`、每個 index 的 `uid`、`primaryKey`、`numberOfDocuments`、`isIndexing`、`keys`（所有文件的主鍵，排序），以及 `tasks` 的 `enqueued`／`processing`／`failed` 數 |
+| `profile` | 與 `vault` 相同的結構，讀 run 的 profile，例如 `jobs/jobs.json`、`vault-selection.json`、工作事件的 `.jsonl`；搜尋資料庫的檔案（`search*`）不列，由 `index` 讀 |
+| `index` | 目前 Vault 的搜尋資料庫：`file`（profile 內的 `search-<Vault 路徑 sha256 前 16 碼>-v<索引版本>.sqlite`，有多個版本時取最高版本）、`documents`（文件數）、`ids`（所有文件 ID，例如 `youtube:abc`，排序）。這個 Vault 還沒有資料庫或打不開時 unavailable |
 
-路徑一律相對於該來源的根目錄、以 `/` 分隔，依檔名排序。正在被改寫或無法解析的檔案記為 `{ error }`，列不出內容的資料夾（例如讀取時被 App 刪除或改名）在 `files` 記為 `<資料夾>/: { error }`，其他檔案照讀。讀取依檔案格式與 Meilisearch 列出的 index 進行，不分功能，新增功能不需要改 `state`；只有四個來源都讀不到的狀態才擴充它。
+路徑一律相對於該來源的根目錄、以 `/` 分隔，依檔名排序。正在被改寫或無法解析的檔案記為 `{ error }`，列不出內容的資料夾（例如讀取時被 App 刪除或改名）在 `files` 記為 `<資料夾>/: { error }`，其他檔案照讀。讀取依檔案格式與搜尋資料庫的文件 ID 進行，不分功能，新增功能不需要改 `state`；只有四個來源都讀不到的狀態才擴充它。
 
-Meilisearch 每次啟動用隨機的 master key，只存在它的程序環境變數中。`index` 從 run 自己的 Meilisearch 程序（`--db-path` 在 run 的 profile 內）以 `ps -E` 讀取。Windows 不讓其他程序讀環境變數，`index` 為 unavailable。run 停止後沒有 Meilisearch 程序，`index` 同樣 unavailable。
+搜尋資料庫由 App 自己的 server 程序以 SQLite 開啟。`index` 不經 App，直接以唯讀開啟同一個檔案：App 開著時讀得到還沒寫回主檔的寫入，App 已關閉時不產生 `-wal`／`-shm` 檔。兩個平台都能讀，run 停止後（`--keep`）也能讀。
 
-**分工**：`apiState` 證明 API 的行為（回傳什麼、UI 會看到什麼）。API 是票會改的程式，它算錯時讀出的狀態跟著錯，所以「真的存下來了」這類資料面斷言優先讀 `vault`、`profile`、`index`，再與 `api` 比對。各來源之間的對應（例如文件 ID 與 Vault 路徑、index 主鍵與文件 ID）屬於該功能的規則，寫在票的流程腳本。
+**分工**：`apiState` 證明 API 的行為（回傳什麼、UI 會看到什麼）。API 是票會改的程式，它算錯時讀出的狀態跟著錯，所以「真的存下來了」這類資料面斷言優先讀 `vault`、`profile`、`index`，再與 `api` 比對。各來源之間的對應（例如文件 ID 與 Vault 路徑、index 的文件 ID 與 API 列表）屬於該功能的規則，寫在票的流程腳本。
 
 ```js
 const state = await instance.state();
 expect(state.vault.documents.length === 5, `Vault 有 ${state.vault.documents.length} 份文件`);
-expect(state.index.indexes[0].numberOfDocuments === state.api.documents.total, '索引筆數與 API 相同');
+expect(state.index.documents === state.api.documents.total, '索引筆數與 API 相同');
 ```
 
 ### 基準
@@ -152,7 +152,7 @@ node $V flows run --desktop --visible --issue 91 --label visible     # 有 visib
 - **版本**：收錄流程與函式庫一律來自執行指令的 checkout（票的 worktree），`--checkout` 決定受測的 checkout：它的 `src/`、Web UI 與合成 verification server。
 - **證據**：`--label`（預設 `flows`）決定這次執行的新資料夾，規則與 `launch` 相同：`<issue>/<label>-<本地時間>/`。每支流程寫進其中的 `<流程名>/`：`results.json`、截圖與 server.log；`results.json` 另記 `flow`。流程還沒建立 recorder 就失敗（啟動 server 或瀏覽器失敗）時，照樣寫出 `passed: false` 的 `results.json`，沒跑成的流程不會從結果中消失。任一支流程失敗時 exit code 為 1。
 - **同時執行**：`--jobs <N>`（預設 1，最多等於 slot 數 10）讓最多 N 支流程同時跑，每支仍是自己的 instance 與 slot，依列出順序開始；Desktop 流程獨自執行，前面的流程結束才開始，後面的等它結束。一支失敗或中途丟出例外不影響其他流程跑完。N 大於 1 時每行 log 以 `[<流程名>]` 開頭。slot 被其他 run 佔滿時，流程等 slot 空出來。結束時印出通過的支數與失敗的流程名。
-- **時間上限**：整個 `flows run` 有時間上限，超過時結束還在跑的流程與它們啟動的 server、Electron、Meilisearch，exit code 為 1；上限、收拾範圍與已知限制見 [專案驗證設定](../../../docs/project-validation.md#自動檢查)。
+- **時間上限**：整個 `flows run` 有時間上限，超過時結束還在跑的流程與它們啟動的 server、Electron，exit code 為 1；上限、收拾範圍與已知限制見 [專案驗證設定](../../../docs/project-validation.md#自動檢查)。
 - **核心旅程**：`core-journey` 一次走過訂閱、文件頁新增單支影片、來源篩選與搜尋、閱讀、列表暫停與恢復、閱讀頁刪除確認；`subscription-remove` 是移除訂閱保留文件的資料安全代表。其他流程不重複斷言它們已斷言的操作。
 - **內容操作**：`workspace-content` 串接訂閱入口的類型切換、失敗工作重試／移除、RSS 設定、RSS 刪除與最後一頁刪除回退、搜尋不可用、加入網頁文章；從空的合成 instance 執行，文件數足以驗到第二頁。
 - **斷言讀什麼**：比對 API 的值與產品元素的 `data-*`（例如狀態的 `data-phase`、文件摘要的 `data-mode`／`data-total`、檢查紀錄的 `data-job`），不比對整句中文；文字與排版規則放在下層的單元測試。外觀（焦點框、置中、背景延伸、tooltip 位置、窄視窗換行）不在流程裡斷言。
@@ -174,7 +174,7 @@ node $V flows run --desktop --visible --issue 91 --label visible     # 有 visib
 
 ```js
 await instance.restart({ page });                // 正常關閉（SIGTERM，runtime 走自己的關閉流程）後重啟
-await instance.restart({ crash: true, page });   // 非正常結束：SIGKILL run 的程序（server 與 Meilisearch），不走關閉流程
+await instance.restart({ crash: true, page });   // 非正常結束：SIGKILL run 的程序群組，不走關閉流程
 const { jobs } = await instance.api('/api/jobs?state=all&limit=100');   // 例如 crash 後 recovery.lastStop 為 crash
 ```
 
@@ -234,7 +234,7 @@ await desktop.close();
 
 `vault` 預設 `selected`：以 checkout 的 `dist/node` 建立 Vault 並寫進 profile，畫面直接進到 App。`vault: 'none'` 不建立 Vault，畫面從 Onboarding 開始，用 `stubDialogs` 回答選擇目錄的對話框，經畫面建立或開啟 Vault。
 
-Electron 用產品自己的 plugin，所以 YouTube 是真的 yt-dlp；合成 YouTube 只在 Web 模式，需要合成 YouTube 的 scenario 改用 Web 模式，或在 Desktop 用真實資料。profile、Vault、Agent port、匯出與備份目錄都隔離在 `.local/verify-runs/<issue>-<本地時間>-<PID>-electron/`，`run.json` 記錄持有它的流程程序（`pid`）與 App（`appPid`）。Electron 只活在啟動它的流程程序裡，CLI 沒有 Electron 的 `launch`；流程還在跑時 `stop` 會拒絕。流程 crash 而 Electron 還活著時，`stop --run <run 目錄>` 會以 SIGTERM 關閉這個遺留的 Electron 與它的 Meilisearch，再清掉 run 目錄。Electron 自己 crash 而流程還在時，`close()`／`relaunch()` 會先收掉留下的 Meilisearch。`close()`／`relaunch()` 在兩個平台都經 App 自己的結束流程關閉 App，並在收掉任何程序之前確認 run 的 Meilisearch 已由 App 停止；60 秒內沒結束或 Meilisearch 還在，都算失敗。主程序的輸出寫進 run 的 `server.log`，`close()` 時複製到證據目錄。App 有沒有顯示或隱藏視窗，背景模式以 `windowState().shown` 判斷；聚焦、最小化還原、Dock、Tray 本身需要畫面上的視窗，改用 `hidden: false`（收錄流程是 `--visible`），並在 issue 註明會跳出視窗。
+Electron 用產品自己的 plugin，所以 YouTube 是真的 yt-dlp；合成 YouTube 只在 Web 模式，需要合成 YouTube 的 scenario 改用 Web 模式，或在 Desktop 用真實資料。profile、Vault、Agent port、匯出與備份目錄都隔離在 `.local/verify-runs/<issue>-<本地時間>-<PID>-electron/`，`run.json` 記錄持有它的流程程序（`pid`）與 App（`appPid`）。Electron 只活在啟動它的流程程序裡，CLI 沒有 Electron 的 `launch`；流程還在跑時 `stop` 會拒絕。流程 crash 而 Electron 還活著時，`stop --run <run 目錄>` 會以 SIGTERM 關閉這個遺留的 Electron，再清掉 run 目錄。Electron 自己 crash 而流程還在時，`close()`／`relaunch()` 會先收掉它留下的程序。`close()`／`relaunch()` 在兩個平台都經 App 自己的結束流程關閉 App；60 秒內沒結束算失敗。主程序的輸出寫進 run 的 `server.log`，`close()` 時複製到證據目錄。App 有沒有顯示或隱藏視窗，背景模式以 `windowState().shown` 判斷；聚焦、最小化還原、Dock、Tray 本身需要畫面上的視窗，改用 `hidden: false`（收錄流程是 `--visible`），並在 issue 註明會跳出視窗。
 
 `launchElectron` 開啟 App 的驗證通道（`XR_COLLECTOR_VALIDATION_CONTROL=1`）：主程序在 `globalThis.__xrCollectorValidation` 提供選單列／系統匣的選單、點選單項目、視窗狀態（含 App 最後一次顯示或隱藏視窗的 `shown`）、關閉視窗與已發出的提示，函式庫的 `trayMenu`、`clickTray`、`windowState`、`shownIn`、`closeWindow`、`notifications` 經 Playwright 在主程序呼叫它。正式使用時不設這個變數，通道不存在。
 
@@ -243,7 +243,7 @@ Electron 用產品自己的 plugin，所以 YouTube 是真的 yt-dlp；合成 Yo
 `launchElectron({ app })` 啟動打包好的 App（Mac 是 `npm run package:mac` 產生的 `release/mac-arm64/XR Collector.app`；Windows 是 `npm run package:win` 在包成安裝程式前留在 `release/win-unpacked/` 的 `XR Collector.exe`，resources 在它旁邊的 `resources/`），其餘與開發版相同：同一套隔離的 profile、Vault 與 port，同樣的背景模式、`stubDialogs` 與證據格式。經過連結的路徑（例如 `/tmp`，實際是 `/private/tmp`）會換成實際路徑，與 App 回報的路徑一致。下列行為只有打包版看得到，相關 scenario 用打包版驗證：
 
 - `app.asar` 封裝：載入路徑、讀 asar 內的 Web UI 與 plugin；
-- 打包版 resources 內 `bin` 的 Meilisearch、yt-dlp、Deno 路徑與執行權限；
+- 打包版 resources 內 `bin` 的 yt-dlp、Deno 路徑與執行權限；
 - Mac 的 ad-hoc 簽署後的啟動；
 - `electron-builder.yml` 的打包設定，例如帶進 `.app` 的檔案與 `extraResources`。
 
@@ -272,7 +272,7 @@ npm run package:win
 node .claude\skills\verify\scripts\startup.mjs --app "release\win-unpacked\XR Collector.exe" --evidence <dir>
 ```
 
-**打包未 commit 的改動**：`package:mac`／`package:win` 要求乾淨的 Git checkout，包內 build 資訊記錄當時的 commit。驗證還沒 commit 的改動時，在暫存區開一份 clone，把改動（含新檔與刪除）套進去，做一個不推、不建分支的暫時 commit 再打包。`node_modules` 從原 checkout 複製；yt-dlp、Deno 與 Meilisearch 由打包從每個使用者共用的 runtime 快取安裝，不重新下載。`startup.mjs --app` 從同一份 clone 執行：STARTUP-04 比對包內 build 資訊的 commit 與執行 skill 的 checkout，從原 checkout 執行時 commit 不同，STARTUP-04 失敗，這不是產品問題。證據用 `--evidence` 寫回原 checkout，驗完刪除 clone；它的 commit 是暫時 commit，`check` 不把它計入原 checkout 的結果，只作為 commit 前的打包確認。整段在原 checkout 的同一個 shell 依序執行，`$CLONE` 空了時指令中止，不會動到原 checkout（Mac）：
+**打包未 commit 的改動**：`package:mac`／`package:win` 要求乾淨的 Git checkout，包內 build 資訊記錄當時的 commit。驗證還沒 commit 的改動時，在暫存區開一份 clone，把改動（含新檔與刪除）套進去，做一個不推、不建分支的暫時 commit 再打包。`node_modules` 從原 checkout 複製；yt-dlp 與 Deno 由打包從每個使用者共用的 runtime 快取安裝，不重新下載。`startup.mjs --app` 從同一份 clone 執行：STARTUP-04 比對包內 build 資訊的 commit 與執行 skill 的 checkout，從原 checkout 執行時 commit 不同，STARTUP-04 失敗，這不是產品問題。證據用 `--evidence` 寫回原 checkout，驗完刪除 clone；它的 commit 是暫時 commit，`check` 不把它計入原 checkout 的結果，只作為 commit 前的打包確認。整段在原 checkout 的同一個 shell 依序執行，`$CLONE` 空了時指令中止，不會動到原 checkout（Mac）：
 
 ```sh
 SRC="$PWD"; CLONE="$(mktemp -d "${TMPDIR:-/tmp}/xr-package-XXXXXX")"
@@ -293,10 +293,10 @@ rm -rf "${CLONE:?}"
 | --- | --- | --- |
 | `STARTUP-01` | 跑的是受測程式（`isPackaged` 與種類相符；打包版從受測 App 的 `app.asar` 載入、resources 在 App 內）、profile 在 run 目錄、架構與 Node 相同，受測程式自己 bin 底下的 yt-dlp 與 Deno 可執行（打包版是 `.app/Contents/Resources/bin` 或 `.exe` 旁的 `resources\bin`，開發版是 checkout 的 `resources/bin/<平台>`） | 打包漏掉 runtime 或載入別的程式 |
 | `STARTUP-02` | 主視窗讀到 server 並列出預放的文件，沒有 console error 與未捕捉的例外 | 畫面啟動時丟錯 |
-| `STARTUP-03` | `/api/health` 回 200，搜尋狀態為 `ready`，Meilisearch 從受測程式自己的 bin 啟動 | 搜尋引擎起不來或用錯 binary |
+| `STARTUP-03` | `/api/health` 回 200，搜尋狀態為 `ready` | 搜尋起不來（詞庫或搜尋資料庫打不開） |
 | `STARTUP-04` | Agent API 帶金鑰回 200、不帶回 401；經 Agent 讀的 build 資訊的種類與 commit 等於受測 checkout，打包版沒有未提交內容，開發版的 `sourceDirty` 與 checkout 相同 | Agent 不驗金鑰；跑到舊的 build |
 | `STARTUP-05` | 搜尋 API 找到預放的文件 | 索引沒有建立 |
-| `STARTUP-06` | App 經自己的結束流程關閉，run 的 Meilisearch 已停止（`close()` 的判定），App 結束後沒有命令列含有 run 目錄的程序（`close()` 在收掉任何程序之前讀取） | 關閉時留下 Meilisearch 或其他程序 |
+| `STARTUP-06` | App 經自己的結束流程關閉（`close()` 的判定），App 結束後沒有命令列含有 run 目錄的程序（`close()` 在收掉任何程序之前讀取） | 關閉卡住或留下程序 |
 
 開發版的 build 資訊記錄 `npm run build` 當時的 commit，build 之後才 commit 時 `STARTUP-04` 失敗，重新 build 再跑。證據預設在新的 `.local/ticket-artifacts/<issue>/<label>-<本地時間>/`（issue 預設為 `startup`，label 預設為 `development` 或 `packaged`），`--evidence` 指定時只寫該目錄。
 
@@ -332,7 +332,7 @@ node .claude/skills/verify/scripts/verify.mjs stop --run <runDir>          # 停
 node .claude/skills/verify/scripts/verify.mjs stop --run <runDir> --keep   # 同上但保留 profile 與 Vault 供檢查
 ```
 
-`stop` 對 run 記錄的程式的程序群組送 SIGTERM，讓 runtime 正常關閉（含 Meilisearch），等到群組內沒有程序；30 秒內沒結束才送 SIGKILL。記錄的 PID 若仍在執行卻不帶 run marker（PID 已被別的程式使用），`stop` 拒絕並報錯。Windows 沒有程序群組，也沒有程序可以處理的結束訊號，`stop` 以 `taskkill /T /F` 立即結束記錄的程式與它啟動的程序；Desktop 流程的 `close()` 先經 Electron 正常結束 App，`stop` 只收拾 crash 留下的程序。流程腳本中途 crash 時，server 仍在跑：拿 `runDir` 跑 `stop`；slot lock 內容寫有持有它的 run 目錄。`launch` 失敗時會結束自己的 server、把 `server.log` 複製進證據資料夾供診斷、釋放 slot 並刪掉 run 目錄。清理不刪 `.local/ticket-artifacts/`。
+`stop` 對 run 記錄的程式的程序群組送 SIGTERM，讓 runtime 正常關閉，等到群組內沒有程序；30 秒內沒結束才送 SIGKILL。記錄的 PID 若仍在執行卻不帶 run marker（PID 已被別的程式使用），`stop` 拒絕並報錯。Windows 沒有程序群組，也沒有程序可以處理的結束訊號，`stop` 以 `taskkill /T /F` 立即結束記錄的程式與它啟動的程序；Desktop 流程的 `close()` 先經 Electron 正常結束 App，`stop` 只收拾 crash 留下的程序。流程腳本中途 crash 時，server 仍在跑：拿 `runDir` 跑 `stop`；slot lock 內容寫有持有它的 run 目錄。`launch` 失敗時會結束自己的 server、把 `server.log` 複製進證據資料夾供診斷、釋放 slot 並刪掉 run 目錄。清理不刪 `.local/ticket-artifacts/`。
 
 ## 自我測試
 
@@ -351,5 +351,5 @@ node .claude/skills/verify/scripts/verify.mjs stop --run <runDir> --keep   # 同
     - 從未顯示的視窗，Playwright 的頁面截圖每隔一次逾時，所以 Windows 的 `window.screenshot()` 由 Electron 的 `webContents.capturePage()` 產生，只寫 `path`、回傳 PNG，`clip`、`fullPage` 不適用。從未顯示的視窗不會畫新的畫面，capturePage 會拿到它上一次畫的內容，所以 verify 訂閱視窗的畫面（`beginFrameSubscription`）讓它持續繪製，每次截圖前再等兩個 animation frame。
     - 螢幕是 1024x768，視窗被限制在螢幕內（內容約 1008x717），截圖比 Mac 的 1280x900 小，窄寬度的版面因此出現在 Windows 的截圖中。
     - log 會出現 GPU process 的錯誤（`GPU process exited unexpectedly`），不影響操作與截圖。
-    - Windows 的 `close()`／`relaunch()` 在視窗開著時經 Playwright 結束 App，走 App 自己的結束流程（與系統匣的「結束」相同）。App 結束後 Node 因 Playwright 連著 inspector 印出 `Debugger ending on …` 而不退出，verify 看到這一行才以 `taskkill /T` 結束程序樹。這時 run 的 Meilisearch 必須已經停止。Windows 上 App 的結束流程即使沒有停止 Meilisearch，它在這時也已經結束，所以 Windows 的結果證明沒有留下引擎，App 自己停止引擎由 Mac 的結果證明；Meilisearch 還在，或 60 秒內沒有走到這一步，`close()`／`relaunch()` 都算失敗，startup 的 `STARTUP-06` 因此不通過。需要使用者桌面的能力在 session 0 無法驗證：視窗顯示與聚焦（`hidden: false`）、系統匣、通知、原生對話框本身、整個螢幕的截圖；這類 scenario 在驗收計畫標為實機目視，在登入的桌面上執行。
+    - Windows 的 `close()`／`relaunch()` 在視窗開著時經 Playwright 結束 App，走 App 自己的結束流程（與系統匣的「結束」相同）。App 結束後 Node 因 Playwright 連著 inspector 印出 `Debugger ending on …` 而不退出，verify 看到這一行才以 `taskkill /T` 結束程序樹。60 秒內沒有走到這一步，`close()`／`relaunch()` 都算失敗，startup 的 `STARTUP-06` 因此不通過。需要使用者桌面的能力在 session 0 無法驗證：視窗顯示與聚焦（`hidden: false`）、系統匣、通知、原生對話框本身、整個螢幕的截圖；這類 scenario 在驗收計畫標為實機目視，在登入的桌面上執行。
   - `stop` 以 `taskkill /T /F` 結束 run 的程序，沒有給 runtime 正常關閉的機會（見「Cleanup」）。

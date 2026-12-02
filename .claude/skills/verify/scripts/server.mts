@@ -37,7 +37,7 @@
 // Synthetic titles carry 【合成】 so a screenshot never passes for a real source.
 //
 // Environment: XR_VERIFY_CHECKOUT, XR_VERIFY_RUN, XR_VERIFY_DATA, XR_VERIFY_VAULT_MODE (selected | fixed | none),
-// XR_VERIFY_UI_PORT, XR_VERIFY_SEARCH_PORT, XR_VERIFY_AGENT_PORT, XR_VERIFY_FEEDS_PORT.
+// XR_VERIFY_UI_PORT, XR_VERIFY_AGENT_PORT, XR_VERIFY_FEEDS_PORT.
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -384,10 +384,8 @@ const runtime = await startCollectorServer({
   workspace: {
     plugins: sources.plugins,
     pacing: sources.pacing,
-    searchBinary: resources.searchBinary,
     searchLexicon: resources.searchLexicon,
     searchData: path.join(profilePath, 'search'),
-    searchPort: port('SEARCH'),
     // The product's folder names under the run, as the app puts them under ~/Documents.
     exportFolder: exportFolder(path.join(run, 'documents')),
     backupFolder: backupFolder(path.join(run, 'documents')),

@@ -19,7 +19,7 @@ import { VaultFileWriter } from '../../../src/domain/vault/vault-files.js';
 import type { VaultWorkspace } from '../../../src/app/runtime/vault-workspace.js';
 import type { ImportMode, ImportPreview } from '../../../src/shared/vault/vault-types.js';
 import { transcriptDocument } from '../../../src/domain/sources/youtube/server.js';
-import { bundledLexicon, bundledMeilisearch, REAL_ENGINE_TAG } from '../../support/real-engine.js';
+import { bundledLexicon } from '../../support/search.js';
 import { channel, cleanUp, fileOf, importFile, machine, open, seed, settings, temp, video, type Machine, type OpenOverrides } from '../../support/exchange-fixtures.js';
 import { manifestOf, tampered, zipEntries } from '../../support/package-fixtures.js';
 import { eventually } from '../../support/wait.js';
@@ -603,12 +603,12 @@ describe('an export', () => {
   });
 });
 
-it('updates real Meilisearch with what an import wrote and removed, and keeps it after restart', { tags: [REAL_ENGINE_TAG] }, async () => {
+it('updates the real search index with what an import wrote and removed, and keeps it after restart', async () => {
   const { a, b } = await pair();
   await changeB(b.vault);
   await modify(b.vault, D3, '匯入後的珊瑚觀察', at(2));
   const file = await exportFrom(b, 'b-1');
-  const real = { searchBinary: bundledMeilisearch, searchLexicon: bundledLexicon, createSearch: undefined };
+  const real = { searchLexicon: bundledLexicon, createSearch: undefined };
   const ids = async (workspace: VaultWorkspace, query: string) => (await workspace.search.search({ query })).hits.map((hit) => hit.id);
   await using(a, async (workspace) => {
     await eventually(() => expect(workspace.search.status().state).toBe('ready'));

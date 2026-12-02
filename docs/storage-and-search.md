@@ -1,6 +1,6 @@
 # Vault、資料交換與搜尋
 
-Vault 是正式資料，Meilisearch 是可重建的搜尋投影。本文件描述資料的保存位置、交換方式與恢復邊界；操作步驟見 [README](../README.md)，文件檔的格式見 [文件格式](document-format.md)。
+Vault 是正式資料，搜尋索引是可重建的搜尋投影。本文件描述資料的保存位置、交換方式與恢復邊界；操作步驟見 [README](../README.md)，文件檔的格式見 [文件格式](document-format.md)。
 
 ## 保存責任
 
@@ -14,7 +14,7 @@ Vault 是正式資料，Meilisearch 是可重建的搜尋投影。本文件描�
 | 已清除紀錄 | Vault 的 `settings/purged-documents.json` |
 | 垃圾桶保留天數 | Vault 的 `settings/trash.json`；不納入匯出檔 |
 | 使用者自己放在 Vault 資料夾的其他檔案 | 不屬於知識庫，程式不讀取，也不納入匯出檔 |
-| Meilisearch database | 裝置上的搜尋資料目錄；不納入匯出檔 |
+| 搜尋索引（SQLite 資料庫） | 裝置上的搜尋資料目錄；不納入匯出檔 |
 | profile、Agent 連線檔與 token | 裝置資料；不納入匯出檔 |
 | active Vault 選址 | profile 的 `vault-selection.json`；裝置資料 |
 | 通知開關 | profile 的 `notifications.json`，只存開關；裝置資料，不納入匯出檔。通知送出就算數，不記錄發送結果；目前需處理的自動暫停由使用中 Vault 裡自動暫停的訂閱算出 |
@@ -38,7 +38,7 @@ Vault 是正式資料，Meilisearch 是可重建的搜尋投影。本文件描�
 
 收集工作與記錄屬於裝置資料，以 `(vaultId, vaultPath)` 綁定 Vault：工作只有在 ID 與路徑都相符時才列出與接續，所以同一路徑上換成另一份 Vault，或同一份 Vault 被複製到別處，都不會接續原工作。帶 ID 的事件依 ID 歸屬；沒有 ID 的事件依目前路徑歸屬。
 
-裝置在 profile 記錄目前使用的 Vault 絕對路徑。啟動時若該路徑不存在、變成空目錄、無法讀取或格式無效，服務停在 Not Ready 並回報原路徑與原因，不建立替代的空 Vault，也不啟動排程。選址成功後才建立搜尋 process 與排程。同步資料夾視為一般本機目錄；檔案尚未下載而無法讀取時同樣回報原因。
+裝置在 profile 記錄目前使用的 Vault 絕對路徑。啟動時若該路徑不存在、變成空目錄、無法讀取或格式無效，服務停在 Not Ready 並回報原路徑與原因，不建立替代的空 Vault，也不啟動排程。選址成功後才開啟搜尋索引與排程。同步資料夾視為一般本機目錄；檔案尚未下載而無法讀取時同樣回報原因。
 
 ## 刪除文件
 
@@ -182,31 +182,59 @@ YouTube 的訂閱檔是 `youtube-channels.json`，版本 3，清單欄位是 `ch
 
 收集先保存 Markdown，再更新索引。索引失敗不刪除已保存文件；列表與全文可從 Vault 讀取，搜尋依索引狀態回報結果或錯誤。匯入（合併與完全取代）只對寫入或移除的文件更新索引。匯入的檔案都已到位後，更新索引或重新載入訂閱失敗時只寫入程式 log，匯入照樣完成；匯入在放到位階段失敗時也不另外更新索引。這兩種情況下索引與 Vault 不一致，由下次啟動時的比對重建。從匯出檔建立的 Vault 開啟時建立自己的索引。
 
-索引名稱是 `documents`。每筆索引文件的 key 是完整文件 ID 的 base64url 編碼，不同來源類型即使來源內 ID 相同也不會互相覆寫。來源篩選使用 `sourceType` 與 `publisherId`；頻道名稱只供顯示與搜尋，不作篩選條件。狀態篩選使用索引文件的 `status`（`draft`／`published`）。搜尋同時回傳套用狀態以外所有條件時各狀態的篇數：Latin 查詢由引擎的 `status` facet 計算，中文片段查詢由篩選前的命中 ID 集合計算，兩者都與不篩狀態時的總數相同。建立筆記、變更文件狀態與編輯文件寫入 Vault 後立即更新該筆索引，回應時搜尋已反映新內容與狀態。
+每個 Vault 的搜尋索引是一份 SQLite 資料庫，以 FTS5 建全文索引。資料庫在 server 程序的 worker thread 裡開啟與存取：`node:sqlite` 只提供同步 API，而 server 與 Electron 主程序在同一個程序，查詢與重建若在主執行緒執行，期間畫面與其他 API 都會停住。worker thread 由搜尋後端（`src/domain/search/sqlite-search-backend.ts`）建立並持有，搜尋以外的程式不知道它存在。重建時文件分批送進 worker，每批是一個 transaction。App 不啟動搜尋用的子程序。
 
-搜尋索引另存 title、publisher name 與 body 的正規化投影；Vault 與回傳的 metadata、Reader 內文、摘要文字都保留原文。文件與 query 共用固定順序：Unicode NFKC、ASCII A–Z 小寫、OpenCC `s2t`、OpenCC `t2tw`、`臺` 轉 `台`，最後把 Unicode `White_Space` 連續區段收成一個 ASCII 空格並去掉頭尾空白。OpenCC 使用固定的純 JavaScript `opencc-js` 1.4.2 及其內嵌字典，不需要平台 binary 或執行時下載；不使用 `s2twp`，因此不做「服务器／伺服器」這類地區用詞替換。filter ID、日期、URL 與文件 ID 不經正規化。命中位置以正規化文字的 UTF-8 byte offset 映回原文後才產生 `<mark>` 摘要。
+資料庫以完整文件 ID 為鍵，不同來源類型即使來源內 ID 相同也不會互相覆寫。每筆文件存三份內容：回傳用的 metadata、原文正文（產生摘要用），以及正規化後的正文。另有兩張 FTS5 表，各有標題、發布者、正文三個欄位：
 
-中文引擎從 App 的獨立 COCT 主詞庫資源（`resources/search/coct-main.txt`）建立 Jieba 第一輪詞界，不把詞庫編入 Meilisearch binary，也不作搜尋用的二次拆詞。啟動時讀入詞庫並檢查 UTF-8 與每行「詞 正整數詞頻 [詞性]」的格式、詞不重複；讀不到或格式不符時搜尋維持不可用。詞庫旁的 `coct-main.json` 記錄詞庫的來源與產生方式，App 不讀它。
+| 表 | 內容 | 用途 |
+| --- | --- | --- |
+| 片段索引 | 正規化文字中每兩個相鄰字元一組 | 中文逐字連續比對 |
+| 詞索引 | COCT 詞庫切出的中文詞與英文字，英文字在字母與數字交界處切開（`8point3` → `8 point 3`） | 排序與英文查詢 |
+
+另有一張英文字表，收 4 個字母以上的純英文字與它出現的文件數，作為拼錯比對的候選；文件更新或刪除時同步扣除。查詢讀入的資料量不設上限。
+
+來源篩選使用 `sourceType` 與 `publisherId`；頻道名稱只供顯示與搜尋，不作篩選條件。狀態篩選使用文件的 `status`（`draft`／`published`）。搜尋先求出套用狀態以外所有條件的命中，依序取前 10,000 筆，各狀態的篇數從這份命中計算，再套用狀態篩選與分頁，因此各狀態篇數的合計等於不篩狀態時的總數。建立筆記、變更文件狀態與編輯文件寫入 Vault 後立即更新該筆索引，回應時搜尋已反映新內容與狀態。
+
+搜尋索引的比對都用 title、publisher name 與 body 的正規化投影；Vault 與回傳的 metadata、Reader 內文、摘要文字都保留原文。文件與 query 共用固定順序：Unicode NFKC、ASCII A–Z 小寫、OpenCC `s2t`、OpenCC `t2tw`、`臺` 轉 `台`，最後把 Unicode `White_Space` 連續區段收成一個 ASCII 空格並去掉頭尾空白。OpenCC 使用固定的純 JavaScript `opencc-js` 1.4.2 及其內嵌字典，不需要平台 binary 或執行時下載；不使用 `s2twp`，因此不做「服务器／伺服器」這類地區用詞替換。filter ID、日期、URL 與文件 ID 不經正規化。
+
+中文詞界來自 App 的獨立 COCT 主詞庫資源（`resources/search/coct-main.txt`），以 Jieba 第一輪詞界切詞，不作搜尋用的二次拆詞。搜尋索引開啟時讀入詞庫並檢查 UTF-8 與每行「詞 正整數詞頻 [詞性]」的格式、詞不重複；讀不到、格式不符或資料庫無法開啟時，搜尋維持不可用。詞庫旁的 `coct-main.json` 記錄詞庫的來源與產生方式，App 不讀它。
+
+### 查詢規則
+
+查詢以相同 COCT 詞頻執行 Jieba 加權路徑；COCT 辨識的多詞維持 AND，相鄰未知單字組成的短片段即使跨 COCT 詞界也維持逐字連續，引號內文字整段連續。每個中文片段必須在同一個正規化欄位逐字相鄰，可位於較長詞內，但不能跨空白、標點或欄位，由片段索引比對。符合中文片段的文件中，同時命中詞索引的排在前面，其餘依 Vault 順序接續；中英混合的查詢，英文部分照下列規則比對，中文部分再驗逐字連續。
+
+英文查詢的規則：
+
+| 規則 | 例子 |
+| --- | --- |
+| 同一個字拆出的字母與數字片段必須相鄰，不做前綴比對 | `usb4` 命中「usb 4」「usb 4.0」，不命中只是同時出現 usb 與 4 開頭數字的文件 |
+| 相鄰查詢字可以併成一個字，算 1 個錯 | `Mee Go` 命中「meego」 |
+| 一個查詢字可以拆成兩個相鄰的字，兩半都必須是索引裡的字，算 1 個錯 | `JPMorgan` 命中「jp morgan」 |
+| 4 個字母以下不容錯，5～8 個容 1 個錯，9 個以上容 2 個錯 | `Nvdia` 命中「nvidia」 |
+| 開頭字母錯算 2 個錯 | `Bindows` 不命中「windows」 |
+| 最後一個查詢字允許前綴加拼錯 | `semicondcu` 命中「semiconductor」 |
+| 純數字不做拼錯比對 | `20240` 不命中「20241」 |
+
+拼錯的候選字取自英文字表中開頭字母相同的字，每個查詢字最多 100 個，依文件數排序。排序先放完全相符，再放前綴相符，最後放拼錯、拆字與併字的結果；同一級內依詞索引的 bm25，標題、發布者、正文的權重為 3：2：1，同分依 Vault 順序。
+
+### 摘要
+
+摘要只對當頁的結果產生：先在正規化正文找出第一個命中的位置，從原文的對應位置附近每 2,000 字一段正規化、尋找命中，找到的那段產生 `<mark>` 摘要，不對整篇正文做正規化。命中位置以正規化文字的 UTF-8 byte offset 映回原文後才標記。中文片段標出片段本身；英文標出文件裡的整個字，拼錯命中時也是文件的字。只命中標題或發布者時，摘要是未標記的正文開頭。
 
 ### 索引版本
 
-每個 Vault 的搜尋資料放在裝置的搜尋資料目錄旁：`<搜尋資料目錄>-<Vault 路徑雜湊>-v<索引版本>`，同名加上 `-state.json` 是重建時間，加上 `.pid` 是執行中引擎的程序編號。索引版本是 `src/domain/search/search-projection.ts` 的 `SEARCH_INDEX_VERSION`，目前為 1。版本不同就是另一個目錄：新版本的目錄一開始是空的，啟動時的比對發現索引與 Vault 不一致，從 Vault 全量重建。啟動時刪除同一個 Vault 其他版本的目錄與它們的 state、pid 檔；刪不掉時只寫入程式 log，搜尋照常啟動。
+每個 Vault 的搜尋資料放在裝置的搜尋資料目錄旁：`<搜尋資料目錄>-<Vault 路徑雜湊>-v<索引版本>.sqlite`（SQLite 另有同名加 `-wal`、`-shm` 的檔案），`<搜尋資料目錄>-<Vault 路徑雜湊>-v<索引版本>-state.json` 是重建時間。索引版本是 `src/domain/search/search-projection.ts` 的 `SEARCH_INDEX_VERSION`，目前為 2。版本不同就是另一個檔案：新版本的資料庫一開始是空的，啟動時的比對發現索引與 Vault 不一致，從 Vault 全量重建。啟動時刪除同一個 Vault 其他版本的搜尋資料；刪不掉時只寫入程式 log，搜尋照常啟動。
 
-下列任一項改變時，把 `SEARCH_INDEX_VERSION` 加 1，裝置上的索引才會換到新目錄、從 Vault 重建：
+下列任一項改變時，把 `SEARCH_INDEX_VERSION` 加 1，裝置上的索引才會換到新檔案、從 Vault 重建：
 
-- Meilisearch 版本（`src/domain/search/meilisearch-runtime-pins.json`）
-- 索引的欄位、設定或索引文件的形式
-- 文件與查詢的正規化或分詞，包括 `opencc-js` 的版本
+- 資料表、FTS5 設定或索引內容的形式
+- 文件與查詢的正規化或分詞，包括 `opencc-js` 的版本與 COCT 詞庫
 - 查詢策略
 
-詞庫只在查詢時拆詞，索引內容不依賴它，換詞庫不必調版本。
+`tests/domain/search/search-projection.index-version.test.ts` 記錄版本 2 使用的 `opencc-js` 版本與 COCT 詞庫的 SHA-256，換了其中一項而沒有調索引版本時失敗。其他幾項由修改的人自行判斷；沒有加 1 時，裝置沿用舊索引，查詢結果與新規則不一致。
 
-`tests/domain/search/search-projection.index-version.test.ts` 記錄版本 1 使用的 Meilisearch 版本與 `opencc-js` 版本，換了其中一項而沒有調版本時失敗。其他幾項由修改的人自行判斷；沒有加 1 時，裝置沿用舊索引，查詢結果與新規則不一致。
+來源專屬的欄位放在以來源類型為名的區塊，由 plugin 的 frontmatter codec 讀出，例如 YouTube 文件的 `youtube` 區塊含字幕語言與種類。每筆索引文件帶有其 metadata、來源專屬區塊與正文的內容雜湊，欄位順序固定，雜湊只隨內容改變；`tests/domain/search/search-index.content-hash.test.ts` 固定了一份 YouTube 文件的雜湊值。啟動時逐筆比對索引與 Vault 的文件 ID 及雜湊，集合或任一雜湊不同就從 Vault 全量重建，因此篇數相同但內容或身分不同時也會重建；完全一致時沿用持久化索引。全量重建完成的時間記錄在 state 檔，供設定頁與 `GET /api/search/status` 顯示。這項比對只在啟動時進行；執行期間的收集逐筆更新索引。
 
-查詢以相同 COCT 詞頻執行 Jieba 加權路徑；COCT 辨識的多詞維持 AND，相鄰未知單字組成的短片段即使跨 COCT 詞界也維持逐字連續，引號內文字整段連續。每個中文片段必須在同一個正規化欄位逐字相鄰，可位於較長詞內，但不能跨空白、標點或欄位。Meilisearch 的合格 primary 排序優先，片段補回結果按 Vault 順序穩定接續；純 Latin 沿用引擎查詢，中英混合由引擎處理 Latin typo／prefix，再驗中文連續性。衍生的 normalized fields 與 unique-character postings 只存在 Node 記憶體，從 Vault 重建並在增刪成功後同步；任何同步或重建失敗都不提供 stale-ready 搜尋。
+刪除文件時，文件 ID 先加入待移除清單，再在背景從索引刪除。搜尋時排除清單內的 ID，結果與總數都不含已刪除文件。索引刪除失敗時 ID 留在清單，下一次索引異動時再刪除；清單超過 100 筆時改為從 Vault 全量重建。清單只存在於執行中的程序；重新啟動後，啟動時的比對會發現索引多出已刪除的文件並全量重建，重建完成前搜尋不提供結果。
 
-來源專屬的欄位放在以來源類型為名的區塊，由 plugin 的 frontmatter codec 讀出，例如 YouTube 文件的 `youtube` 區塊含字幕語言與種類。每筆索引文件帶有其 metadata、來源專屬區塊與正文的內容雜湊，欄位順序固定，雜湊只隨內容改變；`tests/domain/search/meilisearch-backend.test.ts` 固定了一份 YouTube 文件的雜湊值。啟動時逐筆比對索引與 Vault 的文件 ID 及雜湊，集合或任一雜湊不同就從 Vault 全量重建，因此篇數相同但內容或身分不同時也會重建；完全一致時沿用持久化索引。全量重建完成的時間記錄在搜尋資料目錄旁的 state 檔，供設定頁與 `GET /api/search/status` 顯示。這項比對只在啟動時進行；執行期間的收集逐筆更新索引。
-
-刪除文件時，文件 ID 先加入待移除清單，再在背景從索引刪除。搜尋時清單內的 ID 以引擎篩選條件排除，結果與總數都不含已刪除文件。索引刪除失敗時 ID 留在清單，下一次索引異動時再刪除；清單超過 100 筆時改為從 Vault 全量重建，篩選條件因此維持在固定長度內。清單只存在於執行中的程序；重新啟動後，啟動時的比對會發現索引多出已刪除的文件並全量重建，重建完成前搜尋不提供結果。
-
-Meilisearch 的 dump／snapshot 是引擎運維產物，不是匯出檔，不作為 Collector 跨機資料交換格式。
+搜尋索引是裝置上的衍生資料，不是匯出檔，不作為 Collector 跨機資料交換格式。

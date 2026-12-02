@@ -4,9 +4,9 @@ XR Collector 套用 [開發驗證流程](development-validation.md) 時的指令
 
 ## 自動檢查
 
-`npm run verify`：lint、單元、HTTP 與檔案系統整合測試（含真實 Meilisearch 的案例）、typecheck、build。改到 verify skill 的 `scripts/` 或 `tests/` 時另跑 `npm run test:verify-skill`。執行時不接 `| tee`，或先 `set -o pipefail`，保留 exit code。
+`npm run verify`：lint、單元、HTTP 與檔案系統整合測試（含真實搜尋索引的案例）、typecheck、build。改到 verify skill 的 `scripts/` 或 `tests/` 時另跑 `npm run test:verify-skill`。執行時不接 `| tee`，或先 `set -o pipefail`，保留 exit code。
 
-**時間上限**：`npm run verify`（`scripts/verify.mjs`）的每個步驟，以及 verify skill 的 `flows run` 整體，各有時間上限，步驟順序與數字都在 `scripts/lib/time-limits.mjs`。上限依 Mac 上的實際耗時留足餘裕，只有卡住的執行會碰到。每個步驟與 `flows run` 都在自己的程序群組裡執行；超過上限，或外層程序收到 SIGINT、SIGTERM、SIGHUP 時，印出步驟名稱與仍在執行的程序，結束整個群組，以失敗結束（超時為 1，訊號為 128 加訊號編號）。`flows run` 另外停掉該次啟動的每個 run（server、Electron 與 Meilisearch 各自帶頭一個群組），並印出還在跑的流程。在 Mac 上，步驟正常結束時群組裡若還有程序，一併結束並印出警告，步驟的 exit code 不變。Windows 沒有程序群組，以 `taskkill /T` 結束程序樹，訊息只列出根程序，也不檢查結束後留下的程序。
+**時間上限**：`npm run verify`（`scripts/verify.mjs`）的每個步驟，以及 verify skill 的 `flows run` 整體，各有時間上限，步驟順序與數字都在 `scripts/lib/time-limits.mjs`。上限依 Mac 上的實際耗時留足餘裕，只有卡住的執行會碰到。每個步驟與 `flows run` 都在自己的程序群組裡執行；超過上限，或外層程序收到 SIGINT、SIGTERM、SIGHUP 時，印出步驟名稱與仍在執行的程序，結束整個群組，以失敗結束（超時為 1，訊號為 128 加訊號編號）。`flows run` 另外停掉該次啟動的每個 run（server 與 Electron 各自帶頭一個群組），並印出還在跑的流程。在 Mac 上，步驟正常結束時群組裡若還有程序，一併結束並印出警告，步驟的 exit code 不變。Windows 沒有程序群組，以 `taskkill /T` 結束程序樹，訊息只列出根程序，也不檢查結束後留下的程序。
 
 已知限制：
 - 自行脫離群組的程序（例如測試以 detached 啟動的子程序）不在收拾範圍內，要由啟動它的程式自己結束。
@@ -48,7 +48,7 @@ Electron 載入的是同一套 HTTP 畫面與 API，多數產品行為不依賴�
 
 ### 另一個平台的完整驗證
 
-改動平台相依時，交付前在另一個平台跑完整 `npm run verify`；每個發布候選前兩平台都跑。另一個平台以 Git checkout 受驗的 commit，換行才會與該平台的 Git 設定一致，不用檔案同步代替，也不放未提交修改。準備步驟：`npm ci`，再安裝該平台釘住的 runtime（Mac 是 `npm run download:runtime`，Windows 是 `npm run download:runtime:win`；沒有 Visual C++ runtime 的機器再執行 `node scripts/runtime/prepare-windows-crt.mjs`）。只在一個平台成立的行為以平台條件 skip，不用 mock 冒充另一個平台通過。
+改動平台相依時，交付前在另一個平台跑完整 `npm run verify`；每個發布候選前兩平台都跑。另一個平台以 Git checkout 受驗的 commit，換行才會與該平台的 Git 設定一致，不用檔案同步代替，也不放未提交修改。準備步驟：`npm ci`，再安裝該平台釘住的 runtime（Mac 是 `npm run download:runtime`，Windows 是 `npm run download:runtime:win`）。只在一個平台成立的行為以平台條件 skip，不用 mock 冒充另一個平台通過。
 
 Windows 上的完整測試正常需要 80～110 秒，Mac 約 15 秒；VM 剛開機或病毒碼更新後約半小時內會慢 2～4 倍。逾時與 teardown error 照失敗處理。
 
@@ -77,7 +77,7 @@ SSH 登入的 Windows session 0 可以完成開發版與打包版的背景模式
 
 **merge 門檻**分兩部分，都通過才 merge：
 
-- **CI**：Mac 一個 job，`npm ci`、安裝釘住版本的 runtime、`npm run verify`，改到 verify skill 的 `scripts/` 或 `tests/` 時加跑 `npm run test:verify-skill`。
+- **CI**：Mac 一個 job，`npm ci`、`npm run verify`，改到 verify skill 的 `scripts/` 或 `tests/` 時加跑 `npm run test:verify-skill`。
 - **本機全部回歸流程**：rebase 到最新 main 之後、merge 之前，在受驗的 checkout 跑全部已收錄流程（Web 與 Desktop，Desktop 為背景模式，不跳視窗）。在 Mac 上約 2.5 分鐘。跨功能的版面互動（改 A 的版面蓋到 B 的按鈕）按功能挑流程時最容易漏，所以 merge 前不挑、全跑。
 
 ```sh
@@ -95,7 +95,7 @@ node .claude/skills/verify/scripts/verify.mjs flows run --jobs 3 --issue <issue>
 | Web flows | Mac：`flows run --web --jobs 3` |
 | Package and startup | Mac 與 Windows：未簽章測試包，再以 `startup --app` 檢查打包版 |
 
-CI、nightly 與 Meilisearch native 的 job 都經由 `.github/actions/pinned-runtimes` 準備 runtime。它先從 Actions cache 還原 runtime cache，cache key 包含平台、準備指令，以及兩個 pins 檔與 runtime cache 相關腳本的 hash。命中時不連 GitHub Releases；沒命中時照常下載，準備完成後立即存回 cache，後面的測試失敗也不影響這一份 cache。
+nightly 需要 yt-dlp 與 Deno 的 job（Desktop 流程與打包）經由 `.github/actions/pinned-runtimes` 準備 runtime。它先從 Actions cache 還原 runtime cache，cache key 包含平台、準備指令，以及 runtime pins 檔與 runtime cache 相關腳本的 hash。命中時不連 GitHub Releases；沒命中時照常下載，準備完成後立即存回 cache，後面的測試失敗也不影響這一份 cache。
 
 Windows runner 在 job 開始時把 workspace 與 TEMP 加進 Defender 排除；開發者與公司的機器不改 Defender。每次 run 的 `results.json`、截圖與 server log 上傳成 artifact，保存 14 天。
 

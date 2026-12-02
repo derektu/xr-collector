@@ -161,7 +161,6 @@ app.whenReady().then(async () => {
     connectivity: { probe: internetProbe((input, init) => net.fetch(input instanceof URL ? input.href : input, init)) },
     workspace: {
       plugins: sources.plugins, pacing: sources.pacing,
-      searchBinary: resources.searchBinary,
       searchLexicon: resources.searchLexicon,
       searchData: path.join(app.getPath('userData'), 'search'),
       exportFolder: exports,
