@@ -105,7 +105,7 @@ try {
 | --- | --- |
 | `api` | `apiState`：`/api/vault/status`、`/api/subscriptions`、`/api/jobs/overview`、`/api/documents`、`/api/search/status`；`documents` 依 `nextOffset` 讀完所有分頁，為 `{ documents, total, pages }`，`nextOffset` 缺少或沒有往前時停止並附 `error`。只在 run 記錄的 server 程序存活且帶有 run marker 時才發請求：run 停止後同一個 port 可能已經是取得這個 slot 的另一個 run。run 停止、或是 Electron run（沒有 HTTP 位址）時 unavailable |
 | `vault` | profile 的 `vault-selection.json` 選的 Vault（流程中換過時跟著換），沒有時為 run 目錄的 `vault/`。`documents`：每個 `.md` 的 `path`、`bytes`、`frontmatter`（解析後的物件，沒有時為 null）、`contentHash`（frontmatter 之後正文的 sha256）；`files`：每個 `.json` 解析後的內容、`.jsonl` 逐行解析的陣列；`other`：其他檔案的 `path`、`bytes`、`sha256` |
-| `profile` | 與 `vault` 相同的結構，讀 run 的 profile，例如 `jobs/jobs.json`、`vault-selection.json`、工作事件的 `.jsonl`；搜尋資料庫的檔案（`search*`）不列，由 `index` 讀 |
+| `profile` | 與 `vault` 相同的結構，讀 run 的 profile，例如 `jobs/jobs.json`、`vault-selection.json`、工作事件的 `.jsonl`；搜尋資料庫的檔案（`search*`）不列，由 `index` 讀；文件目錄的檔案（`catalog*`）是 Vault 的衍生資料，也不列 |
 | `index` | 目前 Vault 的搜尋資料庫：`file`（profile 內的 `search-<Vault 路徑 sha256 前 16 碼>-v<索引版本>.sqlite`，有多個版本時取最高版本）、`documents`（文件數）、`ids`（所有文件 ID，例如 `youtube:abc`，排序）。這個 Vault 還沒有資料庫或打不開時 unavailable |
 
 路徑一律相對於該來源的根目錄、以 `/` 分隔，依檔名排序。正在被改寫或無法解析的檔案記為 `{ error }`，列不出內容的資料夾（例如讀取時被 App 刪除或改名）在 `files` 記為 `<資料夾>/: { error }`，其他檔案照讀。讀取依檔案格式與搜尋資料庫的文件 ID 進行，不分功能，新增功能不需要改 `state`；只有四個來源都讀不到的狀態才擴充它。

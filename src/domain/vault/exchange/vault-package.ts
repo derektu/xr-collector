@@ -13,9 +13,8 @@ import { PURGED_FILE, purgedFromJson, purgedToJson } from '../documents/purged-d
 import type { PurgedRecord } from '../../../shared/documents/document-types.js';
 import { documentId } from '../../../shared/documents/document-id.js';
 import { documentKeyFromPath, documentPath, documentPathFromId } from '../documents/document-paths.js';
-import { MarkdownVault, parseDocument } from '../documents/markdown-vault.js';
+import { listTrash, parseDocument, readEveryDocument } from '../documents/markdown-vault.js';
 import { FORMAT_VERSION } from '../vault-directory.js';
-import { VaultFileWriter } from '../vault-files.js';
 import type { FileSource, LocalFiles } from './vault-merge.js';
 import { errorCode } from '../errno.js';
 
@@ -60,9 +59,8 @@ export interface RegisteredFiles {
 }
 
 export async function registeredFiles(root: string, sources: SourceRegistry): Promise<RegisteredFiles> {
-  const vault = new MarkdownVault(new VaultFileWriter(root, sources));
-  const documents = await vault.list();
-  const deletions = await portableDeletions(vault, root, sources, new Set(documents.map((document) => document.id)));
+  const documents = await readEveryDocument(root, sources);
+  const deletions = await portableDeletions(root, sources, new Set(documents.map((document) => document.id)));
   const files: RegisteredFile[] = [];
   for (const document of documents) {
     const file = documentPathFromId(sources, document.id)!;
@@ -88,12 +86,12 @@ export async function registeredFiles(root: string, sources: SourceRegistry): Pr
   };
 }
 
-async function portableDeletions(vault: MarkdownVault, root: string, sources: SourceRegistry, present: Set<string>): Promise<PurgedRecord[]> {
+async function portableDeletions(root: string, sources: SourceRegistry, present: Set<string>): Promise<PurgedRecord[]> {
   const records = new Map<string, PurgedRecord>();
   const purgedFile = await regularFile(root, PURGED_FILE);
   const purged = purgedFile ? purgedFromJson(JSON.parse(await readFile(purgedFile, 'utf8')), sources) : [];
   for (const record of purged) records.set(documentId(record), record);
-  for (const document of await vault.trash.list()) {
+  for (const document of await listTrash(root, sources)) {
     records.set(document.id, { sourceType: document.sourceType, sourceId: document.sourceId, purgedAt: document.deletedAt });
   }
   return [...records].filter(([id]) => !present.has(id)).map(([, record]) => record);

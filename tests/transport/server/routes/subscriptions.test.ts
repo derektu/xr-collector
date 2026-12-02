@@ -1,4 +1,5 @@
 // Broken, a source type's subscription routes fail for Agents, or answer fields the Agent Skill does not name.
+import { memoryCatalogVault } from '../../../support/document-vault-stubs.js';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -19,7 +20,6 @@ import { SubscriptionService } from '../../../../src/domain/subscriptions/subscr
 import { SubscriptionServices } from '../../../../src/domain/subscriptions/subscription-services.js';
 import { forwardingPort } from '../../../../src/domain/jobs/subscription-port.js';
 import { JsonSubscriptionStore } from '../../../../src/domain/subscriptions/subscription-store.js';
-import { MarkdownVault } from '../../../../src/domain/vault/documents/markdown-vault.js';
 import { createFakePlugin, FAKE, FAKE_DEFAULTS, FakeSource } from '../../../support/fake-source-plugin.js';
 import { productSourcesWith } from '../../../support/product-sources.js';
 import { SyntheticYouTube } from '../../../support/synthetic-youtube.js';
@@ -68,7 +68,7 @@ async function world(connectivity?: ConnectivityAccess) {
     await PacingGate.open(FAKE.urlCollection.pacing!, { log: recordingLog(), now, timers: stoppedTimers, statePath: null }),
   ];
   const plugins = [youtubePlugin(youtube), createFakePlugin(FAKE, fake, gates[1])];
-  const collector = new Collector(new MarkdownVault(new VaultFileWriter(root, SOURCES), { now }), undefined, { log: recordingLog() });
+  const collector = new Collector(memoryCatalogVault(new VaultFileWriter(root, SOURCES), { now }), undefined, { log: recordingLog() });
   const stores = { youtube: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'youtube', now), fake: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake', now) };
   const store = memoryJobRecords(SOURCES, { log: recordingLog(), now }).jobs;
   const jobs: JobManager = new JobManager({
@@ -84,7 +84,7 @@ async function world(connectivity?: ConnectivityAccess) {
     recordEvent: vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, store),
     autoCollection: () => scheduler.isEnabled(),
     resolveTarget: (url, signal) => plugins.find((plugin) => plugin.id === type)!.urlCollection.subscription.resolveTarget(url, { priority: 'interactive', signal }),
-    documents: () => collector.list(),
+    documents: collector,
     deleteDocument: (id) => collector.delete(id),
     now,
   });

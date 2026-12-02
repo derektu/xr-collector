@@ -30,7 +30,8 @@ describe('Vault access declared by routes', () => {
       },
       collector: {
         listDocuments: async () => ({ documents: [], total: 0, nextOffset: null }),
-        list: async () => [],
+        count: async () => 0,
+        rescan: async () => undefined,
       } as never,
       search: {
         search: async () => ({ documents: [], total: 0, nextOffset: null }),

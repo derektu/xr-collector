@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Collector } from '../../../src/domain/vault/documents/collector.js';
 import type { DocumentVault } from '../../../src/shared/documents/document-vault.js';
-import { EMPTY_TRASH, unusedVaultWrite } from '../../support/document-vault-stubs.js';
+import { EMPTY_TRASH, MemoryListing, unusedVaultWrite } from '../../support/document-vault-stubs.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import type { DocumentStatus, DocumentSummary, SavedDocument } from '../../../src/shared/documents/document-types.js';
 import type { CollectionJob } from '../../../src/shared/jobs/job-types.js';
@@ -46,7 +46,7 @@ function captured(id: string): CapturedTranscript {
   };
 }
 
-class MemoryVault implements DocumentVault {
+class MemoryVault extends MemoryListing implements DocumentVault {
   readonly sources = PRODUCT_SOURCES;
   readonly documents = new Map<string, SavedDocument>();
   saves = 0;
@@ -63,7 +63,7 @@ class MemoryVault implements DocumentVault {
     this.documents.set(capture.videoId, document);
     return document;
   }
-  async list(): Promise<DocumentSummary[]> { return []; }
+  protected held() { return this.documents.values(); }
   async read(id: string) { return [...this.documents.values()].find((document) => document.id === id) ?? null; }
   readonly writeEdit = unusedVaultWrite;
   readonly trash = EMPTY_TRASH;

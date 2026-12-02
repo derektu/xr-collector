@@ -69,7 +69,7 @@ async function world(options: { maxAttempts?: number; capture?: number } = {}) {
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
     recordEvent: vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, store),
-    autoCollection: async () => autoCheck, resolveTarget: (url) => source.resolveChannel(url), documents: () => collector.list(), now,
+    autoCollection: async () => autoCheck, resolveTarget: (url) => source.resolveChannel(url), documents: collector, now,
   });
   const subscribe = async (name: string): Promise<{ id: string; first: CollectionJob }> => {
     const added = await jobs.whenSettled((await channels.add(`@${name}`)).job.id);

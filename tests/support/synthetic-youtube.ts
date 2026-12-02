@@ -1,5 +1,5 @@
 import type { DocumentVault } from '../../src/shared/documents/document-vault.js';
-import { EMPTY_TRASH, unusedVaultWrite } from './document-vault-stubs.js';
+import { EMPTY_TRASH, MemoryListing, unusedVaultWrite } from './document-vault-stubs.js';
 import type { CapturedDocument } from '../../src/shared/sources/source-contract.js';
 import type { DocumentKey } from '../../src/shared/documents/document-types.js';
 import { CollectorError } from '../../src/shared/lib/collector-error.js';
@@ -120,11 +120,13 @@ export class SyntheticYouTube implements YouTubeSource {
 }
 
 /** Documents kept in memory, newest collection first, stamped with a controllable clock. */
-export class MemoryDocuments implements DocumentVault {
+export class MemoryDocuments extends MemoryListing implements DocumentVault {
   readonly sources = PRODUCT_SOURCES;
   readonly documents = new Map<string, SavedDocument>();
 
-  constructor(readonly now: () => Date) {}
+  constructor(readonly now: () => Date) {
+    super();
+  }
 
   async getByKey(key: DocumentKey): Promise<SavedDocument | null> {
     return this.documents.get(key.sourceId) ?? null;
@@ -143,10 +145,8 @@ export class MemoryDocuments implements DocumentVault {
     return document;
   }
 
-  async list(): Promise<DocumentMetadata[]> {
-    return [...this.documents.values()]
-      .map(({ bodyMarkdown: _body, ...metadata }) => metadata)
-      .sort((a, b) => b.collectedAt.localeCompare(a.collectedAt) || a.id.localeCompare(b.id));
+  protected held() {
+    return this.documents.values();
   }
 
   async read(id: string): Promise<SavedDocument | null> {

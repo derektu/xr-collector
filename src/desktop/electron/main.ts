@@ -163,6 +163,7 @@ app.whenReady().then(async () => {
       plugins: sources.plugins, pacing: sources.pacing,
       searchLexicon: resources.searchLexicon,
       searchData: path.join(app.getPath('userData'), 'search'),
+      catalogData: path.join(app.getPath('userData'), 'catalog'),
       exportFolder: exports,
       backupFolder: backupFolder(app.getPath('documents')),
     },

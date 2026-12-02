@@ -1,4 +1,5 @@
 // Broken, a source type other than YouTube fails to collect, subscribe, pace, delete or resume.
+import { everyDocument, memoryCatalogVault } from '../../support/document-vault-stubs.js';
 import { existsSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -18,7 +19,6 @@ import { CollectionScheduler, type ScheduleStore, type StoredSchedule } from '..
 import { SubscriptionService } from '../../../src/domain/subscriptions/subscription-service.js';
 import { SubscriptionServices } from '../../../src/domain/subscriptions/subscription-services.js';
 import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
-import { MarkdownVault } from '../../../src/domain/vault/documents/markdown-vault.js';
 import { importNewVault } from '../../../src/domain/vault/exchange/vault-import.js';
 import { itemStates } from '../../../src/domain/vault/exchange/vault-merge.js';
 import { registeredFiles, registeredSource } from '../../../src/domain/vault/exchange/vault-package.js';
@@ -81,7 +81,7 @@ async function world(options: { retry?: { maxAttempts: number; delaysMs: number[
   const build = async () => {
     const records = await openJobRecords(jobsDirectory, SOURCES, { log: recordingLog(), now });
     const store = records.jobs;
-    const vault = new MarkdownVault(new VaultFileWriter(root, SOURCES), { now });
+    const vault = memoryCatalogVault(new VaultFileWriter(root, SOURCES), { now });
     const recordEvent = vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, store);
     const collector: Collector = new Collector(vault, search, { log: recordingLog(), recordEvent });
     const stores = { fake: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake', now), fake2: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake2', now) };
@@ -101,7 +101,7 @@ async function world(options: { retry?: { maxAttempts: number; delaysMs: number[
       recordEvent,
       autoCollection: () => scheduler.isEnabled(),
       resolveTarget: (url, signal) => plugins.find((plugin) => plugin.id === type)!.urlCollection.subscription.resolveTarget(url, { priority: 'interactive', signal }),
-      documents: () => collector.list(),
+      documents: collector,
       deleteDocument: (id) => collector.delete(id),
       loginRequired: () => !sources[type].signedIn,
       now,
@@ -190,7 +190,7 @@ describe('single items of a type the core does not name (P-T2)', () => {
     expect(two.deduplicated).toBe(false);
     await w.jobs.whenSettled(one.job.id);
     await w.jobs.whenSettled(two.job.id);
-    expect((await w.collector.list()).map((document) => document.id).sort()).toEqual(['fake2:same-key', 'fake:same-key']);
+    expect((await everyDocument(w.collector)).map((document) => document.id).sort()).toEqual(['fake2:same-key', 'fake:same-key']);
     expect(existsSync(path.join(w.root, 'documents/fake2/same-key.md'))).toBe(true);
     await expect(w.jobs.submitItem('fake', itemUrl('fake2', 'other'))).rejects.toMatchObject({ code: 'invalid_url' });
     await w.close();
@@ -290,7 +290,7 @@ describe('subscriptions of a type the core does not name (P-T2)', () => {
     w.sources.fake.release('leaving-late');
     const done = await w.jobs.whenSettled(check!.job.id);
     expect(done.items).toEqual([expect.objectContaining({ sourceId: 'leaving-late', skipReason: 'subscription_removed' })]);
-    expect(await w.collector.list()).toEqual([]);
+    expect(await everyDocument(w.collector)).toEqual([]);
     expect(await w.stores.fake.list()).toEqual([]);
     expect((await w.collector.listTrash()).map((document) => document.id)).toEqual([`fake:${keys[0]}`]);
     expect(await readFile(path.join(w.root, '.trash', 'fake', `${keys[0]}.md`), 'utf8')).toContain('deleted_at: ');
@@ -331,7 +331,7 @@ describe('subscriptions of a type the core does not name (P-T2)', () => {
       log,
       sources: SOURCES,
       vaultPath: w.root, vaultId: 'vault-id', store: reopened, plugins: [createFakePlugin(FAKE, remaining)],
-      documents: new Collector(new MarkdownVault(new VaultFileWriter(w.root, SOURCES)), undefined, { log: recordingLog() }),
+      documents: new Collector(memoryCatalogVault(new VaultFileWriter(w.root, SOURCES)), undefined, { log: recordingLog() }),
     });
     await manager.resume();
     await eventually(() => expect(manager.isBusy()).toBe(false));
@@ -420,16 +420,16 @@ describe('exchanging a Vault that holds several source types (P-T2)', () => {
     const a = await machine('A', root);
     const b = await machine('B', root);
     await seed(a.vault);
-    await new MarkdownVault(new VaultFileWriter(a.vault, SOURCES)).add(document('fake', 'shared-1'));
-    await new MarkdownVault(new VaultFileWriter(a.vault, SOURCES)).add(document('fake2', 'shared-2'));
+    await memoryCatalogVault(new VaultFileWriter(a.vault, SOURCES)).add(document('fake', 'shared-1'));
+    await memoryCatalogVault(new VaultFileWriter(a.vault, SOURCES)).add(document('fake2', 'shared-2'));
     await new JsonSubscriptionStore(new VaultFileWriter(a.vault, SOURCES), 'fake').add(feed('fake', 'news'));
     const first = await exportFrom(a, 'a-1');
     const created = await importNewVault({ log: recordingLog(), sources: SOURCES, packageFile: first, folder: b.vault, createdBy: 'XR Collector test' });
     await new VaultSelection(b.profile).write(created);
     expect(await items(b.vault)).toEqual(await items(a.vault));
 
-    await new MarkdownVault(new VaultFileWriter(b.vault, SOURCES), { now: () => new Date(at(1)) }).add(document('fake', 'b-only'));
-    await new Collector(new MarkdownVault(new VaultFileWriter(b.vault, SOURCES), { now: () => new Date(at(1)) }), undefined, { log: recordingLog() }).delete('fake2:shared-2');
+    await memoryCatalogVault(new VaultFileWriter(b.vault, SOURCES), { now: () => new Date(at(1)) }).add(document('fake', 'b-only'));
+    await new Collector(memoryCatalogVault(new VaultFileWriter(b.vault, SOURCES), { now: () => new Date(at(1)) }), undefined, { log: recordingLog() }).delete('fake2:shared-2');
     await new JsonSubscriptionStore(new VaultFileWriter(b.vault, SOURCES), 'fake2', () => new Date(at(1))).add(feed('fake2', 'b-feed'));
     const file = await exportFrom(b, 'b-1');
     const replacing = await machine('A-replace', root);
@@ -442,7 +442,7 @@ describe('exchanging a Vault that holds several source types (P-T2)', () => {
         localNewer: 0,
       });
       expect(status).toMatchObject({ state: 'completed', operation: 'import' });
-      expect((await workspace.collector.list()).map((entry) => entry.id).sort()).toEqual(['fake:b-only', 'fake:shared-1', 'youtube:dQw4w9WgXcQ']);
+      expect((await everyDocument(workspace.collector)).map((entry) => entry.id).sort()).toEqual(['fake:b-only', 'fake:shared-1', 'youtube:dQw4w9WgXcQ']);
       expect((await workspace.subscriptions.of('youtube')!.list()).map((row) => row.id)).toEqual(['UC123']);
       expect((await workspace.subscriptions.of('fake')!.list()).map((row) => row.id)).toEqual(['news']);
       expect((await workspace.subscriptions.of('fake2')!.list()).map((row) => row.id)).toEqual(['b-feed']);
@@ -607,7 +607,7 @@ describe('failed items of a type the core does not name (N69-T5–T7)', () => {
     const empty = await check(w, 'r');
     await w.service('fake').setEnabled('r', false);
     const subscription = (await w.service('fake').listSubscriptions()).find((entry) => entry.id === 'r')!;
-    const documents = (await w.collector.list()).filter((document) => document.publisher?.id === 'r');
+    const documents = (await everyDocument(w.collector)).filter((document) => document.publisher?.id === 'r');
     const record = collectionRecord(SOURCES, 'fake', subscription, documents, w.service('fake').checkJobs('r'));
     expect(record.map((entry) => entry.kind === 'check' ? `check:${entry.created}/${entry.failed}` : `${entry.kind}:${'key' in entry ? entry.key : undefined}`)).toEqual([
       'check:0/1', `failed:${failing}`, 'check:1/2', `collected:${ok}`, `skipped:${gone}`,

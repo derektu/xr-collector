@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { Collector } from '../../../src/domain/vault/documents/collector.js';
 import type { DocumentVault } from '../../../src/shared/documents/document-vault.js';
-import { withoutDocumentChanges } from '../../support/document-vault-stubs.js';
+import { EMPTY_LISTING, withoutDocumentChanges } from '../../support/document-vault-stubs.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import type { CollectionJob } from '../../../src/shared/jobs/job-types.js';
 import type { SavedDocument } from '../../../src/shared/documents/document-types.js';
@@ -65,7 +65,7 @@ function makeServices(
       };
       return saved;
     },
-    list: async () => [],
+    ...EMPTY_LISTING,
     read: async () => saved,
     ...withoutDocumentChanges(),
   };

@@ -1,5 +1,6 @@
 // Broken, YouTube blocks collection for requests sent too fast or during a cooldown, a cooldown is forgotten on restart,
 // or one RSS feed's limit holds back the others.
+import { EMPTY_LISTING } from '../../support/document-vault-stubs.js';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -179,7 +180,7 @@ describe('YouTube request channel (P-T3)', () => {
       sources: PRODUCT_SOURCES,
       recordEvent: () => undefined,
       autoCollection: async () => true,
-      documents: async () => [],
+      documents: EMPTY_LISTING,
       previewTimeoutMs,
       resolveTarget: (url, signal) => gate.run('interactive', async () => {
         previewRequests += 1;

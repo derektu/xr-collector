@@ -27,7 +27,7 @@ async function lifecycle(): Promise<Lifecycle> {
   const selection = new VaultSelection(path.join(root, 'profile'));
   const selected = () => existsSync(selection.file) ? (JSON.parse(readFileSync(selection.file, 'utf8')) as { path: string }).path : null;
   const steps: string[] = [];
-  let current: { vault: OpenedVault; search: TranscriptSearch } = { vault: await openVault(vault, PRODUCT_SOURCES, recordingLog()), search: fakeSearch(vault) };
+  let current: { vault: OpenedVault; search: TranscriptSearch } = { vault: await openVault(vault, { sources: PRODUCT_SOURCES, log: recordingLog(), catalogData: path.join(root, 'catalog') }), search: fakeSearch(vault) };
   const operations = new VaultOperations({
     log: recordingLog(),
     sources: PRODUCT_SOURCES, selection, exportFolder: path.join(root, 'exports'),
@@ -41,7 +41,7 @@ async function lifecycle(): Promise<Lifecycle> {
     flushJobs: async () => undefined,
     reloadSchedule: async () => undefined,
     prepare: async (candidateRoot) => {
-      const candidate = { vault: await openVault(candidateRoot, PRODUCT_SOURCES, recordingLog()), search: fakeSearch(candidateRoot) };
+      const candidate = { vault: await openVault(candidateRoot, { sources: PRODUCT_SOURCES, log: recordingLog(), catalogData: path.join(root, 'catalog') }), search: fakeSearch(candidateRoot) };
       steps.push(`prepare, selection ${selected()}`);
       return {
         activate: () => {

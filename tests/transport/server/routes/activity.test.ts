@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Collector } from '../../../../src/domain/vault/documents/collector.js';
 import type { DocumentVault } from '../../../../src/shared/documents/document-vault.js';
-import { withoutDocumentChanges } from '../../../support/document-vault-stubs.js';
+import { EMPTY_LISTING, withoutDocumentChanges } from '../../../support/document-vault-stubs.js';
 import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
 import type { CollectionJob } from '../../../../src/shared/jobs/job-types.js';
 import type { SavedDocument } from '../../../../src/shared/documents/document-types.js';
@@ -44,7 +44,7 @@ function services(failures: CollectorError[] = []) {
       saved = added;
       return added;
     },
-    list: async () => [],
+    ...EMPTY_LISTING,
     read: async () => saved,
     ...withoutDocumentChanges(),
   };
@@ -191,8 +191,8 @@ describe('activity and job routes (A-T8, A-T10)', () => {
       workspace: withYouTube({
         capture: { capture: async () => { throw new Error('unused'); } } as never,
         channelSource: { resolve: async () => { throw new Error('unused'); }, listVideos: async () => [] },
-        searchLexicon: 'unused', searchData: path.join(root, 'search'), exportFolder: path.join(root, 'exports'), backupFolder: path.join(root, 'backups'),
-        createSearch: async () => ({ search: new UnavailableTranscriptSearch('test'), close: async () => undefined }),
+        searchLexicon: 'unused', searchData: path.join(root, 'search'), catalogData: path.join(root, 'catalog'), exportFolder: path.join(root, 'exports'), backupFolder: path.join(root, 'backups'),
+        createSearch: async () => ({ search: new UnavailableTranscriptSearch('test'), ready: async () => undefined, close: async () => undefined }),
       }),
       agentSettingsFile: path.join(root, 'agent-settings.json'),
       skillPath: path.resolve('skills/xr-collector-agent'), uiPort: 0,

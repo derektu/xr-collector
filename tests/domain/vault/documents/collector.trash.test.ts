@@ -1,5 +1,6 @@
 // Broken, a document the user deleted cannot be brought back, comes back changed, comes back on its own through
 // collection, or the trash purges what it should keep.
+import { everyDocument, memoryCatalogVault } from '../../../support/document-vault-stubs.js';
 import { mkdtemp, readFile, rm, stat, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -14,7 +15,6 @@ import { openJobRecords } from '../../../../src/app/runtime/job-records.js';
 import type { DiscoveredYouTubeVideo, ResolvedYouTubeChannel, YouTubeSource, CapturedTranscript } from '../../../../src/domain/sources/youtube/adapter.js';
 import { PURGED_FILE } from '../../../../src/domain/vault/documents/purged-documents.js';
 import { TRASH_SETTINGS_FILE } from '../../../../src/domain/vault/documents/trash-settings.js';
-import { MarkdownVault } from '../../../../src/domain/vault/documents/markdown-vault.js';
 import { inspectVaultDirectory, writeVaultMarker } from '../../../../src/domain/vault/vault-directory.js';
 import type {
   YouTubeVideoRef,
@@ -93,7 +93,7 @@ async function world() {
   directories.push(root, jobsDirectory);
   const clock = { now: new Date(T0) };
   const tick = (ms = 1000) => { clock.now = new Date(clock.now.getTime() + ms); };
-  const vault = new MarkdownVault(new VaultFileWriter(root, PRODUCT_SOURCES), { now: () => clock.now });
+  const vault = memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES), { now: () => clock.now });
   const indexed = new Map<string, SavedDocument>();
   const removed: string[] = [];
   let removeGate: Promise<void> | null = null;
@@ -177,7 +177,7 @@ describe('deleting moves the document into the trash, and restoring brings it ba
     expect(bodyOf(trashed)).toBe(bodyOf(original));
     expect(withoutLines(trashed, /^ {2}deleted_at: /u)).toBe(original);
     expect(trashed).toContain(`  deleted_at: ${deletedAt}\n`);
-    expect((await w.collector.list()).map((document) => document.id)).toEqual([`youtube:${b}`]);
+    expect((await everyDocument(w.collector)).map((document) => document.id)).toEqual([`youtube:${b}`]);
     expect((await w.collector.sources({ youtube: { subscriptions: [SUBSCRIPTION] } })).total).toBe(1);
     expect(await w.collector.findExisting(youtubeKey(a))).toBeNull();
     expect([...w.indexed.keys()]).toEqual([`youtube:${b}`]);
@@ -222,7 +222,7 @@ describe('deleting moves the document into the trash, and restoring brings it ba
   it('reports no search exclusion when no search service runs', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'xr-deletion-nosearch-'));
     directories.push(root);
-    const vault = new MarkdownVault(new VaultFileWriter(root, PRODUCT_SOURCES));
+    const vault = memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES));
     await vault.add(transcriptDocument(captured(vid('alpha'))));
     const result = await new Collector(vault, undefined, { log: recordingLog() }).delete(`youtube:${vid('alpha')}`);
     expect(result).toMatchObject({ indexed: false, indexMessage: expect.stringContaining('搜尋服務尚未啟用') });
@@ -261,7 +261,7 @@ describe('trashed and purged items and collection (#3)', () => {
 
     expect(job.items?.map((item) => item.sourceId)).toEqual([b, c]);
     expect(w.source.captures).toEqual([a, b, c]);
-    expect((await w.collector.list()).map((document) => document.sourceId)).not.toContain(a);
+    expect((await everyDocument(w.collector)).map((document) => document.sourceId)).not.toContain(a);
   });
 
   it.each([['in the trash', IN_TRASH], ['purged', PURGED]])('an item a check queued ends skipped (deleted) without a capture once it is %s', async (_case, remove) => {
@@ -451,7 +451,7 @@ describe('permanent deletion and emptying the trash (#5)', () => {
 
     expect(await w.collector.listTrash()).toEqual([]);
     expect((await purgedRecords(w.root)).map((record) => record.sourceId).sort()).toEqual([a, b].sort());
-    expect((await w.collector.list()).map((document) => document.sourceId)).toEqual([c]);
+    expect((await everyDocument(w.collector)).map((document) => document.sourceId)).toEqual([c]);
     expect(w.events.filter((event) => event.eventType === 'trash.emptied')).toHaveLength(1);
   });
 });

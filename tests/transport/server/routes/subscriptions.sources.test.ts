@@ -49,7 +49,7 @@ async function world() {
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
     recordEvent: vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, store),
-    autoCollection: async () => true, resolveTarget: (url) => source.resolveChannel(url), documents: () => collector.list(), now,
+    autoCollection: async () => true, resolveTarget: (url) => source.resolveChannel(url), documents: collector, now,
   });
   const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector, jobs, previewItem: itemPreviewer(plugins), subscriptions: [channels], agentAuthorize: acceptsBearer('agent-token') });
   const get = async (url: string) => {

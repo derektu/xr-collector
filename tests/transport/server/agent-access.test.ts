@@ -1,5 +1,6 @@
 // Broken, a caller without the Agent key reaches the data, an Agent loses its key across restarts,
 // or an Agent listener failure takes the UI API down.
+import { memoryCatalogVault } from '../../support/document-vault-stubs.js';
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
@@ -15,12 +16,11 @@ import { memoryJobRecords } from '../../../src/app/runtime/job-records.js';
 import { UnavailableTranscriptSearch, ManagedTranscriptSearch } from '../../../src/domain/search/managed-transcript-search.js';
 import { createHttpApp } from '../../../src/transport/server/app.js';
 import { startAgentAccess, acceptsBearer } from '../../support/agent-access.js';
-import { MarkdownVault } from '../../../src/domain/vault/documents/markdown-vault.js';
 import type { CapturedTranscript } from '../../../src/domain/sources/youtube/adapter.js';
 import { youtubePlugin } from '../../../src/domain/sources/youtube/server.js';
 import { transcriptDocument } from '../../../src/domain/sources/youtube/server.js';
 import { zipEntries } from '../../support/package-fixtures.js';
-import { openSearchBackend } from '../../support/search.js';
+import { documentSource, openSearchBackend } from '../../support/search.js';
 import { VaultFileWriter } from '../../../src/domain/vault/vault-files.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';
 import { subscriptionCollection } from '../../support/subscription-collection.js';
@@ -36,7 +36,7 @@ afterEach(async () => {
 async function fixture() {
   const root = await mkdtemp(path.join(tmpdir(), 'xr-agent-test-'));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
-  const vault = new MarkdownVault(new VaultFileWriter(path.join(root, 'vault'), PRODUCT_SOURCES));
+  const vault = memoryCatalogVault(new VaultFileWriter(path.join(root, 'vault'), PRODUCT_SOURCES));
   for (const id of ['aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc']) {
     const capture: CapturedTranscript = {
       videoId: id, sourceUrl: `https://www.youtube.com/watch?v=${id}`,
@@ -153,8 +153,8 @@ describe('Agent authenticated HTTP access', () => {
 
   it('reports incomplete indexing while browse/read remain available', async () => {
     const { collector } = await fixture();
-    const backend = { count: vi.fn(), isCurrent: vi.fn(), replaceAll: vi.fn(), upsert: vi.fn(), remove: vi.fn(), search: vi.fn() };
-    const search = new ManagedTranscriptSearch(backend, async () => [], recordingLog());
+    const backend = { count: vi.fn(), versions: vi.fn(), clear: vi.fn(), upsert: vi.fn(), remove: vi.fn(), search: vi.fn() };
+    const search = new ManagedTranscriptSearch(backend, documentSource(() => []), recordingLog());
     const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector, search, agentAuthorize: acceptsBearer('secret') });
     cleanup.push(() => app.close());
     const headers = { authorization: 'Bearer secret' };
@@ -173,7 +173,7 @@ describe('Agent authenticated HTTP access', () => {
     cleanup.push(() => backend.close());
     const search = new ManagedTranscriptSearch(
       backend,
-      async () => Promise.all((await vault.list()).map((d) => collector.read(d.id))),
+      vault,
       recordingLog(),
     );
     await search.start();

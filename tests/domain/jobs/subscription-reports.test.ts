@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { Collector } from '../../../src/domain/vault/documents/collector.js';
 import type { DocumentVault } from '../../../src/shared/documents/document-vault.js';
-import { withoutDocumentChanges } from '../../support/document-vault-stubs.js';
+import { EMPTY_LISTING, withoutDocumentChanges } from '../../support/document-vault-stubs.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import { JobManager } from '../../../src/domain/jobs/job-manager.js';
 import { memoryJobRecords } from '../../../src/app/runtime/job-records.js';
@@ -19,7 +19,7 @@ function setup() {
     sources: SOURCES,
     getByKey: async () => null,
     add: async () => { throw new Error('nothing is collected'); },
-    list: async () => [],
+    ...EMPTY_LISTING,
     read: async () => null,
     ...withoutDocumentChanges(),
   };

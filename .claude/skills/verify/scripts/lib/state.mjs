@@ -15,8 +15,8 @@ import { readRecord, runProcesses } from './instance.mjs';
 
 /** Operating-system files that say nothing about the app's data. */
 const IGNORED = new Set(['.DS_Store', '.localized', 'Thumbs.db', 'desktop.ini']);
-/** The search database files in the profile, read through `index`. */
-const SEARCH_DATA = /^search(?:[-.]|$)/u;
+/** The search database files in the profile, read through `index`, and the document catalog files, derived from the Vault. */
+const DERIVED_DATA = /^(?:search|catalog)(?:[-.]|$)/u;
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 
 /** The state a proof of API behaviour checks: what the same API the UI calls reports, every document page included. */
@@ -72,7 +72,7 @@ export async function readState(run, { processes } = {}) {
     runDir, takenAt: new Date().toISOString(), running: processes.length > 0,
     api: await readApi(record, processes),
     vault: readFolder(vault),
-    profile: readFolder(profile, { skip: SEARCH_DATA, redact: redactProfileSecrets }),
+    profile: readFolder(profile, { skip: DERIVED_DATA, redact: redactProfileSecrets }),
     index: readIndex(profile, vault),
   };
 }

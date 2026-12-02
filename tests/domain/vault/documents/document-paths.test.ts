@@ -1,4 +1,5 @@
 // Broken, a document is not found by its ID.
+import { memoryCatalogVault } from '../../../support/document-vault-stubs.js';
 import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -7,7 +8,6 @@ import { documentId } from '../../../../src/shared/documents/document-id.js';
 import {
   documentIdFromPath, documentKeyFromId, documentKeyFromPath, documentPath, documentPathFromId,
 } from '../../../../src/domain/vault/documents/document-paths.js';
-import { MarkdownVault } from '../../../../src/domain/vault/documents/markdown-vault.js';
 import { packagePath } from '../../../../src/domain/vault/exchange/vault-package.js';
 import { transcriptDocument } from '../../../../src/domain/sources/youtube/server.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
@@ -42,7 +42,7 @@ describe('document paths', () => {
 
   it('names the same file the Vault writes a document to', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'xr-paths-')); roots.push(root);
-    const saved = await new MarkdownVault(new VaultFileWriter(root, PRODUCT_SOURCES)).add(transcriptDocument({
+    const saved = await memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES)).add(transcriptDocument({
       videoId: 'dQw4w9WgXcQ', sourceUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', title: '路徑', channelId: 'UC1',
       channelTitle: '頻道', publishedAt: null, languageCode: 'zh-Hant', languageName: '中文', subtitleKind: 'manual', bodyMarkdown: '內容',
     }));

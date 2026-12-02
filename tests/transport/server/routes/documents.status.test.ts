@@ -1,5 +1,6 @@
 // Broken, an Agent cannot see or change a document's status, an unauthorized request can, a status
 // filter mixes in the other status, or search shows a stale status.
+import { memoryCatalogVault } from '../../../support/document-vault-stubs.js';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -61,12 +62,13 @@ interface Setup {
 async function setup(search?: Pick<TranscriptSearch, 'index'>, clock: { now: Date } = { now: new Date('2026-11-01T00:00:00.000Z') }): Promise<Setup> {
   const root = await mkdtemp(path.join(tmpdir(), 'xr-document-status-'));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
-  const vault = new MarkdownVault(new VaultFileWriter(root, PRODUCT_SOURCES), { now: () => clock.now });
+  const vault = memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES), { now: () => clock.now });
   for (const [id, channelId] of [['ch1aaaaaaa1', 'UC-one'], ['ch1aaaaaaa2', 'UC-one'], ['ch1aaaaaaa3', 'UC-one'], ['ch2aaaaaaa1', 'UC-two'], ['ch2aaaaaaa2', 'UC-two']] as const) {
     await vault.add(transcriptDocument(video(id, { channelId, bodyMarkdown: `${id} 談半導體產業，orchard observatory。` })));
   }
   await mkdir(path.join(root, 'documents', 'youtube'), { recursive: true });
   await writeFile(filePath(root, 'handwritten'), FILE_WITHOUT_STATUS);
+  await vault.rescan();
   const events: Array<Omit<NewJobEvent, 'vaultPath' | 'jobId'>> = [];
   const changes: Change[] = [];
   const collector = new Collector(vault, search, { log: recordingLog(), recordEvent: (entry) => events.push(entry), noteChange: (change) => changes.push(change) });
@@ -175,7 +177,7 @@ describe('document status in search', () => {
     let rebuilds = 0;
     const search = new ManagedTranscriptSearch(
       backend,
-      async () => Promise.all((await vault.list()).map(async (document) => (await vault.read(document.id))!)),
+      vault,
       recordingLog(),
       { load: async () => ({ lastRebuiltAt: null }), save: async () => { rebuilds += 1; } },
     );

@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { SavedDocument } from '../../../src/shared/documents/document-types.js';
 import { ManagedTranscriptSearch } from '../../../src/domain/search/managed-transcript-search.js';
 import type { SqliteSearchBackend } from '../../../src/domain/search/sqlite-search-backend.js';
-import { openSearchBackend } from '../../support/search.js';
+import { documentSource, openSearchBackend } from '../../support/search.js';
 import { recordingLog } from '../../support/log.js';
 
 const roots: string[] = [];
@@ -59,7 +59,7 @@ async function withSearch<T>(
     let rebuilds = 0;
     const search = new ManagedTranscriptSearch(
       backend,
-      async () => documents(),
+      documentSource(documents),
       recordingLog(),
       { load: async () => ({ lastRebuiltAt: null }), save: async () => { rebuilds += 1; } },
     );
@@ -88,14 +88,13 @@ describe('search on the App database', () => {
     await expect(withSearch(databasePath, () => [document], firstHit)).resolves.toBe(document.id);
   });
 
-  it('rebuilds at startup when the Vault has the same count but different content or identity', async () => {
+  it('catches up at startup when the Vault has the same count but different content or identity', async () => {
     const databasePath = await tempDatabase();
     const original = [transcript('aaaaaaaaaaa', '原本的沙漠內容'), transcript('bbbbbbbbbbb', '第二篇的海洋內容')];
     await withSearch(databasePath, () => original, async () => undefined);
 
     const changed = [transcript('aaaaaaaaaaa', '改寫後的冰河內容'), transcript('ccccccccccc', '新來的火山內容')];
-    await withSearch(databasePath, () => changed, async (search, _backend, rebuilds) => {
-      expect(rebuilds).toBe(1);
+    await withSearch(databasePath, () => changed, async (search) => {
       expect((await search.search({ query: '冰河' })).hits.map(({ id }) => id)).toEqual(['youtube:aaaaaaaaaaa']);
       expect((await search.search({ query: '火山' })).hits.map(({ id }) => id)).toEqual(['youtube:ccccccccccc']);
       expect((await search.search({ query: '沙漠' })).total).toBe(0);
@@ -298,7 +297,7 @@ describe('search on the App database', () => {
   it('keeps the main thread free while the database indexes a long document, so other requests are answered meanwhile', async () => {
     const backend = await openBackend(await tempDatabase());
     let indexed = false;
-    const indexing = backend.upsert(transcript('slowindex00', '半導體供應鏈與 semiconductor roadmap 的長篇討論。'.repeat(10_000)))
+    const indexing = backend.upsert([transcript('slowindex00', '半導體供應鏈與 semiconductor roadmap 的長篇討論。'.repeat(10_000))])
       .then(() => { indexed = true; });
     for (let request = 0; request < 5; request += 1) await stat(tmpdir());
     expect(indexed).toBe(false);

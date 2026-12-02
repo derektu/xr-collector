@@ -1,5 +1,6 @@
 // Broken, an Agent cannot create a note, a created note is missing from reads, the list or search, a blank
 // title creates a note, or an unauthorized request creates one.
+import { memoryCatalogVault } from '../../../support/document-vault-stubs.js';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -8,7 +9,6 @@ import type { NewJobEvent } from '../../../../src/shared/activity/activity-types
 import type { SavedDocument } from '../../../../src/shared/documents/document-types.js';
 import { Collector } from '../../../../src/domain/vault/documents/collector.js';
 import { createHttpApp } from '../../../../src/transport/server/app.js';
-import { MarkdownVault } from '../../../../src/domain/vault/documents/markdown-vault.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
 import { fakeSearch } from '../../../support/exchange-fixtures.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
@@ -26,7 +26,7 @@ const agent = { authorization: `Bearer ${TOKEN}` };
 async function setup() {
   const root = await mkdtemp(path.join(tmpdir(), 'xr-document-notes-'));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
-  const vault = new MarkdownVault(new VaultFileWriter(root, PRODUCT_SOURCES), { now: () => new Date('2026-11-01T00:00:00.000Z') });
+  const vault = memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES), { now: () => new Date('2026-11-01T00:00:00.000Z') });
   const search = fakeSearch(root);
   const events: Array<Omit<NewJobEvent, 'vaultPath' | 'jobId'>> = [];
   const collector = new Collector(vault, search, { log: recordingLog(), recordEvent: (entry) => events.push(entry) });

@@ -7,7 +7,7 @@ import { PacingGate } from '../../../src/domain/pacing/pacing-gate.js';
 import { YOUTUBE_PACING } from '../../../src/domain/sources/youtube/server.js';
 import { Collector } from '../../../src/domain/vault/documents/collector.js';
 import type { DocumentVault } from '../../../src/shared/documents/document-vault.js';
-import { EMPTY_TRASH, unusedVaultWrite } from '../../support/document-vault-stubs.js';
+import { EMPTY_TRASH, MemoryListing, unusedVaultWrite } from '../../support/document-vault-stubs.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import type { DocumentSummary, SavedDocument } from '../../../src/shared/documents/document-types.js';
 import { JobManager } from '../../../src/domain/jobs/job-manager.js';
@@ -46,7 +46,7 @@ const watchUrl = (id: string) => `https://www.youtube.com/watch?v=${id}`;
 const limited = () => new CollectorError('rate_limited', 'YouTube 暫時限制連線。', { detail: 'ERROR: HTTP Error 429: Too Many Requests' });
 const network = () => new CollectorError('network_error', '無法連線到 YouTube，請稍後再試。');
 
-class MemoryVault implements DocumentVault {
+class MemoryVault extends MemoryListing implements DocumentVault {
   readonly sources = PRODUCT_SOURCES;
   readonly documents = new Map<string, SavedDocument>();
   async getByKey({ sourceId }: DocumentKey) { return this.documents.get(sourceId) ?? null; }
@@ -61,7 +61,7 @@ class MemoryVault implements DocumentVault {
     this.documents.set(capture.videoId, document);
     return document;
   }
-  async list(): Promise<DocumentSummary[]> { return []; }
+  protected held() { return this.documents.values(); }
   async read(id: string) { return [...this.documents.values()].find((document) => document.id === id) ?? null; }
   readonly writeEdit = unusedVaultWrite;
   readonly trash = EMPTY_TRASH;

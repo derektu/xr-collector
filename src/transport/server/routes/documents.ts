@@ -70,7 +70,7 @@ export function registerDocumentRoutes(app: FastifyInstance, options: DocumentRo
       lastRebuiltAt: null,
       message: '搜尋服務尚未啟用。',
     }),
-    vaultDocuments: (await options.collector?.list())?.length ?? 0,
+    vaultDocuments: await options.collector?.count() ?? 0,
   });
 
   serve(app, API_ROUTES.searchStatus, async () => ({ status: await searchStatus() }));
@@ -79,6 +79,7 @@ export function registerDocumentRoutes(app: FastifyInstance, options: DocumentRo
     if (!options.search) {
       throw new CollectorError('search_unavailable', '搜尋服務尚未啟用。');
     }
+    await options.collector?.rescan();
     await options.search.rebuild();
     return { status: await searchStatus() };
   });

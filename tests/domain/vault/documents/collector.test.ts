@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { Collector } from '../../../../src/domain/vault/documents/collector.js';
 import type { DocumentVault } from '../../../../src/shared/documents/document-vault.js';
-import { EMPTY_TRASH, unusedVaultWrite } from '../../../support/document-vault-stubs.js';
+import { EMPTY_TRASH, MemoryListing, unusedVaultWrite } from '../../../support/document-vault-stubs.js';
 import type { DocumentMetadata, SavedDocument } from '../../../../src/shared/documents/document-types.js';
 import type { CapturedDocument } from '../../../../src/shared/sources/source-contract.js';
 import type { CapturedTranscript } from '../../../../src/domain/sources/youtube/adapter.js';
@@ -24,7 +24,7 @@ const captureResult: CapturedTranscript = {
   bodyMarkdown: '第一句',
 };
 
-class MemoryVault implements DocumentVault {
+class MemoryVault extends MemoryListing implements DocumentVault {
   readonly sources = PRODUCT_SOURCES;
   document: SavedDocument | null = null;
 
@@ -50,8 +50,8 @@ class MemoryVault implements DocumentVault {
     return this.document;
   }
 
-  async list(): Promise<DocumentMetadata[]> {
-    return [];
+  protected held() {
+    return this.document ? [this.document] : [];
   }
 
   async read(): Promise<SavedDocument | null> {

@@ -3,6 +3,7 @@ import { API_ROUTES } from '../../../shared/api/api-routes.js';
 import type { ActivityCheckSummary } from '../../../shared/activity/activity-types.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
 import type { Collector } from '../../../domain/vault/index.js';
+import type { PublisherCounts } from '../../../shared/documents/document-vault.js';
 import type { JobSubmission, JobView } from '../../../shared/jobs/job-types.js';
 import type { ItemPreview, ItemRef, SubscriptionDeclaration } from '../../../shared/sources/source-contract.js';
 import type { SourceRegistry } from '../../../shared/sources/source-registry.js';
@@ -50,6 +51,8 @@ export interface SubscriptionRouteOptions {
   collector?: Collector;
   activity?: ActivityAccess;
 }
+
+const NO_DOCUMENTS: PublisherCounts = { publishers: async () => [], publisherDocuments: async () => [] };
 
 export function registerSubscriptionRoutes(app: FastifyInstance, options: SubscriptionRouteOptions): void {
   const { sources, subscriptions, recognizers, network, closing } = options;
@@ -138,7 +141,7 @@ export function registerSubscriptionRoutes(app: FastifyInstance, options: Subscr
   if (subscriptions.length > 0) {
     const activity = options.activity;
     const summarize = activity?.summary?.bind(activity);
-    const catalog = new SourceCatalog(sources, subscriptions, async () => await options.collector?.list() ?? [],
+    const catalog = new SourceCatalog(sources, subscriptions, options.collector ?? NO_DOCUMENTS,
       summarize ? async (type, id) => {
         const summaries: ActivityCheckSummary[] = [];
         let cursor: string | undefined;

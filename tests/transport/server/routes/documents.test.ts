@@ -1,5 +1,8 @@
 // Broken, the UI and Agents see wrong or missing documents, browsing stops while search is down,
 // or reading a document rewrites its file.
+import { memoryCatalogVault } from '../../../support/document-vault-stubs.js';
+import { DocumentCatalog } from '../../../../src/domain/vault/documents/document-catalog.js';
+import { MarkdownVault } from '../../../../src/domain/vault/documents/markdown-vault.js';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -11,11 +14,12 @@ import type { SubscriptionRecord } from '../../../../src/shared/subscriptions/su
 import { ManagedTranscriptSearch, type SearchBackend } from '../../../../src/domain/search/managed-transcript-search.js';
 import { fileSearchStateStore } from '../../../../src/domain/search/runtime.js';
 import { createHttpApp } from '../../../../src/transport/server/app.js';
-import { MarkdownVault } from '../../../../src/domain/vault/documents/markdown-vault.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
 import { subscriptionCollection } from '../../../support/subscription-collection.js';
 import { recordingLog } from '../../../support/log.js';
+import { openSearchBackend } from '../../../support/search.js';
+import { documentHash } from '../../../../src/shared/documents/document-hash.js';
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -83,7 +87,7 @@ describe('documents HTTP contract', () => {
       videoId: 'current0001', publisherId: 'UC-a', collectedAt: '2026-10-01T00:00:00.000Z', publishedAt: '2026-09-30T00:00:00.000Z',
       unknownFrontmatter: { aliases: ['未知欄位'], collector_extension: { note: 'kept' } },
     });
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector: new Collector(new MarkdownVault(new VaultFileWriter(root, PRODUCT_SOURCES)), undefined, { log: recordingLog() }) });
+    const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector: new Collector(memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES)), undefined, { log: recordingLog() }) });
 
     const page = (await app.inject('/api/documents?limit=20')).json();
     expect(page).toMatchObject({ total: 2, offset: 0, limit: 20, nextOffset: null });
@@ -120,7 +124,7 @@ describe('documents HTTP contract', () => {
     await Promise.all(ids.map((videoId, index) => writeDocument(root, {
       videoId, publisherId: 'UC-a', collectedAt: new Date(Date.UTC(2026, 9, 1, 0, Math.floor(index / 2))).toISOString(),
     })));
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector: new Collector(new MarkdownVault(new VaultFileWriter(root, PRODUCT_SOURCES)), undefined, { log: recordingLog() }) });
+    const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector: new Collector(memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES)), undefined, { log: recordingLog() }) });
 
     const pages = await Promise.all([0, 20, 40].map(async (offset) => (await app.inject(`/api/documents?offset=${offset}&limit=20`)).json()));
     expect(pages.map((page) => [page.total, page.documents.length, page.nextOffset])).toEqual([[45, 20, 20], [45, 20, 40], [45, 5, null]]);
@@ -140,7 +144,7 @@ describe('documents HTTP contract', () => {
     await writeDocument(root, { videoId: 'nopubid0001', publisher: '未記錄 ID 的頻道', collectedAt: '2026-10-05T00:00:00.000Z' });
     const app = await createHttpApp({
       sources: PRODUCT_SOURCES,
-      collector: new Collector(new MarkdownVault(new VaultFileWriter(root, PRODUCT_SOURCES)), undefined, { log: recordingLog() }),
+      collector: new Collector(memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES)), undefined, { log: recordingLog() }),
       subscriptions: [channels([channel('UC-a', '同名頻道'), channel('UC-b', '同名頻道'), channel('UC-empty', '沒有文件的頻道')])],
     });
 
@@ -177,12 +181,12 @@ describe('documents HTTP contract', () => {
   it('keeps browse, sources and read available while search is unavailable', async () => {
     const root = await vaultRoot();
     await writeDocument(root, { videoId: 'available01', publisherId: 'UC-a', collectedAt: '2026-10-01T00:00:00.000Z' });
-    const vault = new MarkdownVault(new VaultFileWriter(root, PRODUCT_SOURCES));
+    const vault = memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES));
     const backend: SearchBackend = {
-      count: async () => 0, isCurrent: async () => { throw new Error('engine stopped'); }, replaceAll: async () => undefined,
+      count: async () => 0, versions: async () => { throw new Error('engine stopped'); }, clear: async () => undefined,
       upsert: async () => undefined, remove: async () => undefined, search: async () => { throw new Error('unused'); },
     };
-    const search = new ManagedTranscriptSearch(backend, async () => [], recordingLog());
+    const search = new ManagedTranscriptSearch(backend, vault, recordingLog());
     await search.start().catch(() => undefined);
     const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector: new Collector(vault, undefined, { log: recordingLog() }), search });
 
@@ -201,20 +205,19 @@ describe('documents HTTP contract', () => {
     const root = await vaultRoot();
     await writeDocument(root, { videoId: 'status00001', publisherId: 'UC-a', collectedAt: '2026-10-01T00:00:00.000Z' });
     await writeDocument(root, { videoId: 'status00002', publisherId: 'UC-a', collectedAt: '2026-10-02T00:00:00.000Z' });
-    const vault = new MarkdownVault(new VaultFileWriter(root, PRODUCT_SOURCES));
+    const vault = memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES));
     const indexed = new Map<string, SavedDocument>();
     const backend: SearchBackend = {
       count: async () => indexed.size,
-      isCurrent: async (documents) => documents.length === indexed.size,
-      replaceAll: async (documents) => { indexed.clear(); for (const document of documents) indexed.set(document.id, document); },
-      upsert: async (document) => { indexed.set(document.id, document); },
+      versions: async () => [...indexed.values()].map((document) => ({ id: document.id, hash: documentHash(document) })),
+      clear: async () => { indexed.clear(); },
+      upsert: async (documents) => { for (const document of documents) indexed.set(document.id, document); },
       remove: async (ids) => { for (const id of ids) indexed.delete(id); },
       search: async () => ({ hits: [], total: 0, statusCounts: { draft: 0, published: 0 }, offset: 0, limit: 50 }),
     };
-    const load = async () => Promise.all((await vault.list()).map(async ({ id }) => (await vault.read(id))!));
     const stateFile = path.join(root, 'search-state.json');
     const start = async (now: string) => {
-      const search = new ManagedTranscriptSearch(backend, load, recordingLog(), fileSearchStateStore(stateFile), () => new Date(now));
+      const search = new ManagedTranscriptSearch(backend, vault, recordingLog(), fileSearchStateStore(stateFile), () => new Date(now));
       await search.start();
       return createHttpApp({ sources: PRODUCT_SOURCES, collector: new Collector(vault, undefined, { log: recordingLog() }), search });
     };
@@ -230,5 +233,58 @@ describe('documents HTTP contract', () => {
     const rebuilt = (await restarted.inject({ method: 'POST', url: '/api/search/rebuild' })).json().status;
     expect(rebuilt).toMatchObject({ state: 'ready', vaultDocuments: 2, lastRebuiltAt: '2026-10-15T02:00:00.000Z' });
     await restarted.close();
+  });
+
+  it('lists and searches a file changed outside the App after search is rebuilt, because rebuilding rescans the Vault', async () => {
+    const root = await vaultRoot();
+    await writeDocument(root, { videoId: 'outside0001', collectedAt: '2026-10-01T00:00:00.000Z', body: '原本的沙漠字幕' });
+    const vault = memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES));
+    const backend = await openSearchBackend(path.join(root, 'search.sqlite'));
+    const search = new ManagedTranscriptSearch(backend, vault, recordingLog());
+    await search.start();
+    const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector: new Collector(vault, undefined, { log: recordingLog() }), search });
+    try {
+      await writeDocument(root, { videoId: 'outside0001', collectedAt: '2026-10-01T00:00:00.000Z', body: '外部改寫的冰河字幕', publisher: '改名的頻道' });
+      await writeDocument(root, { videoId: 'outside0002', collectedAt: '2026-10-02T00:00:00.000Z', body: '外部新增的火山字幕' });
+
+      expect((await app.inject({ method: 'POST', url: '/api/search/rebuild' })).json().status).toMatchObject({ state: 'ready', indexedDocuments: 2, vaultDocuments: 2 });
+
+      const listed = (await app.inject('/api/documents')).json();
+      expect(listed.documents.map((document: SavedDocument) => [document.id, document.publisher?.name])).toEqual([
+        ['youtube:outside0002', '測試頻道'], ['youtube:outside0001', '改名的頻道'],
+      ]);
+      const found = async (query: string) => (await app.inject(`/api/search?q=${encodeURIComponent(query)}`)).json().hits.map((hit: SavedDocument) => hit.id);
+      expect([await found('冰河'), await found('火山'), await found('沙漠')]).toEqual([['youtube:outside0001'], ['youtube:outside0002'], []]);
+    } finally {
+      await app.close();
+      await backend.close();
+    }
+  });
+
+  it('answers requests while the catalog is still scanning the Vault, and lists once the scan finishes', async () => {
+    const root = await vaultRoot();
+    await writeDocument(root, { videoId: 'scanning001', collectedAt: '2026-10-01T00:00:00.000Z' });
+    await writeDocument(root, { videoId: 'scanning002', collectedAt: '2026-10-02T00:00:00.000Z' });
+    let openGate!: () => void;
+    const gate = new Promise<void>((resolve) => { openGate = resolve; });
+    const vault = new MarkdownVault(new VaultFileWriter(root, PRODUCT_SOURCES), {
+      catalog: DocumentCatalog.open(':memory:'),
+      readText: async (file) => { await gate; return readFile(file, 'utf8'); },
+    });
+    void vault.rescan();
+    const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector: new Collector(vault, undefined, { log: recordingLog() }) });
+    try {
+      let listed = false;
+      const documents = app.inject('/api/documents').then((response) => { listed = true; return response.json(); });
+
+      expect((await app.inject('/api/health')).statusCode).toBe(200);
+      expect(listed).toBe(false);
+
+      openGate();
+      expect((await documents).documents.map((document: SavedDocument) => document.id)).toEqual(['youtube:scanning002', 'youtube:scanning001']);
+    } finally {
+      await app.close();
+      vault.close();
+    }
   });
 });

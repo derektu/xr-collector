@@ -1,13 +1,13 @@
 // Broken, the add dialog or an Agent hands a web address to the wrong type, a collected page is saved in
 // the wrong format, twice, or with no reason when it fails, or a Vault with web pages does not move to
 // another computer intact.
+import { everyDocument, memoryCatalogVault } from '../../../support/document-vault-stubs.js';
 import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 import { fetchFeed, rssPlugin, subscriptionId } from '../../../../src/domain/sources/rss/server.js';
 import { fetchPage, webDefinition, webPlugin } from '../../../../src/domain/sources/web/server.js';
-import { MarkdownVault } from '../../../../src/domain/vault/documents/markdown-vault.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
 import type { SourcePlugin } from '../../../../src/shared/sources/source-contract.js';
 import type { UrlRecognition } from '../../../../src/shared/sources/source-info-types.js';
@@ -172,7 +172,7 @@ describe('adding a web page (#86)', () => {
     const other = await open(b);
     const { preview } = await importFile(other, file);
     expect(preview).toMatchObject({ merge: { documents: { added: 3 } } });
-    const types = async (vault: string) => (await new MarkdownVault(new VaultFileWriter(vault, PRODUCT_SOURCES)).list()).map((entry) => entry.sourceType).sort();
+    const types = async (vault: string) => (await everyDocument(memoryCatalogVault(new VaultFileWriter(vault, PRODUCT_SOURCES)))).map((entry) => entry.sourceType).sort();
     expect(await types(b.vault)).toEqual(['rss', 'web', 'youtube']);
     expect(await readFile(path.join(b.vault, pathOf(key)), 'utf8')).toBe(await readFile(path.join(a.vault, pathOf(key)), 'utf8'));
   });

@@ -1,4 +1,5 @@
 // Broken, saving the same video again writes a second document or overwrites the first.
+import { everyDocument, memoryCatalogVault } from '../../../support/document-vault-stubs.js';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -18,7 +19,7 @@ afterEach(async () => {
 async function makeVault(): Promise<{ root: string; vault: MarkdownVault }> {
   const root = await mkdtemp(path.join(tmpdir(), 'xr-collector-vault-test-'));
   temporaryRoots.push(root);
-  return { root, vault: new MarkdownVault(new VaultFileWriter(root, PRODUCT_SOURCES)) };
+  return { root, vault: memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES)) };
 }
 
 const capture: CapturedTranscript = {
@@ -55,6 +56,6 @@ describe('MarkdownVault', () => {
     const second = await vault.add(transcriptDocument({ ...capture, title: '不應覆寫' }));
 
     expect(second.title).toBe(first.title);
-    expect(await vault.list()).toHaveLength(1);
+    expect(await everyDocument(vault)).toHaveLength(1);
   });
 });

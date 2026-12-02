@@ -11,7 +11,6 @@ import type {
   ChangeCounts, ExportSuggestion, ImportMode, ImportPreview, TransferOperation, TransferResult, TransferStatus,
 } from '../../shared/vault/vault-types.js';
 import { documentIdFromPath } from './documents/document-paths.js';
-import { MarkdownVault } from './documents/markdown-vault.js';
 import { createNewVault, newVaultFolder } from './new-vault.js';
 import type { OpenedVault } from './opened-vault.js';
 import {
@@ -233,9 +232,11 @@ export class VaultOperations {
       try {
         await staged.place((done, total) => reporter.files(done, total));
       } catch (error) {
+        await this.rescanDocuments();
         await this.host.reloadSchedule().catch((again: unknown) => this.options.log.write({ level: 'error', source: 'vault', message: 'Reloading the schedule after a partial import failed', error: again }));
         throw new PartialImport(mode, backup, error);
       }
+      await this.rescanDocuments();
       reporter.progress('indexing', '正在更新搜尋索引…');
       try {
         await this.indexChanged(changes);
@@ -261,9 +262,14 @@ export class VaultOperations {
     }
   }
 
+  private async rescanDocuments(): Promise<void> {
+    await this.host.current().vault.documents.rescan().catch((error: unknown) => {
+      this.options.log.write({ level: 'error', source: 'vault', message: 'Rescanning the documents after an import failed', error });
+    });
+  }
+
   private async indexChanged(changes: ReadonlyMap<string, unknown>): Promise<void> {
-    const { vault: opened, search } = this.host.current();
-    const vault = new MarkdownVault(opened.files);
+    const { vault: { documents: vault }, search } = this.host.current();
     for (const relative of changes.keys()) {
       const id = documentIdFromPath(this.options.sources, relative);
       if (!id) continue;

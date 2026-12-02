@@ -66,7 +66,7 @@ async function world(schedule: StoredSchedule = { enabled: true }, pause?: Colle
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
     recordEvent: (entry) => vaultEvents.push(entry.eventType),
-    autoCollection: () => scheduler.isEnabled(), resolveTarget: (url) => source.resolveChannel(url), documents: () => collector.list(), now,
+    autoCollection: () => scheduler.isEnabled(), resolveTarget: (url) => source.resolveChannel(url), documents: collector, now,
   });
   scheduler = new CollectionScheduler([channels], scheduleStore, {
     log: recordingLog(),

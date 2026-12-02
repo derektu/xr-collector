@@ -385,7 +385,7 @@ const runtime = await startCollectorServer({
     plugins: sources.plugins,
     pacing: sources.pacing,
     searchLexicon: resources.searchLexicon,
-    searchData: path.join(profilePath, 'search'),
+    searchData: path.join(profilePath, 'search'), catalogData: path.join(profilePath, 'catalog'),
     // The product's folder names under the run, as the app puts them under ~/Documents.
     exportFolder: exportFolder(path.join(run, 'documents')),
     backupFolder: backupFolder(path.join(run, 'documents')),
