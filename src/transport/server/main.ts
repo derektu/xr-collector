@@ -32,6 +32,7 @@ const runtime = await startCollectorServer({
     pacing: sources.pacing,
     searchLexicon: resources.searchLexicon,
     searchData: path.resolve(process.env.XR_COLLECTOR_SEARCH_DATA ?? path.join(profilePath, 'dev-search')),
+    catalogData: path.join(profilePath, 'dev-catalog'),
     exportFolder: exportFolder(path.join(homedir(), 'Documents')),
     backupFolder: backupFolder(path.join(homedir(), 'Documents')),
   },

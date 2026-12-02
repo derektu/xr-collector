@@ -1,6 +1,7 @@
 // Broken, an import between two Vaults loses or brings back documents and subscriptions, drops local content instead of
 // moving it into the trash, previews counts it does not apply, or a failed import leaves the Vault half changed without a backup.
 import { existsSync } from 'node:fs';
+import { everyDocument, memoryCatalogVault } from '../../support/document-vault-stubs.js';
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -10,7 +11,6 @@ import { JsonScheduleStore } from '../../../src/domain/subscriptions/schedule-st
 import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
 import { Collector } from '../../../src/domain/vault/documents/collector.js';
 import { PURGED_FILE } from '../../../src/domain/vault/documents/purged-documents.js';
-import { MarkdownVault } from '../../../src/domain/vault/documents/markdown-vault.js';
 import { readVaultId, VAULT_MARKER } from '../../../src/domain/vault/vault-directory.js';
 import { importNewVault } from '../../../src/domain/vault/exchange/vault-import.js';
 import { itemStates } from '../../../src/domain/vault/exchange/vault-merge.js';
@@ -46,7 +46,7 @@ async function purgeTimes(root: string): Promise<Record<string, string>> {
 }
 
 async function add(root: string, id: string, now?: string) {
-  await new MarkdownVault(files(root), now ? { now: () => new Date(now) } : {}).add(transcriptDocument(video(id)));
+  await memoryCatalogVault(files(root), now ? { now: () => new Date(now) } : {}).add(transcriptDocument(video(id)));
 }
 async function modify(root: string, id: string, text: string, when: string) {
   const file = docPath(root, id);
@@ -56,13 +56,13 @@ async function modify(root: string, id: string, text: string, when: string) {
   await writeFile(file, `---\n${stringify(metadata, { lineWidth: 0 }).trimEnd()}\n---\n\n${body!.trim()}\n${text}\n`);
 }
 async function setStatus(root: string, id: string, status: 'draft' | 'published', when: string) {
-  await new Collector(new MarkdownVault(files(root), { now: () => new Date(when) }), undefined, { log: recordingLog() }).setStatus(`youtube:${id}`, status);
+  await new Collector(memoryCatalogVault(files(root), { now: () => new Date(when) }), undefined, { log: recordingLog() }).setStatus(`youtube:${id}`, status);
 }
 async function remove(root: string, id: string, when: string) {
-  await new Collector(new MarkdownVault(files(root), { now: () => new Date(when) }), undefined, { log: recordingLog() }).delete(`youtube:${id}`);
+  await new Collector(memoryCatalogVault(files(root), { now: () => new Date(when) }), undefined, { log: recordingLog() }).delete(`youtube:${id}`);
 }
 async function purge(root: string, id: string, when: string) {
-  await new Collector(new MarkdownVault(files(root), { now: () => new Date(when) }), undefined, { log: recordingLog() }).purge(`youtube:${id}`);
+  await new Collector(memoryCatalogVault(files(root), { now: () => new Date(when) }), undefined, { log: recordingLog() }).purge(`youtube:${id}`);
 }
 const store = (root: string, when?: string) => new JsonSubscriptionStore(files(root), 'youtube', when ? () => new Date(when) : undefined);
 const pauseCollection = (root: string) => new JsonScheduleStore(files(root)).save({ enabled: false });
@@ -116,7 +116,7 @@ const changedCounts = counts({ added: 1, updated: 1, removed: 1 }, { added: 1, u
 const workFolders = async (root: string) => (await readdir(root)).filter((name) => name.startsWith('.xr-collector-import-'));
 
 async function documentState(root: string, id: string) {
-  const vault = new MarkdownVault(files(root));
+  const vault = memoryCatalogVault(files(root));
   const trashed = await vault.trash.read(`youtube:${id}`);
   const document = await vault.read(`youtube:${id}`);
   if (document && trashed) return { kind: 'both' };
@@ -415,9 +415,9 @@ describe('merge and replace rules', () => {
     const file = await exportFrom(c, 'c-1');
     await using(a, async (workspace) => {
       expect((await importFile(workspace, file)).preview).toMatchObject({ merge: counts({ added: 1 }, { updated: 1 }), localNewer: 2 });
+      expect((await everyDocument(workspace.collector)).map((document) => document.sourceId).sort())
+        .toEqual([D1, 'aaaaaaaaaaA', 'aaaaaaaaaaC', 'dQw4w9WgXcQ'].sort());
     });
-    expect((await new MarkdownVault(files(a.vault)).list()).map((document) => document.sourceId).sort())
-      .toEqual([D1, 'aaaaaaaaaaA', 'aaaaaaaaaaC', 'dQw4w9WgXcQ'].sort());
     expect((await rowOf(a.vault)).settings).toMatchObject({ intervalMinutes: 30 });
   });
 });
@@ -618,6 +618,8 @@ it('updates the real search index with what an import wrote and removed, and kee
     await eventually(async () => expect(await ids(workspace, '珊瑚觀察')).toEqual([`youtube:${D3}`]));
     await eventually(async () => expect(await ids(workspace, `${D5} 的字幕`)).toContain(`youtube:${D5}`));
     await eventually(async () => expect(await ids(workspace, `${D2} 的字幕`)).not.toContain(`youtube:${D2}`));
+    const listed = (await everyDocument(workspace.collector)).map((document) => document.sourceId);
+    expect([listed.includes(D2), listed.includes(D5)]).toEqual([false, true]);
   }, real);
   await using(a, async (workspace) => {
     await eventually(() => expect(workspace.search.status().state).toBe('ready'));

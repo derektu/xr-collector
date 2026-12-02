@@ -1,4 +1,5 @@
 // Broken, RSS subscriptions do not check, remove or exchange as they do in the product.
+import { everyDocument, memoryCatalogVault } from '../../../support/document-vault-stubs.js';
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -9,7 +10,6 @@ import { PacingGate, type PacingEvent } from '../../../../src/domain/pacing/paci
 import { createRssPlugin, FEED_CACHE_MS, fetchFeed, rssDefinition, rssPlugin, subscriptionId } from '../../../../src/domain/sources/rss/server.js';
 import type { PluginRuntime } from '../../../../src/shared/sources/source-contract.js';
 import type { SourcePlugin } from '../../../../src/shared/sources/source-contract.js';
-import { MarkdownVault } from '../../../../src/domain/vault/documents/markdown-vault.js';
 import { importNewVault } from '../../../../src/domain/vault/exchange/vault-import.js';
 import { openPackage } from '../../../../src/domain/vault/exchange/vault-package.js';
 import { VaultSelection } from '../../../../src/domain/vault/vault-selection.js';
@@ -120,9 +120,9 @@ describe('subscribing to a feed through the core (R11-T5)', () => {
       .toEqual(['【合成】全文文章', '【合成】只有摘要', '【合成】定時新文', '【合成】立即新文']);
 
     await service.remove(id, { documents: 'delete' });
-    await eventually(async () => expect(await (await workspace.collector.list()).filter((document) => document.sourceType === 'rss').length).toBe(0));
+    await eventually(async () => expect(await (await everyDocument(workspace.collector)).filter((document) => document.sourceType === 'rss').length).toBe(0));
     expect(await service.listSubscriptions()).toEqual([]);
-    expect((await workspace.collector.list()).map((document) => document.id)).toEqual(['youtube:dQw4w9WgXcQ']);
+    expect((await everyDocument(workspace.collector)).map((document) => document.id)).toEqual(['youtube:dQw4w9WgXcQ']);
   });
 
   it('records a check of an unreachable feed as failed and recovers at the next check', async () => {
@@ -261,7 +261,7 @@ describe('exchanging a Vault with YouTube and RSS (R11-T7)', () => {
     const reader = await openPackage(file, PRODUCT_SOURCES);
     expect(reader.manifest.files.map((entry: { path: string }) => entry.path)).toEqual(expect.arrayContaining(['settings/rss-subscriptions.json', 'settings/youtube-channels.json']));
     reader.close();
-    const ids = async (vault: string) => (await new MarkdownVault(new VaultFileWriter(vault, PRODUCT_SOURCES)).list()).map((document) => document.id).sort();
+    const ids = async (vault: string) => (await everyDocument(memoryCatalogVault(new VaultFileWriter(vault, PRODUCT_SOURCES)))).map((document) => document.id).sort();
 
     const created = await importNewVault({ log: recordingLog(), sources: PRODUCT_SOURCES, packageFile: file, folder: b.vault, createdBy: 'XR Collector test' });
     await new VaultSelection(b.profile).write(created);

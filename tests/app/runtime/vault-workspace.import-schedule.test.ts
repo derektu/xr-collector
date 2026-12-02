@@ -1,6 +1,6 @@
 // Broken, after an import replaces the Vault, turning automatic collection off leaves subscriptions checking on their own.
+import { memoryCatalogVault } from '../../support/document-vault-stubs.js';
 import { afterEach, describe, expect, it } from 'vitest';
-import { MarkdownVault } from '../../../src/domain/vault/documents/markdown-vault.js';
 import { transcriptDocument } from '../../../src/domain/sources/youtube/server.js';
 import { VaultFileWriter } from '../../../src/domain/vault/vault-files.js';
 import { packageBytes } from '../../support/package-fixtures.js';
@@ -13,7 +13,7 @@ describe('automatic collection after an import', () => {
   it('follows the schedule switch in subscriptions, because the import replaces the scheduler they ask', async () => {
     const local = await machine('Local'); const incoming = await machine('Incoming', local.root);
     await seed(local.vault); await seed(incoming.vault);
-    await new MarkdownVault(new VaultFileWriter(incoming.vault, PRODUCT_SOURCES)).add(transcriptDocument(video('new00000001')));
+    await memoryCatalogVault(new VaultFileWriter(incoming.vault, PRODUCT_SOURCES)).add(transcriptDocument(video('new00000001')));
     const workspace = await open(local);
     const youtube = () => workspace.subscriptions.all().find((service) => service.type === 'youtube')!;
     expect((await youtube().listSubscriptions())[0]!.checkStatus.state).not.toBe('auto_check_off');

@@ -1,21 +1,21 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { DocumentVault } from '../../shared/documents/document-vault.js';
-import type { SavedDocument } from '../../shared/documents/document-types.js';
 import type { TranscriptSearch } from '../../shared/api/search-types.js';
 import {
   ManagedTranscriptSearch,
   UnavailableTranscriptSearch,
+  type SearchSource,
   type SearchStateStore,
 } from './managed-transcript-search.js';
 import { prepareSearchData } from './search-projection.js';
 import { SqliteSearchBackend } from './sqlite-search-backend.js';
+import { CollectorError } from '../../shared/lib/collector-error.js';
 import { replaceFile } from '../../shared/lib/json-file.js';
 import { limitText, redact } from '../../shared/lib/redact.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
 
 interface StartSearchRuntimeOptions {
-  vault: DocumentVault;
+  vault: SearchSource;
   lexiconPath: string;
   searchData: string;
   vaultRoot: string;
@@ -25,6 +25,8 @@ interface StartSearchRuntimeOptions {
 
 export interface SearchRuntime {
   search: TranscriptSearch;
+  /** Settles when the search has caught up with the Vault after opening; rejects when it could not start. */
+  ready(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -36,15 +38,17 @@ export async function startSearchRuntime(
     const backend = await SqliteSearchBackend.open({ databasePath: files.database, lexiconPath: options.lexiconPath });
     const search = new ManagedTranscriptSearch(
       backend,
-      () => loadAllDocuments(options.vault),
+      options.vault,
       options.log,
       fileSearchStateStore(files.state),
       () => new Date(),
       options.statusChanged,
     );
-    const started = search.start().catch(() => undefined);
+    const starting = search.start();
+    const started = starting.catch(() => undefined);
     return {
       search,
+      ready: () => starting,
       async close() {
         await started;
         await backend.close();
@@ -55,6 +59,7 @@ export async function startSearchRuntime(
     options.log.write({ level: 'error', source: 'search', message: `Search engine failed to start: ${limitText(redact(detail), 500, 'head')}` });
     return {
       search: new UnavailableTranscriptSearch('無法啟動搜尋引擎。'),
+      ready: () => Promise.reject(new CollectorError('search_unavailable', '無法啟動搜尋引擎。')),
       close: async () => undefined,
     };
   }
@@ -78,10 +83,4 @@ export function fileSearchStateStore(filePath: string): SearchStateStore {
       await replaceFile(temporary, filePath);
     },
   };
-}
-
-async function loadAllDocuments(vault: DocumentVault): Promise<SavedDocument[]> {
-  const metadata = await vault.list();
-  const documents = await Promise.all(metadata.map(({ id }) => vault.read(id)));
-  return documents.filter((document): document is SavedDocument => document !== null);
 }

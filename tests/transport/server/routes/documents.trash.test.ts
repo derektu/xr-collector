@@ -1,5 +1,6 @@
 // Broken, a trashed document still shows in the list, the source counts, search or an Agent's reads, a restored one
 // cannot be found, or an Agent cannot manage the trash while an unauthorized request can.
+import { memoryCatalogVault } from '../../../support/document-vault-stubs.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -9,7 +10,6 @@ import type { SearchResponse, TranscriptSearch } from '../../../../src/shared/ap
 import { transcriptDocument } from '../../../../src/domain/sources/youtube/server.js';
 import { ManagedTranscriptSearch } from '../../../../src/domain/search/managed-transcript-search.js';
 import { createHttpApp } from '../../../../src/transport/server/app.js';
-import { MarkdownVault } from '../../../../src/domain/vault/documents/markdown-vault.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
 import { video } from '../../../support/exchange-fixtures.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
@@ -31,7 +31,7 @@ const encoded = (sourceId: string) => encodeURIComponent(`youtube:${sourceId}`);
 async function setup(search?: { current: TranscriptSearch | null }) {
   const root = await mkdtemp(path.join(tmpdir(), 'xr-trash-routes-'));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
-  const vault = new MarkdownVault(new VaultFileWriter(root, PRODUCT_SOURCES));
+  const vault = memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES));
   for (const id of IDS) await vault.add(transcriptDocument(video(id, { channelId: 'UC-trash', bodyMarkdown: `${id} 談果園觀測站 orchard。` })));
   const collector = new Collector(vault, search ? {
     index: (document) => search.current!.index(document), remove: (id) => search.current!.remove(id),
@@ -97,7 +97,7 @@ describe('a trashed document in reads and search (#2)', () => {
     cleanup.push(() => backend.close());
     const search = new ManagedTranscriptSearch(
       backend,
-      async () => Promise.all((await vault.list()).map(async (document) => (await vault.read(document.id))!)),
+      vault,
       recordingLog(),
       { load: async () => ({ lastRebuiltAt: null }), save: async () => undefined },
     );

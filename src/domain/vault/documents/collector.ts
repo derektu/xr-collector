@@ -10,7 +10,6 @@ import type {
   DocumentSourcePublisher,
   DocumentSources,
   DocumentStatus,
-  DocumentStatusCounts,
   DocumentPurge,
   NewNote,
   SavedDocument,
@@ -25,7 +24,7 @@ import { documentExcerpt } from '../../../shared/documents/document-text.js';
 import type { CapturedDocument } from '../../../shared/sources/source-contract.js';
 import { documentId } from '../../../shared/documents/document-id.js';
 import type { VaultEventRecorder } from '../../../shared/activity/activity-types.js';
-import { NO_PUBLISHER_ID, type DocumentVault } from '../../../shared/documents/document-vault.js';
+import type { DocumentVault, PublisherDocuments } from '../../../shared/documents/document-vault.js';
 import type { DocumentCollector, IndexOutcome, SaveIntent } from '../../../shared/documents/document-collector.js';
 import type { LogWriter } from '../../../shared/log/log-types.js';
 import type { Timers } from '../../../shared/lib/time.js';
@@ -309,57 +308,59 @@ export class Collector implements DocumentCollector {
     return run;
   }
 
-  /** Metadata of every document, newest collection first, then by ID. */
-  list(): Promise<DocumentMetadata[]> {
-    return this.vault.list();
-  }
-
-  async listDocuments(filter: DocumentFilter, page: { offset: number; limit: number }): Promise<DocumentPage> {
-    const { status, ...others } = filter;
-    const statusCounts: DocumentStatusCounts = { draft: 0, published: 0 };
-    const matching: DocumentMetadata[] = [];
-    for (const document of await this.vault.list()) {
-      if (!matchesFilter(document, others)) continue;
-      statusCounts[document.status] += 1;
-      if (status === undefined || document.status === status) matching.push(document);
-    }
-    const slice = matching.slice(page.offset, page.offset + page.limit);
-    const documents = await Promise.all(slice.map(async (metadata) => {
+  async listDocuments(filter: DocumentFilter, range: { offset: number; limit: number }): Promise<DocumentPage> {
+    const page = await this.vault.page(filter, range);
+    const documents = await Promise.all(page.documents.map(async (metadata) => {
       const document = await this.vault.read(metadata.id);
       return { ...metadata, excerpt: document ? documentExcerpt(document.bodyMarkdown) : '' };
     }));
+    const next = range.offset + range.limit;
     return {
       documents,
-      total: matching.length,
-      statusCounts,
-      offset: page.offset,
-      limit: page.limit,
-      nextOffset: page.offset + page.limit < matching.length ? page.offset + page.limit : null,
+      total: page.total,
+      statusCounts: page.statusCounts,
+      offset: range.offset,
+      limit: range.limit,
+      nextOffset: next < page.total ? next : null,
     };
   }
 
+  /** How many documents the Vault holds outside the trash. */
+  async count(): Promise<number> {
+    return (await this.vault.page({}, { offset: 0, limit: 0 })).total;
+  }
+
+  publishers(): Promise<PublisherDocuments[]> {
+    return this.vault.publishers();
+  }
+
+  publisherDocuments(sourceType: string, publisherId: string): Promise<DocumentMetadata[]> {
+    return this.vault.publisherDocuments(sourceType, publisherId);
+  }
+
+  /** Brings lists and counts in line with document files changed outside the app. */
+  rescan(): Promise<void> {
+    return this.vault.rescan();
+  }
+
   async sources(byType: Readonly<Record<string, TypeSubscriptions>>): Promise<DocumentSources> {
-    const documents = await this.vault.list();
-    const groups = new Map<DocumentMetadata['sourceType'], { count: number; publishers: Map<string, DocumentSourcePublisher> }>();
-    for (const document of documents) {
-      const group = groups.get(document.sourceType) ?? { count: 0, publishers: new Map<string, DocumentSourcePublisher>() };
-      groups.set(document.sourceType, group);
-      group.count += 1;
-      const { publisher } = document;
-      if (!publisher) continue;
-      const key = publisher.id ?? NO_PUBLISHER_ID;
-      const entry = group.publishers.get(key);
-      if (entry) entry.count += 1;
-      else group.publishers.set(key, { id: publisher.id, name: publisher.name, count: 1, subscribed: false, removed: false });
+    const groups = new Map<string, { count: number; publishers: DocumentSourcePublisher[] }>();
+    let total = 0;
+    for (const row of await this.vault.publishers()) {
+      const group = groups.get(row.sourceType) ?? { count: 0, publishers: [] };
+      groups.set(row.sourceType, group);
+      group.count += row.count;
+      total += row.count;
+      if (row.publisher) group.publishers.push({ id: row.publisher.id, name: row.publisher.name, count: row.count, subscribed: false, removed: false });
     }
     return {
-      total: documents.length,
+      total,
       groups: [...groups.entries()].map(([sourceType, { count, publishers }]) => {
         const declaration = this.vault.sources.get(sourceType);
         const subscribed = new Map((byType[sourceType]?.subscriptions ?? []).map((record) => [record.id, record]));
         const removals = new Map((byType[sourceType]?.removals ?? []).map((record) => [record.id, record]));
         const unknown = `未知${this.vault.sources.subscription(sourceType)?.targetNoun ?? '發布者'}`;
-        const list = [...publishers.values()].map((publisher) => {
+        const list = publishers.map((publisher) => {
           const subscription = publisher.id ? subscribed.get(publisher.id) : undefined;
           if (publisher.id === null) return { ...publisher, name: unknown, subscribed: null };
           if (subscription) return { ...publisher, name: subscription.title || publisher.name, subscribed: true };
@@ -395,13 +396,6 @@ function subjectOf(document: SavedDocument): { documentId: string; sourceId: str
 
 function explicitAfter(intent: Pick<SaveIntent, 'explicitAt'>, deletedAt: string): boolean {
   return intent.explicitAt !== null && Date.parse(intent.explicitAt) > Date.parse(deletedAt);
-}
-
-function matchesFilter(document: DocumentMetadata, filter: Omit<DocumentFilter, 'status'>): boolean {
-  if (filter.sourceType && document.sourceType !== filter.sourceType) return false;
-  if (filter.publisherId === undefined) return true;
-  const publisherId = document.publisher?.id ?? null;
-  return filter.publisherId === NO_PUBLISHER_ID ? publisherId === null : publisherId === filter.publisherId;
 }
 
 function comparePublishers(left: DocumentSourcePublisher, right: DocumentSourcePublisher): number {

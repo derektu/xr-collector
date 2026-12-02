@@ -1,4 +1,5 @@
 // Broken, an export leaves out Vault files or replaces an existing file, or an import accepts a damaged or unsafe file and writes part of it.
+import { memoryCatalogVault } from '../../../support/document-vault-stubs.js';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -9,7 +10,6 @@ import { JsonScheduleStore } from '../../../../src/domain/subscriptions/schedule
 import { JsonSubscriptionStore } from '../../../../src/domain/subscriptions/subscription-store.js';
 import { Collector } from '../../../../src/domain/vault/documents/collector.js';
 import { PURGED_FILE } from '../../../../src/domain/vault/documents/purged-documents.js';
-import { MarkdownVault } from '../../../../src/domain/vault/documents/markdown-vault.js';
 import { FORMAT_VERSION } from '../../../../src/domain/vault/vault-directory.js';
 import { MANIFEST, registeredFiles, writePackage } from '../../../../src/domain/vault/exchange/vault-package.js';
 import {
@@ -38,7 +38,7 @@ const capture: CapturedTranscript = {
 const settings = { intervalMinutes: 60, backfillDays: 30, backfillMaxItems: 10, documentStatus: 'published' as const };
 const deletedId = 'gone0000001';
 async function seed(root: string) {
-  const vault = new MarkdownVault(new VaultFileWriter(root, PRODUCT_SOURCES));
+  const vault = memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES));
   await vault.add(transcriptDocument(capture));
   await vault.add(transcriptDocument({ ...capture, videoId: 'abcdefghijk', sourceUrl: 'https://www.youtube.com/watch?v=abcdefghijk', title: '第二份' }));
   await vault.add(transcriptDocument({ ...capture, videoId: deletedId, sourceUrl: `https://www.youtube.com/watch?v=${deletedId}`, title: '已刪除' }));
@@ -94,7 +94,7 @@ describe('package format (PKG-01)', () => {
       expect(row).toEqual({ path: row.path, size: files.get(row.path)!.length, sha256: sha(files.get(row.path)!) });
       if (row.path !== PURGED_FILE) expect(files.get(row.path)).toEqual(await readFile(path.join(root, row.path)));
     }
-    const trashed = await new MarkdownVault(new VaultFileWriter(root, PRODUCT_SOURCES)).trash.list();
+    const trashed = await memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES)).trash.list();
     expect(JSON.parse(files.get(PURGED_FILE)!.toString())).toEqual({
       version: 1, purged: [{ sourceType: 'youtube', sourceId: deletedId, purgedAt: trashed[0]!.deletedAt }],
     });

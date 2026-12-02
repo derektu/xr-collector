@@ -7,7 +7,7 @@ export interface SearchWorkerData {
   lexiconPath: string;
 }
 
-export type SearchCalls = Pick<SearchIndex, 'count' | 'countCurrent' | 'clear' | 'insert' | 'remove' | 'search' | 'close'>;
+export type SearchCalls = Pick<SearchIndex, 'count' | 'versions' | 'clear' | 'insert' | 'remove' | 'search' | 'close'>;
 export type SearchMethod = keyof SearchCalls;
 export type SearchWorkerRequest = { [M in SearchMethod]: { id: number; method: M; args: Parameters<SearchCalls[M]> } }[SearchMethod];
 export type SearchWorkerReply = { id: number; value: unknown } | { id: number; error: string };
@@ -43,7 +43,7 @@ async function openIndex(): Promise<SearchIndex | null> {
 function handle(index: SearchIndex, request: SearchWorkerRequest): unknown {
   switch (request.method) {
     case 'count': return index.count();
-    case 'countCurrent': return index.countCurrent(...request.args);
+    case 'versions': return index.versions();
     case 'clear': return index.clear();
     case 'insert': return index.insert(...request.args);
     case 'remove': return index.remove(...request.args);

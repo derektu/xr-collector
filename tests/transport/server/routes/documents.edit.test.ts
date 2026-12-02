@@ -1,6 +1,7 @@
 // Broken, a saved edit does not reach the file or search, an edit overwrites a change made meanwhile, a
 // publish saves the content but not the status or the other way round, a trashed document changes, or an
 // unauthorized request edits a document.
+import { memoryCatalogVault } from '../../../support/document-vault-stubs.js';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -11,7 +12,6 @@ import type { SavedDocument } from '../../../../src/shared/documents/document-ty
 import { Collector } from '../../../../src/domain/vault/documents/collector.js';
 import { transcriptDocument } from '../../../../src/domain/sources/youtube/server.js';
 import { createHttpApp } from '../../../../src/transport/server/app.js';
-import { MarkdownVault } from '../../../../src/domain/vault/documents/markdown-vault.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
 import { video } from '../../../support/exchange-fixtures.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
@@ -32,7 +32,7 @@ async function setup() {
   const root = await mkdtemp(path.join(tmpdir(), 'xr-document-edit-'));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
   const clock = { now: new Date('2026-11-01T00:00:00.000Z') };
-  const vault = new MarkdownVault(new VaultFileWriter(root, PRODUCT_SOURCES), { now: () => clock.now });
+  const vault = memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES), { now: () => clock.now });
   await vault.add(transcriptDocument(video('edit0000001', { bodyMarkdown: '\\>\\> 第一段 \\[music\\]。\n\n第二段。' })));
   await vault.add(transcriptDocument(video('edit0000002', { bodyMarkdown: '會被刪除的文件。' })));
   const events: Array<Omit<NewJobEvent, 'vaultPath' | 'jobId'>> = [];

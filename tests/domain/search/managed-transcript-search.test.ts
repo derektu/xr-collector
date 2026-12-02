@@ -8,6 +8,8 @@ import {
   type SearchStateStore,
 } from '../../../src/domain/search/managed-transcript-search.js';
 import { recordingLog } from '../../support/log.js';
+import { documentSource } from '../../support/search.js';
+import { documentHash } from '../../../src/shared/documents/document-hash.js';
 
 const documents: SavedDocument[] = [
   {
@@ -38,14 +40,12 @@ const documents: SavedDocument[] = [
   },
 ];
 
-function fakeBackend(current: boolean, rebuilt: SavedDocument[][]): SearchBackend {
+function fakeBackend(held: SavedDocument[], calls: { clears: number; upserts: string[][] }): SearchBackend {
   return {
     count: async () => documents.length,
-    isCurrent: async () => current,
-    replaceAll: async (items) => {
-      rebuilt.push(items);
-    },
-    upsert: async () => undefined,
+    versions: async () => held.map((document) => ({ id: document.id, hash: documentHash(document) })),
+    clear: async () => { calls.clears += 1; },
+    upsert: async (items) => { calls.upserts.push(items.map(({ id }) => id)); },
     remove: async () => undefined,
     search: async () => ({ hits: [], total: 0, statusCounts: { draft: 0, published: 0 }, offset: 0, limit: 50 }),
   };
@@ -65,19 +65,19 @@ function memoryStateStore(initial: string | null = null): SearchStateStore & { s
 }
 
 describe('ManagedTranscriptSearch', () => {
-  it('rebuilds a stale index from the authoritative vault on startup and records when', async () => {
-    const rebuilt: SavedDocument[][] = [];
+  it('rebuilds an empty index from the Vault on startup and records when', async () => {
+    const calls = { clears: 0, upserts: [] as string[][] };
     const store = memoryStateStore();
     const search = new ManagedTranscriptSearch(
-      fakeBackend(false, rebuilt),
-      async () => documents,
+      fakeBackend([], calls),
+      documentSource(() => documents),
       recordingLog(), store,
       () => new Date('2026-10-15T01:02:03.000Z'),
     );
 
     await search.start();
 
-    expect(rebuilt).toEqual([documents]);
+    expect(calls).toEqual({ clears: 1, upserts: [documents.map(({ id }) => id)] });
     expect(store.saved).toEqual(['2026-10-15T01:02:03.000Z']);
     expect(search.status()).toEqual({
       state: 'ready',
@@ -87,23 +87,23 @@ describe('ManagedTranscriptSearch', () => {
   });
 
   it('keeps a current index and reports the stored rebuild time after a restart', async () => {
-    const rebuilt: SavedDocument[][] = [];
+    const calls = { clears: 0, upserts: [] as string[][] };
     const search = new ManagedTranscriptSearch(
-      fakeBackend(true, rebuilt),
-      async () => documents,
+      fakeBackend(documents, calls),
+      documentSource(() => documents),
       recordingLog(), memoryStateStore('2026-10-01T00:00:00.000Z'),
     );
 
     await search.start();
 
-    expect(rebuilt).toEqual([]);
+    expect(calls).toEqual({ clears: 0, upserts: [] });
     expect(search.status()).toMatchObject({ state: 'ready', lastRebuiltAt: '2026-10-01T00:00:00.000Z' });
   });
 
   it('reports a failed rebuild with its reason and keeps the previous rebuild time', async () => {
     const store = memoryStateStore('2026-10-01T00:00:00.000Z');
-    const backend = { ...fakeBackend(true, []), replaceAll: async () => { throw new Error('engine down'); } };
-    const search = new ManagedTranscriptSearch(backend, async () => documents, recordingLog(), store);
+    const backend = { ...fakeBackend(documents, { clears: 0, upserts: [] }), clear: async () => { throw new Error('engine down'); } };
+    const search = new ManagedTranscriptSearch(backend, documentSource(() => documents), recordingLog(), store);
     await search.start();
 
     await expect(search.rebuild()).rejects.toThrow('engine down');
@@ -116,17 +116,28 @@ describe('ManagedTranscriptSearch', () => {
     });
     await expect(search.search({ query: '字幕' })).rejects.toMatchObject({ code: 'search_unavailable' });
   });
+
+  it('reads and sends a full rebuild in batches, so memory does not grow with the number of documents', async () => {
+    const many = Array.from({ length: 250 }, (_, index) => ({ ...documents[0]!, id: `youtube:${String(index).padStart(11, 'b')}` }));
+    const calls = { clears: 0, upserts: [] as string[][] };
+    const search = new ManagedTranscriptSearch(fakeBackend([], calls), documentSource(() => many), recordingLog());
+
+    await search.start();
+
+    expect(calls.upserts.map((batch) => batch.length)).toEqual([100, 100, 50]);
+    expect(calls.upserts.flat()).toEqual(many.map(({ id }) => id));
+  });
 });
 
 function recordingBackend(initial: SavedDocument[]) {
   const held = new Map(initial.map((document) => [document.id, document]));
-  const calls = { removes: [] as string[][], excludes: [] as string[][], rebuilds: 0 };
+  const calls = { removes: [] as string[][], excludes: [] as string[][], upserts: [] as string[][], rebuilds: 0 };
   let removeFails = false;
   const backend: SearchBackend = {
     count: async () => held.size,
-    isCurrent: async (items) => items.length === held.size && items.every((item) => held.has(item.id)),
-    replaceAll: async (items) => { calls.rebuilds += 1; held.clear(); for (const item of items) held.set(item.id, item); },
-    upsert: async (document) => { held.set(document.id, document); },
+    versions: async () => [...held.values()].map((document) => ({ id: document.id, hash: documentHash(document) })),
+    clear: async () => { calls.rebuilds += 1; held.clear(); },
+    upsert: async (items) => { calls.upserts.push(items.map(({ id }) => id)); for (const item of items) held.set(item.id, item); },
     remove: async (ids) => { calls.removes.push(ids); if (removeFails) throw new Error('engine down'); for (const id of ids) held.delete(id); },
     search: async (_query, excludeIds) => {
       calls.excludes.push(excludeIds);
@@ -137,11 +148,30 @@ function recordingBackend(initial: SavedDocument[]) {
   return { backend, held, calls, setRemoveFails(value: boolean) { removeFails = value; } };
 }
 
+describe('catching up with the Vault at startup', () => {
+  it('sends only the documents whose content changed or that are new, and removes the ones the Vault no longer has', async () => {
+    const [kept, edited] = documents as [SavedDocument, SavedDocument];
+    const gone = { ...kept, id: 'youtube:gone0000000', sourceId: 'gone0000000' };
+    const added = { ...kept, id: 'youtube:added000000', sourceId: 'added000000' };
+    const engine = recordingBackend([kept, edited, gone]);
+    const vault = [kept, { ...edited, bodyMarkdown: '改寫後的字幕' }, added];
+    const search = new ManagedTranscriptSearch(engine.backend, documentSource(() => vault), recordingLog());
+
+    await search.start();
+
+    expect(engine.calls.rebuilds).toBe(0);
+    expect(engine.calls.upserts).toEqual([[edited.id, added.id]]);
+    expect(engine.calls.removes).toEqual([[gone.id]]);
+    expect([...engine.held.values()].map(({ id, bodyMarkdown }) => [id, bodyMarkdown]).sort())
+      .toEqual(vault.map(({ id, bodyMarkdown }) => [id, bodyMarkdown]).sort());
+  });
+});
+
 describe('removing deleted documents from search (A3)', () => {
   it('excludes a document whose removal failed and removes it with the next index change', async () => {
     let vault = [...documents];
     const engine = recordingBackend(documents);
-    const search = new ManagedTranscriptSearch(engine.backend, async () => vault, recordingLog());
+    const search = new ManagedTranscriptSearch(engine.backend, documentSource(() => vault), recordingLog());
     await search.start();
     const [first, second] = documents as [SavedDocument, SavedDocument];
 
@@ -169,7 +199,7 @@ describe('removing deleted documents from search (A3)', () => {
     }));
     let vault = [...many];
     const engine = recordingBackend(many);
-    const search = new ManagedTranscriptSearch(engine.backend, async () => vault, recordingLog());
+    const search = new ManagedTranscriptSearch(engine.backend, documentSource(() => vault), recordingLog());
     await search.start();
     engine.setRemoveFails(true);
 
@@ -191,11 +221,11 @@ describe('removing deleted documents from search (A3)', () => {
     expect(Math.max(...engine.calls.excludes.map((ids) => ids.length))).toBeLessThanOrEqual(MAX_PENDING_REMOVALS);
   });
 
-  it('rebuilds at the next start when a removal never reached the index', async () => {
+  it('removes at the next start a document whose removal never reached the index', async () => {
     const engine = recordingBackend(documents);
-    const search = new ManagedTranscriptSearch(engine.backend, async () => [documents[1]!], recordingLog());
+    const search = new ManagedTranscriptSearch(engine.backend, documentSource(() => [documents[1]!]), recordingLog());
     await search.start();
-    expect(engine.calls.rebuilds).toBe(1);
+    expect(engine.calls.rebuilds).toBe(0);
     expect([...engine.held.keys()]).toEqual([documents[1]!.id]);
   });
 });

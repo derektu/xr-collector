@@ -1,8 +1,8 @@
-import { createHash } from 'node:crypto';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import type { DocumentMetadata, DocumentStatus, DocumentStatusCounts, SavedDocument } from '../../shared/documents/document-types.js';
 import type { SearchHit, SearchQuery, SearchResponse } from '../../shared/api/search-types.js';
-import { NO_PUBLISHER_ID } from '../../shared/documents/document-vault.js';
+import { NO_PUBLISHER_ID, type DocumentVersion } from '../../shared/documents/document-vault.js';
+import { documentHash, documentMetadata } from '../../shared/documents/document-hash.js';
 import { planFragmentQuery } from './fragment-query.js';
 import { queryTerms, splitLettersFromDigits, typoCandidateTerms, wordMatch, type IndexedTerms, type MarkedTerm, type QueryTerm } from './latin-query.js';
 import type { SearchLexicon } from './search-lexicon.js';
@@ -66,8 +66,8 @@ export class SearchIndex {
     return Number(this.statements.count.get()!.n);
   }
 
-  countCurrent(documents: SavedDocument[]): number {
-    return documents.filter((document) => this.statements.hashOf.get(document.id)?.hash === contentHash(document)).length;
+  versions(): DocumentVersion[] {
+    return this.statements.versions.all() as unknown as DocumentVersion[];
   }
 
   clear(): void {
@@ -185,7 +185,7 @@ export class SearchIndex {
     const { rowid } = this.statements.insertDoc.get(
       document.id, order, document.sourceType, document.publisher?.id ?? null,
       document.publishedAt ? Date.parse(document.publishedAt) : null, document.status,
-      JSON.stringify(hitMetadata(document)), document.bodyMarkdown, fields[2], terms.join(' '), contentHash(document),
+      JSON.stringify(documentMetadata(document)), document.bodyMarkdown, fields[2], terms.join(' '), documentHash(document),
     ) as { rowid: number };
     this.statements.insertGrams.run(rowid, ...fields.map(bigramTokens));
     this.statements.insertWords.run(rowid, ...words);
@@ -222,7 +222,7 @@ function prepareStatements(db: DatabaseSync) {
     count: db.prepare('select count(*) as n from docs'),
     nextOrder: db.prepare('select coalesce(max(ord) + 1, 0) as n from docs'),
     rowOf: db.prepare('select rowid, ord, terms from docs where id = ?'),
-    hashOf: db.prepare('select hash from docs where id = ?'),
+    versions: db.prepare('select id, hash from docs'),
     insertDoc: db.prepare(`insert into docs(id, ord, sourceType, publisherId, publishedAtEpoch, status, metadata, body, searchBody, terms, hash)
       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) returning rowid`),
     insertGrams: db.prepare('insert into grams(rowid, t, p, b) values (?, ?, ?, ?)'),
@@ -237,27 +237,6 @@ function prepareStatements(db: DatabaseSync) {
     termExact: db.prepare('select term, docs from latin_terms where term = ?'),
     vocabDocs: db.prepare('select doc from temp.words_vocab where term = ?'),
     hitOf: db.prepare('select metadata, body, searchBody from docs where id = ?'),
-  };
-}
-
-export function contentHash(document: SavedDocument): string {
-  return createHash('sha256').update(JSON.stringify([hitMetadata(document), document.bodyMarkdown])).digest('hex');
-}
-
-function hitMetadata(document: SavedDocument): DocumentMetadata {
-  const details = (document as unknown as Record<string, unknown>)[document.sourceType];
-  return {
-    id: document.id,
-    type: document.type,
-    sourceType: document.sourceType,
-    sourceId: document.sourceId,
-    sourceUrl: document.sourceUrl,
-    title: document.title,
-    publisher: document.publisher ? { id: document.publisher.id ?? null, name: document.publisher.name } : null,
-    publishedAt: document.publishedAt,
-    collectedAt: document.collectedAt,
-    status: document.status,
-    ...(details ? { [document.sourceType]: details } : {}),
   };
 }
 

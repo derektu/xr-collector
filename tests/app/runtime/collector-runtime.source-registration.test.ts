@@ -30,9 +30,9 @@ async function options(sources: SourceRegistry, plugins: readonly SourcePlugin[]
   return {
     profilePath: path.join(root, 'profile'), log: recordingLog(), sources, explicitVaultPath: path.join(root, 'vault'),
     workspace: {
-      plugins, searchLexicon: 'unused', searchData: path.join(root, 'search'),
+      plugins, searchLexicon: 'unused', searchData: path.join(root, 'search'), catalogData: path.join(root, 'catalog'),
       exportFolder: path.join(root, 'exports'), backupFolder: path.join(root, 'backups'),
-      createSearch: async () => ({ search: new UnavailableTranscriptSearch('test'), close: async () => undefined }),
+      createSearch: async () => ({ search: new UnavailableTranscriptSearch('test'), ready: async () => undefined, close: async () => undefined }),
     },
     agentSettingsFile: path.join(root, 'agent-settings.json'), skillPath: path.resolve('skills/xr-collector-agent'), uiPort: 0,
   };

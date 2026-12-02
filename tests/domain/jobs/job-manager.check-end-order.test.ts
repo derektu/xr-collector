@@ -4,7 +4,7 @@ import { ChangeFeed } from '../../../src/app/runtime/change-feed.js';
 import type { ChangeBatch } from '../../../src/shared/api/changes.js';
 import { Collector } from '../../../src/domain/vault/documents/collector.js';
 import type { DocumentVault } from '../../../src/shared/documents/document-vault.js';
-import { withoutDocumentChanges } from '../../support/document-vault-stubs.js';
+import { EMPTY_LISTING, withoutDocumentChanges } from '../../support/document-vault-stubs.js';
 import { JobManager } from '../../../src/domain/jobs/job-manager.js';
 import { memoryJobRecords } from '../../../src/app/runtime/job-records.js';
 import type { CheckEnd } from '../../../src/domain/jobs/subscription-port.js';
@@ -42,7 +42,7 @@ const emptyVault: DocumentVault = {
   sources: PRODUCT_SOURCES,
   getByKey: async () => null,
   add: async () => { throw new Error('nothing is collected'); },
-  list: async () => [],
+  ...EMPTY_LISTING,
   read: async () => null,
   ...withoutDocumentChanges(),
 };

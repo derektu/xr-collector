@@ -1,4 +1,5 @@
 // Broken, subscriptions miscount failures, pause when they should not, or collect items out of range.
+import { memoryCatalogVault } from '../../support/document-vault-stubs.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -15,7 +16,6 @@ import { CollectionScheduler, type ScheduleStore, type StoredSchedule } from '..
 import { SubscriptionService } from '../../../src/domain/subscriptions/subscription-service.js';
 import { SubscriptionServices } from '../../../src/domain/subscriptions/subscription-services.js';
 import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
-import { MarkdownVault } from '../../../src/domain/vault/documents/markdown-vault.js';
 import { createFakePlugin, FAKE, FAKE2, FakeSource } from '../../support/fake-source-plugin.js';
 import { productSourcesWith } from '../../support/product-sources.js';
 import { readEventFiles } from '../../support/event-files.js';
@@ -55,7 +55,7 @@ async function world(onAutoPaused?: (type: FakeType, subscription: SubscriptionR
   const build = async () => {
     const records = await openJobRecords(jobsDirectory, SOURCES, { log: recordingLog(), now });
     const store = records.jobs;
-    const collector = new Collector(new MarkdownVault(new VaultFileWriter(root, SOURCES), { now }), undefined, { log: recordingLog() });
+    const collector = new Collector(memoryCatalogVault(new VaultFileWriter(root, SOURCES), { now }), undefined, { log: recordingLog() });
     const stores = { fake: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake', now), fake2: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake2', now) };
     let services!: SubscriptionServices;
     const jobs: JobManager = new JobManager({
@@ -70,7 +70,7 @@ async function world(onAutoPaused?: (type: FakeType, subscription: SubscriptionR
       recordEvent: vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, store),
       autoCollection: async () => true,
       resolveTarget: (url, signal) => plugins.find((plugin) => plugin.id === type)!.urlCollection.subscription.resolveTarget(url, { priority: 'interactive', signal }),
-      documents: () => collector.list(),
+      documents: collector,
       now,
       ...(onAutoPaused ? { onAutoPaused: (subscription: SubscriptionRecord) => onAutoPaused(type, subscription) } : {}),
     });

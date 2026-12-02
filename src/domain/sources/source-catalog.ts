@@ -3,6 +3,7 @@ import { CollectorError } from '../../shared/lib/collector-error.js';
 import type { ActivityCheckSummary } from '../../shared/activity/activity-types.js';
 import type { JobView, SkipReason } from '../../shared/jobs/job-types.js';
 import type { DocumentMetadata } from '../../shared/documents/document-types.js';
+import type { PublisherCounts } from '../../shared/documents/document-vault.js';
 import { MAX_CHECK_ATTEMPTS } from '../../shared/subscriptions/subscription-limits.js';
 import type {
   PendingSubscription,
@@ -28,7 +29,7 @@ export class SourceCatalog {
   constructor(
     private readonly sources: SourceRegistry,
     private readonly subscriptions: readonly CatalogSubscriptions[],
-    private readonly documents: () => Promise<DocumentMetadata[]>,
+    private readonly documents: PublisherCounts,
     private readonly checkSummaries?: (type: string, id: string) => Promise<ActivityCheckSummary[]>,
   ) {}
 
@@ -37,20 +38,20 @@ export class SourceCatalog {
     const subscribing = this.sources.subscribing;
     const declarations = type === undefined ? subscribing : subscribing.filter((declaration) => declaration.id === type);
     const collected = new Set(this.sources.urlCollecting.map((declaration) => declaration.id));
-    const [listed, documents, pendingLists] = await Promise.all([
+    const publishers = await this.documents.publishers();
+    const [listed, pendingLists] = await Promise.all([
       Promise.all(collections.map(async (collection) => ({ collection, list: await collection.listSubscriptions() }))),
-      this.documents(),
       Promise.all(collections.map((collection) => collection.pendingSubscriptions?.() ?? Promise.resolve([]))),
     ]);
     const subscribed = new Map(listed.map(({ collection, list }) =>
       [collection.type, new Set(list.map((subscription) => subscription.id))]));
     let documentCount = 0;
     let lastCollectedAt: string | null = null;
-    for (const document of documents) {
-      if (!collected.has(document.sourceType) || (type !== undefined && document.sourceType !== type)) continue;
-      if (document.publisher?.id && subscribed.get(document.sourceType)?.has(document.publisher.id)) continue;
-      documentCount += 1;
-      if (!lastCollectedAt || document.collectedAt > lastCollectedAt) lastCollectedAt = document.collectedAt;
+    for (const { sourceType, publisher, count, latestCollectedAt } of publishers) {
+      if (!collected.has(sourceType) || (type !== undefined && sourceType !== type)) continue;
+      if (publisher?.id && subscribed.get(sourceType)?.has(publisher.id)) continue;
+      documentCount += count;
+      if (!lastCollectedAt || latestCollectedAt > lastCollectedAt) lastCollectedAt = latestCollectedAt;
     }
     const subscriptions = listed.flatMap(({ collection, list }) =>
       list.map((subscription) => this.entry(collection.type, subscription)));
@@ -70,8 +71,7 @@ export class SourceCatalog {
     if (!collection) throw new CollectorError('subscription_not_found', '找不到這個訂閱。');
     const subscription = (await collection.listSubscriptions()).find((candidate) => candidate.id === id);
     if (!subscription) throw new CollectorError('subscription_not_found', '找不到這個訂閱。');
-    const documents = (await this.documents())
-      .filter((document) => document.sourceType === type && document.publisher?.id === id);
+    const documents = await this.documents.publisherDocuments(type, id);
     const summaries = await this.checkSummaries?.(type, id);
     return {
       subscription: this.entry(type, subscription),

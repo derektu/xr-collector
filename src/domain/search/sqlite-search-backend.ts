@@ -1,6 +1,7 @@
 import { once } from 'node:events';
 import { Worker } from 'node:worker_threads';
 import type { SavedDocument } from '../../shared/documents/document-types.js';
+import type { DocumentVersion } from '../../shared/documents/document-vault.js';
 import type { SearchQuery, SearchResponse } from '../../shared/api/search-types.js';
 import type { SearchBackend } from './managed-transcript-search.js';
 import type { SearchCalls, SearchMethod, SearchWorkerData, SearchWorkerReply, SearchWorkerRequest, SearchWorkerStart } from './search-worker.js';
@@ -47,19 +48,16 @@ export class SqliteSearchBackend implements SearchBackend {
     return this.call('count');
   }
 
-  async isCurrent(documents: SavedDocument[]): Promise<boolean> {
-    let current = 0;
-    for (const batch of batches(documents)) current += await this.call('countCurrent', batch);
-    return current === documents.length && await this.count() === documents.length;
+  versions(): Promise<DocumentVersion[]> {
+    return this.call('versions');
   }
 
-  async replaceAll(documents: SavedDocument[]): Promise<void> {
-    await this.call('clear');
+  clear(): Promise<void> {
+    return this.call('clear');
+  }
+
+  async upsert(documents: SavedDocument[]): Promise<void> {
     for (const batch of batches(documents)) await this.call('insert', batch);
-  }
-
-  upsert(document: SavedDocument): Promise<void> {
-    return this.call('insert', [document]);
   }
 
   async remove(ids: string[]): Promise<void> {

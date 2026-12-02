@@ -1,5 +1,6 @@
 // Broken, a status change or an edit of the title and body drops a field another tool wrote, reformats
 // the file, or loses the time an import merge decides by.
+import { memoryCatalogVault } from '../../../support/document-vault-stubs.js';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -7,7 +8,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { transcriptDocument } from '../../../../src/domain/sources/youtube/server.js';
 import { editFrontmatter } from '../../../../src/domain/vault/documents/document-edit.js';
-import { MarkdownVault } from '../../../../src/domain/vault/documents/markdown-vault.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
 import { video } from '../../../support/exchange-fixtures.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
@@ -18,7 +18,7 @@ afterEach(async () => { await Promise.all(roots.splice(0).map((root) => rm(root,
 async function vaultAt(clock: { now: Date }) {
   const root = await mkdtemp(path.join(tmpdir(), 'xr-status-file-'));
   roots.push(root);
-  return { root, vault: new MarkdownVault(new VaultFileWriter(root, PRODUCT_SOURCES), { now: () => clock.now }) };
+  return { root, vault: memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES), { now: () => clock.now }) };
 }
 
 const withoutStatusLines = (text: string) => text.split('\n').filter((line) => !/^status: |^ {2}updated_at: /u.test(line)).join('\n');

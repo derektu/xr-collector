@@ -1,5 +1,6 @@
 // Broken, a pending subscription disappears from the list, a removed channel vanishes from the document
 // filter, or a removal hides the documents it could not delete.
+import { everyDocument, memoryCatalogVault } from '../../../support/document-vault-stubs.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -13,7 +14,6 @@ import { JobManager } from '../../../../src/domain/jobs/job-manager.js';
 import { vaultEventRecorder } from '../../../../src/domain/activity/vault-events.js';
 import { memoryJobRecords } from '../../../../src/app/runtime/job-records.js';
 import { createHttpApp } from '../../../../src/transport/server/app.js';
-import { MarkdownVault } from '../../../../src/domain/vault/documents/markdown-vault.js';
 import { SyntheticYouTube } from '../../../support/synthetic-youtube.js';
 import { youtubePlugin } from '../../../../src/domain/sources/youtube/server.js';
 import { eventually } from '../../../support/wait.js';
@@ -35,7 +35,7 @@ async function world(options: { failDeleting?: (id: string) => boolean } = {}) {
   const store = records.jobs;
   const search = { index: async () => undefined, remove: async () => undefined };
   const recordEvent = vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, store);
-  const collector: Collector = new Collector(new MarkdownVault(new VaultFileWriter(root, PRODUCT_SOURCES), { now }), search, { log: recordingLog(), recordEvent });
+  const collector: Collector = new Collector(memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES), { now }), search, { log: recordingLog(), recordEvent });
   const channelStore = new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube', now);
   const jobs: JobManager = new JobManager({
     log: recordingLog(),
@@ -47,7 +47,7 @@ async function world(options: { failDeleting?: (id: string) => boolean } = {}) {
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
     recordEvent,
-    autoCollection: async () => true, resolveTarget: (url) => source.resolveChannel(url), documents: () => collector.list(), now,
+    autoCollection: async () => true, resolveTarget: (url) => source.resolveChannel(url), documents: collector, now,
     deleteDocument: async (id) => {
       if (options.failDeleting?.(id)) throw new Error('disk error');
       return collector.delete(id);
@@ -138,7 +138,7 @@ describe('removing a subscription with its documents (N75-T8)', () => {
 
     const removed = await w.send('DELETE', `/api/subscriptions/youtube/${leaving}?documents=delete`);
     expect(removed).toEqual({ status: 200, body: { removed: true, documentsKept: 1, documentsDeleted: 2, documentsFailed: 1 } });
-    expect((await w.collector.list()).map((document) => document.sourceId)).toEqual(failing);
+    expect((await everyDocument(w.collector)).map((document) => document.sourceId)).toEqual(failing);
     const event = (await w.events()).find((entry) => entry.eventType === 'subscription.removed');
     expect(event).toMatchObject({ severity: 'warning', message: '已移除「【合成】要移除」，刪除 2 份文件，1 份無法刪除。' });
     expect((await w.send('GET', '/api/subscriptions?type=youtube')).body.subscriptions).toEqual([]);

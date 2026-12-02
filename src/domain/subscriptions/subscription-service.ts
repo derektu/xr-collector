@@ -23,6 +23,7 @@ import { CollectorError } from '../../shared/lib/collector-error.js';
 import { deadline } from '../../shared/lib/time.js';
 import type { JobView, JobError, JobSubmission, SkipReason } from '../../shared/jobs/job-types.js';
 import type { DocumentMetadata } from '../../shared/documents/document-types.js';
+import type { PublisherCounts } from '../../shared/documents/document-vault.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
 import type {
   CheckFailures,
@@ -50,7 +51,7 @@ export interface SubscriptionServiceOptions {
   recordEvent: VaultEventRecorder;
   autoCollection: () => Promise<boolean>;
   resolveTarget: (url: string, signal: AbortSignal) => Promise<SubscriptionTarget>;
-  documents: () => Promise<DocumentMetadata[]>;
+  documents: PublisherCounts;
   deleteDocument?: (id: string) => Promise<unknown>;
   loginRequired?: (subscription: SubscriptionRecord) => boolean;
   onAutoPaused?: (subscription: SubscriptionRecord) => void | Promise<void>;
@@ -97,9 +98,11 @@ export class SubscriptionService {
   }
 
   async listSubscriptions(): Promise<Subscription[]> {
-    const [records, documents, autoCheck] = await Promise.all([this.store.list(), this.options.documents(), this.options.autoCollection()]);
+    const [records, counts, autoCheck] = await Promise.all([
+      this.store.list(), this.options.documents.publishers(), this.options.autoCollection(),
+    ]);
     return subscriptionList({
-      type: this.type, records, documents, autoCheck, now: this.now(),
+      type: this.type, records, publishers: counts, autoCheck, now: this.now(),
       work: this.jobs.subscriptionWork(this.type).subscriptions,
       loginRequired: (record) => this.options.loginRequired?.(record) ?? false,
     });
@@ -245,7 +248,7 @@ export class SubscriptionService {
   }
 
   private async subscriptionDocuments(id: string): Promise<DocumentMetadata[]> {
-    return (await this.options.documents()).filter((document) => document.sourceType === this.type && document.publisher?.id === id);
+    return this.options.documents.publisherDocuments(this.type, id);
   }
 
   async checkable(ids: readonly string[]): Promise<SubscriptionRecord[]> {

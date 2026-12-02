@@ -58,7 +58,7 @@ async function world(options: { capture?: number; discovery?: number; maxQueued?
       log: recordingLog(),
       sources: PRODUCT_SOURCES,
       recordEvent: vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, store),
-      autoCollection: async () => true, resolveTarget: (url) => source.resolveChannel(url), documents: () => collector.list(), now,
+      autoCollection: async () => true, resolveTarget: (url) => source.resolveChannel(url), documents: collector, now,
     });
     return { channelStore, jobs, channels };
   };

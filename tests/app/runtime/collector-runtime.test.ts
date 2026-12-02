@@ -1,6 +1,7 @@
 // Broken, a request reaches a closed Vault, the UI and the Agent see different work, accepted work stops when its client
 // disconnects, a Vault export carries the Agent key, a forced quit recaptures saved videos, or a restart opens another Vault
 // than the one set up.
+import { memoryCatalogVault } from '../../support/document-vault-stubs.js';
 import { spawn } from 'node:child_process';
 import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -12,7 +13,6 @@ import type { TranscriptSearch } from '../../../src/shared/api/search-types.js';
 import { startCollectorServer, type CollectorServer, type CollectorServerOptions } from '../../../src/transport/server/collector-server.js';
 import { CollectorRuntime, type RuntimeServices } from '../../../src/app/runtime/collector-runtime.js';
 import { writeVaultMarker } from '../../../src/domain/vault/vault-directory.js';
-import { MarkdownVault } from '../../../src/domain/vault/documents/markdown-vault.js';
 import { VaultSelection } from '../../../src/domain/vault/vault-selection.js';
 import { JsonScheduleStore } from '../../../src/domain/subscriptions/schedule-store.js';
 import { manifestOf, packageBytes, zipEntries } from '../../support/package-fixtures.js';
@@ -67,8 +67,8 @@ async function options(
           resolve,
           listVideos: async () => [],
         },
-        searchLexicon: 'unused', searchData: path.join(root, 'search'), exportFolder: path.join(root, 'exports'), backupFolder: path.join(root, 'backups'),
-        createSearch: async () => ({ search: search ?? new UnavailableTranscriptSearch('test'), close: closeSearch }),
+        searchLexicon: 'unused', searchData: path.join(root, 'search'), catalogData: path.join(root, 'catalog'), exportFolder: path.join(root, 'exports'), backupFolder: path.join(root, 'backups'),
+        createSearch: async () => ({ search: search ?? new UnavailableTranscriptSearch('test'), ready: async () => undefined, close: closeSearch }),
       }),
       agentSettingsFile: path.join(root, 'agent-settings.json'),
       skillPath: path.resolve('skills/xr-collector-agent'),
@@ -521,7 +521,7 @@ describe('CollectorRuntime start and stop order', () => {
     const { uiPort: _port, ...runtimeOptions } = setup.value;
     runtimeOptions.workspace = { ...runtimeOptions.workspace, createSearch: async () => {
       steps.push(`vault opens, credential saved: ${await settingsSaved()}`);
-      return { search: new UnavailableTranscriptSearch('test'), close: async () => { steps.push('vault search closes'); } };
+      return { search: new UnavailableTranscriptSearch('test'), ready: async () => undefined, close: async () => { steps.push('vault search closes'); } };
     } };
     let runtime: CollectorRuntime | null = null;
     runtime = await CollectorRuntime.start(runtimeOptions, async (services: RuntimeServices) => {
@@ -561,7 +561,7 @@ describe('CollectorRuntime Vault setup', () => {
     const base = await options({ capture: vi.fn() }, search);
     const { explicitVaultPath: _explicit, ...value } = base.value;
     const setup = { ...base, value };
-    await new MarkdownVault(new VaultFileWriter(setup.vaultPath, PRODUCT_SOURCES)).add(transcriptDocument({
+    await memoryCatalogVault(new VaultFileWriter(setup.vaultPath, PRODUCT_SOURCES)).add(transcriptDocument({
       videoId: 'loginstart1', sourceUrl: 'https://www.youtube.com/watch?v=loginstart1', title: 'Device setting boundary',
       channelId: 'UC-runtime', channelTitle: 'Runtime', publishedAt: null, languageCode: 'en', languageName: 'English',
       subtitleKind: 'manual', bodyMarkdown: 'Body.',

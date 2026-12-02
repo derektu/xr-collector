@@ -1,11 +1,11 @@
 import type { CheckActivity, SubscriptionWork } from '../jobs/index.js';
-import type { DocumentMetadata } from '../../shared/documents/document-types.js';
+import type { PublisherDocuments } from '../../shared/documents/document-vault.js';
 import type { Subscription, SubscriptionCheckStatus, SubscriptionRecord } from '../../shared/subscriptions/subscription-types.js';
 
 export interface SubscriptionListInput {
   type: string;
   records: readonly SubscriptionRecord[];
-  documents: readonly DocumentMetadata[];
+  publishers: readonly PublisherDocuments[];
   work: ReadonlyMap<string, SubscriptionWork>;
   autoCheck: boolean;
   now: Date;
@@ -19,7 +19,7 @@ export interface StatusContext {
 }
 
 export function subscriptionList(input: SubscriptionListInput): Subscription[] {
-  const counts = documentCounts(input.type, input.documents);
+  const counts = documentCounts(input.type, input.publishers);
   return input.records.map((record) => {
     const { check = null, capturing = false } = input.work.get(record.id) ?? {};
     const totals = counts.get(record.id);
@@ -61,14 +61,10 @@ export function checkStatus(
   return { state: 'scheduled', nextCheckAt: next };
 }
 
-function documentCounts(type: string, documents: readonly DocumentMetadata[]): Map<string, { count: number; latest: string | null }> {
-  const counts = new Map<string, { count: number; latest: string | null }>();
-  for (const document of documents) {
-    if (document.sourceType !== type || !document.publisher?.id) continue;
-    const entry = counts.get(document.publisher.id) ?? { count: 0, latest: null };
-    entry.count += 1;
-    if (!entry.latest || document.collectedAt > entry.latest) entry.latest = document.collectedAt;
-    counts.set(document.publisher.id, entry);
+function documentCounts(type: string, publishers: readonly PublisherDocuments[]): Map<string, { count: number; latest: string }> {
+  const counts = new Map<string, { count: number; latest: string }>();
+  for (const { sourceType, publisher, count, latestCollectedAt } of publishers) {
+    if (sourceType === type && publisher?.id) counts.set(publisher.id, { count, latest: latestCollectedAt });
   }
   return counts;
 }

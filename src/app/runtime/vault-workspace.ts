@@ -50,6 +50,7 @@ export interface WorkspaceOptions {
   plugins: readonly SourcePlugin[];
   searchLexicon: string;
   searchData: string;
+  catalogData: string;
   createSearch?: (root: string, statusChanged: () => void) => Promise<SearchRuntime>;
   jobStore?: JobStore;
   jobLimits?: Partial<JobLimits>;
@@ -138,6 +139,7 @@ export class VaultWorkspace {
     } catch (error) {
       await workspace.current.jobs.close().catch(() => undefined);
       await workspace.current.runtime.close().catch(() => undefined);
+      workspace.current.vault.close();
       throw error;
     }
     return workspace;
@@ -153,9 +155,10 @@ export class VaultWorkspace {
       await this.step('Candidate schedule shutdown failed', () => candidate.schedule.close());
       await this.step('Candidate jobs shutdown failed', () => candidate.jobs.close());
       await this.step('Candidate search shutdown failed', () => candidate.runtime.close());
+      candidate.vault.close();
     };
     try {
-      await candidate.runtime.search.rebuild();
+      await candidate.runtime.ready();
       await candidate.schedule.getSchedule();
     } catch (error) {
       await discard();
@@ -181,6 +184,7 @@ export class VaultWorkspace {
     await this.step('Previous schedule shutdown failed', () => previous.schedule.close());
     await this.step('Previous jobs shutdown failed', () => previous.jobs.close(reason, 'vault_switch'));
     await this.step('Previous search shutdown failed', () => previous.runtime.close());
+    previous.vault.close();
     await this.step('Resuming jobs failed', () => this.current.jobs.resume());
     await this.step('Schedule start failed', () => this.current.schedule.start());
     this.startPurging();
@@ -196,12 +200,18 @@ export class VaultWorkspace {
   }
 
   private async makeBundle(root: string): Promise<Bundle> {
-    const vault = await openVault(root, this.options.sources, this.options.log);
+    const vault = await openVault(root, { sources: this.options.sources, log: this.options.log, catalogData: this.options.catalogData });
     const searchChanged = () => this.noteChange({ kind: 'search' });
-    const runtime = this.options.createSearch ? await this.options.createSearch(root, searchChanged) : await startSearchRuntime({
-      vault: vault.documents, lexiconPath: this.options.searchLexicon, searchData: this.options.searchData, vaultRoot: root, log: this.options.log,
-      statusChanged: searchChanged,
-    });
+    let runtime: SearchRuntime;
+    try {
+      runtime = this.options.createSearch ? await this.options.createSearch(root, searchChanged) : await startSearchRuntime({
+        vault: vault.documents, lexiconPath: this.options.searchLexicon, searchData: this.options.searchData, vaultRoot: root, log: this.options.log,
+        statusChanged: searchChanged,
+      });
+    } catch (error) {
+      vault.close();
+      throw error;
+    }
     const recordEvent = vaultEventRecorder({ vaultPath: root, vaultId: vault.vaultId }, this.jobStore);
     const collector = vault.collector(runtime.search, { recordEvent, noteChange: this.noteChange });
     const plugins = this.options.plugins;
@@ -243,7 +253,7 @@ export class VaultWorkspace {
           } catch { }
           return target;
         },
-        documents: () => collector.list(),
+        documents: collector,
         deleteDocument: (id) => collector.delete(id),
         ...(login ? { loginRequired: () => login.status() === 'required' } : {}),
         ...(onAutoPaused ? { onAutoPaused: (record) => onAutoPaused(vault.vaultId, plugin.id, record) } : {}),
@@ -267,6 +277,7 @@ export class VaultWorkspace {
       this.current.jobs.close(),
     ]);
     const search = await Promise.allSettled([this.current.runtime.close()]);
+    this.current.vault.close();
     const failed = [...drained, ...search].find((result): result is PromiseRejectedResult => result.status === 'rejected');
     if (failed) throw failed.reason;
   }

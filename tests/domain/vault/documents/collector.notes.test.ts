@@ -1,11 +1,11 @@
 // Broken, a note the user wrote cannot be read back, breaks the list, source counts or export, or two
 // devices' notes overwrite each other when their Vaults are imported into each other.
+import { everyDocument, memoryCatalogVault } from '../../../support/document-vault-stubs.js';
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { Collector } from '../../../../src/domain/vault/documents/collector.js';
-import { MarkdownVault } from '../../../../src/domain/vault/documents/markdown-vault.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
 import type { NewNote, SavedDocument } from '../../../../src/shared/documents/document-types.js';
 import type { NewJobEvent } from '../../../../src/shared/activity/activity-types.js';
@@ -19,7 +19,7 @@ const files = (root: string) => new VaultFileWriter(root, PRODUCT_SOURCES);
 
 function collectorAt(root: string, events: Array<Omit<NewJobEvent, 'vaultPath' | 'jobId'>> = []) {
   const indexed: SavedDocument[] = [];
-  const collector = new Collector(new MarkdownVault(files(root)), { index: async (document) => { indexed.push(document); } }, {
+  const collector = new Collector(memoryCatalogVault(files(root)), { index: async (document) => { indexed.push(document); } }, {
     log: recordingLog(), recordEvent: (entry) => events.push(entry),
   });
   return { collector, indexed };
@@ -68,7 +68,7 @@ describe('notes', () => {
     expect(await collector.read(created.id)).toMatchObject({
       title: '我的筆記', bodyMarkdown: '第一段。\n\n- 一\n- 二', status: 'draft', sourceType: 'note', sourceUrl: null, publisher: null,
     });
-    expect((await collector.list()).map((document) => document.id)).toContain(created.id);
+    expect((await everyDocument(collector)).map((document) => document.id)).toContain(created.id);
     const page = await collector.listDocuments({ sourceType: 'note' }, { offset: 0, limit: 20 });
     expect([page.total, page.statusCounts]).toEqual([1, { draft: 1, published: 0 }]);
     const sources = await collector.sources({});

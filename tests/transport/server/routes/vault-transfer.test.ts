@@ -1,9 +1,9 @@
 // Broken, the UI or an authorized Agent cannot export, preview, import, open or create a Vault, an Agent without a key
 // reaches them, or an export replaces an existing file.
+import { memoryCatalogVault } from '../../../support/document-vault-stubs.js';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createHttpApp } from '../../../../src/transport/server/app.js';
-import { MarkdownVault } from '../../../../src/domain/vault/documents/markdown-vault.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
 import { transcriptDocument } from '../../../../src/domain/sources/youtube/server.js';
 import { cleanUp, fileOf, machine, open, seed, temp, video } from '../../../support/exchange-fixtures.js';
@@ -20,7 +20,7 @@ describe('Vault transfer routes', () => {
     const root = await temp();
     const local = await machine('Local', root); const incoming = await machine('Incoming', root);
     await seed(local.vault); await seed(incoming.vault);
-    await new MarkdownVault(new VaultFileWriter(incoming.vault, PRODUCT_SOURCES)).add(transcriptDocument(video('new00000001')));
+    await memoryCatalogVault(new VaultFileWriter(incoming.vault, PRODUCT_SOURCES)).add(transcriptDocument(video('new00000001')));
     const file = await fileOf(incoming.exports, 'incoming.zip', await packageBytes(incoming.vault));
     const workspace = await open(local);
     for (const agentToken of [undefined, AGENT]) {

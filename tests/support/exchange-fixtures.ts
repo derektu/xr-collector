@@ -1,4 +1,5 @@
 // Vaults, machines and workspaces for export and import tests, each in its own temporary folder.
+import { memoryCatalogVault } from './document-vault-stubs.js';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -8,7 +9,6 @@ import type { ImportMode } from '../../src/shared/vault/vault-types.js';
 import type { SavedDocument } from '../../src/shared/documents/document-types.js';
 import type { TranscriptSearch } from '../../src/shared/api/search-types.js';
 import type { SubscriptionRecord } from '../../src/shared/subscriptions/subscription-types.js';
-import { MarkdownVault } from '../../src/domain/vault/documents/markdown-vault.js';
 import { VaultSelection } from '../../src/domain/vault/vault-selection.js';
 import { VaultWorkspace, type WorkspaceOptions } from '../../src/app/runtime/vault-workspace.js';
 import { ensureMarker } from './package-fixtures.js';
@@ -59,7 +59,7 @@ export function channel(id: string, overrides: Partial<SubscriptionRecord> = {})
 /** A Vault with one document, one subscription and automatic collection on. */
 export async function seed(root: string): Promise<void> {
   const files = new VaultFileWriter(root, PRODUCT_SOURCES);
-  await new MarkdownVault(files).add(transcriptDocument(capture));
+  await memoryCatalogVault(files).add(transcriptDocument(capture));
   await new JsonSubscriptionStore(files, 'youtube').add(channel('UC123', { title: '測試頻道' }));
   await new JsonScheduleStore(files).save({ enabled: true });
 }
@@ -72,8 +72,8 @@ export function fakeSearch(root: string, sources: SourceRegistry = PRODUCT_SOURC
     async index(doc) { docs = [...docs.filter((existing) => existing.id !== doc.id), doc]; },
     async remove(id) { docs = docs.filter((doc) => doc.id !== id); },
     async rebuild() {
-      const vault = new MarkdownVault(new VaultFileWriter(root, sources));
-      docs = (await Promise.all((await vault.list()).map(({ id }) => vault.read(id)))).filter((doc): doc is SavedDocument => !!doc);
+      const vault = memoryCatalogVault(new VaultFileWriter(root, sources));
+      docs = (await Promise.all((await vault.versions()).map(({ id }) => vault.read(id)))).filter((doc): doc is SavedDocument => !!doc);
     },
     async search({ query }) {
       const hits = docs.filter((doc) => doc.bodyMarkdown.includes(query) || doc.title.includes(query)).map((doc) => ({ ...doc, snippet: doc.bodyMarkdown }));
@@ -107,14 +107,14 @@ export async function open(at: Machine, overrides: OpenOverrides = {}, track = t
   const selected = await selection.read();
   if (!selected) await ensureMarker(at.vault);
   const { createSearch, ...rest }: OpenOverrides = {
-    createSearch: async (destination) => ({ search: fakeSearch(destination, sources), close: async () => undefined }),
+    createSearch: async (destination) => { const search = fakeSearch(destination, sources); return { search, ready: () => search.rebuild(), close: async () => undefined }; },
     ...overrides,
   };
   const workspace = await VaultWorkspace.open(workspaceWithYouTube({
     sources, log: recordingLog(), root: selected ?? at.vault, selection, createdBy: 'XR Collector test', machineName: at.name,
     exportFolder: at.exports, backupFolder: at.backups, capture: { capture: async (target) => video(target.videoId) },
     channelSource: { resolve: async () => ({ id: 'UC123', title: '測試頻道', url: 'https://www.youtube.com/channel/UC123' }), listVideos: async () => [] },
-    searchLexicon: '', searchData: path.join(at.profile, 'search'),
+    searchLexicon: '', searchData: path.join(at.profile, 'search'), catalogData: path.join(at.profile, 'catalog'),
     ...rest,
     ...(createSearch ? { createSearch } : {}),
   }));

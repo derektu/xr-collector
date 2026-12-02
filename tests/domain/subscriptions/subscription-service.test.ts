@@ -7,7 +7,7 @@ import type { SubscriptionPatch, SubscriptionStore } from '../../../src/domain/s
 import { DEFAULT_POLICY } from '../../../src/domain/sources/youtube/settings.js';
 import { Collector } from '../../../src/domain/vault/documents/collector.js';
 import type { DocumentVault } from '../../../src/shared/documents/document-vault.js';
-import { withoutDocumentChanges } from '../../support/document-vault-stubs.js';
+import { EMPTY_LISTING, withoutDocumentChanges } from '../../support/document-vault-stubs.js';
 import type { SubscriptionRecord } from '../../../src/shared/subscriptions/subscription-types.js';
 import { JobManager } from '../../../src/domain/jobs/job-manager.js';
 import { vaultEventRecorder } from '../../../src/domain/activity/vault-events.js';
@@ -63,7 +63,7 @@ const emptyVault: DocumentVault = {
   sources: PRODUCT_SOURCES,
   getByKey: async () => null,
   add: async () => { throw new Error('not used'); },
-  list: async () => [],
+  ...EMPTY_LISTING,
   read: async () => null,
   ...withoutDocumentChanges(),
 };
@@ -91,7 +91,7 @@ function setup(source: Partial<YouTubeSource> = {}) {
     recordEvent: vaultEventRecorder({ vaultPath: '/vault', vaultId: 'vault-id' }, jobStore),
     autoCollection: async () => true,
     resolveTarget: async () => { throw new Error('not used'); },
-    documents: async () => [],
+    documents: EMPTY_LISTING,
   });
   return { store, jobs, channels };
 }

@@ -1,16 +1,24 @@
 import type { SavedDocument } from '../../shared/documents/document-types.js';
+import type { DocumentVersion } from '../../shared/documents/document-vault.js';
 import type { SearchQuery, SearchResponse, SearchState, SearchStatus, TranscriptSearch } from '../../shared/api/search-types.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
 
 export interface SearchBackend {
   count(): Promise<number>;
-  isCurrent(documents: SavedDocument[]): Promise<boolean>;
-  replaceAll(documents: SavedDocument[]): Promise<void>;
-  upsert(document: SavedDocument): Promise<void>;
+  versions(): Promise<DocumentVersion[]>;
+  clear(): Promise<void>;
+  upsert(documents: SavedDocument[]): Promise<void>;
   remove(ids: string[]): Promise<void>;
   search(query: SearchQuery, excludeIds: string[]): Promise<SearchResponse>;
 }
+
+export interface SearchSource {
+  versions(): Promise<DocumentVersion[]>;
+  read(id: string): Promise<SavedDocument | null>;
+}
+
+const READ_BATCH = 100;
 
 export const MAX_PENDING_REMOVALS = 100;
 
@@ -37,7 +45,7 @@ export class ManagedTranscriptSearch implements TranscriptSearch {
 
   constructor(
     private readonly backend: SearchBackend,
-    private readonly loadDocuments: () => Promise<SavedDocument[]>,
+    private readonly source: SearchSource,
     private readonly log: LogWriter,
     private readonly stateStore?: SearchStateStore,
     private readonly now: () => Date = () => new Date(),
@@ -54,12 +62,14 @@ export class ManagedTranscriptSearch implements TranscriptSearch {
       const stored = await this.stateStore?.load().catch(() => null);
       this.currentStatus = { ...this.currentStatus, lastRebuiltAt: stored?.lastRebuiltAt ?? null };
       const removed = [...this.pendingRemovals];
-      const documents = await this.loadDocuments();
-      if (!(await this.backend.isCurrent(documents))) await this.replaceAll(documents);
+      const wanted = await this.source.versions();
+      const held = await this.backend.versions();
+      if (held.length === 0 && wanted.length > 0) await this.rebuildFrom(wanted);
+      else await this.catchUp(wanted, held);
       for (const id of removed) this.pendingRemovals.delete(id);
       this.currentStatus = {
         state: 'ready',
-        indexedDocuments: documents.length,
+        indexedDocuments: await this.backend.count(),
         lastRebuiltAt: this.currentStatus.lastRebuiltAt,
       };
     }, '無法啟動搜尋索引。');
@@ -68,12 +78,11 @@ export class ManagedTranscriptSearch implements TranscriptSearch {
   rebuild(): Promise<void> {
     return this.enqueue(async () => {
       const removed = [...this.pendingRemovals];
-      const documents = await this.loadDocuments();
-      await this.replaceAll(documents);
+      await this.rebuildFrom(await this.source.versions());
       for (const id of removed) this.pendingRemovals.delete(id);
       this.currentStatus = {
         state: 'ready',
-        indexedDocuments: documents.length,
+        indexedDocuments: await this.backend.count(),
         lastRebuiltAt: this.currentStatus.lastRebuiltAt,
       };
     }, '無法重建搜尋索引。');
@@ -82,7 +91,7 @@ export class ManagedTranscriptSearch implements TranscriptSearch {
   index(document: SavedDocument): Promise<void> {
     return this.enqueue(async () => {
       this.setState('updating');
-      await this.backend.upsert(document);
+      await this.backend.upsert([document]);
       this.pendingRemovals.delete(document.id);
       await this.flushRemovals().catch(() => undefined);
       this.currentStatus = {
@@ -98,7 +107,7 @@ export class ManagedTranscriptSearch implements TranscriptSearch {
     if (this.pendingRemovals.size > MAX_PENDING_REMOVALS) {
       return this.enqueue(async () => {
         const removed = [...this.pendingRemovals];
-        await this.replaceAll(await this.loadDocuments());
+        await this.rebuildFrom(await this.source.versions());
         for (const id of removed) this.pendingRemovals.delete(id);
         this.currentStatus = {
           state: 'ready',
@@ -147,9 +156,24 @@ export class ManagedTranscriptSearch implements TranscriptSearch {
     for (const id of ids) this.pendingRemovals.delete(id);
   }
 
-  private async replaceAll(documents: SavedDocument[]): Promise<void> {
+  private async catchUp(wanted: readonly DocumentVersion[], held: readonly DocumentVersion[]): Promise<void> {
+    const heldHashes = new Map(held.map(({ id, hash }) => [id, hash]));
+    const wantedIds = new Set(wanted.map(({ id }) => id));
+    await this.backend.remove(held.filter(({ id }) => !wantedIds.has(id)).map(({ id }) => id));
+    await this.send(wanted.filter(({ id, hash }) => heldHashes.get(id) !== hash).map(({ id }) => id));
+  }
+
+  private async send(ids: readonly string[]): Promise<void> {
+    for (let start = 0; start < ids.length; start += READ_BATCH) {
+      const documents = await Promise.all(ids.slice(start, start + READ_BATCH).map((id) => this.source.read(id)));
+      await this.backend.upsert(documents.filter((document): document is SavedDocument => document !== null));
+    }
+  }
+
+  private async rebuildFrom(versions: readonly DocumentVersion[]): Promise<void> {
     this.setState('rebuilding');
-    await this.backend.replaceAll(documents);
+    await this.backend.clear();
+    await this.send(versions.map(({ id }) => id));
     const lastRebuiltAt = this.now().toISOString();
     this.currentStatus = { ...this.currentStatus, lastRebuiltAt };
     await this.stateStore?.save({ lastRebuiltAt }).catch((error: unknown) => {

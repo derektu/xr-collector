@@ -36,7 +36,7 @@ let backend: SqliteSearchBackend;
 beforeAll(async () => {
   root = await mkdtemp(path.join(tmpdir(), 'xr-latin-query-'));
   backend = await openSearchBackend(path.join(root, 'search.sqlite'));
-  await backend.replaceAll(Object.entries(bodies).map(([id, body]) => note(id, body)));
+  await backend.upsert(Object.entries(bodies).map(([id, body]) => note(id, body)));
 });
 
 afterAll(async () => {
@@ -74,7 +74,7 @@ describe('English query rules', () => {
     const ranking = await mkdtemp(path.join(tmpdir(), 'xr-latin-ranking-'));
     const ranked = await openSearchBackend(path.join(ranking, 'search.sqlite'));
     try {
-      await ranked.replaceAll([note('typo', 'a widow here'), note('prefix', 'many windows here'), note('exact', 'a window here')]);
+      await ranked.upsert([note('typo', 'a widow here'), note('prefix', 'many windows here'), note('exact', 'a window here')]);
       expect((await ranked.search({ query: 'window' }, [])).hits.map(({ id }) => id)).toEqual(['note:exact', 'note:prefix', 'note:typo']);
     } finally {
       await ranked.close();
