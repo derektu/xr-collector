@@ -444,7 +444,7 @@ export async function verifySignedRuntimeFiles(bin, expectedTeamId, dependencies
   const timer = dependencies.timer ?? noStageTimer;
   const files = [...await listMachOFiles(bin), path.join(bin, 'yt-dlp/_internal/Python.framework')];
   const signatures = await timer.time('codesign verify runtime files', () => mapConcurrent(files, dependencies.concurrency ?? 1, async (file) => {
-    const relative = path.relative(bin, file);
+    const relative = bundlePath(bin, file);
     await run('/usr/bin/codesign', ['--verify', '--strict', file]);
     const metadata = parseCodeSignature((await run('/usr/bin/codesign', ['-dv', '--verbose=4', file])).stderr);
     assertDeveloperIdSignature(metadata, relative === 'deno' ? DENO_TEAM_ID : expectedTeamId, relative);
@@ -455,7 +455,7 @@ export async function verifySignedRuntimeFiles(bin, expectedTeamId, dependencies
     }
     return metadata;
   }), { count: files.length });
-  return Object.fromEntries(files.map((file, index) => [path.relative(bin, file), signatures[index]]));
+  return Object.fromEntries(files.map((file, index) => [bundlePath(bin, file), signatures[index]]));
 }
 
 export async function verifyDeveloperIdApplication(appPath, expectedTeamId, dependencies = {}) {
@@ -738,13 +738,17 @@ function isMachO(buffer) {
 async function inventoryTree(root) {
   const entries = [];
   for (const absolute of await walk(root, true)) {
-    const relative = path.relative(root, absolute);
+    const relative = bundlePath(root, absolute);
     if (!relative) continue;
     const info = await lstat(absolute);
     if (info.isSymbolicLink()) entries.push({ path: relative, type: 'symlink', target: await readlink(absolute) });
     else if (info.isFile()) entries.push({ path: relative, type: 'file', mode: info.mode & 0o777, ...await describeFile(absolute) });
   }
   return entries.sort((left, right) => left.path.localeCompare(right.path));
+}
+
+function bundlePath(root, file) {
+  return path.relative(root, file).split(path.sep).join('/');
 }
 
 async function walk(root, includeSymlinks = false) {

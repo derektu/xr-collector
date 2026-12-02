@@ -11,7 +11,11 @@ import { cleanUp, fakeSearch, seed, temp } from '../../support/exchange-fixtures
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';
 import { recordingLog } from '../../support/log.js';
 
-afterEach(cleanUp);
+const closeCurrentVaults: Array<() => void> = [];
+afterEach(async () => {
+  for (const close of closeCurrentVaults.splice(0)) close();
+  await cleanUp();
+});
 
 interface Lifecycle {
   root: string;
@@ -28,6 +32,7 @@ async function lifecycle(): Promise<Lifecycle> {
   const selected = () => existsSync(selection.file) ? (JSON.parse(readFileSync(selection.file, 'utf8')) as { path: string }).path : null;
   const steps: string[] = [];
   let current: { vault: OpenedVault; search: TranscriptSearch } = { vault: await openVault(vault, { sources: PRODUCT_SOURCES, log: recordingLog(), catalogData: path.join(root, 'catalog') }), search: fakeSearch(vault) };
+  closeCurrentVaults.push(() => current.vault.close());
   const operations = new VaultOperations({
     log: recordingLog(),
     sources: PRODUCT_SOURCES, selection, exportFolder: path.join(root, 'exports'),
@@ -48,9 +53,15 @@ async function lifecycle(): Promise<Lifecycle> {
           steps.push(`activate, selection ${selected()}`);
           const previous = current;
           current = candidate;
-          return { root: previous.vault.root, settle: async () => ({ interruptedJobs: 0, resumedJobs: 0 }) };
+          return {
+            root: previous.vault.root,
+            settle: async () => {
+              previous.vault.close();
+              return { interruptedJobs: 0, resumedJobs: 0 };
+            },
+          };
         },
-        discard: async () => undefined,
+        discard: async () => candidate.vault.close(),
       };
     },
   });
