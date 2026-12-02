@@ -409,7 +409,6 @@ dialog::backdrop { background:var(--overlay); }
 .source-tag { max-width:100%; padding:2px 8px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; border-radius:4px; color:var(--secondary); background:var(--card); font-size:11px; }
 .document-item:hover .source-tag { background:var(--frame); }
 .document-date { color:var(--secondary); font-size:12px; }
-.document-date.unknown { color:var(--warning); }
 .document-collected { color:var(--tertiary); font-size:11px; opacity:.85; }
 
 .pagination { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:6px; margin:20px 0 4px; }
@@ -422,7 +421,6 @@ dialog::backdrop { background:var(--overlay); }
 .reader-header { padding-bottom:22px; margin-bottom:28px; border-bottom:1px solid var(--border); }
 .reader-title { margin:12px 0 0; color:var(--primary); font-size:28px; font-weight:650; line-height:1.35; letter-spacing:-.02em; }
 .reader-meta { display:flex; flex-wrap:wrap; gap:6px 16px; margin:14px 0 0; color:var(--secondary); font-size:13px; }
-.reader-meta .unknown { color:var(--warning); }
 .reader-body { color:var(--text-body); font-size:16px; line-height:1.8; overflow-wrap:anywhere; }
 .reader-body > :first-child { margin-top:0; }
 .reader-body p,.reader-body ul,.reader-body ol,.reader-body blockquote,.reader-body pre,.reader-body table { margin:0 0 1.1em; }

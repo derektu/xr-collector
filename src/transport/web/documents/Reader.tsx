@@ -316,10 +316,11 @@ function ReaderDocument({ document, subscribed, onOpenSource, title, body }: {
 function ReaderMeta({ document }: { document: SavedDocument | TrashedDocument }) {
   const declarations = useSourceDeclarations();
   const subtitle = subtitleLabel(declarations, document);
+  const published = publishedLabel(document.publishedAt);
   return <p className="reader-meta">
     {document.status === 'draft' ? <span className="draft-chip" data-testid="reader-draft-chip">草稿</span> : null}
     {isNote(document) ? <span>{createdLabel(document.collectedAt)}</span> : <>
-      <span className={document.publishedAt ? undefined : 'unknown'}>{publishedLabel(document.publishedAt)}</span>
+      {published ? <span>{published}</span> : null}
       <span>{collectedLabel(document.collectedAt)}</span>
     </>}
     {subtitle ? <span>{subtitle}</span> : null}

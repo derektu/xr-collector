@@ -7,6 +7,7 @@ import {
   parseListState,
   draftForQuery,
   publishedDate,
+  publishedLabel,
   readerIdForPath,
   pageWithRows,
   readerPath,
@@ -85,8 +86,9 @@ describe('document presentation', () => {
   });
 
   it('labels missing or unreadable dates and the source of list rows', () => {
-    expect(publishedDate(null)).toBeNull();
-    expect(publishedDate('not a date')).toBeNull();
+    expect(publishedLabel(null)).toBeNull();
+    expect(publishedLabel('not a date')).toBeNull();
+    expect(publishedLabel('2026-09-01')).toContain('2026-09-01');
     expect(sourceTag(PRODUCT_DECLARATIONS, { sourceType: 'youtube', publisher: { id: 'UC-a', name: 'Channel A' } } as DocumentMetadata)).toBe('YouTube · Channel A');
     expect(sourceTag(PRODUCT_DECLARATIONS, { sourceType: 'note', publisher: null } as DocumentMetadata)).toBe(PRODUCT_DECLARATIONS.get('note')!.label);
   });
