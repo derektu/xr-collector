@@ -1,20 +1,21 @@
 // The data state of one run, read from four sources side by side: the HTTP API the UI calls (`api`),
-// the Vault directory (`vault`), the profile's records (`profile`) and the run's Meilisearch
+// the Vault directory (`vault`), the profile's records (`profile`) and the run's search database
 // (`index`). The API is part of the program under test, so an assertion that data was really saved
-// reads the files and the index directly. Reading is generic: files by their format, indexes by
-// what Meilisearch lists, never by feature, so a new feature needs no change here. Nothing is
-// written: no folder is created, Meilisearch gets GET requests only, and a run can be read while it
-// runs or after it stopped with --keep. A source that cannot be read says why in `unavailable`.
-import { execFileSync } from 'node:child_process';
+// reads the files and the index directly. Reading is generic: files by their format, the index by
+// its document IDs, never by feature, so a new feature needs no change here. Nothing is written: no
+// folder or file is created, the search database is opened read-only, and a run can be read while
+// it runs or after it stopped with --keep. A source that cannot be read says why in `unavailable`.
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { pathToFileURL } from 'node:url';
 import { parse as parseYaml } from 'yaml';
 import { readRecord, runProcesses } from './instance.mjs';
 
 /** Operating-system files that say nothing about the app's data. */
 const IGNORED = new Set(['.DS_Store', '.localized', 'Thumbs.db', 'desktop.ini']);
-/** Meilisearch's own files in the profile (its database folder and PID file), read through `index`. */
+/** The search database files in the profile, read through `index`. */
 const SEARCH_DATA = /^search(?:[-.]|$)/u;
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 
@@ -66,12 +67,13 @@ export async function readState(run, { processes } = {}) {
   if (record.unreadable) throw new Error(`${runDir}/run.json cannot be read`);
   processes ??= runProcesses(record);
   const profile = record.profile ?? path.join(runDir, 'profile');
+  const vault = vaultPath(runDir, profile);
   return {
     runDir, takenAt: new Date().toISOString(), running: processes.length > 0,
     api: await readApi(record, processes),
-    vault: readFolder(vaultPath(runDir, profile)),
+    vault: readFolder(vault),
     profile: readFolder(profile, { skip: SEARCH_DATA, redact: redactProfileSecrets }),
-    index: await readIndex(processes),
+    index: readIndex(profile, vault),
   };
 }
 
@@ -192,56 +194,46 @@ function listFiles(root, skip, errors) {
 }
 
 /**
- * The run's Meilisearch: { url, indexes: [{ uid, primaryKey, numberOfDocuments, isIndexing, keys }],
- * tasks: { enqueued, processing, failed } }. The runtime starts it with a random master key that
- * lives only in its environment, which macOS (`ps -E`) shows to the same user; Windows does not, so
- * the index is unavailable there.
+ * The search database of the Vault the run has open: { file, documents, ids } with every document
+ * ID in `docs`, sorted. The runtime keeps it in the profile as search-<first 16 hex of the SHA-256
+ * of the Vault path>-v<index version>.sqlite (the highest version when several are present).
  */
-async function readIndex(processes) {
-  const search = processes.find((member) => member.role === 'search');
-  if (!search) return { unavailable: 'the run has no Meilisearch process; the run is stopped or search did not start' };
-  const address = /--http-addr\s+(\S+)/u.exec(search.command)?.[1];
-  const key = masterKey(search.pid);
-  if (!address) return { unavailable: `Meilisearch (PID ${search.pid}) has no --http-addr on its command line` };
-  if (!key) return { unavailable: `the master key of Meilisearch (PID ${search.pid}) cannot be read on ${process.platform}` };
-  const url = `http://${address}`;
-  const get = async (pathname) => {
-    const response = await fetch(`${url}${pathname}`, { headers: { authorization: `Bearer ${key}` } });
-    if (!response.ok) throw new Error(`GET ${pathname} → ${response.status} ${await response.text()}`);
-    return response.json();
-  };
+function readIndex(profile, vault) {
+  const prefix = `search-${sha256(vault).slice(0, 16)}-v`;
+  const versions = listNames(profile)
+    .map((name) => ({ name, version: Number(/^-?(\d+)\.sqlite$/u.exec(name.slice(prefix.length))?.[1]) }))
+    .filter(({ name, version }) => name.startsWith(prefix) && Number.isInteger(version))
+    .sort((a, b) => b.version - a.version);
+  if (!versions.length) return { unavailable: `${path.join(profile, `${prefix}<version>.sqlite`)} does not exist; search has not opened this Vault` };
+  const file = path.join(profile, versions[0].name);
+  let db;
   try {
-    const indexes = [];
-    for (const { uid, primaryKey } of (await get('/indexes?limit=1000')).results) {
-      const stats = await get(`/indexes/${encodeURIComponent(uid)}/stats`);
-      indexes.push({ uid, primaryKey, numberOfDocuments: stats.numberOfDocuments, isIndexing: stats.isIndexing, keys: await indexKeys(get, uid, primaryKey) });
-    }
-    const tasks = {};
-    for (const status of ['enqueued', 'processing', 'failed']) tasks[status] = (await get(`/tasks?statuses=${status}&limit=1`)).total;
-    return { url, indexes, tasks };
+    db = openReadOnly(file);
+    const ids = db.prepare('select id from docs order by id').all().map((row) => row.id);
+    return { file, documents: ids.length, ids };
   } catch (error) {
-    return { url, unavailable: error.message };
+    return { file, unavailable: error.message };
+  } finally {
+    db?.close();
   }
 }
 
-/** The primary key of every document in one index, sorted. */
-async function indexKeys(get, uid, primaryKey) {
-  if (!primaryKey) return [];
-  const keys = [];
-  for (let offset = 0; ; offset += 1000) {
-    const page = await get(`/indexes/${encodeURIComponent(uid)}/documents?fields=${encodeURIComponent(primaryKey)}&limit=1000&offset=${offset}`);
-    keys.push(...page.results.map((document) => document[primaryKey]));
-    if (offset + page.results.length >= page.total) break;
-  }
-  return keys.sort();
+/**
+ * SQLite removes a WAL database's -wal and -shm files when its last connection closes, and a
+ * read-only open creates them again; an immutable open creates none
+ * (https://www.sqlite.org/wal.html, "Read-Only Databases").
+ */
+function openReadOnly(file) {
+  if (existsSync(`${file}-wal`)) return new DatabaseSync(file, { readOnly: true });
+  const immutable = pathToFileURL(file);
+  immutable.searchParams.set('immutable', '1');
+  return new DatabaseSync(immutable, { readOnly: true });
 }
 
-/** MEILI_MASTER_KEY from a process's environment; null where the platform does not show it. */
-export function masterKey(pid) {
+function listNames(folder) {
   try {
-    if (process.platform === 'darwin') {
-      return /(?:^|\s)MEILI_MASTER_KEY=(\S+)/u.exec(execFileSync('ps', ['-E', '-ww', '-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }))?.[1] ?? null;
-    }
-  } catch { /* the process ended */ }
-  return null;
+    return readdirSync(folder);
+  } catch {
+    return [];
+  }
 }

@@ -260,7 +260,7 @@ it('writes the package timing table and JSON up to a failing electron-builder ru
   expect(report.stages.map((stage: Stage) => [stage.name, stage.status])).toEqual([
     ['read commit and require a clean checkout', 'ok'],
     ['check build environment', 'ok'],
-    ['runtime: install yt-dlp/Deno and Meilisearch from cache', 'ok'],
+    ['runtime: install yt-dlp/Deno from cache', 'ok'],
     ['build: npm run build', 'ok'],
     ['build: write BuildInfo', 'ok'],
     ['build: stage BuildInfo sidecar', 'ok'],
@@ -397,7 +397,7 @@ function listOf<T>(value: T | T[] | null | undefined): T[] {
   return Array.isArray(value) ? value : [value];
 }
 
-it('resolves each Windows package resource once with an exact app-local CRT filter', async () => {
+it('resolves each package resource once and leaves bundled runtime code out of the App signature', async () => {
   for (const configFile of ['electron-builder.yml']) {
     const config = await getConfig(process.cwd(), path.resolve(configFile), null);
     expect(config.mac, configFile).toMatchObject({ identity: '-', hardenedRuntime: false });
@@ -410,7 +410,6 @@ it('resolves each Windows package resource once with an exact app-local CRT filt
       expect(signIgnore.some((pattern) => pattern.test(path.posix.join(macApp, 'Contents/Resources', to))), `${configFile}: ${to}`).toBe(true);
     }
     for (const runtimeCode of [
-      'Contents/Resources/bin/meilisearch',
       'Contents/Resources/bin/deno',
       'Contents/Resources/bin/yt-dlp/_internal/Python.framework/Python',
     ]) expect(signIgnore.some((pattern) => pattern.test(path.posix.join(macApp, runtimeCode))), `${configFile}: ${runtimeCode}`).toBe(true);
@@ -424,9 +423,6 @@ it('resolves each Windows package resource once with an exact app-local CRT filt
     expect(new Set(keys).size, configFile).toBe(keys.length);
     const runtime = resources.find((entry) => typeof entry !== 'string' && entry.from === 'resources/bin/win');
     expect(runtime, configFile).toMatchObject({ to: 'bin' });
-    if (typeof runtime === 'string' || runtime === undefined) throw new Error(`${configFile} lacks its Windows runtime resource.`);
-    expect(runtime.filter, configFile).toContain('vcruntime140.dll');
-    expect(runtime.filter, configFile).not.toContain('*.dll');
     expect(resources, configFile).toContainEqual({ from: 'resources/search', to: 'search' });
     for (const resources of [config.mac?.extraResources ?? [], config.win?.extraResources ?? []]) {
       expect(resources).toContainEqual(expect.objectContaining({ from: '.local/package-resources/build-info.json', to: 'build-info.json' }));
@@ -444,7 +440,7 @@ it('inherits the runtime resources but switches signed Mac packages to hardened,
       entitlements: 'build/entitlements.mac.plist', entitlementsInherit: 'build/entitlements.mac.inherit.plist',
     });
     expect(config.dmg, configFile).toMatchObject({ sign: true, writeUpdateInfo: false });
-    expect(config.mac?.extraResources).toContainEqual(expect.objectContaining({ from: 'resources/bin/mac/meilisearch', to: 'bin/meilisearch' }));
+    expect(config.mac?.extraResources).toContainEqual(expect.objectContaining({ from: 'resources/bin/mac/deno', to: 'bin/deno' }));
   }
   expect(await readFile('build/entitlements.mac.plist', 'utf8')).toContain('com.apple.security.cs.allow-jit');
   expect(await readFile('build/entitlements.mac.plist', 'utf8')).not.toMatch(/get-task-allow|allow-unsigned-executable-memory|disable-library-validation/u);
@@ -606,16 +602,6 @@ it('verifies BuildInfo, the update repository and every packaged runtime before 
     executables: { ytDlp: 'yt-dlp/yt-dlp', deno: 'deno' },
     files: [await fileEntry(path.join(resources, 'bin/deno'), 'deno'), await fileEntry(path.join(resources, 'bin/yt-dlp/yt-dlp'), 'yt-dlp/yt-dlp')],
   }));
-  const meiliBinary = Buffer.alloc(32);
-  meiliBinary.writeUInt32LE(0xfeedfacf, 0);
-  meiliBinary.writeUInt32LE(0x0100000c, 4);
-  await writeFile(path.join(resources, 'bin/meilisearch'), meiliBinary);
-  const meiliFile = await fileEntry(path.join(resources, 'bin/meilisearch'), 'meilisearch');
-  const meiliManifest = {
-    schemaVersion: 1, releaseRepository: 'https://github.com/meilisearch/meilisearch', releaseTag: 'v1.53.2',
-    releaseAsset: 'meilisearch-macos-apple-silicon', releaseUrl: 'https://example.test/meilisearch-macos-apple-silicon', target: 'darwin-arm64',
-    binary: { version: '1.53.2', versionOutput: 'meilisearch 1.53.2', bytes: meiliFile.bytes, sha256: meiliFile.sha256, format: 'Mach-O 64', arch: 'arm64' },
-  };
   await mkdir(path.join(resources, 'search'), { recursive: true });
   await writeFile(path.join(resources, 'search/coct-main.txt'), '測試 1 n\n');
   const lexiconBytes = await readFile(path.join(resources, 'search/coct-main.txt'));
@@ -625,33 +611,25 @@ it('verifies BuildInfo, the update repository and every packaged runtime before 
   };
   await writeFile(path.join(resources, 'search/coct-main.json'), JSON.stringify(lexiconManifest));
 
-  const verify = (trustedManifest: object = meiliManifest, versionOutput = 'meilisearch 1.53.2', verifyMacBundle: (app: string) => Promise<void> = async () => undefined) => verifyPackagedApplication(
+  const verify = (verifyMacBundle: (app: string) => Promise<void> = async () => undefined) => verifyPackagedApplication(
     { outputDir, commit, version: '0.1.0', target: 'darwin-arm64' },
-    { trustedManifest, trustedLexiconManifest: lexiconManifest, sourceSkillPath: sourceSkill, runBinary: async () => ({ stdout: versionOutput }), verifyMacBundle },
+    { trustedLexiconManifest: lexiconManifest, sourceSkillPath: sourceSkill, verifyMacBundle },
   );
   await expect(verify()).resolves.toMatchObject({ buildInfo: { buildId: 'id' } });
   const expectedApp = path.join(outputDir, 'mac-arm64/XR Collector.app');
-  await expect(verify(meiliManifest, 'meilisearch 1.53.2', async (app: string) => {
+  await expect(verify(async (app: string) => {
     expect(app).toBe(expectedApp);
   })).resolves.toMatchObject({ buildInfo: { buildId: 'id' } });
-  await expect(verify(meiliManifest, 'meilisearch 1.53.2', async () => {
+  await expect(verify(async () => {
     throw new Error('code has no resources but signature indicates they must be present');
   })).rejects.toThrow(/no resources.*signature/u);
-  await expect(verify(meiliManifest, 'meilisearch 1.52.0')).rejects.toThrow(/expected meilisearch 1\.53\.2/u);
-  await expect(verify({ ...meiliManifest, target: 'win32-x64' })).rejects.toThrow(/package target/u);
-  await writeFile(path.join(resources, 'bin/vcruntime140.dll'), 'crt');
-  await expect(verify()).rejects.toThrow(/Only the Windows package contains vcruntime140\.dll/u);
-  await rm(path.join(resources, 'bin/vcruntime140.dll'));
   await writeFile(path.join(resources, 'skills/xr-collector-agent/SKILL.md'), 'stale skill');
   await expect(verify()).rejects.toThrow(/Agent Skill/u);
   await writeFile(path.join(resources, 'skills/xr-collector-agent/SKILL.md'), 'skill');
   await writeFile(path.join(resources, 'search/coct-main.txt'), 'wrong lexicon');
   await expect(verify()).rejects.toThrow(/search lexicon bytes/u);
   await writeFile(path.join(resources, 'search/coct-main.txt'), lexiconBytes);
-  await writeFile(path.join(resources, 'bin/meilisearch'), 'wrong pair');
-  await expect(verify()).rejects.toThrow(/Meilisearch bytes/u);
 
-  await writeFile(path.join(resources, 'bin/meilisearch'), meiliBinary);
   await updateConfig('xr-collector-test');
   await expect(verify()).rejects.toThrow(/app-update\.yml does not name the GitHub repository derektu\/xr-collector/u);
   const validationApp = path.join(outputDir, `mac-arm64/${validationProductName}.app`);
@@ -659,8 +637,7 @@ it('verifies BuildInfo, the update repository and every packaged runtime before 
   await copyFile(validationAsar, path.join(validationApp, 'Contents/Resources/app.asar'));
   await expect(verifyPackagedApplication({ outputDir, commit, version: '0.1.0', target: 'darwin-arm64',
     productName: validationProductName, appId: validationAppId, updateRepository: 'derektu/xr-collector-test' },
-  { trustedManifest: meiliManifest, trustedLexiconManifest: lexiconManifest, sourceSkillPath: sourceSkill,
-    runBinary: async () => ({ stdout: 'meilisearch 1.53.2' }), verifyMacBundle: async () => undefined }))
+  { trustedLexiconManifest: lexiconManifest, sourceSkillPath: sourceSkill, verifyMacBundle: async () => undefined }))
     .resolves.toMatchObject({ packageMetadata: { productName: validationProductName, xrCollectorAppId: validationAppId } });
 });
 

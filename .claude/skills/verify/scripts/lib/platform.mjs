@@ -15,7 +15,7 @@ export const alive = (pid) => {
   try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; }
 };
 
-/** A program file name on this platform: `meilisearch` on macOS, `meilisearch.exe` on Windows. */
+/** A program file name on this platform: `deno` on macOS, `deno.exe` on Windows. */
 export const exe = (name) => (WINDOWS ? `${name}.exe` : name);
 
 /** A program's name without the Windows `.exe`, for comparing programs across platforms. */

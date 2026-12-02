@@ -9,7 +9,6 @@ export type ResourceLayout =
 
 export interface BundledResources {
   program(name: string, environmentName: string): string;
-  readonly searchBinary: string;
   readonly searchLexicon: string;
   readonly skill: string;
   readonly trayIcons: string;
@@ -31,7 +30,6 @@ export function bundledResources(layout: ResourceLayout, environment: ResourceEn
     override(environmentName) ?? paths.join(runtimeFolder, platform === 'win32' ? `${name}.exe` : name);
   return {
     program,
-    searchBinary: program('meilisearch', 'XR_COLLECTOR_MEILISEARCH'),
     searchLexicon: paths.resolve(override('XR_COLLECTOR_SEARCH_LEXICON') ?? paths.join(root, 'search', 'coct-main.txt')),
     skill: paths.join(layout.packaged ? layout.resourcesPath : layout.checkout, 'skills', 'xr-collector-agent'),
     trayIcons: paths.join(root, 'tray'),

@@ -113,7 +113,7 @@ async function open(context: Setup, overrides: Partial<WorkspaceOptions> & YouTu
     sources: PRODUCT_SOURCES, log: recordingLog(), root: await context.selection.read() ?? context.source, selection: context.selection,
     createdBy: 'XR Collector test', capture: { capture: async (target) => video(target.videoId) },
     channelSource: { resolve: async () => ({ id: 'UC123', title: '測試頻道', url: 'https://www.youtube.com/channel/UC123' }), listVideos: async () => [] },
-    searchBinary: '', searchLexicon: '', searchData: path.join(context.profile, 'search'), exportFolder: path.join(context.root, 'exports'), backupFolder: path.join(context.root, 'backups'),
+    searchLexicon: '', searchData: path.join(context.profile, 'search'), exportFolder: path.join(context.root, 'exports'), backupFolder: path.join(context.root, 'backups'),
     createSearch: async (destination) => ({ search: fakeSearch(destination), close: async () => undefined }),
     jobStore, jobLimits: { capture: 1 },
     ...overrides,

@@ -29,7 +29,7 @@ Preconditions:
 - 匯入合併需要另一個 Vault 的匯出檔：在同一流程再 `launchWeb({ issue })` 一個 instance（會拿另一個 slot），在那邊收不同的影片後匯出，把 zip 路徑交給第一個 instance。
 - 所有路徑都放在 run 目錄內，例如 `path.join(instance.runDir, 'exports', 'a.zip')`。
 
-- **資訊。** `nav-settings` → `settings-vault`。`vault-path` 是目前選用的 Vault，初始為 run 目錄內的 `vault`；`vault-counts` 與文件數一致。保持設定頁開啟，再經 Agent 刪除文件，知識庫數量與搜尋卡應跟著更新，不必離開頁面；`live-updates` 的 LIVE-3 比對 API 與引擎實際索引。
+- **資訊。** `nav-settings` → `settings-vault`。`vault-path` 是目前選用的 Vault，初始為 run 目錄內的 `vault`；`vault-counts` 與文件數一致。保持設定頁開啟，再經 Agent 刪除文件，知識庫數量與搜尋卡應跟著更新，不必離開頁面；`live-updates` 的 LIVE-3 比對 API 與搜尋資料庫的實際文件數。
 - **匯出。** `vault-export` → `export-dialog`，`export-path` 預填 `<runDir>/documents/XR Collector 匯出/…zip`；改成 run 目錄內的路徑後點 `export-confirm`。出現 `export-result-path`，檔案存在且是 zip。同路徑再匯出一次出現 `export-exists`，`export-replace`／`export-keep` 各驗一次。
 - **匯入合併。** `vault-import` → `import-path` 填另一個 instance 的 zip → `import-compare`。`import-preview` 與 `import-counts` 顯示新增／更新數；`import-mode-merge` → `import-confirm` → `import-done`。文件頁多出另一邊的文件；`<runDir>/documents/XR Collector 備份/` 多一份匯入前備份。
 - **完全取代。** 同上選 `import-mode-replace`。`import-counts` 改顯示完全取代的數量（`data-documents-removed`、`data-subscriptions-removed` 為刪除數），按 `import-replace`（「取代」）。文件只剩匯入檔的內容。

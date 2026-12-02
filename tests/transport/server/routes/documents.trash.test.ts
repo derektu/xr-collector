@@ -8,15 +8,12 @@ import { Collector } from '../../../../src/domain/vault/documents/collector.js';
 import type { SearchResponse, TranscriptSearch } from '../../../../src/shared/api/search-types.js';
 import { transcriptDocument } from '../../../../src/domain/sources/youtube/server.js';
 import { ManagedTranscriptSearch } from '../../../../src/domain/search/managed-transcript-search.js';
-import { MeilisearchBackend } from '../../../../src/domain/search/meilisearch-backend.js';
-import { startMeilisearchProcess } from '../../../../src/domain/search/meilisearch-process.js';
-import { loadSearchLexicon } from '../../../../src/domain/search/search-lexicon.js';
 import { createHttpApp } from '../../../../src/transport/server/app.js';
 import { MarkdownVault } from '../../../../src/domain/vault/documents/markdown-vault.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
 import { video } from '../../../support/exchange-fixtures.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
-import { bundledLexicon, bundledMeilisearch, REAL_ENGINE_TAG } from '../../../support/real-engine.js';
+import { openSearchBackend } from '../../../support/search.js';
 import { acceptsBearer } from '../../../support/agent-access.js';
 import { recordingLog } from '../../../support/log.js';
 import { eventually } from '../../../support/wait.js';
@@ -90,16 +87,16 @@ describe('the trash for an Agent (#8)', () => {
   });
 });
 
-describe('a trashed document in reads and search (#2)', { tags: [REAL_ENGINE_TAG] }, () => {
+describe('a trashed document in reads and search (#2)', () => {
   it('leaves the list, the source counts, search and Agent reads while in the trash, and search finds it again once restored', async () => {
     const searchRef: { current: TranscriptSearch | null } = { current: null };
-    const { root, vault, collector } = await setup(searchRef);
-    const databasePath = path.join(root, '..', `${path.basename(root)}-search`);
-    cleanup.push(() => rm(databasePath, { recursive: true, force: true }));
-    const engine = await startMeilisearchProcess({ binaryPath: bundledMeilisearch, databasePath });
-    cleanup.push(() => engine.close());
+    const { vault, collector } = await setup(searchRef);
+    const searchRoot = await mkdtemp(path.join(tmpdir(), 'xr-trash-search-'));
+    cleanup.push(() => rm(searchRoot, { recursive: true, force: true }));
+    const backend = await openSearchBackend(path.join(searchRoot, 'search.sqlite'));
+    cleanup.push(() => backend.close());
     const search = new ManagedTranscriptSearch(
-      new MeilisearchBackend({ sources: PRODUCT_SOURCES, baseUrl: engine.url, apiKey: engine.apiKey, lexicon: await loadSearchLexicon(bundledLexicon) }),
+      backend,
       async () => Promise.all((await vault.list()).map(async (document) => (await vault.read(document.id))!)),
       recordingLog(),
       { load: async () => ({ lastRebuiltAt: null }), save: async () => undefined },

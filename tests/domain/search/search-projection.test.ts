@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { prepareSearchDatabase, searchDatabasePath } from '../../../src/domain/search/search-projection.js';
+import { prepareSearchData, searchDataFiles } from '../../../src/domain/search/search-projection.js';
 import { recordingLog } from '../../support/log.js';
 
 const roots: string[] = [];
@@ -15,17 +15,15 @@ it('keeps the current version of this Vault and deletes its other versions', asy
   const profile = path.join(root, 'profile');
   const searchData = path.join(profile, 'search');
   const vaultRoot = path.join(root, 'vault');
-  const current = searchDatabasePath(searchData, vaultRoot);
-  const otherVersion = current.replace(/-v\d+$/u, '-v0');
-  const otherVault = searchDatabasePath(searchData, path.join(root, 'other-vault'));
-  for (const directory of [current, otherVersion, otherVault]) await mkdir(directory, { recursive: true });
-  for (const file of [`${current}-state.json`, `${current}.pid`, `${otherVersion}-state.json`, `${otherVersion}.pid`,
-    `${otherVault}-state.json`, path.join(profile, 'settings.json')]) {
-    await writeFile(file, '');
-  }
+  const current = searchDataFiles(searchData, vaultRoot);
+  const otherVersion = current.database.replace(/-v\d+\.sqlite$/u, '-v1');
+  const otherVault = searchDataFiles(searchData, path.join(root, 'other-vault'));
+  await mkdir(otherVersion, { recursive: true });
+  const kept = [current.database, `${current.database}-wal`, `${current.database}-shm`, current.state,
+    otherVault.database, otherVault.state, path.join(profile, 'settings.json')];
+  for (const file of [...kept, `${otherVersion}-state.json`, `${otherVersion}.pid`]) await writeFile(file, '');
 
-  expect(await prepareSearchDatabase({ log: recordingLog(), searchData, vaultRoot })).toBe(current);
+  expect(await prepareSearchData({ log: recordingLog(), searchData, vaultRoot })).toEqual(current);
 
-  expect((await readdir(profile)).sort()).toEqual([current, `${current}-state.json`, `${current}.pid`, otherVault, `${otherVault}-state.json`, path.join(profile, 'settings.json')]
-    .map((entry) => path.basename(entry)).sort());
+  expect((await readdir(profile)).sort()).toEqual(kept.map((entry) => path.basename(entry)).sort());
 });

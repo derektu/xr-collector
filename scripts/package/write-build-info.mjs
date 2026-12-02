@@ -48,7 +48,7 @@ export async function createBuildInfo(options, dependencies = {}) {
   if (packaged) {
     const directory = environment.platform === 'win32' ? 'win' : 'mac';
     let manifest;
-    try { manifest = JSON.parse(await readFile(path.join(projectRoot, 'resources', 'bin', directory, 'meilisearch-build.json'), 'utf8')); }
+    try { manifest = JSON.parse(await readFile(path.join(projectRoot, 'resources', 'bin', directory, 'runtime-dependencies.json'), 'utf8')); }
     catch (error) { throw new Error('The prepared runtime manifest is required for a packaged build.', { cause: error }); }
     if (manifest?.target !== options.target) throw new Error('Prepared runtime target does not match the packaged build.');
   }

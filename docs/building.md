@@ -1,6 +1,6 @@
 # 建置、測試與發布
 
-XR Collector 是 Node.js／TypeScript 專案：Fastify 提供 API 與 Web UI，Electron 包成 Mac 與 Windows 桌面 App。App 隨附三個外部執行檔：搜尋引擎 Meilisearch、字幕擷取的 yt-dlp，以及 yt-dlp 需要的 Deno，三者都使用上游釘住版本的官方 release。這份文件說明開發機與建置機要先安裝什麼、怎麼開發與測試，以及怎麼建置安裝包與發布。
+XR Collector 是 Node.js／TypeScript 專案：Fastify 提供 API 與 Web UI，Electron 包成 Mac 與 Windows 桌面 App。App 隨附兩個外部執行檔：字幕擷取的 yt-dlp，以及 yt-dlp 需要的 Deno，兩者都使用上游釘住版本的官方 release。搜尋用 Node 內建的 `node:sqlite`（FTS5），不另附執行檔。這份文件說明開發機與建置機要先安裝什麼、怎麼開發與測試，以及怎麼建置安裝包與發布。
 
 指令範例中，Mac 使用 Terminal（zsh），Windows 使用命令提示字元（cmd）。
 
@@ -50,17 +50,17 @@ Windows 的最後一行是 `npm run prepare:runtime -- win`。
 
 ### `npm run prepare:runtime`
 
-下載釘住版本的 yt-dlp、Deno 與 Meilisearch，核對 SHA-256 後放進使用者層級的 runtime cache，再安裝到這個 checkout 的 `resources/bin`。版本與 SHA-256 釘在 `scripts/runtime/runtime-dependency-pins.json` 與 `src/domain/search/meilisearch-runtime-pins.json`。
+下載釘住版本的 yt-dlp 與 Deno，核對 SHA-256 後放進使用者層級的 runtime cache，再安裝到這個 checkout 的 `resources/bin`。版本與 SHA-256 釘在 `scripts/runtime/runtime-dependency-pins.json`。
 
-- 第一次要連網下載，Meilisearch 約 340 MB；之後從 cache 安裝。
+- 第一次要連網下載；之後從 cache 安裝。
 - cache 位置：Mac 是 `~/.cache/xr-collector/runtime`，Windows 是 `%LOCALAPPDATA%\xr-collector\runtime`；可用絕對路徑的 `XR_COLLECTOR_RUNTIME_CACHE` 改位置。同一台機器的所有 checkout 與 worktree 共用，第二個 checkout 只需從 cache 安裝。
 - App 執行時只讀 `resources/bin`，不讀 cache。
 
 ### 隨附資源的位置
 
-App 隨程式附帶 runtime 程式（Meilisearch、yt-dlp、Deno）、搜尋詞庫、Agent Skill 與系統匣圖示。開發版從 checkout 讀取 `resources/bin/<mac|win>`、`resources/search`、`resources/tray` 與 `skills`；安裝包從 App 的 resources 資料夾讀取 `bin`、`search`、`tray` 與 `skills`，由 `electron-builder.yml` 放進去。`tests/app/runtime/bundled-resources.test.ts` 檢查兩邊的位置一致。
+App 隨程式附帶 runtime 程式（yt-dlp、Deno）、搜尋詞庫、Agent Skill 與系統匣圖示。開發版從 checkout 讀取 `resources/bin/<mac|win>`、`resources/search`、`resources/tray` 與 `skills`；安裝包從 App 的 resources 資料夾讀取 `bin`、`search`、`tray` 與 `skills`，由 `electron-builder.yml` 放進去。`tests/app/runtime/bundled-resources.test.ts` 檢查兩邊的位置一致。
 
-- 開發版可用環境變數指定其他位置的檔案：`XR_COLLECTOR_MEILISEARCH`、`XR_COLLECTOR_YTDLP`、`XR_COLLECTOR_DENO` 指定程式，`XR_COLLECTOR_SEARCH_LEXICON` 指定搜尋詞庫。安裝包不讀這些變數，一律用自己附帶的檔案。
+- 開發版可用環境變數指定其他位置的檔案：`XR_COLLECTOR_YTDLP`、`XR_COLLECTOR_DENO` 指定程式，`XR_COLLECTOR_SEARCH_LEXICON` 指定搜尋詞庫。安裝包不讀這些變數，一律用自己附帶的檔案。
 - `resources/tray` 的系統匣圖示由 `node scripts/render-tray-icons.mjs` 產生，圖示改了要重新執行並一起提交圖檔。
 
 ## 功能開發
@@ -78,11 +78,11 @@ App 隨程式附帶 runtime 程式（Meilisearch、yt-dlp、Deno）、搜尋詞�
 
 `npm run dev` 與 `npm start` 用固定的 7175／7176，同一台機器同時只有一個 checkout 用得了。幾個 worktree 要同時開給人試用時用 `dev.mjs`（只支援 Mac）：
 
-- port registry 為它預留 6 個 slot（7311–7319、7330–7338，每個 slot 依序是 UI/API、Meilisearch、Agent API），slot lock 在 `~/.xr-collector/dev-slots/`，同一台機器的所有 worktree 共用。
+- port registry 為它預留 6 個 slot（7311–7319、7330–7338，每個 slot 有三個 port，UI/API 用第一個、Agent API 用第三個，第二個不用），slot lock 在 `~/.xr-collector/dev-slots/`，同一台機器的所有 worktree 共用。
 - 同一個 worktree 優先拿回上次的 slot，所以網址通常不變；6 個都被占用時 `start` 直接失敗，並指出要到哪個 worktree `stop`。
 - 這個 worktree 已經有 dev instance 在跑時，`start` 先停掉它，所以再 `start` 一次就是重新 build 並重啟；`--no-build` 略過 build。
 - Vault 預設是 `~/Downloads/XRData`（`--vault` 指定別的），profile 是 worktree 的 `.data/`。`.local/dev.json` 記錄網址與 PID，輸出在 `.local/dev-server.log`。
-- `stop` 只對 `dev.json` 記錄、命令列帶有這個 worktree 標記的程序群組送訊號，Meilisearch 跟著結束。
+- `stop` 只對 `dev.json` 記錄、命令列帶有這個 worktree 標記的程序群組送訊號。
 
 ### 測試
 
@@ -99,7 +99,7 @@ App 隨程式附帶 runtime 程式（Meilisearch、yt-dlp、Deno）、搜尋詞�
 
 typecheck 與 build 用 TypeScript 7 的 `tsc`，以 `node node_modules/typescript-7/bin/tsc` 呼叫（套件 `typescript-7`）。`typescript` 套件是 TS 6 的相容套件 `@typescript/typescript6`，給 typescript-eslint 解析程式碼，因為 typescript-eslint 不支援 TS 7，見 [TypeScript 7.0 發布說明](https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/#running-side-by-side-with-typescript-6.0)。`node_modules/.bin/tsc` 不一定指向 TS 7，所以腳本與測試不用它。
 
-**Vitest 測試**在 `tests/`，路徑與受測的 `src/` 檔相同（`src/domain/jobs/job-queue.ts` 的測試是 `tests/domain/jobs/job-queue.test.ts`），`scripts/` 的測試在 `tests/scripts/`（`scripts/package/package-app.mjs` 的測試是 `tests/scripts/package/package-app.test.ts`），不對應單一檔案的只在 `tooling` 與 `support`。每個目錄涵蓋單元、HTTP 與檔案系統整合，不連 YouTube。使用真實 Meilisearch 的測試在 `resources/bin` 沒有本平台 binary 時跳過，所以 `prepare:runtime` 之後才完整。各目錄的責任與平台 skip 見 [測試說明](../tests/README.md)。
+**Vitest 測試**在 `tests/`，路徑與受測的 `src/` 檔相同（`src/domain/jobs/job-queue.ts` 的測試是 `tests/domain/jobs/job-queue.test.ts`），`scripts/` 的測試在 `tests/scripts/`（`scripts/package/package-app.mjs` 的測試是 `tests/scripts/package/package-app.test.ts`），不對應單一檔案的只在 `tooling` 與 `support`。每個目錄涵蓋單元、HTTP 與檔案系統整合，不連 YouTube。搜尋的測試使用真實的 SQLite 搜尋索引，跟其他測試一起執行。各目錄的責任與平台 skip 見 [測試說明](../tests/README.md)。
 
 **E2E 流程**由 verify skill（`.claude/skills/verify/`）執行：它在隔離的 profile、Vault 與 port 啟動 App，以 Playwright 依使用者的方式操作並留下截圖與 `results.json`。已收錄的回歸流程放在 `.claude/skills/verify/flows/`。
 
@@ -118,9 +118,8 @@ GitHub Actions（`.github/workflows/`）的工作：
 
 | 工作 | 觸發 | 環境 | 內容 |
 | --- | --- | --- | --- |
-| Verify (Mac) | pull request 與 main push；只改 Markdown 時不執行 | macOS 15 | `npm ci`、安裝釘住版本的 runtime、`npm run verify`（含真實 Meilisearch 的案例） |
+| Verify (Mac) | pull request 與 main push；只改 Markdown 時不執行 | macOS 15 | `npm ci`、`npm run verify` |
 | Nightly | 每天 02:00（台北）在 main，前 26 小時沒有新 commit 時跳過；也可在任何分支手動觸發 | macOS 15 與 Windows Server 2022 | 兩平台的完整驗證與打包，各 job 見 [專案驗證設定的門檻](project-validation.md#門檻) |
-| Meilisearch native runtimes | 改到 Meilisearch 準備或 pin 的 pull request 與 main push | Mac arm64、Windows x64 | 下載釘住的 release 並跑 API smoke |
 
 CI 不建置正式安裝包。各層驗證在哪裡執行見 [專案驗證設定](project-validation.md#門檻)。
 
@@ -137,8 +136,6 @@ CI 不建置正式安裝包。各層驗證在哪裡執行見 [專案驗證設定
 
 - 該平台的更新 feed：electron-builder 產生的 `latest-mac.yml` 或 `latest.yml`，記錄版本與更新檔的檔名、大小與 sha512。打包核對 feed 的版本是這次的版本、指向的檔案都在這次的產物中。它和安裝檔一起上傳，App 的 electron-updater 靠它找到自己平台的更新檔（見 [更新來源](update-source.md)）。
 - artifact manifest：`XR-Collector-<版本>-<target>-artifacts.json`，記錄這次建置要上傳的所有產物與 SHA-256、runtime、簽章、工具版本與建置機架構，留在建置機，不上傳。
-
-Windows 的 Meilisearch 依賴 Microsoft Visual C++ runtime 的 `vcruntime140.dll`。repo 在 `resources/windows/` 放一份釘住版本的 DLL，`package:win` 核對它的 SHA-256、檔案版本與 Microsoft 簽章後放在 Meilisearch 旁邊，因此安裝到沒有 Visual C++ Redistributable 的 Windows 也能啟動搜尋。
 
 ### 簽章
 

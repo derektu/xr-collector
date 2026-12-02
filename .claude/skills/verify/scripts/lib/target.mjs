@@ -16,7 +16,7 @@ export const runtimeBin = (checkout) => path.join(checkout, 'resources', 'bin', 
 
 /** The runtime programs inside a runtime folder, as each platform names them. */
 const runtimePrograms = (bin) => ({
-  meilisearch: path.join(bin, exe('meilisearch')), ytdlp: path.join(bin, 'yt-dlp', exe('yt-dlp')), deno: path.join(bin, exe('deno')),
+  ytdlp: path.join(bin, 'yt-dlp', exe('yt-dlp')), deno: path.join(bin, exe('deno')),
 });
 
 /** Node's process.arch for each architecture lipo reports. */
@@ -123,7 +123,6 @@ export function desktopTarget({ checkout, app }) {
         need('electronBuild', main, 'npm run build'),
         { check: 'electronBuildCurrent', ok: builtAfter(main, src, path.join(src, 'transport', 'web')), path: main, fix: 'npm run build; the build is older than src/' },
         { check: 'electronWebCurrent', ok: builtAfter(web, path.join(src, 'transport', 'web')), path: web, fix: 'npm run build; the Web build is older than src/transport/web, so Electron would show an older UI' },
-        need('meilisearch', bin.meilisearch, platform.download),
         need('ytdlp', bin.ytdlp, platform.download),
         need('deno', bin.deno, platform.download),
       ],
@@ -148,7 +147,6 @@ export function desktopTarget({ checkout, app }) {
       need('app', app, fix),
       { ...need('appExecutable', executable, `${fix}; ${platform.noExecutable}`), ok: isExecutable },
       need('appAsar', path.join(resources, 'app.asar'), fix),
-      need('appMeilisearch', programs.meilisearch, `${platform.download} before ${fix}`),
       need('appYtdlp', programs.ytdlp, `${platform.download} before ${fix}`),
       need('appDeno', programs.deno, `${platform.download} before ${fix}`),
       // An app of another architecture runs under emulation, if at all; it is not the build under test.

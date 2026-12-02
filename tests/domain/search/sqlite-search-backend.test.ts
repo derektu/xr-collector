@@ -1,30 +1,21 @@
-// Broken, search on the bundled engine misses what a user expects, shows deleted documents, or
-// exposes the engine key.
-import { mkdtemp, rm } from 'node:fs/promises';
+// Broken, search misses what a user expects, shows deleted documents, misses the end of a long
+// document, or holds up the rest of the App while it rebuilds or answers a query.
+import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { redact } from '../../../src/shared/lib/redact.js';
 import type { SavedDocument } from '../../../src/shared/documents/document-types.js';
 import { ManagedTranscriptSearch } from '../../../src/domain/search/managed-transcript-search.js';
-import { MeilisearchBackend } from '../../../src/domain/search/meilisearch-backend.js';
-import { loadSearchLexicon } from '../../../src/domain/search/search-lexicon.js';
-import {
-  startMeilisearchProcess,
-  type RunningMeilisearch,
-} from '../../../src/domain/search/meilisearch-process.js';
-import { bundledMeilisearch, REAL_ENGINE_TAG } from '../../support/real-engine.js';
-import { PRODUCT_SOURCES } from '../../support/product-sources.js';
+import type { SqliteSearchBackend } from '../../../src/domain/search/sqlite-search-backend.js';
+import { openSearchBackend } from '../../support/search.js';
 import { recordingLog } from '../../support/log.js';
 
 const roots: string[] = [];
-const running = new Set<RunningMeilisearch>();
-const bundledLexicon = path.resolve('resources/search/coct-main.txt');
-const lexiconPromise = loadSearchLexicon(bundledLexicon);
+const open = new Set<SqliteSearchBackend>();
 
 afterEach(async () => {
-  await Promise.all([...running].map((process) => process.close()));
-  running.clear();
+  await Promise.all([...open].map((backend) => backend.close()));
+  open.clear();
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
@@ -47,47 +38,40 @@ function transcript(sourceId: string, body: string, publisherId: string | null =
 const document = transcript('dQw4w9WgXcQ', '這份字幕裡有獨特的森林觀測關鍵詞。');
 
 async function tempDatabase(): Promise<string> {
-  const root = await mkdtemp(path.join(tmpdir(), 'xr-collector-meili-test-'));
+  const root = await mkdtemp(path.join(tmpdir(), 'xr-collector-search-test-'));
   roots.push(root);
-  return path.join(root, 'search-data');
+  return path.join(root, 'search.sqlite');
+}
+
+async function openBackend(databasePath: string): Promise<SqliteSearchBackend> {
+  const backend = await openSearchBackend(databasePath);
+  open.add(backend);
+  return backend;
 }
 
 async function withSearch<T>(
   databasePath: string,
   documents: () => SavedDocument[],
-  use: (search: ManagedTranscriptSearch, engine: RunningMeilisearch, rebuilds: number) => Promise<T>,
+  use: (search: ManagedTranscriptSearch, backend: SqliteSearchBackend, rebuilds: number) => Promise<T>,
 ): Promise<T> {
-  const lexicon = await lexiconPromise;
-  const engine = await startMeilisearchProcess({ binaryPath: bundledMeilisearch, databasePath });
-  running.add(engine);
+  const backend = await openBackend(databasePath);
   try {
     let rebuilds = 0;
     const search = new ManagedTranscriptSearch(
-      new MeilisearchBackend({ sources: PRODUCT_SOURCES, baseUrl: engine.url, apiKey: engine.apiKey, lexicon }),
+      backend,
       async () => documents(),
       recordingLog(),
       { load: async () => ({ lastRebuiltAt: null }), save: async () => { rebuilds += 1; } },
     );
     await search.start();
-    return await use(search, engine, rebuilds);
+    return await use(search, backend, rebuilds);
   } finally {
-    running.delete(engine);
-    await engine.close();
+    open.delete(backend);
+    await backend.close();
   }
 }
 
-describe('bundled Meilisearch integration', { tags: [REAL_ENGINE_TAG] }, () => {
-  it('masks the engine key in any text the app writes or shows', async () => {
-    const engine = await startMeilisearchProcess({ binaryPath: bundledMeilisearch, databasePath: await tempDatabase() });
-    running.add(engine);
-    try {
-      expect(redact(`搜尋服務錯誤：${engine.apiKey}`)).toBe('搜尋服務錯誤：[已遮蔽]');
-    } finally {
-      running.delete(engine);
-      await engine.close();
-    }
-  });
-
+describe('search on the App database', () => {
   it('searches after restart and rebuilds after the local index is removed', async () => {
     const databasePath = await tempDatabase();
     const firstHit = (search: ManagedTranscriptSearch) => search.search({
@@ -95,12 +79,12 @@ describe('bundled Meilisearch integration', { tags: [REAL_ENGINE_TAG] }, () => {
     }).then((result) => result.hits[0]?.id);
 
     await expect(withSearch(databasePath, () => [document], firstHit)).resolves.toBe(document.id);
-    await expect(withSearch(databasePath, () => [document], async (search, _engine, rebuilds) => {
+    await expect(withSearch(databasePath, () => [document], async (search, _backend, rebuilds) => {
       expect(rebuilds).toBe(0);
       return firstHit(search);
     })).resolves.toBe(document.id);
 
-    await rm(databasePath, { recursive: true, force: true });
+    for (const file of [databasePath, `${databasePath}-wal`, `${databasePath}-shm`]) await rm(file, { force: true });
     await expect(withSearch(databasePath, () => [document], firstHit)).resolves.toBe(document.id);
   });
 
@@ -110,7 +94,7 @@ describe('bundled Meilisearch integration', { tags: [REAL_ENGINE_TAG] }, () => {
     await withSearch(databasePath, () => original, async () => undefined);
 
     const changed = [transcript('aaaaaaaaaaa', '改寫後的冰河內容'), transcript('ccccccccccc', '新來的火山內容')];
-    await withSearch(databasePath, () => changed, async (search, _engine, rebuilds) => {
+    await withSearch(databasePath, () => changed, async (search, _backend, rebuilds) => {
       expect(rebuilds).toBe(1);
       expect((await search.search({ query: '冰河' })).hits.map(({ id }) => id)).toEqual(['youtube:aaaaaaaaaaa']);
       expect((await search.search({ query: '火山' })).hits.map(({ id }) => id)).toEqual(['youtube:ccccccccccc']);
@@ -118,7 +102,7 @@ describe('bundled Meilisearch integration', { tags: [REAL_ENGINE_TAG] }, () => {
       expect((await search.search({ query: '海洋' })).total).toBe(0);
     });
 
-    await withSearch(databasePath, () => changed, async (_search, _engine, rebuilds) => {
+    await withSearch(databasePath, () => changed, async (_search, _backend, rebuilds) => {
       expect(rebuilds).toBe(0);
     });
   });
@@ -224,7 +208,7 @@ describe('bundled Meilisearch integration', { tags: [REAL_ENGINE_TAG] }, () => {
     });
   });
 
-  it('leaves pure Latin and mixed-query typo and prefix matching to Meilisearch', async () => {
+  it('matches pure Latin and mixed queries with typos and a prefix, marking the whole document word a typo matched', async () => {
     const databasePath = await tempDatabase();
     const target = transcript('mixedlatin0', 'semiconductor roadmap 與半導體供應鏈');
     const wrongChinese = transcript('wrongcjk000', 'semiconductor roadmap，半年後由導師更新');
@@ -233,7 +217,7 @@ describe('bundled Meilisearch integration', { tags: [REAL_ENGINE_TAG] }, () => {
       expect((await search.search({ query: 'semicon' })).hits.map(({ id }) => id)).toContain(target.id);
       const mixed = await search.search({ query: 'semiconductr 半導' });
       expect(mixed.hits.map(({ id }) => id)).toEqual([target.id]);
-      expect(mixed.hits[0]!.snippet).toContain('<mark>semiconducto</mark>r');
+      expect(mixed.hits[0]!.snippet).toContain('<mark>semiconductor</mark> roadmap');
       expect(mixed.hits[0]!.snippet).toContain('<mark>半導</mark>');
       expect((await search.search({ query: 'semicon 半導' })).hits.map(({ id }) => id)).toEqual([target.id]);
     });
@@ -265,14 +249,26 @@ describe('bundled Meilisearch integration', { tags: [REAL_ENGINE_TAG] }, () => {
     });
   });
 
+  it.each([
+    ['a letter and digit word, written apart', 'usb4', 'the usb 4.0 hub', '<mark>usb 4</mark>.0 hub'],
+    ['a letter and digit word, written together', 'usb4', 'a USB4 dock', '<mark>USB4</mark> dock'],
+    ['a quoted phrase, written with a hyphen', '"jp morgan"', 'the JP-Morgan report', '<mark>JP-Morgan</mark> report'],
+  ])('marks a phrase match in the snippet: %s', async (_case, query, body, marked) => {
+    const document = transcript('phrasemark0', `開頭的段落。${body}`);
+    await withSearch(await tempDatabase(), () => [document], async (search) => {
+      const hits = (await search.search({ query })).hits;
+      expect(hits.map(({ id }) => id)).toEqual([document.id]);
+      expect(hits[0]!.snippet).toContain(marked);
+    });
+  });
+
   it('stops returning a deleted document as soon as its removal is requested, and needs no rebuild after a restart', async () => {
     const databasePath = await tempDatabase();
     const kept = transcript('keep0000000', '共同的草原內容，保留下來。');
     const deleted = transcript('gone0000000', '共同的草原內容，只有這篇有獨特的峽谷字。');
     let vault = [kept, deleted];
-    await withSearch(databasePath, () => vault, async (search, engine) => {
+    await withSearch(databasePath, () => vault, async (search, backend) => {
       expect((await search.search({ query: '草原' })).total).toBe(2);
-      const backend = new MeilisearchBackend({ sources: PRODUCT_SOURCES, baseUrl: engine.url, apiKey: engine.apiKey });
       const excluded = await backend.search({ query: '草原' }, [deleted.id]);
       expect([excluded.total, excluded.hits.map(({ id }) => id)]).toEqual([1, [kept.id]]);
       vault = [kept];
@@ -282,9 +278,31 @@ describe('bundled Meilisearch integration', { tags: [REAL_ENGINE_TAG] }, () => {
       expect(common.hits.map(({ id }) => id)).toEqual([kept.id]);
       expect(common.total).toBe(1);
     });
-    await withSearch(databasePath, () => vault, async (search, _engine, rebuilds) => {
+    await withSearch(databasePath, () => vault, async (search, _backend, rebuilds) => {
       expect(rebuilds).toBe(0);
       expect((await search.search({ query: '峽谷' })).total).toBe(0);
     });
+  });
+
+  it('finds an English word in the last paragraph of a document longer than 80,000 characters', async () => {
+    const filler = '這一段逐字稿談半導體與供應鏈的變化，也提到 market outlook 與 roadmap。\n\n'.repeat(2_000);
+    const long = transcript('longbody000', `${filler}The last paragraph mentions a zeppelin.`);
+    expect(long.bodyMarkdown.length).toBeGreaterThan(80_000);
+    await withSearch(await tempDatabase(), () => [long], async (search) => {
+      const result = await search.search({ query: 'zeppelin' });
+      expect(result.hits.map(({ id }) => id)).toEqual([long.id]);
+      expect(result.hits[0]!.snippet).toContain('<mark>zeppelin</mark>');
+    });
+  });
+
+  it('keeps the main thread free while the database indexes a long document, so other requests are answered meanwhile', async () => {
+    const backend = await openBackend(await tempDatabase());
+    let indexed = false;
+    const indexing = backend.upsert(transcript('slowindex00', '半導體供應鏈與 semiconductor roadmap 的長篇討論。'.repeat(10_000)))
+      .then(() => { indexed = true; });
+    for (let request = 0; request < 5; request += 1) await stat(tmpdir());
+    expect(indexed).toBe(false);
+    await indexing;
+    expect(await backend.count()).toBe(1);
   });
 });

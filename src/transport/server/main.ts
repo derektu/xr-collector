@@ -15,9 +15,6 @@ const explicitVaultPath = process.env.XR_COLLECTOR_VAULT;
 const webRoot = path.join(projectRoot, 'dist', 'web');
 const port = Number.parseInt(process.env.XR_COLLECTOR_PORT ?? '7175', 10);
 const log = openCollectorLog({ folder: path.join(profilePath, 'logs') });
-const searchPort = process.env.XR_COLLECTOR_MEILISEARCH_PORT
-  ? Number.parseInt(process.env.XR_COLLECTOR_MEILISEARCH_PORT, 10)
-  : undefined;
 
 const sources = await createSourcePlugins({
   profilePath,
@@ -33,10 +30,8 @@ const runtime = await startCollectorServer({
   workspace: {
     plugins: sources.plugins,
     pacing: sources.pacing,
-    searchBinary: resources.searchBinary,
     searchLexicon: resources.searchLexicon,
     searchData: path.resolve(process.env.XR_COLLECTOR_SEARCH_DATA ?? path.join(profilePath, 'dev-search')),
-    ...(searchPort ? { searchPort } : {}),
     exportFolder: exportFolder(path.join(homedir(), 'Documents')),
     backupFolder: backupFolder(path.join(homedir(), 'Documents')),
   },

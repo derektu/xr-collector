@@ -1,7 +1,6 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { DocumentVault } from '../../shared/documents/document-vault.js';
-import type { SourceDeclarations } from '../../shared/sources/source-registry.js';
 import type { SavedDocument } from '../../shared/documents/document-types.js';
 import type { TranscriptSearch } from '../../shared/api/search-types.js';
 import {
@@ -9,23 +8,18 @@ import {
   UnavailableTranscriptSearch,
   type SearchStateStore,
 } from './managed-transcript-search.js';
-import { MeilisearchBackend } from './meilisearch-backend.js';
-import { startMeilisearchProcess } from './meilisearch-process.js';
-import { loadSearchLexicon } from './search-lexicon.js';
-import { prepareSearchDatabase } from './search-projection.js';
+import { prepareSearchData } from './search-projection.js';
+import { SqliteSearchBackend } from './sqlite-search-backend.js';
 import { replaceFile } from '../../shared/lib/json-file.js';
 import { limitText, redact } from '../../shared/lib/redact.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
 
 interface StartSearchRuntimeOptions {
   vault: DocumentVault;
-  sources: SourceDeclarations;
-  binaryPath: string;
   lexiconPath: string;
   searchData: string;
   vaultRoot: string;
   log: LogWriter;
-  port?: number;
   statusChanged?: () => void;
 }
 
@@ -38,23 +32,13 @@ export async function startSearchRuntime(
   options: StartSearchRuntimeOptions,
 ): Promise<SearchRuntime> {
   try {
-    const lexicon = await loadSearchLexicon(options.lexiconPath);
-    const databasePath = await prepareSearchDatabase(options);
-    const process = await startMeilisearchProcess({
-      binaryPath: options.binaryPath,
-      databasePath,
-      ...(options.port ? { port: options.port } : {}),
-    });
+    const files = await prepareSearchData(options);
+    const backend = await SqliteSearchBackend.open({ databasePath: files.database, lexiconPath: options.lexiconPath });
     const search = new ManagedTranscriptSearch(
-      new MeilisearchBackend({
-        baseUrl: process.url,
-        apiKey: process.apiKey,
-        sources: options.sources,
-        lexicon,
-      }),
+      backend,
       () => loadAllDocuments(options.vault),
       options.log,
-      fileSearchStateStore(`${databasePath}-state.json`),
+      fileSearchStateStore(files.state),
       () => new Date(),
       options.statusChanged,
     );
@@ -63,7 +47,7 @@ export async function startSearchRuntime(
       search,
       async close() {
         await started;
-        await process.close();
+        await backend.close();
       },
     };
   } catch (error) {

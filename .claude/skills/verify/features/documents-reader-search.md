@@ -47,13 +47,13 @@ Preconditions:
 - **重新收集。** 永久刪除後開啟該 YouTube ID 顯示 `reader-deleted`，點 `reader-recollect`，完成後 `reader-body` 再次出現，已清除紀錄移除。已清除的 RSS ID 不提供此按鈕。
 - **搜尋索引設定。** 設定頁 `settings-search-index` 的 `search-index-state` 顯示索引狀態；背景收集新增文件後，「已索引 N 份／知識庫 M 份」在搜尋狀態改變時（change feed 的 `search`）重新讀取，不必離開頁面。
 - **重建索引。** 設定頁按「重建索引」（`search-rebuild`），等 `search-index-state` 的 `data-state` 回到 `ready`（「就緒」）；與 `GET /api/search/status` 的 `status` 物件比對，索引筆數應等於 Vault 文件數，Vault 文件內容不變。索引與 Vault 篇數不同時，卡片提示可以重建。
-- **搜尋不可用。** 搜尋 API 回 `search_unavailable` 時，`search-unavailable` 提示保留搜尋字串，下方退回相同來源的 Vault 瀏覽列表，仍可閱讀；「前往設定」開啟索引設定。路由 stub 可證明此 UI 分支，回報須明說未造成真實引擎故障。
+- **搜尋不可用。** 搜尋 API 回 `search_unavailable` 時，`search-unavailable` 提示保留搜尋字串，下方退回相同來源的 Vault 瀏覽列表，仍可閱讀；「前往設定」開啟索引設定。路由 stub 可證明此 UI 分支，回報須明說未造成真實的搜尋故障。
 
 ## Gotchas
 
-- 搜尋走 Meilisearch，寫入後有短暫的索引延遲；斷言用 `waitFor` 而不是固定等待。
-- 中文精簡引擎在啟動時讀外置的 `resources/search/coct-main.txt`。詞庫缺檔、不是 UTF-8、格式錯誤（含重複詞）或 Meilisearch `--version` 與 pin 不符時，App 不啟動引擎，搜尋狀態為 `unavailable`，設定頁顯示「無法啟動搜尋引擎。」且沒有「重建索引」，原因只寫進程式記錄，App 其他功能照常。索引目錄是 `<搜尋資料目錄>-<Vault 雜湊>-v<SEARCH_INDEX_VERSION>`，啟動時刪除同一 Vault 其他版本的目錄；何時調版本見 [docs/storage-and-search.md](../../../../docs/storage-and-search.md) 的「索引版本」。UI 流程不修改共用詞庫；壞資源與啟動失敗使用獨立 profile／資源副本驗證。
-- 正文摘要才有 mark；只命中標題或發布者時，可顯示未標記的正文摘要。完整詞優先的固定案例不能當成所有查詢的相關性保證：合格的 Meili 結果在前，片段補回結果依當次投影順序接續。完整重建後同級片段的相對順序可能改變；記錄重建前後順序，另驗重啟沿用投影的順序。Latin typo／prefix 沿用 Meili，中文不加名稱錯字或公司別名擴張。
+- 寫入 Vault 的請求回應時，索引已經更新，搜尋立即反映；背景收集的文件仍用 `waitFor` 等它出現，不用固定等待。
+- 搜尋開啟時讀外置的 `resources/search/coct-main.txt`。詞庫缺檔、不是 UTF-8、格式錯誤（含重複詞），或搜尋資料庫打不開時，搜尋狀態為 `unavailable`，設定頁顯示「無法啟動搜尋引擎。」且沒有「重建索引」，原因只寫進程式記錄，App 其他功能照常。索引檔是 profile 內的 `<搜尋資料>-<Vault 雜湊>-v<SEARCH_INDEX_VERSION>.sqlite`，啟動時刪除同一 Vault 其他版本的檔案；何時調版本見 [docs/storage-and-search.md](../../../../docs/storage-and-search.md) 的「索引版本」。UI 流程不修改共用詞庫；壞資源與啟動失敗使用獨立 profile／資源副本驗證。
+- 英文查詢先排完全相符的字，再排最後一個查詢字的前綴相符，最後是拼錯、拆字與併字；中文片段要逐字連續。正文摘要才有 mark，英文標出文件裡的整個字，拼錯命中時也是文件的字；只命中標題或發布者時，摘要是未標記的正文開頭。
 - `page-documents` 出現只代表已切回頁面；截取刪除後的列表前，等摘要與來源選單的文件數完成更新，避免把載入中的畫面當成完成證據。
 - `documents-source` 是原生 `<select>`，展開的選單截不到；把選項文字寫進 observations，必要時在頁面加一個標示「驗收註記」的浮層再截圖，截完移除。
 - 垃圾桶內與已清除的項目會讓後續訂閱檢查略過該影片；之後的 scenario 依賴同一支影片時改用別支。
@@ -70,12 +70,12 @@ Preconditions:
 - `document-editing`：斷言 `reader-edit`、`reader-links`。打字後按鈕列換成捨棄與儲存，⌘S 儲存後重新載入看到新內容、Vault 檔案只有編輯的段落改變（跳脫字元、表格、程式碼區塊、HTML、清單照抄）、frontmatter 只多修改時間、搜尋找得到新字；工具列的 H2、項目符號清單、粗體在游標處標示並存成對應的 Markdown；捨棄修改回到儲存的內容；離開確認的取消、捨棄修改、儲存各自生效；編輯中被 API 修改時儲存顯示錯誤、修改保留、檔案是 API 的版本；儲存途中再打的標題仍是未儲存；確認框開著時以 ⌘S 存好後「儲存」直接離開；編輯中文件在別處被刪除後離開不再詢問；內文連結一般點擊不開啟、游標留在內文，⌘／Ctrl＋點擊以網址呼叫 window.open，停留時網址卡片顯示完整網址、打字時消失。區塊保留的規則與 API 的檢查在 tests/domain/vault/documents/markdown-blocks.test.ts 與 tests/transport/server/routes/documents.edit.test.ts。
 - `note-writing`：斷言 `note-write`。寫筆記的空白頁在存檔前不建立文件，存成草稿後 Vault 多一份草稿筆記（沒有來源網址）、API 與列表的草稿數加一、頁面換成它的閱讀頁；草稿改了內容的按鈕是捨棄修改、存成草稿、發布，按發布後 API 與 Vault 都是正式且內容已寫入；另一份打字後離開選捨棄、以及沒寫就離開，都不留下文件，後者不詢問。按鈕規則在 tests/transport/web/documents/save-actions.test.ts，內容與狀態一次寫入在 tests/transport/server/routes/documents.edit.test.ts。
 - `workspace-content`：斷言 `docs-list`、`docs-filter`、`docs-search`、`docs-search-unavailable`、`reader-view`、`reader-delete`、`reader-recollect`。刪除的 RSS 在 Vault 的垃圾桶、已清除的 RSS 不提供重新收集、最後一頁刪除回退，以及明示為 UI fixture 的搜尋不可用分支。
-- `search-normalization`：斷言 `docs-search-fragments`、`docs-filter`、`docs-search`。片段查詢套用來源、日期與 20＋1 分頁，UI API、授權 Agent 與畫面第二頁相同；從設定頁重建索引與重啟後，片段結果、原文與 Vault 不變。文字規則（簡繁與異體、NFKC、地區詞、連續片段、詞界、引號、原文標示）在 tests/domain/search/managed-transcript-search.real-engine.test.ts 與旁邊的單元測試。均為 Mac Web 合成資料；不代表兩平台封裝資源或壞資源啟動驗收。
-- `live-updates`：斷言 `docs-list`、`docs-search`、`reader-view`。文件頁開著時 Agent 刪除文件，總數與 API 相同；閱讀頁開著時 Agent 刪除同一份，顯示垃圾桶裡的閱讀頁；設定頁開著時 Agent 刪除文件，搜尋卡的已索引與知識庫數、搜尋狀態 API 與引擎實際索引數都等於文件數。
+- `search-normalization`：斷言 `docs-search-fragments`、`docs-filter`、`docs-search`。片段查詢套用來源、日期與 20＋1 分頁，UI API、授權 Agent 與畫面第二頁相同；從設定頁重建索引與重啟後，片段結果、原文與 Vault 不變。文字規則（簡繁與異體、NFKC、地區詞、連續片段、詞界、引號、原文標示）在 tests/domain/search/sqlite-search-backend.test.ts 與旁邊的單元測試。均為 Mac Web 合成資料；不代表兩平台封裝資源或壞資源啟動驗收。
+- `live-updates`：斷言 `docs-list`、`docs-search`、`reader-view`。文件頁開著時 Agent 刪除文件，總數與 API 相同；閱讀頁開著時 Agent 刪除同一份，顯示垃圾桶裡的閱讀頁；設定頁開著時 Agent 刪除文件，搜尋卡的已索引與知識庫數、搜尋狀態 API 與搜尋資料庫的實際文件數都等於文件數。
 
 ## Backlog
 
 - `reader-view`：從訂閱詳情與記錄進入閱讀頁的入口，以及發布者連結實際點回訂閱詳情。
 - `docs-search`：搜尋索引筆數與知識庫不一致（已索引 N 份／知識庫 M 份）時的提示。
-- `docs-search-normalization`：沒有流程；正規化、地區詞與原文標示在 `tests/domain/search/managed-transcript-search.real-engine.test.ts` 與 `tests/domain/search/` 的單元測試。外置詞庫的缺檔、非 UTF-8、格式錯誤與引擎版本不符，整理成使用資源副本的參數化 smoke，不放進一般文件流程。
+- `docs-search-normalization`：沒有流程；正規化、地區詞與原文標示在 `tests/domain/search/sqlite-search-backend.test.ts` 與 `tests/domain/search/` 的單元測試。外置詞庫的缺檔、非 UTF-8、格式錯誤與資料庫打不開，整理成使用資源副本的參數化 smoke，不放進一般文件流程。
 - `reader-links`：按住修飾鍵時的游標與實線底線、捲動時網址卡片消失、桌面版把網址交給系統瀏覽器（`setWindowOpenHandler` 只交出 http／https）。

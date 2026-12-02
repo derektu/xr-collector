@@ -35,13 +35,5 @@
         "installedExecutable": "deno.exe"
       }
     }
-  },
-  "windowsCrt": {
-    "fileName": "vcruntime140.dll",
-    "bytes": 119888,
-    "sha256": "642ae52687a7a6bfb03d0b20dc7e07f4b11ceca634f7eb7ba184d6711ab51a51",
-    "fileVersion": "14.40.33816.0",
-    "signerSubject": "CN=Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
-    "signerThumbprint": "19FAC08D74CA905CEC066C597708A16148C8FCD5"
   }
 }

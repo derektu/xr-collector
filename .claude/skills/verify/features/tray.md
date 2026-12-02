@@ -10,7 +10,7 @@ macOS 選單列與 Windows 系統匣的 XR Collector 圖示，以及主視窗的
 - `tray-open`：從選單開啟主視窗、工作頁與記錄頁；Windows 左鍵點圖示開啟視窗；macOS 點 Dock 圖示也叫出視窗（登入自啟時等啟動完成後才會）；頁面不重新載入。
 - `tray-hint`：Windows 第一次關閉視窗的提示，每台裝置只出現一次；macOS 不提示。
 - `tray-second-launch`：視窗隱藏時手動再啟動一次，叫出原本視窗，runtime instanceId 不變；OS 登入自啟形式的第二次啟動保持隱藏，見 [登入自啟](login-startup.md)。
-- `tray-quit`：從選單結束，程序與 Meilisearch 都結束，未完成的工作下次啟動接續。
+- `tray-quit`：從選單結束，App 的程序都結束，未完成的工作下次啟動接續。
 
 ## How to get to it (user POV)
 
@@ -46,7 +46,7 @@ Preconditions:
 
 ## Regression flows
 
-- `tray`：斷言 `tray-menu`、`tray-hide`、`tray-actions`、`tray-open`、`tray-hint`、`tray-second-launch`、`tray-quit`。閒置選單的圖示、項目與順序、自動檢查勾選，關閉後隱藏且 Agent API 的 instanceId 不變、隱藏時立即檢查的圖示序列與文件數、自動檢查的切換、經 API 關閉自動檢查與開始檢查時畫出的選單自己更新、閒置 10 秒不讀狀態、工作／記錄／開啟的頁面且沒有重新載入、提示只出現一次（重新啟動後也不再出現）、第二次啟動叫出原視窗、檢查中結束後 Meilisearch 也結束且重啟後接續完成。選單文字在 tests/desktop/electron/tray/tray-menu.test.ts。Desktop 流程，視窗隱藏時以 App 的顯示紀錄判斷；TRAY-D2、TRAY-D5、TRAY-D6、TRAY-D7 以 --visible 再核對畫面上的視窗。
+- `tray`：斷言 `tray-menu`、`tray-hide`、`tray-actions`、`tray-open`、`tray-hint`、`tray-second-launch`、`tray-quit`。閒置選單的圖示、項目與順序、自動檢查勾選，關閉後隱藏且 Agent API 的 instanceId 不變、隱藏時立即檢查的圖示序列與文件數、自動檢查的切換、經 API 關閉自動檢查與開始檢查時畫出的選單自己更新、閒置 10 秒不讀狀態、工作／記錄／開啟的頁面且沒有重新載入、提示只出現一次（重新啟動後也不再出現）、第二次啟動叫出原視窗、檢查中結束後沒有留下命令列含有 run 目錄的程序，且重啟後接續完成。選單文字在 tests/desktop/electron/tray/tray-menu.test.ts。Desktop 流程，視窗隱藏時以 App 的顯示紀錄判斷；TRAY-D2、TRAY-D5、TRAY-D6、TRAY-D7 以 --visible 再核對畫面上的視窗。
 - `notification-clicks`：斷言 `tray-menu`、`tray-open` 的 attention 優先圖示、需處理子選單、點通知顯示隱藏的視窗及訂閱入口；移除最後一筆後清除。Desktop 流程，聚焦與最小化還原以 --visible 驗證。
 
 ## Backlog

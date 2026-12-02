@@ -179,8 +179,7 @@ describe('documents HTTP contract', () => {
     await writeDocument(root, { videoId: 'available01', publisherId: 'UC-a', collectedAt: '2026-10-01T00:00:00.000Z' });
     const vault = new MarkdownVault(new VaultFileWriter(root, PRODUCT_SOURCES));
     const backend: SearchBackend = {
-      initialize: async () => { throw new Error('engine stopped'); },
-      count: async () => 0, isCurrent: async () => false, replaceAll: async () => undefined,
+      count: async () => 0, isCurrent: async () => { throw new Error('engine stopped'); }, replaceAll: async () => undefined,
       upsert: async () => undefined, remove: async () => undefined, search: async () => { throw new Error('unused'); },
     };
     const search = new ManagedTranscriptSearch(backend, async () => [], recordingLog());
@@ -205,7 +204,6 @@ describe('documents HTTP contract', () => {
     const vault = new MarkdownVault(new VaultFileWriter(root, PRODUCT_SOURCES));
     const indexed = new Map<string, SavedDocument>();
     const backend: SearchBackend = {
-      initialize: async () => undefined,
       count: async () => indexed.size,
       isCurrent: async (documents) => documents.length === indexed.size,
       replaceAll: async (documents) => { indexed.clear(); for (const document of documents) indexed.set(document.id, document); },

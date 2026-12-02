@@ -7,7 +7,6 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { checkDeveloperIdIdentity, loadMacSigningConfiguration } from './mac-signing.mjs';
 import { probePhysicalHost } from '../lib/physical-host.mjs';
-import { prepareMeilisearch } from '../runtime/prepare-meilisearch.mjs';
 import { prepareRuntimeCommand } from '../runtime/runtime-cache.mjs';
 import { prepareRuntimeDependencies } from '../runtime/runtime-dependencies.mjs';
 
@@ -123,25 +122,16 @@ async function checkInstalledDependencies({ root }) {
 }
 
 async function checkRuntimeCache({ target, dependencies }) {
-  const pieces = [
-    { name: 'yt-dlp and Deno', prepare: (outputDir) => (dependencies.prepareRuntimeDependencies ?? prepareRuntimeDependencies)({ target, cacheOnly: true, outputDir }) },
-    { name: 'Meilisearch', prepare: (runtimeRoot) => (dependencies.prepareMeilisearch ?? prepareMeilisearch)({ target, cacheOnly: true, runtimeRoot }) },
-  ];
-  const ready = [];
-  const absent = [];
-  for (const piece of pieces) {
-    // The cache-only install validates the cached entry exactly as packaging does, into a scratch directory.
-    const scratch = await mkdtemp(path.join(tmpdir(), 'xr-build-doctor-'));
-    try {
-      await quietly(() => piece.prepare(scratch));
-      ready.push(piece.name);
-    } catch {
-      absent.push(piece.name);
-    } finally { await rm(scratch, { recursive: true, force: true }); }
-  }
   const label = 'Runtime cache';
-  if (absent.length === 0) return ok(label, `${ready.join(', ')} prepared`);
-  return note(label, `not prepared: ${absent.join(', ')}`, prepareRuntimeCommand(target));
+  const pieces = 'yt-dlp and Deno';
+  // The cache-only install validates the cached entry exactly as packaging does, into a scratch directory.
+  const scratch = await mkdtemp(path.join(tmpdir(), 'xr-build-doctor-'));
+  try {
+    await quietly(() => (dependencies.prepareRuntimeDependencies ?? prepareRuntimeDependencies)({ target, cacheOnly: true, outputDir: scratch }));
+    return ok(label, `${pieces} prepared`);
+  } catch {
+    return note(label, `not prepared: ${pieces}`, prepareRuntimeCommand(target));
+  } finally { await rm(scratch, { recursive: true, force: true }); }
 }
 
 async function checkMacSigning({ root, run, dependencies }) {

@@ -4,10 +4,10 @@ import path from 'node:path';
 export const RUNTIME_CACHE_ENV = 'XR_COLLECTOR_RUNTIME_CACHE';
 
 /**
- * Per-user cache of pinned runtime inputs (yt-dlp/Deno archives and the Meilisearch release
- * asset), shared by every checkout and worktree on this machine. Entries are keyed by pin SHA-256
- * or version, so different pins never share an entry. The packaged and development App
- * never read this cache; they run the copies installed in `resources/bin`.
+ * Per-user cache of the pinned yt-dlp/Deno archives, shared by every checkout and worktree on this
+ * machine. Entries are keyed by pin SHA-256, so different pins never share an entry. The
+ * packaged and development App never read this cache; they run the copies installed in
+ * `resources/bin`.
  */
 export function runtimeCacheRoot(environment = process.env, platform = process.platform, home = homedir()) {
   const override = environment[RUNTIME_CACHE_ENV];

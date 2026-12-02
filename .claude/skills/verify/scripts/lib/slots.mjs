@@ -115,29 +115,31 @@ export function slotPool({ name, dir, slots, waitMs, busyHint }) {
 const LOCKS = path.join(os.homedir(), '.xr-collector');
 
 /**
- * Verify runs: ports 7250–7289 in the port registry (xr-collector — verify slot N), four per slot:
- * UI/API, Meilisearch, Agent API, synthetic feeds. Ten slots let two or three tickets each run flows
+ * Verify runs: ports 7250–7289 in the port registry (xr-collector — verify slot N), a block of four
+ * per slot starting at its base: UI/API at base, Agent API at base + 2, synthetic feeds at base + 3;
+ * base + 1 is reserved and unused. Ten slots let two or three tickets each run flows
  * with --jobs 3 and still leave one for a manual launch. A launch waits up to ten minutes for a slot.
  */
 export const VERIFY_POOL = slotPool({
   name: 'verify',
   dir: path.join(LOCKS, 'verify-slots'),
   slots: Array.from({ length: 10 }, (_, slot) => 7250 + slot * 4).map((base, slot) => ({
-    slot, ui: base, search: base + 1, agent: base + 2, feeds: base + 3,
+    slot, ui: base, agent: base + 2, feeds: base + 3,
   })),
   waitMs: 10 * 60_000,
   busyHint: 'end a leftover run with verify.mjs stop --run <runDir>',
 });
 
 /**
- * Dev instances that a person opens to try a ticket (scripts/dev.mjs): six slots of three ports in
- * the port registry (xr-collector — dev slot N): UI/API, Meilisearch, Agent API. A start never
+ * Dev instances that a person opens to try a ticket (scripts/dev.mjs): six blocks of three ports in
+ * the port registry (xr-collector — dev slot N): UI/API at base, Agent API at base + 2; base + 1 is
+ * reserved and unused. A start never
  * waits: a busy pool means some worktree left an instance running.
  */
 export const DEV_POOL = slotPool({
   name: 'dev',
   dir: path.join(LOCKS, 'dev-slots'),
-  slots: [7311, 7314, 7317, 7330, 7333, 7336].map((base, slot) => ({ slot, ui: base, search: base + 1, agent: base + 2 })),
+  slots: [7311, 7314, 7317, 7330, 7333, 7336].map((base, slot) => ({ slot, ui: base, agent: base + 2 })),
   waitMs: 0,
   busyHint: 'stop an instance a worktree no longer needs with node scripts/dev.mjs stop in that worktree',
 });

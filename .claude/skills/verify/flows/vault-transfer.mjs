@@ -78,8 +78,7 @@ export async function run({ instance, page, openPage, record, waitFor }) {
     expect(await page.locator('.document-row').count() === count, '搜尋可找到所有文件');
     const state = await instance.state();
     expect(vaultIds(state).length === count, `Vault 實際保存 ${count} 份文件`, { id: `vault.count.${count}`, expected: count, actual: vaultIds(state).length });
-    const index = state.index.indexes?.find((entry) => entry.uid === 'documents');
-    expect(index?.numberOfDocuments === count, '搜尋索引筆數一致', { id: `index.count.${count}`, expected: count, actual: index?.numberOfDocuments });
+    expect(state.index.documents === count, '搜尋索引筆數一致', { id: `index.count.${count}`, expected: count, actual: state.index.documents ?? state.index });
     await button('documents-search').fill('');
     await settings();
   };

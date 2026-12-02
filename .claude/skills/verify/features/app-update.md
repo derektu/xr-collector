@@ -31,7 +31,7 @@ Preconditions: 共用狀態用 Web 合成 instance、`vault: 'none'`；verificat
 4. feed 改為 `0.1.2` 並檢查，確認 ready `0.1.1` 與「下載 0.1.2」並存。
 5. 以已開啟 Vault 的 instance 從文件頁點側欄的更新入口，再送出原生 `update` 導覽訊號；兩者都等「關於」內的更新面板掛載後才捲入可視範圍，普通「設定」入口仍停在頁首。
 6. 側欄 `data-phase` 依序為 downloading、ready、installing（「下載中 n%／可安裝／安裝中」，available 為「有新版本」）；可安裝時更新入口是 `nav-item`、緊接在 `nav-trash` 上方。點套用後進 installing，畫面沒有任何更新按鈕；再以 `0.1.2` 重新啟動，`lastAttempt` 記為 `installed`，沒有更新的側欄沒有更新入口也不顯示版本。錯誤狀態不顯示更新入口。
-7. 打包驗收以私有固定 feed、獨立 appId／profile／Vault／port 驗 `0.1.0 → 0.1.1`：Mac ARM64 與 Windows x64 各驗中文精簡與官方引擎、A 工作安全停止、B 回報版本/buildId、原 profile/Vault 保留。這是原生證據，不能由 Web fixture 取代。系統匣角標與選單文字見 [tray.md](tray.md) 的 `tray-menu`；自動檢查排程由 update-check-scheduler 單元測試保護，打包時確認。打包方式見 [docs/update-source.md](../../../../docs/update-source.md) 的「驗收身分」。
+7. 打包驗收以私有固定 feed、獨立 appId／profile／Vault／port 驗 `0.1.0 → 0.1.1`：Mac ARM64 與 Windows x64 各驗中文精簡搜尋、A 工作安全停止、B 回報版本/buildId、原 profile/Vault 保留。這是原生證據，不能由 Web fixture 取代。系統匣角標與選單文字見 [tray.md](tray.md) 的 `tray-menu`；自動檢查排程由 update-check-scheduler 單元測試保護，打包時確認。打包方式見 [docs/update-source.md](../../../../docs/update-source.md) 的「驗收身分」。
 
 ## Gotchas
 

@@ -38,8 +38,6 @@ mac:
       to: bin/deno
     - from: resources/bin/mac/runtime-dependencies.json
       to: bin/runtime-dependencies.json
-    - from: resources/bin/mac/meilisearch
-      to: bin/meilisearch
     - from: .local/package-resources/build-info.json
       to: build-info.json
 win:
@@ -56,7 +54,7 @@ win:
       to: search
     - from: resources/bin/win
       to: bin
-      filter: ['*.exe', 'vcruntime140.dll', 'runtime-dependencies.json', 'yt-dlp/**/*']
+      filter: ['*.exe', 'runtime-dependencies.json', 'yt-dlp/**/*']
     - from: .local/package-resources/build-info.json
       to: build-info.json
 nsis:

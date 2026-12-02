@@ -13,9 +13,6 @@ import { JobManager } from '../../../src/domain/jobs/job-manager.js';
 import { windowsPowerShellEnvironment } from '../../../scripts/lib/windows-powershell.mjs';
 import { memoryJobRecords } from '../../../src/app/runtime/job-records.js';
 import { UnavailableTranscriptSearch, ManagedTranscriptSearch } from '../../../src/domain/search/managed-transcript-search.js';
-import { MeilisearchBackend } from '../../../src/domain/search/meilisearch-backend.js';
-import { loadSearchLexicon } from '../../../src/domain/search/search-lexicon.js';
-import { startMeilisearchProcess } from '../../../src/domain/search/meilisearch-process.js';
 import { createHttpApp } from '../../../src/transport/server/app.js';
 import { startAgentAccess, acceptsBearer } from '../../support/agent-access.js';
 import { MarkdownVault } from '../../../src/domain/vault/documents/markdown-vault.js';
@@ -23,7 +20,7 @@ import type { CapturedTranscript } from '../../../src/domain/sources/youtube/ada
 import { youtubePlugin } from '../../../src/domain/sources/youtube/server.js';
 import { transcriptDocument } from '../../../src/domain/sources/youtube/server.js';
 import { zipEntries } from '../../support/package-fixtures.js';
-import { bundledMeilisearch, REAL_ENGINE_TAG } from '../../support/real-engine.js';
+import { openSearchBackend } from '../../support/search.js';
 import { VaultFileWriter } from '../../../src/domain/vault/vault-files.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';
 import { subscriptionCollection } from '../../support/subscription-collection.js';
@@ -156,7 +153,7 @@ describe('Agent authenticated HTTP access', () => {
 
   it('reports incomplete indexing while browse/read remain available', async () => {
     const { collector } = await fixture();
-    const backend = { initialize: vi.fn(), count: vi.fn(), isCurrent: vi.fn(), replaceAll: vi.fn(), upsert: vi.fn(), remove: vi.fn(), search: vi.fn() };
+    const backend = { count: vi.fn(), isCurrent: vi.fn(), replaceAll: vi.fn(), upsert: vi.fn(), remove: vi.fn(), search: vi.fn() };
     const search = new ManagedTranscriptSearch(backend, async () => [], recordingLog());
     const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector, search, agentAuthorize: acceptsBearer('secret') });
     cleanup.push(() => app.close());
@@ -170,13 +167,12 @@ describe('Agent authenticated HTTP access', () => {
     expect(backend.search).not.toHaveBeenCalled();
   });
 
-  it('serves the platform-neutral HTTP contract and keeps credentials across restart', { tags: [REAL_ENGINE_TAG] }, async () => {
+  it('serves the platform-neutral HTTP contract and keeps credentials across restart', async () => {
     const { root, vault, collector } = await fixture();
-    const lexiconPath = path.resolve('resources/search/coct-main.txt');
-    const engine = await startMeilisearchProcess({ binaryPath: bundledMeilisearch, databasePath: path.join(root, 'search') });
-    cleanup.push(() => engine.close());
+    const backend = await openSearchBackend(path.join(root, 'search.sqlite'));
+    cleanup.push(() => backend.close());
     const search = new ManagedTranscriptSearch(
-      new MeilisearchBackend({ sources: PRODUCT_SOURCES, baseUrl: engine.url, apiKey: engine.apiKey, lexicon: await loadSearchLexicon(lexiconPath) }),
+      backend,
       async () => Promise.all((await vault.list()).map((d) => collector.read(d.id))),
       recordingLog(),
     );

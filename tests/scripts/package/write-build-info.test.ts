@@ -20,7 +20,7 @@ async function fixture() {
   await exec('git', ['add', '.'], { cwd: root });
   await exec('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'fixture'], { cwd: root });
   await mkdir(path.join(root, 'resources', 'bin', 'mac'), { recursive: true });
-  await writeFile(path.join(root, 'resources', 'bin', 'mac', 'meilisearch-build.json'), JSON.stringify({ target: 'darwin-arm64' }));
+  await writeFile(path.join(root, 'resources', 'bin', 'mac', 'runtime-dependencies.json'), JSON.stringify({ target: 'darwin-arm64' }));
   return root;
 }
 
@@ -60,7 +60,7 @@ describe('build information producer', () => {
     const root = path.join(parent, 'dist', 'copy');
     await mkdir(path.join(root, 'resources', 'bin', 'mac'), { recursive: true });
     await writeFile(path.join(root, 'package.json'), JSON.stringify({ name: 'xr-collector', version: '0.8.0' }));
-    await writeFile(path.join(root, 'resources', 'bin', 'mac', 'meilisearch-build.json'), JSON.stringify({ target: 'darwin-arm64' }));
+    await writeFile(path.join(root, 'resources', 'bin', 'mac', 'runtime-dependencies.json'), JSON.stringify({ target: 'darwin-arm64' }));
     await expect(createBuildInfo({ projectRoot: root, kind: 'packaged', target: 'darwin-arm64' },
       { environment: { platform: 'darwin', arch: 'arm64' } })).rejects.toThrow(/actual clean Git/u);
     expect(await createBuildInfo({ projectRoot: root, kind: 'development' })).toMatchObject({ commit: null, sourceDirty: null });
@@ -83,7 +83,7 @@ describe('build information producer', () => {
     const first = await createBuildInfo(options, { environment });
     const second = await createBuildInfo(options, { environment });
     expect(first.buildId).not.toBe(second.buildId);
-    await writeFile(path.join(root, 'resources', 'bin', 'mac', 'meilisearch-build.json'), JSON.stringify({ target: 'win32-x64' }));
+    await writeFile(path.join(root, 'resources', 'bin', 'mac', 'runtime-dependencies.json'), JSON.stringify({ target: 'win32-x64' }));
     await expect(createBuildInfo(options, { environment })).rejects.toThrow(/runtime target does not match/u);
   });
 });

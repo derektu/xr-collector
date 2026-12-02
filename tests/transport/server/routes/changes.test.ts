@@ -120,7 +120,7 @@ async function start(options: { vault?: boolean } = {}) {
       }) },
       channelSource: { resolve: async () => CHANNEL, listVideos: async (_channel, page) => listed.slice(page.offset, page.offset + page.limit) },
       pacing: [pacing],
-      searchBinary: 'unused', searchLexicon: 'unused', searchData: path.join(root, 'search'), exportFolder: path.join(outside, 'exports'), backupFolder: path.join(outside, 'backups'),
+      searchLexicon: 'unused', searchData: path.join(root, 'search'), exportFolder: path.join(outside, 'exports'), backupFolder: path.join(outside, 'backups'),
       createSearch: async (_root, statusChanged) => { search.statusChanged = statusChanged; return { search, close: async () => undefined }; },
     }),
     updates,

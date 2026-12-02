@@ -1,9 +1,9 @@
 name: CI
 
-# The pull request gate: unit and integration tests, including the real-engine cases, typecheck and
-# build on a Mac, plus the verify skill's own tests when the change touches its scripts. Windows,
-# the E2E flows, the startup check and packaging run in nightly.yml. A change to Markdown alone does
-# not run the gate; the Agent skill is Markdown that tests read, so it runs the gate like code.
+# The pull request gate: unit and integration tests, typecheck and build on a Mac, plus the verify
+# skill's own tests when the change touches its scripts. Windows, the E2E flows, the startup check
+# and packaging run in nightly.yml. A change to Markdown alone does not run the gate; the Agent
+# skill is Markdown that tests read, so it runs the gate like code.
 on:
   push:
     branches: [main]
@@ -36,10 +36,6 @@ jobs:
           cache: npm
       - name: Install locked dependencies
         run: npm ci
-      - name: Install pinned runtimes for the real-engine tests
-        uses: ./.github/actions/pinned-runtimes
-        with:
-          prepare: npm run download:runtime
       - name: Test, typecheck, and build
         run: npm run verify
       - name: Test the verify skill when its scripts or tests changed

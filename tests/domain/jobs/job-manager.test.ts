@@ -104,7 +104,7 @@ function setup(options: { limits?: Partial<JobLimits>; records?: JobRecords; sto
   const subs = new SubscriptionRecorder();
   const source = new ControlledSource();
   const search = {
-    index: vi.fn(async () => { if (options.failIndex) throw new Error('meilisearch down'); }),
+    index: vi.fn(async () => { if (options.failIndex) throw new Error('search down'); }),
   };
   const records = options.records ?? memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog() });
   const store = options.store ?? records.jobs;

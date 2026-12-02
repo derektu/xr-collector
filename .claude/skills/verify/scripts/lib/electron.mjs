@@ -23,9 +23,7 @@
 // - When the app quits, Node keeps the process alive while the inspector Playwright attached is
 //   still connected and prints "Debugger ending on …"; on Windows Playwright's close() never
 //   disconnects it, so the app has finished its own shutdown but the process stays. That line is
-//   the signal to end the process tree. Meilisearch of the run must be gone by then. On Windows it
-//   is gone at that point even when the app's shutdown skips stopping it, so there this shows that
-//   no engine is left behind; that the app stops the engine itself shows on macOS.
+//   the signal to end the process tree.
 import { spawn } from 'node:child_process';
 import { createWriteStream, existsSync } from 'node:fs';
 import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises';
@@ -37,7 +35,7 @@ import { LOADED, watchErrors } from './drive.mjs';
 import { writeFailureResult } from './failure.mjs';
 import { abandonRun, createRun, terminateRun, writeJsonAtomic } from './instance.mjs';
 import { VERIFY_POOL } from './slots.mjs';
-import { endWindowsTree, processTable, programName, WINDOWS } from './platform.mjs';
+import { endWindowsTree, processTable, WINDOWS } from './platform.mjs';
 import { desktopTarget, requireTarget } from './target.mjs';
 import { raceWithTimeout, waitFor } from './wait.mjs';
 
@@ -70,15 +68,12 @@ async function captureThroughElectron(app, window) {
   };
 }
 
-/** The run's Meilisearch processes still running. */
-const runSearch = (runDir) => processTable().filter((entry) => programName(entry.executable ?? '') === 'meilisearch' && entry.command.includes(runDir));
-
 /**
  * The processes whose command line mentions the run folder once the app has quit, before the run
  * ends anything itself: what the app left behind. Electron's helper processes take a moment to exit
  * after the app, so the list is read again until it is empty or the bound passes.
  */
-async function leftBehind(runDir) {
+export async function leftBehind(runDir) {
   const mentioning = () => processTable().filter((entry) => entry.command.includes(runDir)).map((entry) => `${entry.pid} ${entry.command}`);
   return waitFor(() => (mentioning().length ? null : []), 'the app\'s processes ended', { timeout: 10_000 }).catch(() => mentioning());
 }
@@ -86,11 +81,10 @@ async function leftBehind(runDir) {
 /**
  * Quits the app through Playwright's close(), which runs the app's own shutdown with its window
  * still open. On Windows, once the app reports that only the inspector keeps it alive, its process
- * tree is ended (see the top of this file). The app must stop the run's Meilisearch itself: an app
- * that neither quits nor reaches that point within QUIT_TIMEOUT, or quits with the run's Meilisearch
- * still running, is an error marked `quitFailure`.
+ * tree is ended (see the top of this file). An app that neither quits nor reaches that point within
+ * QUIT_TIMEOUT is an error marked `quitFailure`.
  */
-async function quit({ app, child, debuggerWait }, runDir) {
+async function quit({ app, child, debuggerWait }) {
   // An app that already quit on its own (the tray menu's 結束) has nothing left to close; Playwright
   // has released its handle by then, so the process is the one kept from the launch.
   if (child.exitCode !== null || child.signalCode !== null) return;
@@ -99,19 +93,9 @@ async function quit({ app, child, debuggerWait }, runDir) {
     closing.then(() => 'closed'), ...(WINDOWS ? [debuggerWait.then(() => 'debugger')] : []),
   ], QUIT_TIMEOUT, 'timeout');
   if (outcome === 'timeout') throw Object.assign(new Error(`The app did not quit within ${QUIT_TIMEOUT / 1000} seconds`), { quitFailure: true });
-  let search;
   if (outcome === 'debugger') {
-    // Ending the tree ends Meilisearch too, so what the app left running is read first.
-    search = runSearch(runDir);
     endWindowsTree(app.process().pid);
     await closing.catch(() => undefined);
-  } else {
-    // The app waits for Meilisearch to exit; the bound covers only the process table catching up.
-    search = await waitFor(() => { const left = runSearch(runDir); return left.length ? null : left; }, 'Meilisearch ended with the app', { timeout: 10_000 })
-      .catch(() => runSearch(runDir));
-  }
-  if (search.length) {
-    throw Object.assign(new Error(`The app exited with Meilisearch still running (PID ${search.map((entry) => entry.pid).join(', ')})`), { quitFailure: true });
   }
 }
 
@@ -239,7 +223,7 @@ export async function launchElectron({
     Object.assign(record.target, await current.app.evaluate(({ app }) => ({ version: app.getVersion(), arch: process.arch })));
     recordApp(record, current);
   } catch (error) {
-    try { if (current) await quit(current, runDir); } catch { /* already closed */ }
+    try { if (current) await quit(current); } catch { /* already closed */ }
     if (current) record.appPid = current.child.pid;
     await terminateRun(record).catch(() => undefined);
     abandonRun({ runDir, ports, evidence });
@@ -297,12 +281,12 @@ export async function launchElectron({
     },
     /** Quits through the app's own shutdown path and starts again with the same profile. */
     async relaunch() {
-      await quit(current, runDir); await terminateRun(record); current = await start();
+      await quit(current); await terminateRun(record); current = await start();
       recordApp(record, current);
       return current;
     },
     /**
-     * Quits, ends whatever the app left running (a Meilisearch after an Electron crash), copies the
+     * Quits, ends whatever the app left running, copies the
      * app's output into the evidence folder, releases the slot. An app that did not quit in time is
      * ended all the same, and close then throws, so the flow reports it. Resolves with `leftovers`:
      * the processes mentioning the run that were still running after the app quit, before the run
@@ -312,7 +296,7 @@ export async function launchElectron({
       let failure = null;
       let leftovers = [];
       try {
-        await quit(current, runDir);
+        await quit(current);
         leftovers = await leftBehind(runDir);
       } catch (error) { if (error.quitFailure) failure = error; }
       await terminateRun(record);

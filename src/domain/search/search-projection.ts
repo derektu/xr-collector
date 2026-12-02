@@ -1,26 +1,32 @@
 import { createHash } from 'node:crypto';
-import { readdir, rm } from 'node:fs/promises';
+import { mkdir, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { pidFilePath } from './meilisearch-process.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
 
-export const SEARCH_INDEX_VERSION = 1;
+export const SEARCH_INDEX_VERSION = 2;
+
+export interface SearchDataFiles {
+  database: string;
+  state: string;
+}
 
 function vaultPrefix(searchData: string, vaultRoot: string): string {
   return `${path.resolve(searchData)}-${createHash('sha256').update(vaultRoot).digest('hex').slice(0, 16)}`;
 }
 
-export function searchDatabasePath(searchData: string, vaultRoot: string): string {
-  return `${vaultPrefix(searchData, vaultRoot)}-v${SEARCH_INDEX_VERSION}`;
+export function searchDataFiles(searchData: string, vaultRoot: string): SearchDataFiles {
+  const base = `${vaultPrefix(searchData, vaultRoot)}-v${SEARCH_INDEX_VERSION}`;
+  return { database: `${base}.sqlite`, state: `${base}-state.json` };
 }
 
-export async function prepareSearchDatabase(options: { searchData: string; vaultRoot: string; log: LogWriter }): Promise<string> {
-  const databasePath = searchDatabasePath(options.searchData, options.vaultRoot);
+export async function prepareSearchData(options: { searchData: string; vaultRoot: string; log: LogWriter }): Promise<SearchDataFiles> {
+  const files = searchDataFiles(options.searchData, options.vaultRoot);
   const prefix = vaultPrefix(options.searchData, options.vaultRoot);
-  const current = new Set([databasePath, `${databasePath}-state.json`, pidFilePath(databasePath)].map((entry) => path.basename(entry)));
+  const current = new Set([files.database, `${files.database}-wal`, `${files.database}-shm`, files.state].map((entry) => path.basename(entry)));
   const prefixName = path.basename(prefix);
   const directory = path.dirname(prefix);
-  const others = (await readdir(directory).catch(() => [] as string[]))
+  await mkdir(directory, { recursive: true });
+  const others = (await readdir(directory))
     .filter((name) => !current.has(name) && name.startsWith(`${prefixName}-`))
     .map((name) => path.join(directory, name));
   try {
@@ -28,5 +34,5 @@ export async function prepareSearchDatabase(options: { searchData: string; vault
   } catch (error) {
     options.log.write({ level: 'warn', source: 'search', message: 'Unable to delete the search data of other index versions', error });
   }
-  return databasePath;
+  return files;
 }

@@ -104,12 +104,14 @@ it('reports the runtime cache and Mac signing state without failing on either', 
   const results = await check('darwin-arm64', {
     report: true,
     overrides: {
-      prepareRuntimeDependencies: async ({ outputDir }: { outputDir: string }) => { prepared.push(outputDir); },
-      prepareMeilisearch: async () => { throw new Error('Meilisearch 1.53.2 for darwin-arm64 is missing from the runtime cache'); },
+      prepareRuntimeDependencies: async ({ outputDir }: { outputDir: string }) => {
+        prepared.push(outputDir);
+        throw new Error('Pinned deno 2.9.6 archive for darwin-arm64 is missing from the runtime cache');
+      },
     },
   });
   expect(byLabel(results, 'Runtime cache')).toMatchObject({
-    status: 'note', detail: 'not prepared: Meilisearch', fix: 'npm run prepare:runtime -- mac',
+    status: 'note', detail: 'not prepared: yt-dlp and Deno', fix: 'npm run prepare:runtime -- mac',
   });
   expect(prepared[0]).not.toContain(path.join('resources', 'bin'));
   expect(byLabel(results, 'Mac Developer ID')).toMatchObject({ status: 'note', detail: expect.stringContaining('ad-hoc') });
@@ -118,12 +120,11 @@ it('reports the runtime cache and Mac signing state without failing on either', 
     report: true,
     overrides: {
       prepareRuntimeDependencies: async () => undefined,
-      prepareMeilisearch: async () => undefined,
       access: async () => undefined,
       loadMacSigningConfiguration: async () => { throw new Error('Signing environment is missing APPLE_TEAM_ID.'); },
     },
   });
-  expect(byLabel(ready, 'Runtime cache')).toMatchObject({ status: 'ok', detail: 'yt-dlp and Deno, Meilisearch prepared' });
+  expect(byLabel(ready, 'Runtime cache')).toMatchObject({ status: 'ok', detail: 'yt-dlp and Deno prepared' });
   expect(byLabel(ready, 'Mac Developer ID')).toMatchObject({ status: 'missing', detail: 'Signing environment is missing APPLE_TEAM_ID.' });
 
   const signing = (checkDeveloperIdIdentity: () => Promise<unknown>, tools = MAC_TOOLS) => check('darwin-arm64', {
@@ -131,7 +132,6 @@ it('reports the runtime cache and Mac signing state without failing on either', 
     tools,
     overrides: {
       prepareRuntimeDependencies: async () => undefined,
-      prepareMeilisearch: async () => undefined,
       access: async () => undefined,
       loadMacSigningConfiguration: async () => ({ teamId: 'ABCDE12345' }),
       checkDeveloperIdIdentity,
@@ -150,7 +150,7 @@ it('reports the runtime cache and Mac signing state without failing on either', 
 
   const windows = await check('win32-x64', {
     report: true,
-    overrides: { prepareRuntimeDependencies: async () => undefined, prepareMeilisearch: async () => undefined },
+    overrides: { prepareRuntimeDependencies: async () => undefined },
   });
   expect(statuses(windows)).toEqual({
     Host: 'ok', Node: 'ok', npm: 'ok', Git: 'ok', 'npm dependencies': 'ok', 'Runtime cache': 'ok',
@@ -170,7 +170,6 @@ it.skipIf(process.platform === 'win32')('prints the path, holder and delete comm
     report: true,
     overrides: {
       prepareRuntimeDependencies: async () => undefined,
-      prepareMeilisearch: async () => undefined,
       access: async () => undefined,
       loadMacSigningConfiguration: async () => ({ teamId: 'ABCDE12345' }),
       checkDeveloperIdIdentity: (configuration: object) => checkDeveloperIdIdentity(configuration, {

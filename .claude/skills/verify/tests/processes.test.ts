@@ -1,6 +1,6 @@
 // Guards the user's processes and the developer.
 // stop ends only the run's own program: the PID run.json records, with the processes of its group
-// (Meilisearch is one), and only while that PID's command line carries the run marker. Processes
+// (the programs it starts), and only while that PID's command line carries the run marker. Processes
 // that merely mention the marker or the run folder keep running, and a recorded PID that now
 // belongs to another program is refused.
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -40,7 +40,7 @@ describe.skipIf(process.platform === 'win32')('stop with real processes', () => 
     // The log exists before `tail -f` opens it; a missing file would end `tail` on its own.
     mkdirSync(runDir, { recursive: true });
     writeFileSync(path.join(runDir, 'server.log'), '');
-    // The server leads its group and starts a child, as server.mts starts Meilisearch.
+    // The server leads its group and starts a child, as server.mts starts yt-dlp.
     const server = start('sh', ['-c', `"${process.execPath}" -e '${IDLE}' & sleep 60`, 'server.mts', runMarker(runDir)], { detached: true });
     const decoys = [
       start(process.execPath, ['-e', IDLE, 'flow.mjs', runMarker(runDir)], { detached: true }),
