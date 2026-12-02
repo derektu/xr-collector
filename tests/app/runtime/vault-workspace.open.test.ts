@@ -255,8 +255,8 @@ it('opens a Vault whose search index is already current without rebuilding it, a
 
 it('opens a Vault whose document folder cannot be read, answers lists with vault_invalid and reports search as failed', async () => {
   const context = await setup('A');
-  await rm(path.join(context.source, 'documents'), { recursive: true });
-  await writeFile(path.join(context.source, 'documents'), 'a file where the folder belongs');
+  await rm(path.join(context.source, 'documents/youtube'), { recursive: true });
+  await writeFile(path.join(context.source, 'documents/youtube'), 'a file where the folder belongs');
 
   const workspace = await open(context, { searchLexicon: bundledLexicon, appSearch: true });
 
