@@ -140,9 +140,9 @@ export function publishedDate(publishedAt: string | null): string | null {
   return Number.isNaN(date.getTime()) ? null : localDate(date);
 }
 
-export function publishedLabel(publishedAt: string | null): string {
+export function publishedLabel(publishedAt: string | null): string | null {
   const date = publishedDate(publishedAt);
-  return date ? `發布 ${date}` : '發布日期未知';
+  return date ? `發布 ${date}` : null;
 }
 
 export function collectedShortLabel(collectedAt: string): string {

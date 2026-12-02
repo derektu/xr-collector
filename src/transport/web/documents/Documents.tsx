@@ -245,7 +245,7 @@ export function Documents({ state, offline, scroller, onState, onOpen, onNavigat
           <span className="document-meta">
             <span className="source-tag">{sourceTag(declarations, document)}</span>
             {isNote(document) ? <span className="document-collected">{createdShortLabel(document.collectedAt)}</span> : <>
-              <span className={document.publishedAt ? 'document-date' : 'document-date unknown'}>{publishedLabel(document.publishedAt)}</span>
+              {publishedLabel(document.publishedAt) ? <span className="document-date">{publishedLabel(document.publishedAt)}</span> : null}
               <span className="document-collected">{collectedShortLabel(document.collectedAt)}</span>
             </>}
           </span>
