@@ -1,18 +1,6 @@
 # 程式規範
 
-repo 裡的程式碼就是下一個 agent 的範本：留下的權宜寫法會被當成慣例照抄。所以規則盡量放進讓錯誤寫不出來的檢查，文字規範是最後的選擇。
-
-## 規則放在哪一層
-
-由可靠到不可靠：
-
-1. **API 與架構**：只開放正確的介面、用型別排除不合法的狀態。
-2. **靜態檢查**：型別、lint、結構測試，`npm run verify` 與 CI 擋下。
-3. **執行期驗證**：測試與 verify 流程。
-4. **文字規則**：本檔、`AGENTS.md`、skill。
-5. **人工 review**。
-
-一類錯誤先找能整類消掉它的那一層。lint 與結構測試的錯誤訊息寫出該怎麼改，並指向本檔的段落，因為那是犯錯當下一定會讀到的文字。下面每條規則標出由什麼強制；標「尚未強制」的由 review 把關。
+本 repo 的程式規則。每條標出由什麼強制；標 review 的由人工審查把關。
 
 lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](building.md#測試)。程式碼裡的 `eslint-disable` 這類 inline 指令不生效（`noInlineConfig`），本身也報錯；規則的例外只寫在 `eslint.config.ts`，集中在一處 review。
 
@@ -22,7 +10,7 @@ lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](buildin
 
 | 規則 | 強制 |
 | --- | --- |
-| 同一個功能的程式碼放在同一個目錄。一層檔案多到看不出哪些屬於同一個功能時，依功能分子目錄，例如 `src/transport/web/sources/`、`scripts/package/`；子目錄之間直接 import 檔案，不為子目錄加 `index.ts` 轉出 | review |
+| 依功能分子目錄的例子：`src/transport/web/sources/`、`scripts/package/`。子目錄之間直接 import 檔案，不為子目錄加 `index.ts` 轉出 | review |
 
 ## 時間與非同步
 
@@ -83,7 +71,7 @@ lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](buildin
 
 | 規則 | 強制 |
 |---|---|
-| 程式碼之前可以有 `//` 檔頭，寫出這個測試防什麼，見 [開發驗證流程](development-validation.md#3-回歸流程) | lint |
+| 程式碼之前可以有 `//` 檔頭，寫出這個測試防什麼，見 [專案驗證設定](project-validation.md#驗收計畫與回歸流程) | lint |
 | 案例的理由寫進 `it` 名稱，setup 以 helper 名稱說明 | review |
 | `tests/support/` 是測試共用的檔案，視同公開檔案：export 宣告可以有 `/** */` | lint |
 
@@ -108,7 +96,3 @@ lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](buildin
 - 違規少於記錄的數量時，lint 也失敗，提示以 `npx eslint --prune-suppressions .` 把記錄降到目前的數量；全部清掉後，prune 留下的空記錄連同檔案一起刪除。
 
 新增的違規不加進基準線；規則真的需要例外時，寫進 `eslint.config.ts`。
-
-## 權宜寫法
-
-不在 repo 裡留權宜寫法。當下修不了的，開票記下來，程式碼裡不留標記或 comment。
