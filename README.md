@@ -14,11 +14,12 @@ App 以 Mac（Apple Silicon）與 Windows x64 的桌面程式發布，常駐在�
 | 程式如何組成 | [架構](docs/architecture.md) |
 | 收集工作的排程、佇列、等待與錯誤處理 | [收集流程](docs/collection-flow.md) |
 | 文件格式、Vault 與搜尋資料 | [文件格式](docs/document-format.md)、[儲存與搜尋](docs/storage-and-search.md) |
-| 做一張票的步驟、驗收計畫、驗證層級與門檻 | [做一張票](docs/worker-workflow.md)、[開發驗證流程](docs/development-validation.md)、[專案驗證設定](docs/project-validation.md)、[測試說明](tests/README.md) |
+| 做票的專案設定、驗收計畫、驗證層級與門檻 | [做票的專案設定](docs/ticket-setup.md)、[專案驗證設定](docs/project-validation.md)、[測試說明](tests/README.md) |
 | 發布正式版 | [Release 發布手冊](docs/release-runbook.md)、[更新來源](docs/update-source.md) |
 | App Shell 的路由、新增選單與類型擴充位置 | [App Shell 擴充點](docs/app-shell-extension.md) |
 | 各頁面的操作與更新規則 | [畫面行為](docs/web-ui.md) |
 | Agent 的操作與 HTTP 契約 | [Agent Skill](skills/xr-collector-agent/SKILL.md) |
+| 程式、規格與討論共用的詞 | [詞彙表](GLOSSARY.md) |
 
 ## 執行模式
 

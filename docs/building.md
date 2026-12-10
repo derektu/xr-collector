@@ -110,7 +110,7 @@ node .claude/skills/verify/scripts/verify.mjs flows run --web --jobs 3 --issue 1
 node .claude/skills/verify/scripts/verify.mjs flows run --feature subscriptions --web --issue 123
 ```
 
-Web 模式的流程在 Mac 執行，Windows 執行 Electron 桌面流程。證據寫進 `.local/ticket-artifacts/<issue>/`。流程清單、功能地圖與操作方式見 [verify skill](../.claude/skills/verify/SKILL.md) 與 [功能地圖](../.claude/skills/verify/features/README.md)；驗證層級見 [專案驗證設定](project-validation.md#驗證層級)，交付規則見 [開發驗證流程](development-validation.md)。
+Web 模式的流程在 Mac 執行，Windows 執行 Electron 桌面流程。證據寫進 `.local/ticket-artifacts/<issue>/`。流程清單、功能地圖與操作方式見 [verify skill](../.claude/skills/verify/SKILL.md) 與 [功能地圖](../.claude/skills/verify/features/README.md)；驗證層級見 [專案驗證設定](project-validation.md#驗證層級)。
 
 ### CI
 

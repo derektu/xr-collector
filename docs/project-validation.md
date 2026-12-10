@@ -1,6 +1,16 @@
 # 專案驗證設定
 
-XR Collector 套用 [開發驗證流程](development-validation.md) 時的指令、層級、平台與門檻。實際操作 App 用 [verify skill](../.claude/skills/verify/SKILL.md)，功能與回歸流程的對應見 [功能地圖](../.claude/skills/verify/features/README.md)，測試目錄與平台 skip 邊界見 [測試說明](../tests/README.md)。
+XR Collector 怎麼證明一張票做對了：驗收計畫、指令、驗證層級、平台與門檻。實際操作 App 用 [verify skill](../.claude/skills/verify/SKILL.md)，測試目錄與平台 skip 邊界見 [測試說明](../tests/README.md)。
+
+## 驗收計畫與回歸流程
+
+驗收計畫寫在票面。每個 scenario 寫出防什麼、層級（單元、整合／API、Web 畫面、原生 Desktop）、預期結果，行為依平台而不同時寫出平台。需求在開發中改變時，先改票面的計畫，再驗證。
+
+回歸流程是 verify skill 的 `flows/`，[功能地圖](../.claude/skills/verify/features/README.md) 列出每個功能由哪幾支流程涵蓋。流程只收符合兩個條件的 scenario：是核心使用路徑或壞掉後果嚴重，而且下層測試抓不到。驗收計畫從本票改到的功能查出要跑的流程；功能相關但不跑的寫出原因。票沒有改畫面、但改到畫面依賴的狀態或資料時，照樣跑對應的流程。
+
+每個測試檔與流程開頭寫出它防什麼：壞掉時使用者、Agent 或開發者會遇到什麼。只防開發者的標明 “Guards the developer, not the user”。
+
+證據放在 `.local/ticket-artifacts/<issue>/`，不進 git，也不上傳 PR；畫面改版後只留最新一份。
 
 ## 自動檢查
 
