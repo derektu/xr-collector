@@ -90,8 +90,8 @@ export function abandonRun({ runDir, ports, evidence }) {
  * Starts a Web instance and waits until the UI answers and search is ready. Options: issue
  * (required), label (names the run's new evidence folder, see claimEvidence), evidence (an explicit
  * evidence folder, missing or empty), checkout, data ('synthetic' | 'real'), vault ('selected' |
- * 'fixed' | 'none'), catalog (synthetic catalog; defaultCatalog() otherwise). The Web UI is built
- * from the checkout into the run every time, and the checkout's own server.mts serves it.
+ * 'fixed' | 'none'), catalog (synthetic catalog; defaultCatalog() otherwise). The Web UI and the browser extension are built
+ * from the checkout into the run every time, and the checkout's own server.mts serves them.
  */
 export async function launchWeb({ issue, label, evidence, checkout = checkoutRoot(), data = 'synthetic', vault = 'selected', catalog } = {}) {
   if (!issue) throw new Error('launchWeb needs an issue (number or label) for the evidence folder');
