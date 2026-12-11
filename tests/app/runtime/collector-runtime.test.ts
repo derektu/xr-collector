@@ -130,7 +130,7 @@ describe('CollectorRuntime', () => {
     });
     expect(blocked.status).toBe(503);
     expect(await blocked.json()).toMatchObject({ error: { code: 'vault_not_ready', message: expect.stringContaining('Onboarding') } });
-    expect(await readdir(root)).toEqual(['agent-settings.json', 'extension-settings.json']);
+    expect(await readdir(root)).toEqual(['agent-settings.json', 'extension', 'extension-settings.json']);
   });
 
   it('reports a missing selected Vault as Not Ready without falling back', async () => {

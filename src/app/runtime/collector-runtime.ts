@@ -53,8 +53,6 @@ export interface CollectorRuntimeOptions {
   agentPort?: number;
   /** The unpacked browser extension this App version ships. */
   extensionPackage: string;
-  /** The folder installing the browser extension offers first. */
-  extensionFolder: string;
   loginStartup?: LoginStartupAccess;
   startedAtLogin?: boolean;
   updates?: UpdateAccess;
@@ -246,7 +244,7 @@ export class CollectorRuntime<L extends RuntimeListeners = RuntimeListeners> {
       agentConnection = await openAgentConnection(agentSettings);
       const extensionConnection = await openExtensionConnection({
         settingsFile: path.join(options.profilePath, 'extension-settings.json'), packageFolder: options.extensionPackage,
-        defaultFolder: options.extensionFolder, agent: agentConnection.access, event: deviceEvent,
+        folder: path.join(options.profilePath, 'extension'), agent: agentConnection.access, event: deviceEvent,
       });
       if (workspaceServices) initial = await CollectorRuntime.openInitial(options, workspaceServices, vaults);
       const listeners = await listen({

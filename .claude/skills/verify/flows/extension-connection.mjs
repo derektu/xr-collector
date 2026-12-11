@@ -1,6 +1,5 @@
 // Broken, the browser extension cannot be installed from the settings page or set up from its popup, keeps
 // working with a reset key, misses that the App is closed, or reaches the UI listener without a key.
-import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright';
@@ -12,27 +11,29 @@ export const covers = ['extension-install', 'extension-popup-setup', 'extension-
 const EXTENSION_ID = 'idbkhhmpekinoomhidobcjhcfcaihmaf';
 
 export async function run({ instance, page, record }) {
-  execFileSync(path.join(instance.checkout, 'node_modules', '.bin', 'vite'), ['build', '--config', 'vite.extension.config.ts',
-    '--outDir', path.join(instance.runDir, 'extension'), '--emptyOutDir', '--logLevel', 'warn'], { cwd: instance.checkout, stdio: ['ignore', 'inherit', 'inherit'] });
   const card = page.getByTestId('settings-extension');
   let installed = '';
 
-  await record.scenario('EXT-W1', '設定頁安裝 Extension 到預設資料夾並顯示兩種瀏覽器的步驟', async ({ expect, shot }) => {
+  await record.scenario('EXT-W1', 'App 把 Extension 放進自己的資料夾，設定頁顯示路徑與兩種瀏覽器的步驟', async ({ expect, shot }) => {
     await page.getByTestId('nav-settings').click();
     await card.waitFor();
     await card.getByTestId('extension-install').click();
-    const offered = await page.getByTestId('extension-folder-path').inputValue();
-    installed = path.join(instance.runDir, 'documents', 'XR Collector Extension');
-    expect(offered === installed, '預設資料夾是「文件」下的 XR Collector Extension', { id: 'ext.default-folder', expected: installed, actual: offered });
-    await page.getByTestId('extension-folder-confirm').click();
+    installed = path.join(instance.runDir, 'profile', 'extension');
     const steps = page.getByTestId('extension-steps');
     await steps.waitFor();
     const manifest = JSON.parse(readFileSync(path.join(installed, 'manifest.json'), 'utf8'));
-    const shown = (await card.getByTestId('extension-folder').innerText()).trim();
+    const shown = (await steps.getByTestId('extension-folder').innerText()).trim();
     expect(manifest.permissions.join(',') === 'activeTab,scripting,storage' && manifest.host_permissions.join(',') === 'http://127.0.0.1/*'
       && existsSync(path.join(installed, 'popup.html')), '資料夾裡是解開的 Extension，權限只有三項與 127.0.0.1', {
       id: 'ext.installed-package', actual: { permissions: manifest.permissions, hosts: manifest.host_permissions } });
-    expect(shown === installed, '卡片顯示安裝資料夾', { id: 'ext.folder-shown', expected: installed, actual: shown });
+    expect(shown === installed, '步驟顯示 App 放 Extension 的資料夾', { id: 'ext.folder-shown', expected: installed, actual: shown });
+    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText: async (value) => { window.__xrCopiedExtensionFolder = value; },
+    } }));
+    await steps.getByTestId('extension-copy-path').click();
+    await steps.getByTestId('extension-copy-path-copied').waitFor();
+    const copiedPath = await page.evaluate(() => window.__xrCopiedExtensionFolder);
+    expect(copiedPath === installed, '「複製路徑」複製這個資料夾的路徑', { id: 'ext.folder-copied', expected: installed, actual: copiedPath });
     const browsers = await steps.locator('.extension-browsers h3').allInnerTexts();
     expect(browsers.join(',') === 'Chrome,Edge', '步驟對話框並列 Chrome 與 Edge', { id: 'ext.steps-browsers', actual: browsers });
     await shot('install-steps');

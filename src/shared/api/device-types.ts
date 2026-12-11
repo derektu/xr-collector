@@ -58,11 +58,11 @@ export type ExtensionKeyPrefix = 'xr-extension-';
 export interface ExtensionConnection { url: string; token: `${ExtensionKeyPrefix}${string}` }
 
 /**
- * `available` while the Agent listener runs and the Extension key is saved. `installFolder` is where the
- * App put the unpacked extension, null before the first install; `defaultFolder` is the folder offered first.
+ * `available` while the Agent listener runs and the Extension key is saved. `folder` is where the App keeps
+ * the unpacked extension for browsers to load, null when it could not put it there.
  */
 export interface ExtensionStatus {
-  state: 'available' | 'unavailable'; message: string; installFolder: string | null; defaultFolder: string;
+  state: 'available' | 'unavailable'; message: string; folder: string | null;
 }
 
 /** The answer the extension reads to learn that its connection works. */

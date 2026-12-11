@@ -38,7 +38,6 @@ export type CoreErrorCode =
   | 'login_startup_failed'
   | 'agent_connection_unavailable'
   | 'extension_unavailable'
-  | 'extension_install_failed'
   | 'update_source_failed'
   | 'update_not_available'
   | 'update_offer_changed'

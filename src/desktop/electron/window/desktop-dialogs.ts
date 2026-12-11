@@ -1,4 +1,4 @@
-import { mkdir, rmdir, stat } from 'node:fs/promises';
+import { mkdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type {
   BrowserWindow, Dialog, FileFilter, IpcMain, IpcMainInvokeEvent, OpenDialogOptions, SaveDialogOptions, WebContents,
@@ -37,15 +37,6 @@ export function registerDesktopDialogs(options: DesktopDialogOptions): void {
   ipc.handle('xrCollector:desktop:chooseVault', (event, start: unknown) => chooseFolder(event, start, {
     title: '選擇知識庫資料夾', buttonLabel: '開啟', message: '選擇 XR Collector 知識庫資料夾。',
   }, ['openDirectory']));
-  ipc.handle('xrCollector:desktop:chooseExtensionFolder', async (event, start: unknown) => {
-    const offered = typeof start === 'string' && path.isAbsolute(start) ? start : null;
-    const created = offered !== null && await mkdir(offered, { recursive: true }).catch(() => undefined) !== undefined;
-    const chosen = await chooseFolder(event, start, {
-      title: '選擇 Extension 資料夾', buttonLabel: '選擇', message: '選擇要放 XR Collector Extension 的資料夾。',
-    }, ['openDirectory', 'createDirectory']);
-    if (created && chosen !== offered) await rmdir(offered).catch(() => undefined);
-    return chosen;
-  });
   const exports = options.exports;
   const exportFilters: FileFilter[] = [{ name: 'XR Collector 匯出檔', extensions: ['zip'] }];
   ipc.handle('xrCollector:desktop:chooseExportFile', async (event) => {

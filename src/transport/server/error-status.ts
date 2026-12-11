@@ -30,7 +30,6 @@ const ERROR_STATUS: Record<CoreErrorCode, number> = {
   login_startup_failed: 500,
   agent_connection_unavailable: 409,
   extension_unavailable: 409,
-  extension_install_failed: 500,
   update_source_failed: 502,
   update_not_available: 409,
   update_offer_changed: 409,

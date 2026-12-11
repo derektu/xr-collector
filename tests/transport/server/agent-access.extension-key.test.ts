@@ -21,7 +21,7 @@ async function listener() {
   const agent = await openAgentConnection({ settingsFile: path.join(root, 'agent-settings.json'), skillPath: path.resolve('skills/xr-collector-agent'), preferredPort: 0 });
   cleanup.push(() => agent.access.close());
   const extension = await openExtensionConnection({ settingsFile: path.join(root, 'extension-settings.json'), packageFolder: path.join(root, 'package'),
-    defaultFolder: path.join(root, 'XR Collector Extension'), agent: agent.access });
+    folder: path.join(root, 'extension'), agent: agent.access });
   await startAgentListener(agent, extension, {
     sources: PRODUCT_SOURCES, log: anyService(), collector: anyService(), jobs: anyService(), search: anyService(), schedule: anyService(),
     vaultSetup: anyService(), notifications: anyService(), activity: anyService(),
