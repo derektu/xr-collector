@@ -54,7 +54,8 @@ describe('tray reads', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
-    process.env.TZ = timeZone;
+    if (timeZone === undefined) delete process.env.TZ;
+    else process.env.TZ = timeZone;
   });
 
   it('reads once more for changes that arrive together, no sooner than the read gap after the last read', async () => {

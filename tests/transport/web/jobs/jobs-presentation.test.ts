@@ -15,7 +15,7 @@ const entry = (overrides: Partial<JobOverviewEntry>): JobOverviewEntry => ({
 describe('jobs page rows (N69-T11)', () => {
   const timeZone = process.env.TZ;
   beforeEach(() => { process.env.TZ = 'Asia/Taipei'; });
-  afterEach(() => { process.env.TZ = timeZone; });
+  afterEach(() => { if (timeZone === undefined) delete process.env.TZ; else process.env.TZ = timeZone; });
 
   it('names a check, a subscription request and an item, with the address while the title is unknown', () => {
     expect(jobEntry(PRODUCT_DECLARATIONS, entry({ role: 'check', title: 'All-In Podcast' }))).toMatchObject({ title: 'All-In Podcast', named: true, work: { role: 'check', target } });

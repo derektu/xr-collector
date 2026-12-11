@@ -4,11 +4,14 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { ChangeFeed } from '../../../../src/app/runtime/change-feed.js';
 import { parseCursor, type Change, type ChangeBatch } from '../../../../src/shared/api/changes.js';
 import type { SearchResponse, SearchStatus, TranscriptSearch } from '../../../../src/shared/api/search-types.js';
 import type { Pacing, PacingEvent } from '../../../../src/domain/pacing/pacing-gate.js';
 import type { DiscoveredYouTubeVideo } from '../../../../src/domain/sources/youtube/adapter.js';
+import { createHttpApp } from '../../../../src/transport/server/app.js';
 import { startCollectorServer, type CollectorServerOptions } from '../../../../src/transport/server/collector-server.js';
+import { registerChangeRoutes } from '../../../../src/transport/server/routes/changes.js';
 import type { DeviceUpdateStatus } from '../../../../src/shared/api/update-types.js';
 import type { UpdateAccess } from '../../../../src/domain/updates/types.js';
 import { withYouTube } from '../../../support/youtube-sources.js';
@@ -16,6 +19,7 @@ import { eventually } from '../../../support/wait.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
 import { recordingLog } from '../../../support/log.js';
 import { UNUSED_EXTENSION } from '../../../support/extension.js';
+import { timersAfter } from '../../../support/timers.js';
 
 const cleanups: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -153,9 +157,12 @@ describe('change events', () => {
     const collected = await send('POST', '/api/items', { url: 'https://www.youtube.com/watch?v=chgsingle01' });
     expect(collected.status).toBe(202);
     const itemJob = (await collected.json()).job.id as string;
-    const queued = events.batches().find((batch) => batch.changes.some((change) => change.kind === 'job' && change.id === itemJob));
-    expect(queued, 'the accepted job is published before the response').toBeDefined();
-    expect(number(collected.headers.get('XR-Revision'))).toBeGreaterThanOrEqual(number(queued!.revision));
+    const queued = await eventually(() => {
+      const found = events.batches().find((batch) => batch.changes.some((change) => change.kind === 'job' && change.id === itemJob));
+      expect(found, 'the accepted job is published before the response').toBeDefined();
+      return found!;
+    });
+    expect(number(collected.headers.get('XR-Revision'))).toBeGreaterThanOrEqual(number(queued.revision));
     await events.change((change) => change.kind === 'job' && change.id === itemJob && change.state === 'completed', 'item job completed');
     await events.change((change) => change.kind === 'document' && change.id === 'youtube:chgsingle01', 'document saved');
     await events.change((change) => change.kind === 'activity', 'activity recorded');
@@ -178,8 +185,8 @@ describe('change events', () => {
     await another(async () => expect((await send('PUT', '/api/documents/youtube%3Achgsingle01/status', { status: 'draft' })).status).toBe(200),
       singleDocument, 'document status changed');
 
-    expect((await send('DELETE', '/api/documents/youtube:chgsingle01')).status).toBe(200);
-    await eventually(() => expect(events.changes().filter((change) => change.kind === 'document' && change.id === 'youtube:chgsingle01').length).toBeGreaterThan(0));
+    await another(async () => expect((await send('DELETE', '/api/documents/youtube:chgsingle01')).status).toBe(200),
+      singleDocument, 'document deleted');
     const deletedAt = events.batches().length;
 
     expect((await send('PUT', '/api/schedule', { enabled: false })).status).toBe(200);
@@ -232,22 +239,39 @@ describe('change events', () => {
   });
 
   it('answers a waiting read with the next matching changes, or nothing once the wait ends', async () => {
-    const { ui, send } = await start();
-    const start0 = await (await fetch(`${ui}/api/changes`)).json();
+    const timers: Array<{ ms: number; run: () => void }> = [];
+    const changes = new ChangeFeed({ log: recordingLog() });
+    const app = await createHttpApp({ sources: PRODUCT_SOURCES });
+    cleanups.push(() => app.close());
+    registerChangeRoutes(app, changes, timersAfter((ms, run) => {
+      const entry = { ms, run };
+      timers.push(entry);
+      return () => {
+        const index = timers.indexOf(entry);
+        if (index >= 0) timers.splice(index, 1);
+      };
+    }));
+    const start0 = (await app.inject({ method: 'GET', url: '/api/changes' })).json();
     expect(start0).toEqual({ revision: expect.any(String), reset: false, batches: [] });
-    const waiting = fetch(`${ui}/api/changes?after=${start0.revision}&kind=schedule&wait=10`).then((response) => response.json());
-    await send('PUT', '/api/schedule', { enabled: false });
+    const waiting = app.inject({ method: 'GET', url: `/api/changes?after=${start0.revision}&kind=schedule&wait=10` }).then((response) => response.json());
+    await eventually(() => expect(timers).toHaveLength(1));
+    expect(timers[0]!.ms).toBe(10_000);
+    changes.note({ kind: 'schedule' });
+    changes.flush();
     const answer = await waiting;
     expect(answer.reset).toBe(false);
     expect(answer.batches).toEqual([expect.objectContaining({ changes: [{ kind: 'schedule' }] })]);
+    expect(timers).toHaveLength(0);
 
-    const began = Date.now();
-    const empty = await (await fetch(`${ui}/api/changes?after=${answer.revision}&kind=update&wait=1`)).json();
+    const emptyRequest = app.inject({ method: 'GET', url: `/api/changes?after=${answer.revision}&kind=update&wait=1` }).then((response) => response.json());
+    await eventually(() => expect(timers).toHaveLength(1));
+    expect(timers[0]!.ms).toBe(1_000);
+    timers[0]!.run();
+    const empty = await emptyRequest;
     expect(empty).toMatchObject({ reset: false, batches: [] });
-    expect(Date.now() - began).toBeGreaterThanOrEqual(900);
-    expect((await fetch(`${ui}/api/changes?after=nope`)).status).toBe(400);
-    expect((await fetch(`${ui}/api/changes?after=${answer.revision}&kind=nope`)).status).toBe(400);
-    expect(await (await fetch(`${ui}/api/changes?after=ffffffff:1`)).json()).toMatchObject({ reset: true, batches: [] });
+    expect((await app.inject({ method: 'GET', url: '/api/changes?after=nope' })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'GET', url: `/api/changes?after=${answer.revision}&kind=nope` })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'GET', url: '/api/changes?after=ffffffff:1' })).json()).toMatchObject({ reset: true, batches: [] });
   });
 
   it('serves the stream to an authorized Agent and to the UI only under its own host name, before a Vault is set', async () => {

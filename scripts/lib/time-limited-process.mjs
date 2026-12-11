@@ -27,8 +27,13 @@ export class StoppedRun extends Error {
  * rejects with a `StoppedRun`. When the command exits while processes of its group still run (checked on POSIX
  * only), it ends them, prints a warning naming them and resolves with the command's exit code. A
  * process that leaves the group (a detached child) is not ended.
+ *
+ * @param {string} name
+ * @param {string} command
+ * @param {string[]} args
+ * @param {{ limit?: number; environment?: NodeJS.ProcessEnv; deadline?: (ms: number) => AbortSignal }} [options]
  */
-export async function runWithinLimit(name, command, args, { limit, environment } = {}) {
+export async function runWithinLimit(name, command, args, { limit, environment, deadline: makeDeadline = deadline } = {}) {
   const controller = new AbortController();
   let pid;
   const stop = (message, exitCode) => {
@@ -37,7 +42,7 @@ export async function runWithinLimit(name, command, args, { limit, environment }
   };
   const onTimeout = () => stop(`${name} ran past its limit of ${formatLimit(limit)}`, 1);
   const onSignal = (signal) => stop(`${name} was interrupted (${signal})`, 128 + constants.signals[signal]);
-  const timeout = deadline(limit);
+  const timeout = makeDeadline(limit);
   timeout.addEventListener('abort', onTimeout, { once: true });
   for (const signal of SIGNALS) process.on(signal, onSignal);
   try {

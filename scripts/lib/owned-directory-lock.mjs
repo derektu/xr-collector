@@ -70,12 +70,16 @@ export async function withOwnedDirectoryLock(lockPath, work, options) {
 
 async function acquire(lockPath, owner, options) {
   const platform = options.platform ?? process.platform;
+  const clock = {
+    ...(options.now ? { now: options.now } : {}),
+    ...(options.sleep ? { sleep: options.sleep } : {}),
+  };
   const pendingDelete = (error) => platform === 'win32' && (error?.code ?? error?.cause?.code) === 'EPERM';
   const create = () => waitFor(() => createLockDirectory(lockPath, options), `lock ${lockPath} to settle`, {
-    timeout: PENDING_DELETE_WAIT_MS, interval: PENDING_DELETE_INTERVAL_MS, retryOn: pendingDelete,
+    timeout: PENDING_DELETE_WAIT_MS, interval: PENDING_DELETE_INTERVAL_MS, retryOn: pendingDelete, ...clock,
   });
   await waitFor(create, `lock ${lockPath}`, {
-    timeout: options.busyWaitMs ?? 0, interval: BUSY_INTERVAL_MS, retryOn: (error) => error instanceof LockBusy,
+    timeout: options.busyWaitMs ?? 0, interval: BUSY_INTERVAL_MS, retryOn: (error) => error instanceof LockBusy, ...clock,
   });
   return recordOwner(lockPath, owner);
 }

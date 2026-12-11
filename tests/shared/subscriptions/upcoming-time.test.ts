@@ -6,7 +6,7 @@ import { upcomingTime, upcomingTimeText } from '../../../src/shared/subscription
 describe('upcoming time', () => {
   const originalZone = process.env.TZ;
   beforeEach(() => { process.env.TZ = 'Asia/Taipei'; });
-  afterEach(() => { process.env.TZ = originalZone; });
+  afterEach(() => { if (originalZone === undefined) delete process.env.TZ; else process.env.TZ = originalZone; });
 
   it('tells a coming time by local day: today or already past, tomorrow, or a later date', () => {
     const taipei1400 = new Date('2026-10-15T06:00:00.000Z');

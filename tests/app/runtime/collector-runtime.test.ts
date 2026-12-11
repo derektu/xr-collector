@@ -22,6 +22,7 @@ import type { CapturedTranscript } from '../../../src/domain/sources/youtube/ada
 import { withYouTube, type YouTubeTestSources } from '../../support/youtube-sources.js';
 import { transcriptDocument } from '../../../src/domain/sources/youtube/server.js';
 import { eventually } from '../../support/wait.js';
+import { IDLE_CHILD_SOURCE } from '../../support/idle-process.js';
 import { portBelowEphemeralRange } from '../../support/ports.js';
 import { VaultFileWriter } from '../../../src/domain/vault/vault-files.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';
@@ -215,16 +216,21 @@ describe('CollectorRuntime', () => {
 
     const connection = await connectionOf(runtime);
     const client = spawn(process.execPath, ['-e', `
+      ${IDLE_CHILD_SOURCE};
       const target = new URL(${JSON.stringify(`${connection.url}/api/items`)});
       const body = JSON.stringify({url:'https://www.youtube.com/watch?v=runtime0001'});
       const request = require('node:http').request(target, {method:'POST', headers:{authorization:${JSON.stringify(`Bearer ${connection.token}`)},'content-type':'application/json','content-length':Buffer.byteLength(body)}});
-      request.on('finish', () => setTimeout(() => process.exit(0), 10));
       request.end(body);
     `], { stdio: 'ignore' });
     const clientExited = new Promise<void>((resolve, reject) => {
-      client.once('exit', (code) => code === 0 ? resolve() : reject(new Error(`client exited ${code}`)));
+      client.once('exit', () => resolve());
       client.once('error', reject);
     });
+    const endClient = async () => {
+      if (client.exitCode === null && client.signalCode === null) client.kill();
+      await clientExited;
+    };
+    cleanups.push(endClient);
     const captured: CapturedTranscript = {
       videoId: 'runtime0001', sourceUrl: 'https://www.youtube.com/watch?v=runtime0001',
       title: 'Disconnected client', channelId: null, channelTitle: 'Runtime', publishedAt: null,
@@ -233,7 +239,7 @@ describe('CollectorRuntime', () => {
     let jobId: string;
     try {
       await eventually(() => expect(capture).toHaveBeenCalledOnce());
-      await clientExited;
+      await endClient();
       const ui = await fetch(`${runtime.listeners.ui.url}/api/items`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ url: captured.sourceUrl }),
@@ -266,6 +272,11 @@ describe('CollectorRuntime', () => {
     const child = spawn(process.execPath, ['--import', 'tsx', path.resolve('tests/app/runtime/fixtures/killed-runtime.ts'), profile, vaultPath], {
       stdio: ['ignore', 'pipe', 'inherit'],
     });
+    const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
+    cleanups.push(async () => {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      await exited;
+    });
     let output = '';
     await new Promise<void>((resolve, reject) => {
       child.stdout!.on('data', (chunk: Buffer) => {
@@ -274,7 +285,6 @@ describe('CollectorRuntime', () => {
       });
       child.once('exit', (code) => reject(new Error(`fixture exited ${code}: ${output}`)));
     });
-    const exited = new Promise((resolve) => child.once('exit', resolve));
     child.kill('SIGKILL');
     await exited;
     const [savedJob, heldJob] = JSON.parse(output.split('\n').find((line) => line.startsWith('jobs '))!.slice(5)) as [string, string];
@@ -470,7 +480,11 @@ describe('CollectorRuntime', () => {
   it('keeps an accepted rebuild running after its Agent disconnects and its key is reset', async () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => { release = resolve; });
-    const rebuild = vi.fn(async () => held);
+    const order: string[] = [];
+    const rebuild = vi.fn(async () => {
+      await held;
+      order.push('rebuild finished');
+    });
     const search: TranscriptSearch = {
       status: () => ({ state: 'ready', indexedDocuments: 0, lastRebuiltAt: null, message: '' }),
       search: async () => ({ hits: [], total: 0, statusCounts: { draft: 0, published: 0 }, offset: 0, limit: 50 }),
@@ -479,34 +493,39 @@ describe('CollectorRuntime', () => {
       rebuild,
     };
     const setup = await options({ capture: vi.fn() }, search);
+    setup.closeSearch.mockImplementation(async () => { order.push('vault closed'); });
     const runtime = await startCollectorServer(setup.value);
     cleanups.push(() => runtime.close());
     const connection = await connectionOf(runtime);
     const client = spawn(process.execPath, ['-e', `
+      ${IDLE_CHILD_SOURCE};
       const request = require('node:http').request(${JSON.stringify(`${connection.url}/api/search/rebuild`)}, {method:'POST', headers:{authorization:${JSON.stringify(`Bearer ${connection.token}`)}}});
-      request.on('finish', () => setTimeout(() => process.exit(0), 10));
       request.end();
     `], { stdio: 'ignore' });
     const clientExited = new Promise<void>((resolve, reject) => {
-      client.once('exit', (code) => code === 0 ? resolve() : reject(new Error(`client exited ${code}`)));
+      client.once('exit', () => resolve());
       client.once('error', reject);
     });
+    const endClient = async () => {
+      if (client.exitCode === null && client.signalCode === null) client.kill();
+      await clientExited;
+    };
+    cleanups.push(endClient);
     try {
       await eventually(() => expect(rebuild).toHaveBeenCalledOnce());
-      await clientExited;
+      await endClient();
       const reset = await fetch(`${runtime.listeners.ui.url}/api/device/agent/key/reset`, { method: 'POST' });
       expect(reset.status).toBe(200);
       const next = (await reset.json()).connection as { url: string; token: string };
       expect(next.token).not.toBe(connection.token);
       expect((await fetch(`${connection.url}/api/health`, { headers: { authorization: `Bearer ${connection.token}` } })).status).toBe(401);
       expect((await fetch(`${next.url}/api/health`, { headers: { authorization: `Bearer ${next.token}` } })).status).toBe(200);
-      let closed = false;
-      const closing = runtime.close().then(() => { closed = true; });
+      const closing = runtime.close();
       await eventually(async () => { await expect(fetch(`${next.url}/api/health`)).rejects.toThrow(); });
-      await new Promise((resolve) => setImmediate(resolve));
-      expect(closed).toBe(false);
+      expect(setup.closeSearch).not.toHaveBeenCalled();
       release();
       await closing;
+      expect(order).toEqual(['rebuild finished', 'vault closed']);
       expect(runtime.status().state).toBe('stopped');
     } finally {
       release();

@@ -2,13 +2,15 @@ import reactHooks from 'eslint-plugin-react-hooks';
 import tseslint from 'typescript-eslint';
 import { commentPolicy } from './tooling/eslint/comment-policy.js';
 import { noEffectHooks } from './tooling/eslint/no-effect-hooks.js';
+import { noElapsedTimeAssertions, noStringTimers, noTestTicks } from './tooling/eslint/no-test-time-bets.js';
 import { noTimers } from './tooling/eslint/no-timers.js';
 
 const ANY_MESSAGE =
   '`any` turns type checking off. Use `unknown` and narrow it with a type guard, or write the actual type. See docs/code-guidelines.md, section 型別.';
 
 const TIMER_FILES = ['src/**', 'tests/**', 'scripts/**', '.claude/skills/verify/**'];
-const TIMER_EXCEPTIONS = ['src/shared/lib/time.ts', 'src/transport/web/infra/**', 'src/transport/extension/deadline.ts', 'tests/support/**', 'scripts/lib/wait.mjs', '.claude/skills/verify/scripts/lib/wait.mjs', '.claude/skills/verify/scripts/lib/simulated-latency.mjs'];
+const TIMER_EXCEPTIONS = ['src/shared/lib/time.ts', 'src/transport/web/infra/**', 'src/transport/extension/deadline.ts', 'tests/support/held-captures.ts', 'scripts/lib/wait.mjs', '.claude/skills/verify/scripts/lib/wait.mjs', '.claude/skills/verify/scripts/lib/simulated-latency.mjs'];
+const TEST_TIME_FILES = ['tests/**', '.claude/skills/verify/tests/**'];
 const UI_INFRA_FILES = ['src/transport/web/infra/**'];
 const LOG_MODULE_FILES = ['src/domain/log/**'];
 const CONSOLE_MESSAGE =
@@ -24,7 +26,16 @@ export default [
     languageOptions: { parser: tseslint.parser },
     linterOptions: { noInlineConfig: true },
     plugins: {
-      'xr-collector': { rules: { 'comment-policy': commentPolicy, 'no-effect-hooks': noEffectHooks, 'no-timers': noTimers } },
+      'xr-collector': {
+        rules: {
+          'comment-policy': commentPolicy,
+          'no-effect-hooks': noEffectHooks,
+          'no-timers': noTimers,
+          'no-string-timers': noStringTimers,
+          'no-test-ticks': noTestTicks,
+          'no-elapsed-time-assertions': noElapsedTimeAssertions,
+        },
+      },
     },
     rules: {
       'xr-collector/no-effect-hooks': 'error',
@@ -35,6 +46,20 @@ export default [
     files: TIMER_FILES,
     ignores: TIMER_EXCEPTIONS,
     rules: { 'xr-collector/no-timers': 'error' },
+  },
+  {
+    files: TEST_TIME_FILES,
+    rules: {
+      'xr-collector/no-string-timers': 'error',
+      'xr-collector/no-elapsed-time-assertions': 'error',
+    },
+  },
+  {
+    files: TEST_TIME_FILES,
+    ignores: ['tests/support/wait.ts'],
+    rules: {
+      'xr-collector/no-test-ticks': 'error',
+    },
   },
   {
     files: ['src/**', 'tests/**'],

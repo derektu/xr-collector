@@ -9,7 +9,6 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { recorder } from '../scripts/lib/drive.mjs';
 import { runPool, startable, writeProvisioningFailure } from '../scripts/lib/flows.mjs';
-import { waitFor } from '../scripts/lib/wait.mjs';
 
 let evidence: string;
 afterEach(async () => { if (evidence) await rm(evidence, { recursive: true, force: true }); });
@@ -72,16 +71,24 @@ describe('parallel flow runs', () => {
     let running = 0;
     let peak = 0;
     const holds = new Map<string, () => void>();
+    const started = new Map<string, () => void>();
+    const whenStarted = (name: string) => new Promise<void>((resolve) => {
+      if (holds.has(name)) resolve();
+      else started.set(name, resolve);
+    });
     const pool = runPool(flows, 3, async (flow: Flow) => {
       running += 1;
       peak = Math.max(peak, running);
-      await new Promise<void>((resolve) => { holds.set(flow.name, resolve); });
+      await new Promise<void>((resolve) => {
+        holds.set(flow.name, resolve);
+        started.get(flow.name)?.();
+      });
       running -= 1;
       if (flow.name === 'c') throw new Error('driver crashed');
       return { name: flow.name, passed: flow.name !== 'a' };
     });
     const finish = async (name: string) => {
-      await waitFor(() => holds.has(name), `flow ${name} started`, { timeout: 5_000, interval: 5 });
+      await whenStarted(name);
       holds.get(name)!();
     };
     for (const name of ['a', 'c', 'd', 'e', 'b']) await finish(name);

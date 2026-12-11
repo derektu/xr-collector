@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
-import { alive, cleanUp, isolateHome, temp } from './support.js';
+import { alive, cleanUp, IDLE_PROCESS_SOURCE, isolateHome, temp, waitForState } from './support.js';
 
 const home = isolateHome();
 const { runMarker } = await import('../scripts/lib/paths.mjs');
@@ -19,7 +19,7 @@ function stuckFlowsRun(runs: string, evidence: string, state: string) {
     const path = require('node:path');
     const runDir = path.join(${JSON.stringify(runs)}, '382-stuck-2026-11-26T10-00-00-' + process.pid);
     mkdirSync(runDir, { recursive: true });
-    const server = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'server.mts', ${JSON.stringify(runMarker('RUN'))}.replace('RUN', runDir)],
+    const server = spawn(process.execPath, ['-e', ${JSON.stringify(IDLE_PROCESS_SOURCE)}, 'server.mts', ${JSON.stringify(runMarker('RUN'))}.replace('RUN', runDir)],
       { detached: true, stdio: 'ignore' });
     writeFileSync(path.join(runDir, 'run.json'), JSON.stringify({ kind: 'web', issue: '382', runDir,
       evidence: path.join(${JSON.stringify(evidence)}, 'stuck-flow'), ports: { slot: 0 }, pid: server.pid }));
@@ -35,14 +35,25 @@ describe.skipIf(process.platform === 'win32')('flows run past its limit', () => 
     const lines: string[] = [];
     const error = console.error;
     console.error = (line: string) => { lines.push(line); };
+    const limit = new AbortController();
+    const running = superviseFlows(['-e', stuckFlowsRun(runs, temp('evidence'), state)], {
+      limit: 3_000, runs, deadline: () => limit.signal,
+    });
     let code: number;
+    let recorded: { runDir: string; flows: number; server: number };
     try {
-      code = await superviseFlows(['-e', stuckFlowsRun(runs, temp('evidence'), state)], { limit: 3_000, runs });
+      recorded = await waitForState(
+        () => JSON.parse(readFileSync(state, 'utf8')) as { runDir: string; flows: number; server: number },
+        'stuck flows run state file',
+      );
+      limit.abort();
+      code = await running;
     } finally {
+      limit.abort();
       console.error = error;
     }
 
-    const { runDir, flows, server } = JSON.parse(readFileSync(state, 'utf8')) as { runDir: string; flows: number; server: number };
+    const { runDir, flows, server } = recorded;
     expect(code).toBe(1);
     expect(lines[0]).toMatch(/^flows run ran past its limit of 3000 ms/u);
     expect(lines).toContain(`flow stuck-flow was still running; stopped its run (server ${server})`);

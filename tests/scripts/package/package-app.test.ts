@@ -330,13 +330,14 @@ it('removes Git routing and signing credentials from every packaging child envir
 });
 
 it('keeps stdout written after the direct child exits but before its pipe closes', async () => {
-  const descendant = `setTimeout(() => process.stdout.write('complete output'), 50)`;
+  const descendant = `process.stdin.on('end', () => process.stdout.write('complete output')); process.stdin.resume();`;
   // External: on Windows a child keeps running after its parent exits only when spawned with `detached: true`.
   // https://nodejs.org/docs/latest-v22.x/api/child_process.html#optionsdetached
   const directChild = `
     const { spawn } = require('node:child_process');
-    const child = spawn(process.execPath, ['-e', ${JSON.stringify(descendant)}], { stdio: ['ignore', 'inherit', 'inherit'], detached: true });
+    const child = spawn(process.execPath, ['-e', ${JSON.stringify(descendant)}], { stdio: ['pipe', 'inherit', 'inherit'], detached: true });
     child.unref();
+    process.exit(0);
   `;
   await expect(captureCommandOutput(process.execPath, ['-e', directChild])).resolves.toBe('complete output');
 });

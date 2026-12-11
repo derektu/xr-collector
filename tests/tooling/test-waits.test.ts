@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { filesUnder } from '../support/source-files.js';
 
-const sources = filesUnder('tests').filter((file) => /\.tsx?$/u.test(file) && file !== 'tests/support/wait.ts');
+const sources = [...filesUnder('tests'), ...filesUnder('.claude/skills/verify/tests')]
+  .filter((file) => /\.tsx?$/u.test(file) && file !== 'tests/support/wait.ts' && !file.startsWith('tests/tooling/fixtures/'));
 const using = (pattern: RegExp) => sources.filter((file) => pattern.test(readFileSync(file, 'utf8'))).sort();
 
 function ownsTimeLimit(file: string): boolean {
@@ -26,7 +27,8 @@ function ownsTimeLimit(file: string): boolean {
 describe('waits in tests', () => {
   it('waits for a state only through the shared helper', () => {
     expect(sources).toContain('tests/domain/jobs/job-manager.test.ts');
-    expect(using(/vi\.waitFor\(|expect\.poll\(/u)).toEqual([]);
+    expect(sources).toContain('.claude/skills/verify/tests/flows.test.ts');
+    expect(using(/vi\.waitFor\(|vi\.waitUntil\(|expect\.poll\(/u)).toEqual([]);
   });
 
   it('starts no child process that sleeps, as a busy machine wakes it later than the product waits; the test ends it or writes to its stdin instead', () => {

@@ -15,6 +15,7 @@ import {
 } from '../../../scripts/package/mac-signing.mjs';
 import { UnsafeProcessTreeError } from '../../../scripts/lib/owned-process.mjs';
 import { eventually } from '../../support/wait.js';
+import { IDLE_CHILD_SOURCE } from '../../support/idle-process.js';
 import { itOnPosix } from '../../support/platform.js';
 
 const roots: string[] = [];
@@ -312,9 +313,9 @@ itOnPosix('a real packaging subprocess aborts its security child before append a
     const run = async (_command, args, options = {}) => {
       if (args[0] === 'create-keychain') {
         await writeFile(args.at(-1), 'private-key');
-        await writeFile(paths.ready, 'ready');
         await new Promise((resolve, reject) => {
-          const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { signal: options.signal });
+          const child = spawn(process.execPath, ['-e', ${JSON.stringify(IDLE_CHILD_SOURCE)}], { signal: options.signal });
+          child.once('spawn', () => { writeFile(paths.ready, 'ready').catch(reject); });
           child.once('error', reject);
           child.once('exit', (code, signal) => signal ? reject(new Error('fake security interrupted by ' + signal)) : code === 0 ? resolve() : reject(new Error('fake security failed')));
         });
@@ -338,9 +339,18 @@ itOnPosix('a real packaging subprocess aborts its security child before append a
   const child = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: ['ignore', 'ignore', 'pipe'] });
   let stderr = '';
   child.stderr.on('data', (chunk) => { stderr += chunk.toString(); });
-  await eventually(() => stat(ready));
-  child.kill('SIGTERM');
-  const exit = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => child.once('exit', (code, signal) => resolve({ code, signal })));
+  const closed = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
+    child.once('close', (code, signal) => resolve({ code, signal }));
+  });
+  let exit: { code: number | null; signal: NodeJS.Signals | null };
+  try {
+    await eventually(() => stat(ready));
+    child.kill('SIGTERM');
+    exit = await closed;
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    await closed;
+  }
   expect(exit.signal).toBeNull();
   expect(exit.code).toBe(143);
   expect(stderr).toBe('');

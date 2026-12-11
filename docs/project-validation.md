@@ -25,7 +25,7 @@ XR Collector 怎麼證明一張票做對了：驗收計畫、指令、驗證層�
 
 只改 Markdown 的修改不跑 `npm run verify`，CI 也不執行，只確認連結有效與呈現正確。`skills/xr-collector-agent/SKILL.md` 例外：測試會讀它，改它時照常跑。同一次修改含有其他檔案時照常跑。
 
-**測試的等待**：可直接等的 promise 就等它，其餘經 `tests/support/wait.ts` 的共用 helper 輪詢，上限統一 10 秒。Vitest 的 `testTimeout` 與 `hookTimeout` 統一 30 秒。由什麼強制見 [程式規範](code-guidelines.md#時間與非同步)。證明「某件事沒有發生」時，等產品排在那件事之後的步驟，再斷言；要證明某個狀態在一段時間內不變時，觀察窗寫成具名的取樣並註明為什麼需要。
+**測試的等待**：可直接等的 promise 就等它，其餘經 `tests/support/wait.ts` 的共用 helper 輪詢，上限統一 10 秒。Vitest 的 `testTimeout` 與 `hookTimeout` 統一 30 秒。由什麼強制見 [程式規範](code-guidelines.md#時間與非同步)。證明「某件事沒有發生」時，等產品排在那件事之後的步驟，再斷言；要證明某個狀態在一段時間內不變時，觀察窗寫成具名的取樣並註明為什麼需要。審查新測試時，把被測那段程式拿掉，測試必須失敗。發現新的不穩定寫法且界線明確時，補進 lint 或 `tests/tooling/test-waits.test.ts`，並在錯誤訊息寫出該怎麼改。
 
 ## 驗證層級
 

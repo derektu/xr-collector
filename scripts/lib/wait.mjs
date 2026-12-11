@@ -9,8 +9,8 @@ export class WaitTimeout extends Error {}
  * `timeout` ms, with one last check at that moment, it throws the last error `retryOn` accepted, or
  * a `WaitTimeout` naming `label`.
  */
-export async function waitFor(check, label, { timeout = 60_000, interval = 200, retryOn = () => false } = {}) {
-  const end = Date.now() + timeout;
+export async function waitFor(check, label, { timeout = 60_000, interval = 200, retryOn = () => false, now = Date.now, sleep: pause = sleep } = {}) {
+  const end = now() + timeout;
   let retried = null;
   for (;;) {
     try {
@@ -21,9 +21,9 @@ export async function waitFor(check, label, { timeout = 60_000, interval = 200, 
       if (!retryOn(error)) throw error;
       retried = { error };
     }
-    const remaining = end - Date.now();
+    const remaining = end - now();
     if (remaining <= 0) break;
-    await sleep(Math.min(interval, remaining));
+    await pause(Math.min(interval, remaining));
   }
   if (retried) throw retried.error;
   throw new WaitTimeout(`Timed out after ${timeout} ms waiting for ${label}`);

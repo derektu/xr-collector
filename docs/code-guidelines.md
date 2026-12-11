@@ -21,10 +21,13 @@ lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](buildin
 | 外部操作的期限用同檔的 `deadline(ms, reason?)`，它回傳到期中止的 signal；`AbortSignal.timeout` 也是計時器，同樣禁用 | lint |
 | 輪詢外部狀態（程序起來或結束、檔案鎖放開）用同檔的 `waitUntil(check, { interval, timeout, label })`，到上限以帶 label 的錯誤結束。`retryOn` 指定哪些錯誤算「還沒好」，到上限時丟出最後一個這類錯誤。時間模組不提供 sleep | lint |
 | 畫面等使用者的計時（停止打字後再查、通知自動消失、hover 延遲關閉）用 `src/transport/web/infra/timing.ts` 的 `useDebouncedValue`、`useTimeout` | lint 擋下直接計時 |
-| 測試的等待方式見 [專案驗證設定](project-validation.md#自動檢查) | lint 擋下睡眠；`tests/tooling/test-waits.test.ts` 擋下直接輪詢、個別上限，以及子程序裡的 `Start-Sleep` |
+| 測試的等待方式見 [專案驗證設定](project-validation.md#自動檢查) | lint 擋下睡眠；`tests/tooling/test-waits.test.ts` 涵蓋 `tests/` 與 `.claude/skills/verify/tests/`，擋下 `vi.waitFor`、`vi.waitUntil`、`expect.poll`、個別上限，以及子程序裡的 `Start-Sleep` |
+| 測試的字串與樣板字面值不含 `setTimeout`、`setInterval`、`Start-Sleep`、`sleep`、`timers/promises`；等著被結束的待機子程序經 `tests/support/idle-process.ts` 或 `.claude/skills/verify/tests/support.ts` 的具名 helper 建立。範圍是 `tests/` 與 `.claude/skills/verify/tests/` | lint（`xr-collector/no-string-timers`） |
+| 測試不用 `setImmediate`、`process.nextTick`、`queueMicrotask`；純記憶體測試的 microtask 等待經 `tests/support/wait.ts` 的 `flushMicrotasks`。範圍是 `tests/` 與 `.claude/skills/verify/tests/` | lint（`xr-collector/no-test-ticks`） |
+| 測試斷言不用 `Date.now()`、`performance.now()` 的差值；改注入計時器、期限或時鐘並斷言行為或狀態。範圍是 `tests/` 與 `.claude/skills/verify/tests/` | lint（`xr-collector/no-elapsed-time-assertions`） |
 | `scripts/` 經 `scripts/lib/wait.mjs` 的 `waitFor`、`deadline`、`raceWithTimeout` 等待；verify skill 的腳本經 `.claude/skills/verify/scripts/lib/wait.mjs`，證明一段時間內某件事沒有發生的觀察窗用其中具名的 `observeFor(ms)`。兩份 `wait.mjs` 各自獨立，不互相 import | lint |
 
-`eslint.config.ts` 為下列路徑保留直接計時的例外：`src/shared/lib/time.ts`、`src/transport/web/infra/`、`src/transport/extension/deadline.ts`（Extension 不能 import `time.ts`）、`tests/support/`（測試替身模擬耗時）、`scripts/lib/wait.mjs`、verify 的 `scripts/lib/wait.mjs`，以及 verify 的 `scripts/lib/simulated-latency.mjs`（合成服務模擬回應耗時，跟測試替身同理）。兩份 `wait.mjs` 都不對外提供 sleep。
+`eslint.config.ts` 為下列路徑保留直接計時的例外：`src/shared/lib/time.ts`、`src/transport/web/infra/`、`src/transport/extension/deadline.ts`（Extension 不能 import `time.ts`）、`tests/support/held-captures.ts`（`HeldCaptures` 的等待上限）、`scripts/lib/wait.mjs`、verify 的 `scripts/lib/wait.mjs`，以及 verify 的 `scripts/lib/simulated-latency.mjs`（合成服務模擬回應耗時）。`tests/support/wait.ts` 例外於 `xr-collector/no-test-ticks`（提供 `flushMicrotasks`）。兩份 `wait.mjs` 都不對外提供 sleep。
 
 用延遲閃過的時序問題是 bug：查出根因再修，不用延遲、重跑或拉長上限讓它消失。共享的狀態只有一個擁有者；時序問題要修成能保證正確，不靠計數或等待。
 

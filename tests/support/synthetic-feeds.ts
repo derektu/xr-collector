@@ -3,14 +3,13 @@ import type { AddressInfo } from 'node:net';
 
 /**
  * A local web server of synthetic feeds and pages for RSS tests. Each path answers with the route
- * the test sets: a status, a body and a content type, optionally after a delay. Requests to paths
- * without a route answer 404. Every request is counted by path.
+ * the test sets: a status, a body and a content type. Requests to paths without a route answer 404.
+ * Every request is counted by path.
  */
 export interface Route {
   status?: number;
   body: string | Uint8Array;
   contentType?: string;
-  delayMs?: number;
 }
 
 export class SyntheticFeeds {
@@ -24,15 +23,11 @@ export class SyntheticFeeds {
       const key = new URL(request.url ?? '/', feeds.origin).pathname;
       const route = feeds.routes.get(key);
       feeds.requests.set(key, (feeds.requests.get(key) ?? 0) + 1);
-      const answer = () => {
-        if (!route) {
-          response.writeHead(404).end('not found');
-          return;
-        }
-        response.writeHead(route.status ?? 200, { 'content-type': route.contentType ?? 'application/rss+xml; charset=utf-8' }).end(route.body);
-      };
-      if (route?.delayMs) setTimeout(answer, route.delayMs);
-      else answer();
+      if (!route) {
+        response.writeHead(404).end('not found');
+        return;
+      }
+      response.writeHead(route.status ?? 200, { 'content-type': route.contentType ?? 'application/rss+xml; charset=utf-8' }).end(route.body);
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     feeds = new SyntheticFeeds(server, `http://127.0.0.1:${(server.address() as AddressInfo).port}`);
