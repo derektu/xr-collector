@@ -27,12 +27,12 @@ export function startCollectorServer(options: CollectorServerOptions): Promise<C
 }
 
 async function startHttpListeners(services: RuntimeServices, ui: { port: number; host?: string; webRoot?: string }): Promise<HttpListeners> {
-  const { agentConnection, ...shared } = services;
+  const { agentConnection, extensionConnection, ...shared } = services;
   const { access } = agentConnection;
-  const agent = await startAgentListener(agentConnection, shared);
+  const agent = await startAgentListener(agentConnection, extensionConnection, shared);
   let server: RunningServer;
   try {
-    server = await startServer({ ...shared, ...ui, agentConnection: access, pageLog: shared.log });
+    server = await startServer({ ...shared, ...ui, agentConnection: access, extensionConnection, pageLog: shared.log });
   } catch (error) {
     await access.close().catch(() => undefined);
     throw error;

@@ -57,6 +57,7 @@ const { CollectorError } = await load('src/shared/lib/collector-error.ts');
 const { publishedSince } = await load('src/shared/documents/published.ts');
 const { startCollectorServer } = await load('src/transport/server/collector-server.ts');
 const { bundledResources } = await load('src/app/runtime/bundled-resources.ts');
+const { defaultExtensionFolder } = await load('src/app/runtime/extension-connection.ts');
 const { PacingGate } = await load('src/domain/pacing/pacing-gate.ts');
 const { openCollectorLog } = await load('src/domain/log/index.ts');
 const { youtubeSource } = await load('src/domain/sources/youtube/adapter.ts');
@@ -419,6 +420,8 @@ const runtime = await startCollectorServer({
   agentSettingsFile: path.join(profilePath, 'agent-settings.json'),
   skillPath: resources.skill,
   agentPort: port('AGENT'),
+  extensionPackage: path.join(run, 'extension'),
+  extensionFolder: defaultExtensionFolder(path.join(run, 'documents')),
   uiPort: port('UI'),
   webRoot: path.join(run, 'web'),
   loginStartup,

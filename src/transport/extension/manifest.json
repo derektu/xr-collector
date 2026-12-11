@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "XR Collector",
+  "description": "連線到這台電腦上的 XR Collector。",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA7aEPJ5YPw2CKV5QPjFH+e6iBkyTh9t29cdd7iawsQxpBlyptuck4bAcOYkODNukioGRcPhq2R+zhPOxbXjABODQSIJ7NM0Lisx57mthCzgm1Zgzm09zhit7FKJ8wvg0k4FcVE+fqXlfs4AC3Hhy6fVXfzV7gI00viilGWa+EamARUF3rC6UYsGrjzBv1s9sbrsYT4UYVOIFDfZFhcVISczJktNj246587bAL6NEbrE58kcAakplINFXoBdLCun+qGzlSAKaHJZQMTIWquWlxUQkD4m6W6y2D4elLAd/NP4QdCX3Nd6MNca5LGc7gtN9Hi4JpFBaQVRbui6baJ55qSQIDAQAB",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "action": { "default_popup": "popup.html", "default_title": "XR Collector" }
+}

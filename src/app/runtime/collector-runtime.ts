@@ -22,6 +22,7 @@ import { Connectivity, type ConnectivityOptions, type JobManager } from '../../d
 import { openJobRecords, type JobRecords } from './job-records.js';
 import { openAgentConnection, type AgentConnectionHandle, type OpenedAgentConnection } from './agent-connection.js';
 import { DEVELOPMENT_AGENT_PORT } from './agent-connection-defaults.js';
+import { openExtensionConnection, type ExtensionConnectionAccess } from './extension-connection.js';
 import { DeviceVaults, type Collector, type VaultOperations } from '../../domain/vault/index.js';
 import { forwarding, subscriptionCollections, VaultWorkspace, type WorkspaceOptions } from './vault-workspace.js';
 import type { Pacing } from '../../domain/pacing/index.js';
@@ -50,6 +51,10 @@ export interface CollectorRuntimeOptions {
   agentSettingsFile: string;
   skillPath: string;
   agentPort?: number;
+  /** The unpacked browser extension this App version ships. */
+  extensionPackage: string;
+  /** The folder installing the browser extension offers first. */
+  extensionFolder: string;
   loginStartup?: LoginStartupAccess;
   startedAtLogin?: boolean;
   updates?: UpdateAccess;
@@ -79,6 +84,7 @@ export interface RuntimeServices {
   notReady: () => string | null;
   vaultSetup: VaultSetup;
   agentConnection: OpenedAgentConnection;
+  extensionConnection: ExtensionConnectionAccess;
 }
 
 export interface RuntimeListeners {
@@ -238,11 +244,15 @@ export class CollectorRuntime<L extends RuntimeListeners = RuntimeListeners> {
     };
     try {
       agentConnection = await openAgentConnection(agentSettings);
+      const extensionConnection = await openExtensionConnection({
+        settingsFile: path.join(options.profilePath, 'extension-settings.json'), packageFolder: options.extensionPackage,
+        defaultFolder: options.extensionFolder, agent: agentConnection.access, event: deviceEvent,
+      });
       if (workspaceServices) initial = await CollectorRuntime.openInitial(options, workspaceServices, vaults);
       const listeners = await listen({
         ...shared,
         ...(activity ? { activity } : {}),
-        runtimeStatus, notReady, vaultSetup, agentConnection,
+        runtimeStatus, notReady, vaultSetup, agentConnection, extensionConnection,
       });
       runtime = new CollectorRuntime(options, workspaceServices, vaults, instanceId, initial, agentConnection.access, listeners, records, pause, connectivity,
         notifications, changes, stopFollowing);

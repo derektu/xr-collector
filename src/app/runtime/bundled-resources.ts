@@ -12,6 +12,8 @@ export interface BundledResources {
   readonly searchLexicon: string;
   readonly skill: string;
   readonly trayIcons: string;
+  /** The unpacked browser extension; a checkout has it after `npm run build`. */
+  readonly extension: string;
 }
 
 export interface ResourceEnvironment {
@@ -33,6 +35,7 @@ export function bundledResources(layout: ResourceLayout, environment: ResourceEn
     searchLexicon: paths.resolve(override('XR_COLLECTOR_SEARCH_LEXICON') ?? paths.join(root, 'search', 'coct-main.txt')),
     skill: paths.join(layout.packaged ? layout.resourcesPath : layout.checkout, 'skills', 'xr-collector-agent'),
     trayIcons: paths.join(root, 'tray'),
+    extension: layout.packaged ? paths.join(layout.resourcesPath, 'extension') : paths.join(layout.checkout, 'dist', 'extension'),
   };
 }
 

@@ -6,6 +6,7 @@ import { VaultLocationSection } from '../vault/VaultLocation.js';
 import { BuildInfoCard } from './BuildInfoCard.js';
 import { LoginStartup } from './LoginStartup.js';
 import { AgentConnection } from './AgentConnection.js';
+import { BrowserExtension } from './BrowserExtension.js';
 import { useLiveRead } from '../infra/use-changes.js';
 import type { DeviceUpdateStatus } from '../../../shared/api/update-types.js';
 
@@ -30,6 +31,7 @@ export function Settings({ vaultPath, themePreference, update, onUpdate, onTheme
       <SearchIndexCard />
       <LoginStartup onNotice={onNotice} />
       <AgentConnection />
+      <BrowserExtension />
       <section className="settings-section" data-testid="settings-appearance">
         <h2>外觀</h2>
         <SegmentedChoice options={themeOptions} value={themePreference} onChange={onThemePreference} label="主題" />

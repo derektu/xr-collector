@@ -8,6 +8,7 @@ import type { LogPage } from '../../../../src/shared/log/log-types.js';
 import { startCollectorServer } from '../../../../src/transport/server/collector-server.js';
 import { QUIET_OUTPUT } from '../../../support/log.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
+import { UNUSED_EXTENSION } from '../../../support/extension.js';
 
 const cleanups: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -20,7 +21,7 @@ async function started() {
   const log = openCollectorLog({ folder: path.join(root, 'logs'), output: QUIET_OUTPUT });
   const runtime = await startCollectorServer({
     log, sources: PRODUCT_SOURCES, profilePath: root, workspace: null,
-    agentSettingsFile: path.join(root, 'agent-settings.json'), skillPath: path.resolve('skills/xr-collector-agent'), uiPort: 0,
+    agentSettingsFile: path.join(root, 'agent-settings.json'), skillPath: path.resolve('skills/xr-collector-agent'), ...UNUSED_EXTENSION, uiPort: 0,
   });
   cleanups.push(() => runtime.close());
   const ui = runtime.listeners.ui.url;

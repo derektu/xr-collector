@@ -1,0 +1,16 @@
+@import "../web/theme.css";
+* { box-sizing:border-box; }
+body { width:360px; margin:0; color:var(--primary); background:var(--frame); font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif; font-size:13px; }
+button, textarea { font:inherit; }
+button { cursor:pointer; }
+.popup { display:flex; flex-direction:column; gap:12px; padding:16px; }
+.popup-head { display:flex; align-items:center; gap:8px; font-size:14px; font-weight:600; }
+.brand-mark { width:24px; height:24px; flex:none; display:grid; place-items:center; border-radius:6px; color:var(--on-accent); background:var(--accent); font-size:11px; font-weight:700; }
+.popup-state { margin-left:auto; padding:2px 8px; border-radius:999px; color:var(--error-fg); background:var(--error-bg); font-size:11px; font-weight:650; white-space:nowrap; }
+.popup-state.ready { color:var(--ok); background:color-mix(in srgb, var(--ok) 12%, transparent); }
+.popup p { margin:0; color:var(--secondary); line-height:1.6; }
+.popup p.popup-problem { color:var(--error-fg); }
+.popup-label { font-weight:600; }
+.popup textarea { width:100%; height:76px; padding:8px 10px; border:1px solid var(--control-border); border-radius:7px; color:var(--primary); background:var(--control); font-family:"SFMono-Regular", Consolas, monospace; font-size:12px; resize:none; }
+.popup textarea:focus-visible { outline:1px solid var(--tertiary); outline-offset:-1px; }
+.popup-actions { display:flex; gap:8px; }

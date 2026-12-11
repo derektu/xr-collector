@@ -95,7 +95,7 @@ App 隨程式附帶 runtime 程式（yt-dlp、Deno）、搜尋詞庫、Agent Ski
 | `npm run typecheck:tests` | 測試（`tests/`）、lint 規則（`tooling/`）與 `eslint.config.ts` 的 typecheck；不在 `build` 裡，測試還沒跟上產品簽章時仍能 build 與啟動 |
 | `npm run verify` | lint、Vitest、測試 typecheck、產品程式 typecheck 與 Node／Web build，每個步驟有[時間上限](project-validation.md#自動檢查)；PR 前必跑，CI 執行同一個指令 |
 
-`npm run build` 的輸出在 `dist/`：`build:node` 先清空 `dist/node` 再以 `tsc` 編譯，Vite 也先清空 `dist/web`。`tsc` 不會刪除對不到 src 檔的輸出，先清空讓 `dist/` 只有這次 build 的檔案，打包收進的 `dist/node/**` 因此不含舊檔。
+`npm run build` 的輸出在 `dist/`：`build:node` 先清空 `dist/node` 再以 `tsc` 編譯，Vite 也先清空 `dist/web`，`build:extension` 以 `vite.extension.config.ts` 清空並建置 `dist/extension`。`tsc` 不會刪除對不到 src 檔的輸出，先清空讓 `dist/` 只有這次 build 的檔案，打包收進的 `dist/node/**` 因此不含舊檔。
 
 typecheck 與 build 用 TypeScript 7 的 `tsc`，以 `node node_modules/typescript-7/bin/tsc` 呼叫（套件 `typescript-7`）。`typescript` 套件是 TS 6 的相容套件 `@typescript/typescript6`，給 typescript-eslint 解析程式碼，因為 typescript-eslint 不支援 TS 7，見 [TypeScript 7.0 發布說明](https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/#running-side-by-side-with-typescript-6.0)。`node_modules/.bin/tsc` 不一定指向 TS 7，所以腳本與測試不用它。
 

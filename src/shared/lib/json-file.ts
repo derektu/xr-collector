@@ -18,11 +18,14 @@ export async function readJsonFile(filePath: string): Promise<unknown> {
   return JSON.parse(contents);
 }
 
-/** Replaces the file with pretty-printed JSON, creating missing folders; readers see the old file or the new one, never part of it. */
-export async function writeJsonFile(filePath: string, value: unknown): Promise<void> {
+/**
+ * Replaces the file with pretty-printed JSON, creating missing folders; readers see the old file or the new one,
+ * never part of it. `mode` is the new file's permission bits.
+ */
+export async function writeJsonFile(filePath: string, value: unknown, options: { mode?: number } = {}): Promise<void> {
   await mkdir(path.dirname(filePath), { recursive: true });
   const temporaryPath = `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`;
-  await writeFile(temporaryPath, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf8', flag: 'wx' });
+  await writeFile(temporaryPath, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf8', flag: 'wx', ...options });
   try {
     await replaceFile(temporaryPath, filePath);
   } finally {

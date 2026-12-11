@@ -8,6 +8,7 @@ import { UnavailableTranscriptSearch } from '../../../../src/domain/search/manag
 import { withYouTube } from '../../../support/youtube-sources.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
 import { recordingLog } from '../../../support/log.js';
+import { UNUSED_EXTENSION } from '../../../support/extension.js';
 
 const [profilePath, vaultPath] = process.argv.slice(2) as [string, string];
 let holding!: () => void;
@@ -43,7 +44,7 @@ const runtime = await startCollectorServer({
     createSearch: async () => ({ search: new UnavailableTranscriptSearch('test'), ready: async () => undefined, close: async () => undefined }),
   }),
   agentSettingsFile: path.join(profilePath, 'agent-settings.json'),
-  skillPath: path.resolve('skills/xr-collector-agent'),
+  skillPath: path.resolve('skills/xr-collector-agent'), ...UNUSED_EXTENSION,
   uiPort: 0,
 });
 const collect = async (videoId: string): Promise<string> => (await (await fetch(`${runtime.listeners.ui.url}/api/items`, {

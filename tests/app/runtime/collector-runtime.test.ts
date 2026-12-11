@@ -27,6 +27,7 @@ import { VaultFileWriter } from '../../../src/domain/vault/vault-files.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';
 import { apiRouteLines } from '../../support/api-routes.js';
 import { recordingLog } from '../../support/log.js';
+import { UNUSED_EXTENSION } from '../../support/extension.js';
 
 const cleanups: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -71,7 +72,7 @@ async function options(
         createSearch: async () => ({ search: search ?? new UnavailableTranscriptSearch('test'), ready: async () => undefined, close: closeSearch }),
       }),
       agentSettingsFile: path.join(root, 'agent-settings.json'),
-      skillPath: path.resolve('skills/xr-collector-agent'),
+      skillPath: path.resolve('skills/xr-collector-agent'), ...UNUSED_EXTENSION,
       uiPort: 0,
     } satisfies CollectorServerOptions,
   };
@@ -91,7 +92,7 @@ describe('CollectorRuntime', () => {
       log: recordingLog(),
       sources: PRODUCT_SOURCES,
       profilePath: root, workspace: null, agentSettingsFile,
-      skillPath: path.resolve('skills/xr-collector-agent'), uiPort: 0, loginStartup,
+      skillPath: path.resolve('skills/xr-collector-agent'), ...UNUSED_EXTENSION, uiPort: 0, loginStartup,
     });
     cleanups.push(() => runtime.close());
     expect(runtime.status()).toMatchObject({
@@ -129,7 +130,7 @@ describe('CollectorRuntime', () => {
     });
     expect(blocked.status).toBe(503);
     expect(await blocked.json()).toMatchObject({ error: { code: 'vault_not_ready', message: expect.stringContaining('Onboarding') } });
-    expect(await readdir(root)).toEqual(['agent-settings.json']);
+    expect(await readdir(root)).toEqual(['agent-settings.json', 'extension-settings.json']);
   });
 
   it('reports a missing selected Vault as Not Ready without falling back', async () => {

@@ -13,6 +13,7 @@ import { PRODUCT_SOURCES } from '../../support/product-sources.js';
 import { eventually } from '../../support/wait.js';
 import { productPlugins, youtubePlugins } from '../../support/youtube-sources.js';
 import { recordingLog } from '../../support/log.js';
+import { UNUSED_EXTENSION } from '../../support/extension.js';
 
 const cleanups: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -34,7 +35,7 @@ async function options(sources: SourceRegistry, plugins: readonly SourcePlugin[]
       exportFolder: path.join(root, 'exports'), backupFolder: path.join(root, 'backups'),
       createSearch: async () => ({ search: new UnavailableTranscriptSearch('test'), ready: async () => undefined, close: async () => undefined }),
     },
-    agentSettingsFile: path.join(root, 'agent-settings.json'), skillPath: path.resolve('skills/xr-collector-agent'), uiPort: 0,
+    agentSettingsFile: path.join(root, 'agent-settings.json'), skillPath: path.resolve('skills/xr-collector-agent'), ...UNUSED_EXTENSION, uiPort: 0,
   };
 }
 

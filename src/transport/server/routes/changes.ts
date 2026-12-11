@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { API_ROUTES } from '../../../shared/api/api-routes.js';
-import { serve } from '../api-route.js';
+import { isApiRequest, serve } from '../api-route.js';
 import type { ChangeFeed } from '../../../app/runtime/index.js';
 import { CHANGE_KINDS, parseCursor, type ChangeBatch, type ChangeKind } from '../../../shared/api/changes.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
@@ -20,7 +20,7 @@ export function registerChangeRoutes(app: FastifyInstance, changes: ChangeFeed):
   // https://fastify.dev/docs/latest/Reference/Hooks/#respond-to-a-request-from-a-hook
   app.addHook('onSend', async (request, reply, payload) => {
     const revision = started.get(request);
-    if (revision !== undefined && request.url.startsWith('/api/')) {
+    if (revision !== undefined && isApiRequest(request)) {
       const read = request.method === 'GET' || request.method === 'HEAD';
       reply.header('XR-Revision', read ? revision : changes.flush());
     }

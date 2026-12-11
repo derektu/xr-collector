@@ -49,6 +49,8 @@ for (const edge of files.flatMap((file) => importsOf(file))) {
   typeOnlyByImportPair.set(key, (typeOnlyByImportPair.get(key) ?? true) && edge.typeOnly);
 }
 const edges = [...typeOnlyByImportPair.keys()].sort();
+const EXTENSION = 'transport/extension';
+const extensionImports = [...typeOnlyByImportPair].filter(([edge]) => moduleOf(edge.split(' -> ')[0]!) === EXTENSION);
 const violations = edges.flatMap((edge) => {
   const [from, to] = edge.split(' -> ') as [string, string];
   const typeOnly = typeOnlyByImportPair.get(edge)!;
@@ -116,6 +118,15 @@ describe('imports that follow the layers', () => {
     expect(allowed('domain/subscriptions', 'domain/jobs', true)).toBe(true);
     expect(allowed('domain/subscriptions', 'domain/jobs', false)).toBe(false);
     expect(allowed('domain/jobs', 'domain/subscriptions', true)).toBe(false);
+  });
+
+  it('lets the browser extension take only types from shared/api besides its own files', () => {
+    expect(extensionImports.length).toBeGreaterThan(0);
+    const outside = extensionImports.filter(([edge, typeOnly]) => {
+      const target = edge.split(' -> ')[1]!;
+      return moduleOf(target) !== EXTENSION && !(target.startsWith('src/shared/api/') && typeOnly);
+    });
+    expect(outside.map(([edge]) => edge)).toEqual([]);
   });
 
   it('lets the desktop shell import the server but not the web page', () => {

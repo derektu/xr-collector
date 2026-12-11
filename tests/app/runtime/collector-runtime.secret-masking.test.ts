@@ -14,6 +14,7 @@ import { eventually } from '../../support/wait.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';
 import { QUIET_OUTPUT, recordingLog } from '../../support/log.js';
 import { openCollectorLog } from '../../../src/domain/log/index.js';
+import { UNUSED_EXTENSION } from '../../support/extension.js';
 
 const cleanups: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -61,7 +62,7 @@ describe('secrets in source errors', () => {
         createSearch: async () => ({ search: new UnavailableTranscriptSearch('test'), ready: async () => undefined, close: async () => undefined }),
       }),
       agentSettingsFile,
-      skillPath: path.resolve('skills/xr-collector-agent'),
+      skillPath: path.resolve('skills/xr-collector-agent'), ...UNUSED_EXTENSION,
       uiPort: 0,
     });
     cleanups.push(() => runtime.close());
@@ -164,7 +165,7 @@ describe('secrets in source errors', () => {
         createSearch: async () => ({ search: new UnavailableTranscriptSearch('test'), ready: async () => undefined, close: async () => undefined }),
       }),
       agentSettingsFile,
-      skillPath: path.resolve('skills/xr-collector-agent'),
+      skillPath: path.resolve('skills/xr-collector-agent'), ...UNUSED_EXTENSION,
       uiPort: 0,
     };
 
@@ -244,7 +245,7 @@ describe('secrets in source errors', () => {
       }),
       updates,
       agentSettingsFile,
-      skillPath: path.resolve('skills/xr-collector-agent'),
+      skillPath: path.resolve('skills/xr-collector-agent'), ...UNUSED_EXTENSION,
       uiPort: 0,
     });
     cleanups.push(() => runtime.close());
