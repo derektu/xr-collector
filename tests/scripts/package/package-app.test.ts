@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { createPackage } from '@electron/asar';
 import { getConfig } from 'app-builder-lib/out/util/config/config.js';
-import { assertPackagedProductMetadata, capture as captureCommandOutput, packageApplication, packageChildEnvironment, parsePackageArguments, readPackagingGitIdentity, readPackagingProcessIdentity, signedBuilderIdentityOverride, stageBuildInfoSidecar, validationBuilderArguments, verifyMacBundleSignature, verifyPackagedApplication, verifySignedMacDmgContents, verifySignedMacZip, withPackageCheckoutLock, writeArtifactHandoff } from '../../../scripts/package/package-app.mjs';
+import { assertPackagedProductMetadata, capture as captureCommandOutput, packageApplication, packageChildEnvironment, parsePackageArguments, readPackagingGitIdentity, readPackagingProcessIdentity, signedBuilderIdentityOverride, stageBuildInfoSidecar, validationBuildEnvironment, validationBuilderArguments, verifyMacBundleSignature, verifyPackagedApplication, verifySignedMacDmgContents, verifySignedMacZip, withPackageCheckoutLock, writeArtifactHandoff } from '../../../scripts/package/package-app.mjs';
 
 const exec = promisify(execFile);
 
@@ -287,7 +287,7 @@ it('requires an explicit isolated identity for validation version overrides', ()
   expect(() => parsePackageArguments(['--target', 'darwin-arm64', '--validation-update-repository', 'derektu/xr-collector-test'])).toThrow(/all validation options/u);
 });
 
-it('gives a validation package its own version, appId, product name and update repository through electron-builder overrides', () => {
+it('gives a validation package its own version (browser extension included), appId, product name and update repository', () => {
   vi.stubEnv('XR_COLLECTOR_VALIDATION_BUILD', '1');
   const options = parsePackageArguments(['--target', 'darwin-arm64',
     '--validation-version', '0.1.1', '--validation-app-id', 'com.xrcollector.verify.public',
@@ -302,6 +302,8 @@ it('gives a validation package its own version, appId, product name and update r
     '--config.publish.repo=xr-collector-test',
   ]);
   expect(validationBuilderArguments({})).toEqual([]);
+  expect(validationBuildEnvironment(options)).toEqual({ XR_COLLECTOR_EXTENSION_VERSION: '0.1.1' });
+  expect(validationBuildEnvironment({})).toEqual({});
 });
 
 it.each([

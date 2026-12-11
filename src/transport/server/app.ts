@@ -1,4 +1,4 @@
-import type { ChangeFeed, AgentConnectionAccess } from '../../app/runtime/index.js';
+import type { ChangeFeed, AgentConnectionAccess, ExtensionConnectionAccess } from '../../app/runtime/index.js';
 import type { Collector, VaultOperations } from '../../domain/vault/index.js';
 import type { Pacing } from '../../domain/pacing/index.js';
 import { existsSync } from 'node:fs';
@@ -24,6 +24,9 @@ import { registerAgentRoutes } from './routes/agent.js';
 import { registerChangeRoutes } from './routes/changes.js';
 import { registerDeviceRoutes } from './routes/device.js';
 import { registerDocumentRoutes } from './routes/documents.js';
+import { registerExtensionRoutes } from './routes/extension.js';
+import { isApiRequest } from './api-route.js';
+import { sentByOwnPageOrTool } from './own-page.js';
 import { registerJobRoutes, type CollectionJobs } from './routes/jobs.js';
 import { registerLogRoutes, registerPageLogRoute } from './routes/logs.js';
 import { networkGuard, type ConnectivityAccess } from './routes/network.js';
@@ -31,6 +34,8 @@ import { registerScheduleRoutes, type ScheduleManagement } from './routes/schedu
 import { registerSubscriptionRoutes, type SubscriptionCollection } from './routes/subscriptions.js';
 import { registerVaultSetupRoutes } from './routes/vault-setup.js';
 import { registerVaultTransferRoutes } from './routes/vault-transfer.js';
+
+export type AgentCaller = 'agent' | 'extension';
 
 export type {
   ActivityAccess, CollectionJobs, ConnectivityAccess, NotificationAccess, ScheduleManagement, SubscriptionCollection, VaultSetup,
@@ -53,8 +58,9 @@ export interface HttpAppOptions {
   pacing?: readonly Pacing[];
   connectivity?: ConnectivityAccess;
   webRoot?: string;
-  agentAuthorize?: (header: string | undefined) => boolean;
+  agentAuthorize?: (header: string | undefined) => AgentCaller | null;
   agentConnection?: AgentConnectionAccess;
+  extensionConnection?: ExtensionConnectionAccess;
   runtimeStatus?: () => CollectorRuntimeStatus;
   notReady?: () => string | null;
   vaultSetup?: VaultSetup;
@@ -98,9 +104,16 @@ export async function createHttpApp(options: HttpAppOptions): Promise<FastifyIns
   if (options.agentAuthorize) {
     const agentAuthorize = options.agentAuthorize;
     app.addHook('onRequest', async (request, reply) => {
-      if (!agentAuthorize(request.headers.authorization)) return reply.code(401).header('WWW-Authenticate', 'Bearer').send({
+      const caller = agentAuthorize(request.headers.authorization);
+      if (caller === 'agent' || (caller === 'extension' && request.routeOptions.config.extension === true)) return;
+      return reply.code(401).header('WWW-Authenticate', 'Bearer').send({
         error: { code: 'unauthorized', message: '請使用目前的 Agent 連線金鑰。' },
       });
+    });
+  } else {
+    app.addHook('onRequest', async (request, reply) => {
+      if (!isApiRequest(request) || sentByOwnPageOrTool(request.headers)) return;
+      return reply.code(403).send({ error: { code: 'forbidden_origin', message: '只接受 XR Collector 自己畫面的請求。' } });
     });
   }
 
@@ -108,7 +121,7 @@ export async function createHttpApp(options: HttpAppOptions): Promise<FastifyIns
     const notReady = options.notReady;
     app.addHook('onRequest', async (request, reply) => {
       const access = request.routeOptions.config.vaultAccess;
-      if (!request.url.startsWith('/api/') || access === 'device-data') return;
+      if (!isApiRequest(request) || access === 'device-data') return;
       const message = notReady();
       if (message) {
         return reply.code(503).send({ error: { code: 'vault_not_ready', message } });
@@ -124,7 +137,7 @@ export async function createHttpApp(options: HttpAppOptions): Promise<FastifyIns
     const transfer = options.transfer;
     const writes = new WeakMap<object, () => void>();
     app.addHook('preHandler', async (request) => {
-      if (!request.url.startsWith('/api/') || request.routeOptions.config.vaultAccess) return;
+      if (!isApiRequest(request) || request.routeOptions.config.vaultAccess) return;
       if (['GET', 'HEAD', 'OPTIONS'].includes(request.method)) return;
       writes.set(request, transfer.enterWrite());
     });
@@ -174,6 +187,7 @@ export async function createHttpApp(options: HttpAppOptions): Promise<FastifyIns
     ...(options.pacing ? { pacing: options.pacing } : {}),
   });
   if (options.agentConnection) registerAgentRoutes(app, options.agentConnection);
+  if (options.extensionConnection) registerExtensionRoutes(app, options.extensionConnection, buildInfo);
   if (options.log) registerLogRoutes(app, options.log);
   if (options.pageLog) registerPageLogRoute(app, options.pageLog);
   registerDocumentRoutes(app, {
@@ -203,7 +217,7 @@ export async function createHttpApp(options: HttpAppOptions): Promise<FastifyIns
     });
   }
   app.setNotFoundHandler((request, reply) => {
-    if (webRoot && !request.url.startsWith('/api/')) {
+    if (webRoot && !isApiRequest(request)) {
       void reply.type('text/html').sendFile('index.html');
       return;
     }

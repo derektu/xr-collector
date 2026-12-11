@@ -1,4 +1,4 @@
-// Broken, the App on some platform runs without search, collection or tray icons while every other test passes.
+// Broken, the App on some platform runs without search, collection, tray icons or the browser extension while every other test passes.
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { getConfig } from 'app-builder-lib/out/util/config/config.js';
@@ -20,6 +20,7 @@ function answers(layout: ResourceLayout, platform: NodeJS.Platform, env: Record<
     lexicon: resources.searchLexicon,
     skill: resources.skill,
     trayIcons: resources.trayIcons,
+    extension: resources.extension,
   };
 }
 
@@ -31,6 +32,7 @@ describe('the paths of the bundled resources', () => {
       lexicon: '/work/xr-collector/resources/search/coct-main.txt',
       skill: '/work/xr-collector/skills/xr-collector-agent',
       trayIcons: '/work/xr-collector/resources/tray',
+      extension: '/work/xr-collector/dist/extension',
     });
   });
 
@@ -41,6 +43,7 @@ describe('the paths of the bundled resources', () => {
       lexicon: 'C:\\projects\\xr-collector\\resources\\search\\coct-main.txt',
       skill: 'C:\\projects\\xr-collector\\skills\\xr-collector-agent',
       trayIcons: 'C:\\projects\\xr-collector\\resources\\tray',
+      extension: 'C:\\projects\\xr-collector\\dist\\extension',
     });
   });
 
@@ -52,6 +55,7 @@ describe('the paths of the bundled resources', () => {
       lexicon: `${resources}/search/coct-main.txt`,
       skill: `${resources}/skills/xr-collector-agent`,
       trayIcons: `${resources}/tray`,
+      extension: `${resources}/extension`,
     });
   });
 
@@ -63,6 +67,7 @@ describe('the paths of the bundled resources', () => {
       lexicon: `${resources}\\search\\coct-main.txt`,
       skill: `${resources}\\skills\\xr-collector-agent`,
       trayIcons: `${resources}\\tray`,
+      extension: `${resources}\\extension`,
     });
   });
 

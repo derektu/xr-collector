@@ -1,6 +1,6 @@
 ---
 name: xr-collector-agent
-description: 操作本機 XR Collector 的訂閱、網址辨識、收集工作、頻道、排程、文件、搜尋、App 更新、Vault 資料交換，以及建立、開啟與切換 Vault。使用者要求管理或查詢其 Collector 時使用。
+description: 操作本機 XR Collector 的訂閱、網址辨識、收集工作、頻道、排程、文件、搜尋、App 更新、瀏覽器擴充功能、Vault 資料交換，以及建立、開啟與切換 Vault。使用者要求管理或查詢其 Collector 時使用。
 ---
 
 # XR Collector Agent
@@ -286,6 +286,16 @@ Collector 在資料變動時發布變動，每一批有一個 revision，格式�
 - 範圍是目前的 log 檔與上一份：檔案超過 5 MB 時換新檔，更早的紀錄不在了。訊息裡的金鑰與憑證已遮蔽。
 - 屬於裝置資料，Vault 尚未設定或正在匯入時也能讀；不隨匯出交換。
 
+## 瀏覽器擴充功能
+
+XR Collector 隨附 Chrome 與 Edge 共用的 Extension（Manifest V3，extension ID 固定為 `idbkhhmpekinoomhidobcjhcfcaihmaf`）。Extension 連到 Agent listener，用自己的 Extension 金鑰；這把金鑰與 Agent 金鑰分開，只能呼叫標明給 Extension 用的 route（目前只有 `GET /api/extension/check`），其他 route 一律回 401 `unauthorized`。
+
+- **安裝**：`POST /api/device/extension/install` 送 `{"path":"<資料夾的絕對路徑>"}`，App 把解開的 Extension 放進該資料夾（不存在時建立，同名檔案覆蓋，其他檔案不動）並記住位置。預設資料夾是 `GET /api/device/extension` 的 `defaultFolder`（「文件」下的 `XR Collector Extension`）。使用者接著在瀏覽器載入這個資料夾：Chrome 在 `chrome://extensions` 開啟右上角「開發人員模式」、按「載入未封裝項目」；Edge 在 `edge://extensions` 開啟左側「開發人員模式」、按「載入解壓縮」。只在使用者要求安裝時呼叫，路徑由使用者指定或確認。
+- **更新**：App 啟動時，記住的資料夾存在且裡面的 Extension 檔案與 App 隨附的不同，就覆蓋該資料夾；使用者重開瀏覽器，或在擴充功能頁按該 Extension 的「重新載入」後生效。資料夾被搬走或刪除時不更新，重新安裝即可。
+- **連線資料**：`GET /api/device/extension/connection` 回傳 `url`（Agent listener）與 `token`（以 `xr-extension-` 開頭），格式與 AI 助理的連線資料相同。使用者把它貼進 Extension 的連線設定；Agent 不代替使用者貼上，也不把它寫進 Agent 自己的設定。
+- **重設金鑰**：`POST /api/device/extension/key/reset` 只在使用者明確確認後呼叫；舊金鑰立即失效，Extension 顯示連線資料已失效，貼上新的連線資料後恢復。
+- **狀態**：`GET /api/device/extension` 的 `state` 為 `available` 時可複製連線資料；`unavailable` 時 `message` 說明原因（Agent listener 沒有啟動，或 Extension 設定無法讀寫），連線資料與重設回 409 `extension_unavailable`。
+
 ## HTTP 契約
 
 所有 Agent 請求都需 `Authorization: Bearer <token>`，只監聽 `127.0.0.1`。JSON request 使用 `Content-Type: application/json`；匯出檔一律以本機路徑指定。
@@ -305,6 +315,11 @@ Collector 在資料變動時發布變動，每一批有一個 revision，格式�
 | `PUT /api/device/agent/port` | 只在使用者明確要求時保存 `{"mode":"auto"}` 或 `{"mode":"fixed","port":1..65535}`，下次啟動套用 |
 | `POST /api/device/agent/key/reset` | 只在使用者明確確認後重設金鑰；舊金鑰立即失效，已接受工作不停 |
 | `GET /api/device/agent/skill` | 下載包含通用 Skill 與目前 active `connection.json` 的 ZIP |
+| `GET /api/device/extension` | Extension 的 `state`、`message`、安裝資料夾 `installFolder`（尚未安裝為 null）與預設資料夾 `defaultFolder` |
+| `GET /api/device/extension/connection` | Extension 的連線資料 `url` 與 `token`；無法連線時回 409 `extension_unavailable` |
+| `POST /api/device/extension/key/reset` | 只在使用者明確確認後重設 Extension 金鑰；回傳新的 `connection` 與 `extension` 狀態 |
+| `POST /api/device/extension/install` | `{"path":"<絕對路徑>"}`；把 Extension 放進該資料夾並記住，回傳 `extension` 狀態；寫不進回 500 `extension_install_failed` |
+| `GET /api/extension/check` | Extension 確認連線用，Extension 金鑰也能呼叫；回傳 `appVersion` |
 | `GET`／`PUT /api/device/login-startup` | GET 回傳安裝版支援、OS read-back 與狀態；PUT 只接受 `{"enabled":true|false}`，只在已安裝的 macOS／Windows App 可改 |
 | `GET`／`POST /api/documents`、`GET /api/documents/:id` | 列表 query：`sourceType`、`publisherId`、`status`、`offset`、`limit`，回傳含 `statusCounts`；POST body `{"title":"...","bodyMarkdown":"...","status":"draft"}` 建立筆記，201 回傳 `document`；ID URL encode |
 | `PATCH /api/documents/:id` | body `{"title":"...","bodyMarkdown":"...","status":"published","updatedAt":"..."}`，`updatedAt` 是讀取時的值，`status` 可省略；回傳 `document`；文件已在別處修改回 409 `document_changed`；ID URL encode |
@@ -354,4 +369,4 @@ Collector 在資料變動時發布變動，每一批有一個 revision，格式�
 | `POST /api/vault/import/apply` | `{"id":"...","mode":"merge"}` 或 `{"id":"...","mode":"replace"}`；202 後以 `kind=vault` 等待變動，再讀 Vault status |
 | `POST /api/vault/import/cancel` | `{"id":"<比對 id>"}`；放棄比對且不寫入 |
 
-AI 助理連線設定與金鑰管理使用 `/api/device/agent/*`；除非使用者明確要求，不由 Agent 自行修改或重設。Web 靜態檔只由 UI listener 提供。limit 為 1–100，offset 為 0–1000000；錯誤為 `{"error":{"code":"...","message":"..."}}`。所有 JSON 回應與變動通知中的已知機密（連線金鑰、搜尋引擎金鑰）顯示為 `[已遮蔽]`；連線資料的回應例外，依設計交出連線金鑰。錯誤的 `message`，以及工作、訂閱、通知與記錄裡的錯誤文字，另把 cookie、Authorization 與帶密鑰的網址參數顯示為 `[已遮蔽]`；文件內容與網址照原樣回傳。後續 ticket 新增或修改業務 API 時，同步更新本 Skill 的操作、狀態與錯誤契約。
+AI 助理連線設定與金鑰管理使用 `/api/device/agent/*`，瀏覽器擴充功能使用 `/api/device/extension/*`；除非使用者明確要求，不由 Agent 自行安裝、修改或重設。Web 靜態檔只由 UI listener 提供。limit 為 1–100，offset 為 0–1000000；錯誤為 `{"error":{"code":"...","message":"..."}}`。所有 JSON 回應與變動通知中的已知機密（連線金鑰、搜尋引擎金鑰）顯示為 `[已遮蔽]`；連線資料的回應例外，依設計交出連線金鑰。錯誤的 `message`，以及工作、訂閱、通知與記錄裡的錯誤文字，另把 cookie、Authorization 與帶密鑰的網址參數顯示為 `[已遮蔽]`；文件內容與網址照原樣回傳。後續 ticket 新增或修改業務 API 時，同步更新本 Skill 的操作、狀態與錯誤契約。

@@ -38,6 +38,8 @@ import type { RecognitionAction, RecognitionIntent, SourceTypeInfo, UrlRecogniti
 import type {
   LoginStartupStatus,
   AgentConnection,
+  ExtensionConnection,
+  ExtensionStatus,
   AgentConnectionStatus,
   AgentPortSetting,
 } from '../../../shared/api/device-types.js';
@@ -159,6 +161,18 @@ export const api = {
     const response = await fetch(API_ROUTES.agentSkill.path);
     if (!response.ok) throw await apiError(response);
     return response.blob();
+  },
+  async extensionStatus(): Promise<ExtensionStatus> {
+    return (await call(API_ROUTES.extension)).extension;
+  },
+  async extensionConnection(): Promise<ExtensionConnection> {
+    return (await call(API_ROUTES.extensionConnection)).connection;
+  },
+  async resetExtensionKey(): Promise<ExtensionStatus> {
+    return (await call(API_ROUTES.resetExtensionKey)).extension;
+  },
+  async installExtension(path: string): Promise<ExtensionStatus> {
+    return (await call(API_ROUTES.installExtension, { body: { path } })).extension;
   },
   async getSchedule(): Promise<CollectionScheduleView> {
     return (await call(API_ROUTES.schedule)).schedule;

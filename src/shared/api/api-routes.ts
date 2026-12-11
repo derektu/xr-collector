@@ -6,6 +6,9 @@ import type {
   AgentPortSetting,
   CollectorRuntimeStatus,
   ConnectivityStatus,
+  ExtensionCheck,
+  ExtensionConnection,
+  ExtensionStatus,
   LoginStartupStatus,
   NotificationState,
 } from './device-types.js';
@@ -66,6 +69,8 @@ export interface ApiRoute<Response = unknown, Body = undefined, Query = undefine
   readonly revealsSecret?: true;
   /** The largest request body the route accepts, in bytes; the server's default limit when left out. */
   readonly bodyLimit?: number;
+  /** The Extension key may call the route; on the Agent listener the Extension key is refused everywhere else. */
+  readonly extension?: true;
   readonly [shapes]?: { response: Response; body: Body; query: Query };
 }
 
@@ -78,7 +83,7 @@ export type PathParams<Path extends string> =
     : Path extends `${string}:${infer Name}` ? Name : never;
 
 interface RouteFields<Method extends HttpMethod, Path extends string> {
-  method: Method; path: Path; access?: RouteVaultAccess; status?: number; revealsSecret?: true; bodyLimit?: number;
+  method: Method; path: Path; access?: RouteVaultAccess; status?: number; revealsSecret?: true; bodyLimit?: number; extension?: true;
 }
 
 function json<Response, Body = undefined, Query = undefined>() {
@@ -148,6 +153,11 @@ export const API_ROUTES = {
   setAgentPort: json<{ agent: AgentConnectionStatus }, AgentPortSetting>()({ method: 'PUT', path: '/api/device/agent/port', access: 'device-data' }),
   resetAgentKey: json<{ connection: AgentConnection; agent: AgentConnectionStatus }>()({ method: 'POST', path: '/api/device/agent/key/reset', access: 'device-data', revealsSecret: true }),
   agentSkill: streamOrFileRoute({ method: 'GET', path: '/api/device/agent/skill', access: 'device-data' }),
+  extension: json<{ extension: ExtensionStatus }>()({ method: 'GET', path: '/api/device/extension', access: 'device-data' }),
+  extensionConnection: json<{ connection: ExtensionConnection }>()({ method: 'GET', path: '/api/device/extension/connection', access: 'device-data', revealsSecret: true }),
+  resetExtensionKey: json<{ connection: ExtensionConnection; extension: ExtensionStatus }>()({ method: 'POST', path: '/api/device/extension/key/reset', access: 'device-data', revealsSecret: true }),
+  installExtension: json<{ extension: ExtensionStatus }, PathRequest>()({ method: 'POST', path: '/api/device/extension/install', access: 'device-data' }),
+  extensionCheck: json<ExtensionCheck>()({ method: 'GET', path: '/api/extension/check', access: 'device-data', extension: true }),
 
   vaultSetup: json<{ vault: VaultSetupStatus }>()({ method: 'GET', path: '/api/vault/setup', access: 'device-data' }),
   setupVault: json<VaultSetupResult, VaultSetupRequest>()({ method: 'POST', path: '/api/vault/setup', access: 'device-data' }),

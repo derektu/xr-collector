@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createHttpApp } from '../../../../src/transport/server/app.js';
 import type { NotificationState } from '../../../../src/shared/api/device-types.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
+import { acceptsBearer } from '../../../support/agent-access.js';
 
 const state = (enabled: boolean): NotificationState => ({
   enabled, availability: 'unavailable', availabilityMessage: 'desktop only', active: [],
@@ -14,7 +15,7 @@ describe('device notification API (#136)', () => {
     const update = vi.fn(async (value: boolean) => state(enabled = value));
     const access = { sources: PRODUCT_SOURCES, notifications: { read: async () => state(enabled), update } };
     const ui = await createHttpApp(access);
-    const app = await createHttpApp({ ...access, agentAuthorize: (header) => header === 'Bearer secret' });
+    const app = await createHttpApp({ ...access, agentAuthorize: acceptsBearer('secret') });
     expect((await ui.inject('/api/device/notifications')).json()).toEqual({ notifications: state(true) });
     expect((await app.inject({ url: '/api/device/notifications', headers: { authorization: 'Bearer wrong' } })).statusCode).toBe(401);
     expect((await app.inject({ url: '/api/device/notifications', headers: { authorization: 'Bearer secret' } })).json()).toEqual({ notifications: state(true) });

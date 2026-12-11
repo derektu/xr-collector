@@ -1,14 +1,16 @@
-import type { OpenedAgentConnection } from '../../app/runtime/index.js';
+import type { ExtensionConnectionAccess, OpenedAgentConnection } from '../../app/runtime/index.js';
 import { startServer, type RunningServer, type StartServerOptions } from './start.js';
 
-export type AgentServerOptions = Omit<StartServerOptions, 'port' | 'agentAuthorize' | 'agentConnection' | 'pageLog'>;
+export type AgentServerOptions = Omit<StartServerOptions, 'port' | 'agentAuthorize' | 'agentConnection' | 'extensionConnection' | 'pageLog'>;
 
-export async function startAgentListener(connection: OpenedAgentConnection, options: AgentServerOptions): Promise<RunningServer | null> {
+export async function startAgentListener(connection: OpenedAgentConnection, extension: ExtensionConnectionAccess,
+  options: AgentServerOptions): Promise<RunningServer | null> {
   const { access, listener } = connection;
   if (!listener) return null;
   try {
     const server = await firstFreePort(listener.candidatePorts(), (port) => startServer({ ...options, port,
-      agentAuthorize: (header) => access.authorize(header), agentConnection: access }));
+      agentAuthorize: (header) => access.authorize(header) ? 'agent' : extension.authorize(header) ? 'extension' : null,
+      agentConnection: access, extensionConnection: extension }));
     listener.attach(server);
     return server;
   } catch (error) {

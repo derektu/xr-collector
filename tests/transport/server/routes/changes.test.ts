@@ -15,6 +15,7 @@ import { withYouTube } from '../../../support/youtube-sources.js';
 import { eventually } from '../../../support/wait.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
 import { recordingLog } from '../../../support/log.js';
+import { UNUSED_EXTENSION } from '../../../support/extension.js';
 
 const cleanups: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -125,7 +126,7 @@ async function start(options: { vault?: boolean } = {}) {
     }),
     updates,
     agentSettingsFile: path.join(root, 'agent-settings.json'),
-    skillPath: path.resolve('skills/xr-collector-agent'),
+    skillPath: path.resolve('skills/xr-collector-agent'), ...UNUSED_EXTENSION,
     uiPort: 0,
   } satisfies CollectorServerOptions);
   cleanups.push(() => runtime.close());

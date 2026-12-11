@@ -5,7 +5,7 @@ import { app, BrowserWindow, dialog, ipcMain, net, Notification, powerMonitor, s
 import { CollectionPause } from '../../shared/jobs/collection-pause.js';
 import { internetProbe } from '../../domain/jobs/index.js';
 import { createSourcePlugins } from '../../app/plugins/index.js';
-import { DESKTOP_AGENT_PORT, bundledResources } from '../../app/runtime/index.js';
+import { DESKTOP_AGENT_PORT, bundledResources, defaultExtensionFolder } from '../../app/runtime/index.js';
 import { loadBuildInfo, UpdateService } from '../../domain/updates/index.js';
 import { startCollectorServer, type CollectorServer } from '../../transport/server/index.js';
 import { backupFolder, exportFolder } from '../../domain/vault/index.js';
@@ -173,6 +173,8 @@ app.whenReady().then(async () => {
     agentSettingsFile: path.join(app.getPath('userData'), 'agent-settings.json'),
     skillPath: resources.skill,
     agentPort: process.env.XR_COLLECTOR_AGENT_PORT ? Number.parseInt(process.env.XR_COLLECTOR_AGENT_PORT, 10) : DESKTOP_AGENT_PORT,
+    extensionPackage: resources.extension,
+    extensionFolder: defaultExtensionFolder(app.getPath('documents')),
     uiPort: 0,
     webRoot: path.join(app.getAppPath(), 'dist', 'web'),
     loginStartup,

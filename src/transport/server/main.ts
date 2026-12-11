@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { createSourcePlugins } from '../../app/plugins/index.js';
-import { DEVELOPMENT_AGENT_PORT, bundledResources, checkoutRoot } from '../../app/runtime/index.js';
+import { DEVELOPMENT_AGENT_PORT, bundledResources, checkoutRoot, defaultExtensionFolder } from '../../app/runtime/index.js';
 import { loadBuildInfo } from '../../domain/updates/index.js';
 import { startCollectorServer } from './collector-server.js';
 import { backupFolder, exportFolder } from '../../domain/vault/index.js';
@@ -41,6 +41,8 @@ const runtime = await startCollectorServer({
   agentSettingsFile: path.join(profilePath, 'agent-settings.json'),
   skillPath: resources.skill,
   agentPort: process.env.XR_COLLECTOR_AGENT_PORT ? Number.parseInt(process.env.XR_COLLECTOR_AGENT_PORT, 10) : DEVELOPMENT_AGENT_PORT,
+  extensionPackage: resources.extension,
+  extensionFolder: defaultExtensionFolder(path.join(homedir(), 'Documents')),
   uiPort: port,
   ...(existsSync(webRoot) ? { webRoot } : {}),
 });

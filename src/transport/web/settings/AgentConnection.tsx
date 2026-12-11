@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { api } from '../api/api-client.js';
 import type { AgentConnectionStatus, AgentPortSetting } from '../../../shared/api/device-types.js';
 import { AgentConnectionHelp } from './AgentConnectionHelp.js';
+import { CopyButton } from './CopyButton.js';
 import { showModalOnMount } from '../infra/dialog.js';
 import { useRead } from '../infra/use-read.js';
 
@@ -30,10 +31,6 @@ export function AgentConnection() {
   function openDialog(): void { resetDraft(); setDialogOpen(true); }
   function hideDialog(dialog: HTMLDialogElement | null): void { dialog?.close(); setDialogOpen(false); }
   function closeDialog(dialog: HTMLDialogElement | null): void { resetDraft(); hideDialog(dialog); }
-  async function copy(): Promise<void> {
-    try { const connection = await api.agentConnection(); await navigator.clipboard.writeText(JSON.stringify(connection, null, 2)); setSummaryMessage('已複製連線資料。'); }
-    catch (failure) { setSummaryMessage(message(failure)); }
-  }
   async function download(): Promise<void> {
     try { const blob = await api.downloadAgentSkill(); const url = URL.createObjectURL(blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'xr-collector-agent.zip'; anchor.click(); URL.revokeObjectURL(url); setSummaryMessage('Skill 下載已開始。'); }
     catch (failure) { setSummaryMessage(message(failure)); }
@@ -59,12 +56,13 @@ export function AgentConnection() {
     </div>
     <div className="settings-line agent-actions">
       <button className="button primary" type="button" disabled={!available} onClick={() => void download()}>下載 Skill</button>
-      <button className="button" type="button" disabled={!available} onClick={() => void copy()}>複製連線資料</button>
+      <CopyButton label="複製連線資料" text={async () => JSON.stringify(await api.agentConnection(), null, 2)} disabled={!available}
+        onCopied={() => setSummaryMessage(undefined)} onFailed={(failure) => setSummaryMessage(message(failure))} testId="agent-copy" />
       <button className="button" type="button" onClick={openDialog}>連線設定…</button>
     </div></div>
     {!status || !available ? <p className={!status ? 'setting-message' : 'setting-message error'}>{status?.message ?? '正在讀取連線狀態…'}</p> : null}
     {status?.restartRequired ? <p className="agent-restart" data-testid="agent-restart-required">設定已保存，重新啟動 XR Collector 後套用；目前連線保持不變。重啟後請重新下載 Skill 或複製連線資料。</p> : null}
-    {summaryMessage ? <p className={summaryMessage.startsWith('已') || summaryMessage.includes('開始') ? 'setting-message' : 'setting-message error'} role="status">{summaryMessage}</p> : null}
+    {summaryMessage ? <p className={summaryMessage.includes('開始') ? 'setting-message' : 'setting-message error'} role="status">{summaryMessage}</p> : null}
     {dialogOpen ? <dialog className="confirm-dialog agent-dialog" ref={showModalOnMount} aria-labelledby="agent-dialog-title" onCancel={(event) => { event.preventDefault(); closeDialog(event.currentTarget); }}>
       <h2 id="agent-dialog-title">AI 助理連線設定</h2>
       <fieldset className="choice-list"><legend className="visually-hidden">連線埠</legend>

@@ -30,6 +30,8 @@ mac:
       to: skills
     - from: resources/tray
       to: tray
+    - from: dist/extension
+      to: extension
     - from: resources/search
       to: search
     - from: resources/bin/mac/yt-dlp
@@ -50,6 +52,8 @@ win:
       to: skills
     - from: resources/tray
       to: tray
+    - from: dist/extension
+      to: extension
     - from: resources/search
       to: search
     - from: resources/bin/win

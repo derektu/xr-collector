@@ -1,8 +1,10 @@
-import type { ChangeFeed, AgentConnectionAccess } from '../../app/runtime/index.js';
+import type { ChangeFeed, AgentConnectionAccess, ExtensionConnectionAccess } from '../../app/runtime/index.js';
 import type { Pacing } from '../../domain/pacing/index.js';
 import type { ItemPreviewer } from '../../domain/sources/index.js';
 import type { FastifyInstance } from 'fastify';
-import type { ActivityAccess, ConnectivityAccess, ScheduleManagement, SubscriptionCollection, CollectionJobs, VaultSetup, NotificationAccess } from './app.js';
+import type {
+  ActivityAccess, AgentCaller, ConnectivityAccess, ScheduleManagement, SubscriptionCollection, CollectionJobs, VaultSetup, NotificationAccess,
+} from './app.js';
 import type { Collector, VaultOperations } from '../../domain/vault/index.js';
 import type { SourceRegistry } from '../../shared/sources/source-registry.js';
 import type { BuildInfo } from '../../shared/api/update-types.js';
@@ -31,8 +33,9 @@ export interface StartServerOptions {
   port: number;
   host?: string;
   webRoot?: string;
-  agentAuthorize?: (header: string | undefined) => boolean;
+  agentAuthorize?: (header: string | undefined) => AgentCaller | null;
   agentConnection?: AgentConnectionAccess;
+  extensionConnection?: ExtensionConnectionAccess;
   runtimeStatus?: () => CollectorRuntimeStatus;
   notReady?: () => string | null;
   vaultSetup?: VaultSetup;
@@ -68,6 +71,7 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
     ...(options.webRoot ? { webRoot: options.webRoot } : {}),
     ...(options.agentAuthorize ? { agentAuthorize: options.agentAuthorize } : {}),
     ...(options.agentConnection ? { agentConnection: options.agentConnection } : {}),
+    ...(options.extensionConnection ? { extensionConnection: options.extensionConnection } : {}),
     ...(options.runtimeStatus ? { runtimeStatus: options.runtimeStatus } : {}),
     ...(options.notReady ? { notReady: options.notReady } : {}),
     ...(options.vaultSetup ? { vaultSetup: options.vaultSetup } : {}),

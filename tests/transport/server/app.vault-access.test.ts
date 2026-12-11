@@ -161,6 +161,8 @@ const DEVICE_ROUTES: readonly string[] = [
   'GET /api/device/login-startup', 'PUT /api/device/login-startup',
   'GET /api/device/agent', 'GET /api/device/agent/connection', 'PUT /api/device/agent/port',
   'POST /api/device/agent/key/reset', 'GET /api/device/agent/skill', 'GET /api/device/logs', 'POST /api/device/log',
+  'GET /api/device/extension', 'GET /api/device/extension/connection', 'POST /api/device/extension/key/reset',
+  'POST /api/device/extension/install', 'GET /api/extension/check',
   'GET /api/jobs', 'GET /api/jobs/summary', 'GET /api/jobs/overview', 'GET /api/jobs/:id',
   'GET /api/activity', 'GET /api/activity/groups/:groupId',
 ];

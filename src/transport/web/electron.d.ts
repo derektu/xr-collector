@@ -6,6 +6,7 @@ export interface DesktopBridge {
   chooseVault(start?: string): Promise<string | null>;
   chooseExportFile(): Promise<{ path: string; overwriteConfirmed: boolean } | null>;
   chooseImportFile(): Promise<string | null>;
+  chooseExtensionFolder(start: string): Promise<string | null>;
   revealVault(): Promise<void>;
   revealTransferFile(): Promise<void>;
   platform: DesktopPlatform;

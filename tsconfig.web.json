@@ -15,7 +15,7 @@
     "skipLibCheck": true,
     "types": ["vite/client"]
   },
-  "include": ["src/transport/web/**/*.ts", "src/transport/web/**/*.tsx", "src/shared/**/*-types.ts",
+  "include": ["src/transport/web/**/*.ts", "src/transport/web/**/*.tsx", "src/transport/extension/**/*.ts", "src/shared/**/*-types.ts",
     "src/shared/sources/source-registry.ts",
     "src/shared/subscriptions/check-interval.ts",
     "src/shared/sources/source-contract.ts",

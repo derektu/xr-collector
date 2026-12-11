@@ -107,7 +107,8 @@ export async function packageApplication(options, dependencies = {}) {
     // Packaging installs runtimes only from the per-user cache; `npm run prepare:runtime` fills it.
     await timer.time('runtime: install yt-dlp/Deno from cache', () => buildLifecycleRun(process.execPath, [
       path.join(projectRoot, 'scripts/runtime/prepare-runtime.mjs'), targetArg, '--cache-only']));
-    await timer.time('build: npm run build', () => buildLifecycleRun(process.execPath, [npmCli, 'run', 'build']));
+    await timer.time('build: npm run build', () => buildLifecycleRun(process.execPath, [npmCli, 'run', 'build'],
+      { environment: { ...packageChildEnvironment(), ...validationBuildEnvironment(options) } }));
     await timer.time('build: write BuildInfo', () => buildLifecycleRun(process.execPath, [path.join(projectRoot, 'scripts/package/write-build-info.mjs'), '--kind', 'packaged', '--target', options.target,
       ...(options.validationVersion ? ['--version-override', options.validationVersion] : [])]));
     await timer.time('build: stage BuildInfo sidecar', () => (dependencies.stageBuildInfoSidecar ?? stageBuildInfoSidecar)(projectRoot));
@@ -281,6 +282,11 @@ export function validationBuilderArguments(options) {
     `--config.extraMetadata.xrCollectorAppId=${options.validationAppId}`,
     `--config.appId=${options.validationAppId}`, `--config.productName=${options.validationProductName}`,
     `--config.publish.owner=${owner}`, `--config.publish.repo=${repo}`];
+}
+
+/** Environment for `npm run build` that gives a validation package's browser extension the validation version. */
+export function validationBuildEnvironment(options) {
+  return options.validationVersion ? { XR_COLLECTOR_EXTENSION_VERSION: options.validationVersion } : {};
 }
 
 export async function readPackagingGitIdentity(root, sourceEnvironment = process.env) {

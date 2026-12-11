@@ -21,6 +21,7 @@ import { eventually } from '../../../support/wait.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
 import { acceptsBearer } from '../../../support/agent-access.js';
 import { recordingLog } from '../../../support/log.js';
+import { UNUSED_EXTENSION } from '../../../support/extension.js';
 
 const VAULT = '/vaults/http';
 const VAULT_ID = 'vault-id';
@@ -195,7 +196,7 @@ describe('activity and job routes (A-T8, A-T10)', () => {
         createSearch: async () => ({ search: new UnavailableTranscriptSearch('test'), ready: async () => undefined, close: async () => undefined }),
       }),
       agentSettingsFile: path.join(root, 'agent-settings.json'),
-      skillPath: path.resolve('skills/xr-collector-agent'), uiPort: 0,
+      skillPath: path.resolve('skills/xr-collector-agent'), ...UNUSED_EXTENSION, uiPort: 0,
     });
     cleanups.push(() => runtime.close());
     const { connection: { token, url } } = await (await fetch(`${runtime.listeners.ui.url}/api/device/agent/connection`)).json() as { connection: { token: string; url: string } };

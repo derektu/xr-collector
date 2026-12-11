@@ -51,6 +51,23 @@ export interface AgentConnectionStatus {
   configured: AgentPortSetting; restartRequired: boolean; message: string;
 }
 
+/** The start of every Extension key, so the extension can tell it from an Agent key. */
+export type ExtensionKeyPrefix = 'xr-extension-';
+
+/** What the browser extension connects with: the Agent listener's address and the Extension key. */
+export interface ExtensionConnection { url: string; token: `${ExtensionKeyPrefix}${string}` }
+
+/**
+ * `available` while the Agent listener runs and the Extension key is saved. `installFolder` is where the
+ * App put the unpacked extension, null before the first install; `defaultFolder` is the folder offered first.
+ */
+export interface ExtensionStatus {
+  state: 'available' | 'unavailable'; message: string; installFolder: string | null; defaultFolder: string;
+}
+
+/** The answer the extension reads to learn that its connection works. */
+export interface ExtensionCheck { appVersion: string }
+
 export interface NotificationAccess {
   read(): Promise<NotificationState>;
   update(enabled: boolean): Promise<NotificationState>;
