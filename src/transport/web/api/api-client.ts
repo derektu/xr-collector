@@ -171,9 +171,6 @@ export const api = {
   async resetExtensionKey(): Promise<ExtensionStatus> {
     return (await call(API_ROUTES.resetExtensionKey)).extension;
   },
-  async installExtension(path: string): Promise<ExtensionStatus> {
-    return (await call(API_ROUTES.installExtension, { body: { path } })).extension;
-  },
   async getSchedule(): Promise<CollectionScheduleView> {
     return (await call(API_ROUTES.schedule)).schedule;
   },

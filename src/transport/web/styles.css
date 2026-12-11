@@ -197,7 +197,9 @@ dialog::backdrop { background:var(--overlay); }
 #onboarding-agent-panel { margin:14px 0; }
 #onboarding-agent-panel .settings-section { padding:16px; }
 .confirm-dialog.extension-steps { width:min(560px, calc(100vw - 32px)); }
-.extension-steps .setting-path { display:block; margin-top:10px; }
+.extension-folder { display:flex; align-items:center; gap:12px; margin-top:12px; }
+.extension-folder .setting-path { flex:1; min-width:0; margin-top:0; }
+.extension-folder .copy-button { flex:none; }
 .extension-browsers { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:16px; margin-top:16px; }
 .extension-browsers h3 { margin:0; font-size:14px; }
 .extension-browsers ol { margin:8px 0 0; padding-left:20px; color:var(--secondary); font-size:13px; line-height:1.7; }

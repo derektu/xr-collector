@@ -56,7 +56,7 @@ XR_COLLECTOR_VALIDATION_BUILD=1 npm run package:mac -- \
   --validation-update-repository derektu/xr-collector-test
 ```
 
-版本、appId 與產品名稱三個參數必須一起提供，且只有設定 `XR_COLLECTOR_VALIDATION_BUILD=1` 才接受；appId 必須以 `com.xrcollector.verify` 開頭，產品名稱必須以 `XR Update Verify ` 開頭。repository 選用，未提供時是正式的 `derektu/xr-collector`。隨附的瀏覽器 Extension 以同一個驗收版本號建置，A→B 更新後 App 會覆蓋已安裝的 Extension 資料夾。
+版本、appId 與產品名稱三個參數必須一起提供，且只有設定 `XR_COLLECTOR_VALIDATION_BUILD=1` 才接受；appId 必須以 `com.xrcollector.verify` 開頭，產品名稱必須以 `XR Update Verify ` 開頭。repository 選用，未提供時是正式的 `derektu/xr-collector`。隨附的瀏覽器 Extension 以同一個驗收版本號建置，A→B 更新後 App 啟動時會覆蓋 profile 裡的 Extension。
 
 封裝指令把這些參數轉成 electron-builder 的設定覆寫：`appId`、`productName`、套件中繼資料的 `version` 與 `productName`、`publish` 的 owner 與 repo。所以驗收包有自己的 bundle identifier、自己的資料目錄（Electron 依產品名稱決定 userData），`app-update.yml` 指向驗收的 repository。appId 另外寫進套件中繼資料的 `xrCollectorAppId`，App 由它設定 Windows 的 AppUserModelId 與登入自啟的 Run 項目名稱；正式包沒有這個欄位，App 使用 `com.moneydj.xrcollector`。這些值都在安裝包裡，Windows shell 或 ShipIt 重開 App、沒有原本的環境變數時，仍是同一個身分。正式封裝不帶這些參數，也不能含有 `xrCollectorAppId`。electron-updater 的下載快取目錄（macOS 的 `~/Library/Caches`、Windows 的 `%LOCALAPPDATA%` 下的 `xr-collector-updater`）由 `package.json` 的 `name` 決定，驗收包與正式包共用；快取中的檔案仍要通過 feed 的 sha512 才會被使用。
 

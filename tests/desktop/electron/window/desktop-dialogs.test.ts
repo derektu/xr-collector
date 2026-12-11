@@ -1,5 +1,5 @@
 // Broken, a native dialog starts in the wrong folder, replaces an export without asking, or reveals the wrong file.
-import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { BrowserWindow, Dialog, IpcMainInvokeEvent } from 'electron';
@@ -46,7 +46,7 @@ function dialogs(options: { status?: TransferStatus; save?: string | null; open?
 describe('desktop dialogs', () => {
   it('registers every dialog channel the preload exposes', () => {
     expect([...dialogs().handlers.keys()].sort()).toEqual([
-      'xrCollector:desktop:chooseExportFile', 'xrCollector:desktop:chooseExtensionFolder', 'xrCollector:desktop:chooseImportFile', 'xrCollector:desktop:chooseVault',
+      'xrCollector:desktop:chooseExportFile', 'xrCollector:desktop:chooseImportFile', 'xrCollector:desktop:chooseVault',
       'xrCollector:desktop:chooseVaultLocation', 'xrCollector:desktop:revealTransferFile', 'xrCollector:desktop:revealVault',
     ]);
   });
@@ -60,20 +60,6 @@ describe('desktop dialogs', () => {
 
     await subject.invoke('xrCollector:desktop:chooseVaultLocation', 'relative/path');
     expect(subject.shown[1]!.options).toMatchObject({ defaultPath: root, properties: ['openDirectory', 'createDirectory'] });
-  });
-
-  it('opens the Extension folder picker inside the offered folder, creating it so choosing it takes one click', async () => {
-    const offered = path.join(root, 'Documents', 'XR Collector Extension');
-    const subject = dialogs({ open: offered });
-    expect(await subject.invoke('xrCollector:desktop:chooseExtensionFolder', offered)).toBe(offered);
-    expect(subject.shown[0]!.options).toMatchObject({ defaultPath: offered, properties: ['openDirectory', 'createDirectory'] });
-  });
-
-  it('leaves no offered Extension folder behind when the picker is cancelled or another folder is chosen', async () => {
-    const offered = path.join(root, 'Documents', 'XR Collector Extension');
-    expect(await dialogs().invoke('xrCollector:desktop:chooseExtensionFolder', offered)).toBeNull();
-    expect(await dialogs({ open: root }).invoke('xrCollector:desktop:chooseExtensionFolder', offered)).toBe(root);
-    await expect(stat(offered)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('adds .zip to an export name and asks before replacing it, but keeps a name the dialog confirmed', async () => {

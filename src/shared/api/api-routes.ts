@@ -156,7 +156,6 @@ export const API_ROUTES = {
   extension: json<{ extension: ExtensionStatus }>()({ method: 'GET', path: '/api/device/extension', access: 'device-data' }),
   extensionConnection: json<{ connection: ExtensionConnection }>()({ method: 'GET', path: '/api/device/extension/connection', access: 'device-data', revealsSecret: true }),
   resetExtensionKey: json<{ connection: ExtensionConnection; extension: ExtensionStatus }>()({ method: 'POST', path: '/api/device/extension/key/reset', access: 'device-data', revealsSecret: true }),
-  installExtension: json<{ extension: ExtensionStatus }, PathRequest>()({ method: 'POST', path: '/api/device/extension/install', access: 'device-data' }),
   extensionCheck: json<ExtensionCheck>()({ method: 'GET', path: '/api/extension/check', access: 'device-data', extension: true }),
 
   vaultSetup: json<{ vault: VaultSetupStatus }>()({ method: 'GET', path: '/api/vault/setup', access: 'device-data' }),

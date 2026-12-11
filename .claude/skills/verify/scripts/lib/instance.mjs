@@ -113,6 +113,8 @@ export async function launchWeb({ issue, label, evidence, checkout = checkoutRoo
     await writeFile(path.join(runDir, 'catalog.json'), JSON.stringify(initial, null, 2));
     execFileSync(path.join(checkout, 'node_modules', '.bin', 'vite'), ['build', '--outDir', path.join(runDir, 'web'), '--emptyOutDir', '--logLevel', 'warn'],
       { cwd: checkout, stdio: ['ignore', 'inherit', 'inherit'] });
+    execFileSync(path.join(checkout, 'node_modules', '.bin', 'vite'), ['build', '--config', 'vite.extension.config.ts',
+      '--outDir', path.join(runDir, 'extension'), '--emptyOutDir', '--logLevel', 'warn'], { cwd: checkout, stdio: ['ignore', 'inherit', 'inherit'] });
     const record = {
       kind: 'web', issue: String(issue), ...(claimed.label ? { label: claimed.label } : {}), runDir, evidence: claimed.evidence,
       checkout, ...commitOf(checkout), data, vault, ports, pid: null, url: `http://127.0.0.1:${ports.ui}`,

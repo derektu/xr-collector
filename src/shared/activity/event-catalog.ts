@@ -66,8 +66,6 @@ const NAMED_EVENTS = {
   'device.agent_connection_configured': shown('info'),
   'device.agent_connection_key_reset': shown('warning'),
   'device.agent_connection_unavailable': shown('error'),
-  'device.extension_installed': shown('info'),
-  'device.extension_updated': shown('info'),
   'device.extension_install_failed': shown('warning'),
   'device.extension_key_reset': shown('warning'),
   'device.extension_unavailable': shown('error'),
