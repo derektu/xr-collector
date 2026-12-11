@@ -29,6 +29,10 @@ describe('waits in tests', () => {
     expect(using(/vi\.waitFor\(|expect\.poll\(/u)).toEqual([]);
   });
 
+  it('starts no child process that sleeps, as a busy machine wakes it later than the product waits; the test ends it or writes to its stdin instead', () => {
+    expect(using(/Start-Sleep\s/u)).toEqual([]);
+  });
+
   it('gives no test a time limit of its own', () => {
     expect(sources.filter(ownsTimeLimit)).toEqual([]);
   });

@@ -21,13 +21,19 @@ afterEach(async () => {
   for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true });
 });
 
-async function holdWithoutDeleteSharing(file: string, holdMs: number): Promise<ChildProcess> {
-  const script = `$f = [System.IO.File]::Open('${file}', 'Open', 'Read', 'ReadWrite'); [Console]::Out.WriteLine('held'); [Console]::Out.Flush(); Start-Sleep -Milliseconds ${holdMs}; $f.Close()`;
-  const holder = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { stdio: ['ignore', 'pipe', 'inherit'], env: windowsPowerShellEnvironment() });
+async function holdWithoutDeleteSharing(file: string): Promise<{ release: () => Promise<void> }> {
+  const script = `$f = [System.IO.File]::Open('${file}', 'Open', 'Read', 'ReadWrite'); [Console]::Out.WriteLine('held'); [Console]::Out.Flush(); [void][Console]::In.ReadLine(); $f.Close()`;
+  const holder = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { stdio: ['pipe', 'pipe', 'inherit'], env: windowsPowerShellEnvironment() });
   holders.push(holder);
-  const [chunk] = (await once(holder.stdout!, 'data')) as [Buffer];
+  const [chunk] = (await once(holder.stdout, 'data')) as [Buffer];
   expect(chunk.toString()).toContain('held');
-  return holder;
+  return {
+    release: async () => {
+      const exited = once(holder, 'exit');
+      holder.stdin.end();
+      await exited;
+    },
+  };
 }
 
 async function stateFile(): Promise<string> {
@@ -39,21 +45,15 @@ async function stateFile(): Promise<string> {
 }
 
 describe.skipIf(process.platform !== 'win32')('writeJsonFile while another process holds the target', () => {
-  it('replaces the target once the other process closes it', async () => {
+  it('fails and keeps the old contents while the target is held, and replaces it once released', async () => {
     const file = await stateFile();
-    await holdWithoutDeleteSharing(file, 300);
-
-    await writeJsonFile(file, { value: 'new' });
-
-    expect(await readJsonFile(file)).toEqual({ value: 'new' });
-  });
-
-  it('fails instead of waiting while the target stays held', async () => {
-    const file = await stateFile();
-    await holdWithoutDeleteSharing(file, 60_000);
+    const holder = await holdWithoutDeleteSharing(file);
 
     await expect(writeJsonFile(file, { value: 'new' })).rejects.toMatchObject({ code: 'EPERM' });
-
     expect(await readFile(file, 'utf8')).toBe('{"value":"old"}\n');
+
+    await holder.release();
+    await writeJsonFile(file, { value: 'new' });
+    expect(await readJsonFile(file)).toEqual({ value: 'new' });
   });
 });
