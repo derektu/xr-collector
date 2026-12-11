@@ -28,6 +28,9 @@ async function lintFixture(name: string, lintedAs: string): Promise<Finding[]> {
 const located = (findings: Finding[]): string[] => findings.map((finding) => `${finding.rule}:${finding.line}`);
 const COMMENT_RULE = 'xr-collector/comment-policy';
 const TIMERS = 'xr-collector/no-timers';
+const STRING_TIMERS = 'xr-collector/no-string-timers';
+const TEST_TICKS = 'xr-collector/no-test-ticks';
+const ELAPSED_TIME = 'xr-collector/no-elapsed-time-assertions';
 const EFFECTS = 'xr-collector/no-effect-hooks';
 
 describe('timer rules', () => {
@@ -57,10 +60,50 @@ describe('timer rules', () => {
     expect(await lintFixture('timer-type.ts', 'src/domain/jobs/poll.ts')).toEqual([]);
   });
 
-  it('leave the time module, the UI infra folder, the test helpers, the two wait helpers and the verify skill\'s simulated latency alone', async () => {
-    for (const lintedAs of ['src/shared/lib/time.ts', 'src/transport/web/infra/use-timeout.ts', 'tests/support/wait.ts', 'scripts/lib/wait.mjs', '.claude/skills/verify/scripts/lib/wait.mjs', '.claude/skills/verify/scripts/lib/simulated-latency.mjs', 'vite.config.ts']) {
+  it('leave the time module, the UI infra folder, held-captures, the two wait helpers and the verify skill\'s simulated latency alone', async () => {
+    for (const lintedAs of ['src/shared/lib/time.ts', 'src/transport/web/infra/use-timeout.ts', 'tests/support/held-captures.ts', 'scripts/lib/wait.mjs', '.claude/skills/verify/scripts/lib/wait.mjs', '.claude/skills/verify/scripts/lib/simulated-latency.mjs', 'vite.config.ts']) {
       expect(await lintFixture('timers.ts', lintedAs), lintedAs).toEqual([]);
       expect(await lintFixture('deadlines.ts', lintedAs), lintedAs).toEqual([]);
+    }
+    expect(located(await lintFixture('timers.ts', 'tests/support/synthetic-feeds.ts'))).toHaveLength(6);
+  });
+
+  it('report timers and sleeps hidden in test strings and child-process commands, pointing at the idle-process helper', async () => {
+    for (const lintedAs of ['tests/scripts/lib/sample.test.ts', '.claude/skills/verify/tests/sample.test.ts']) {
+      const findings = await lintFixture('string-timers.ts', lintedAs);
+      expect(located(findings), lintedAs).toEqual([
+        `${STRING_TIMERS}:4`, `${STRING_TIMERS}:5`, `${STRING_TIMERS}:6`,
+        `${STRING_TIMERS}:7`, `${STRING_TIMERS}:8`, `${STRING_TIMERS}:9`,
+        `${STRING_TIMERS}:10`, `${STRING_TIMERS}:11`,
+      ]);
+      expect(findings.every((finding) => finding.message.includes('IDLE_CHILD_SOURCE')), lintedAs).toBe(true);
+      expect(findings.every((finding) => finding.message.includes('docs/code-guidelines.md, section 時間與非同步')), lintedAs).toBe(true);
+      expect(await lintFixture('string-timers-ok.ts', lintedAs), lintedAs).toEqual([]);
+    }
+  });
+
+  it('report setImmediate, queueMicrotask and process.nextTick in tests, leaving only tests/support/wait.ts alone', async () => {
+    for (const lintedAs of ['tests/domain/jobs/sample.test.ts', '.claude/skills/verify/tests/sample.test.ts']) {
+      const findings = await lintFixture('test-ticks.ts', lintedAs);
+      expect(located(findings), lintedAs).toEqual([
+        `${TEST_TICKS}:1`, `${TEST_TICKS}:3`, `${TEST_TICKS}:4`, `${TEST_TICKS}:5`, `${TEST_TICKS}:6`,
+      ]);
+      expect(findings.every((finding) => finding.message.includes('flushMicrotasks')), lintedAs).toBe(true);
+      expect(findings.every((finding) => finding.message.includes('docs/code-guidelines.md, section 時間與非同步')), lintedAs).toBe(true);
+      expect(await lintFixture('test-ticks-ok.ts', lintedAs), lintedAs).toEqual([]);
+    }
+    expect(await lintFixture('test-ticks.ts', 'tests/support/wait.ts')).toEqual([]);
+  });
+
+  it('report elapsed-time assertions using Date.now() or performance.now() differences, pointing at injected timers', async () => {
+    for (const lintedAs of ['tests/transport/server/sample.test.ts', '.claude/skills/verify/tests/sample.test.ts']) {
+      const findings = await lintFixture('elapsed-time.ts', lintedAs);
+      expect(located(findings), lintedAs).toEqual([
+        `${ELAPSED_TIME}:8`, `${ELAPSED_TIME}:11`, `${ELAPSED_TIME}:14`, `${ELAPSED_TIME}:17`,
+      ]);
+      expect(findings.every((finding) => finding.message.includes('Inject `Timers`')), lintedAs).toBe(true);
+      expect(findings.every((finding) => finding.message.includes('docs/code-guidelines.md, section 時間與非同步')), lintedAs).toBe(true);
+      expect(await lintFixture('elapsed-time-ok.ts', lintedAs), lintedAs).toEqual([]);
     }
   });
 });

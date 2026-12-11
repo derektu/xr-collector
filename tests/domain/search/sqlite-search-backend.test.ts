@@ -3,12 +3,32 @@
 import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import type { WorkerOptions } from 'node:worker_threads';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { eventually } from '../../support/wait.js';
 import type { SavedDocument } from '../../../src/shared/documents/document-types.js';
 import { ManagedTranscriptSearch } from '../../../src/domain/search/managed-transcript-search.js';
 import type { SqliteSearchBackend } from '../../../src/domain/search/sqlite-search-backend.js';
 import { documentSource, openSearchBackend } from '../../support/search.js';
 import { recordingLog } from '../../support/log.js';
+
+const workerGate = vi.hoisted(() => ({ gate: null as SharedArrayBuffer | null }));
+vi.mock('node:worker_threads', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:worker_threads')>();
+  class TestWorker extends actual.Worker {
+    constructor(filename: string | URL, options?: WorkerOptions) {
+      if (workerGate.gate) {
+        super(new URL('./fixtures/gated-search-worker.ts', import.meta.url), {
+          ...options,
+          workerData: { ...(options?.workerData as Record<string, unknown>), gate: workerGate.gate },
+        });
+        return;
+      }
+      super(filename, options);
+    }
+  }
+  return { ...actual, Worker: TestWorker };
+});
 
 const roots: string[] = [];
 const open = new Set<SqliteSearchBackend>();
@@ -295,12 +315,27 @@ describe('search on the App database', () => {
   });
 
   it('keeps the main thread free while the database indexes a long document, so other requests are answered meanwhile', async () => {
-    const backend = await openBackend(await tempDatabase());
+    const gate = new SharedArrayBuffer(8);
+    const control = new Int32Array(gate);
+    const databasePath = await tempDatabase();
+    workerGate.gate = gate;
+    let backend: SqliteSearchBackend;
+    try {
+      backend = await openBackend(databasePath);
+    } finally {
+      workerGate.gate = null;
+    }
     let indexed = false;
-    const indexing = backend.upsert([transcript('slowindex00', '半導體供應鏈與 semiconductor roadmap 的長篇討論。'.repeat(10_000))])
+    const indexing = backend.upsert([transcript('slowindex00', '半導體供應鏈與 semiconductor roadmap 的長篇討論。')])
       .then(() => { indexed = true; });
-    for (let request = 0; request < 5; request += 1) await stat(tmpdir());
-    expect(indexed).toBe(false);
+    try {
+      await eventually(() => expect(Atomics.load(control, 0)).toBe(1));
+      for (let request = 0; request < 5; request += 1) await stat(tmpdir());
+      expect(indexed).toBe(false);
+    } finally {
+      Atomics.store(control, 1, 1);
+      Atomics.notify(control, 1);
+    }
     await indexing;
     expect(await backend.count()).toBe(1);
   });

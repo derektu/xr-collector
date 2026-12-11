@@ -1,6 +1,7 @@
 // Broken, a screen following changes shows a stale answer, or misses changes that came during a slow read.
 import { describe, expect, it } from 'vitest';
 import { createChangeRead, type ReadOutcome } from '../../../../src/transport/web/api/change-read.js';
+import { flushMicrotasks } from '../../../support/wait.js';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -17,8 +18,7 @@ function harness() {
     requests.push(request);
     return request.promise;
   }, (outcome) => answers.push(outcome));
-  const settled = () => new Promise<void>((done) => { queueMicrotask(() => queueMicrotask(() => queueMicrotask(done))); });
-  return { reads, requests, answers, settled };
+  return { reads, requests, answers, settled: flushMicrotasks };
 }
 
 describe('reads that follow changes', () => {

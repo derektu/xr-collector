@@ -25,11 +25,10 @@ afterEach(() => {
   for (const agent of agents.splice(0)) agent.destroy();
 });
 
-function heldSearch() {
+function heldSearch(onFinish?: () => void) {
   let release!: () => void;
   let started!: () => void;
   const running = new Promise<void>((resolve) => { started = resolve; });
-  let finished = false;
   const search: TranscriptSearch = {
     status: () => ({ state: 'ready', indexedDocuments: 0, lastRebuiltAt: null }),
     index: async () => undefined,
@@ -37,10 +36,10 @@ function heldSearch() {
     search: async () => ({ results: [], total: 0 }) as never,
     rebuild: () => {
       started();
-      return new Promise<void>((resolve) => { release = () => { finished = true; resolve(); }; });
+      return new Promise<void>((resolve) => { release = () => { onFinish?.(); resolve(); }; });
     },
   };
-  return { search, running, release: () => release(), finished: () => finished };
+  return { search, running, release: () => release() };
 }
 
 async function server(search?: TranscriptSearch): Promise<RunningServer> {
@@ -84,21 +83,22 @@ const settled = (promise: Promise<unknown>) => {
 
 describe('HTTP server close', () => {
   it('waits for an accepted handler whose client disconnected, then closes', async () => {
-    const held = heldSearch();
+    const order: string[] = [];
+    const held = heldSearch(() => order.push('rebuild finished'));
     const running = await server(held.search);
     const { request, response } = rebuild(running.port);
     response.catch(() => undefined);
     await held.running;
     request.destroy();
     const serverClosed = once(running.app.server, 'close');
-    const closing = running.close();
+    const closing = running.close().then(() => { order.push('server closed'); });
     const closed = settled(closing);
     await serverClosed;
-    await new Promise((resolve) => setImmediate(resolve));
+    await eventually(async () => { await expect(fetch(`http://127.0.0.1:${running.port}/api/search/status`)).rejects.toThrow(); });
     expect(closed()).toBe(false);
     held.release();
     await closing;
-    expect(held.finished()).toBe(true);
+    expect(order).toEqual(['rebuild finished', 'server closed']);
   });
 
   // External: Fastify keeps an idle keep-alive connection open for 72 seconds by default (keepAliveTimeout).

@@ -34,7 +34,7 @@ const quiet = { attention: 0, work: null, newVersion: null };
 describe('tray menu (#32 T1)', () => {
   const timeZone = process.env.TZ;
   beforeEach(() => { process.env.TZ = 'Asia/Taipei'; });
-  afterEach(() => { process.env.TZ = timeZone; });
+  afterEach(() => { if (timeZone === undefined) delete process.env.TZ; else process.env.TZ = timeZone; });
 
   it('offers only opening and quitting while the App\'s state cannot be read', () => {
     const menu = trayModel(null, now);

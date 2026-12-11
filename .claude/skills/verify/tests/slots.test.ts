@@ -58,8 +58,6 @@ describe('port slots', () => {
     DEV_POOL.release(last, worktree);
 
     for (const { slot } of DEV_POOL.slots) DEV_POOL.hold(slot, `/elsewhere/${slot}`, process.pid);
-    const started = Date.now();
-    await expect(DEV_POOL.claim(worktree)).rejects.toThrow(/a free dev slot \(all 6 are busy\)/u);
-    expect(Date.now() - started).toBeLessThan(5_000);
+    await expect(DEV_POOL.claim(worktree)).rejects.toThrow(/Timed out after 0 ms waiting for a free dev slot \(all 6 are busy\)/u);
   });
 });

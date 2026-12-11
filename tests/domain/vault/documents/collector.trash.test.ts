@@ -394,12 +394,17 @@ describe('automatic purge (#4)', () => {
 
     const stop = w.collector.purgeEveryDay(timers);
     expect(daily.map((timer) => timer.ms)).toEqual([DAY]);
-    await eventually(async () => expect(await purgedIds()).toEqual([a]));
-    expect((await w.collector.listTrash()).map((document) => document.sourceId)).toEqual([b]);
+    await eventually(async () => {
+      expect(await purgedIds()).toEqual([a]);
+      expect((await w.collector.listTrash()).map((document) => document.sourceId)).toEqual([b]);
+    });
 
     w.clock.now = new Date(T0.getTime() + 51 * DAY);
     daily[0]!.run();
-    await eventually(async () => expect(await purgedIds()).toEqual([a, b].sort()));
+    await eventually(async () => {
+      expect(await purgedIds()).toEqual([a, b].sort());
+      expect(await w.collector.listTrash()).toEqual([]);
+    });
     stop();
     expect(stopped).toBe(true);
   });

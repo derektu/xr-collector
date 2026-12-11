@@ -167,13 +167,14 @@ describe('YouTube request channel (P-T3)', () => {
   });
 
   it.each([
-    { reason: 'times out', previewTimeoutMs: 50, cancel: () => undefined, code: 'network_error' },
-    { reason: 'is cancelled', previewTimeoutMs: 60_000, cancel: (abort: AbortController) => abort.abort(new CollectorError('vault_busy', 'stopping')), code: 'vault_busy' },
-  ])('drops a channel preview that $reason while it waits for its turn, so it is never sent', async ({ previewTimeoutMs, cancel, code }) => {
+    { reason: 'times out', trigger: (fireTimeout: () => void) => fireTimeout(), code: 'network_error' },
+    { reason: 'is cancelled', trigger: (_fireTimeout: () => void, abort: AbortController) => abort.abort(new CollectorError('vault_busy', 'stopping')), code: 'vault_busy' },
+  ])('drops a channel preview that $reason while it waits for its turn, so it is never sent', async ({ trigger, code }) => {
     const gate = await PacingGate.open(YOUTUBE_PACING, { log: recordingLog(), waitRangeMs: { min: 0, max: 0 } });
     let finishRunning!: () => void;
     const running = gate.run('background', () => new Promise<void>((resolve) => { finishRunning = resolve; }));
     let previewRequests = 0;
+    const timeouts: Array<{ ms: number; run: () => void }> = [];
     const store = { list: async () => [] } as unknown as SubscriptionStore;
     const subscriptions = new SubscriptionService('youtube', store, {} as never, {
       log: recordingLog(),
@@ -181,7 +182,7 @@ describe('YouTube request channel (P-T3)', () => {
       recordEvent: () => undefined,
       autoCollection: async () => true,
       documents: EMPTY_LISTING,
-      previewTimeoutMs,
+      timers: timersAfter((ms, run) => { timeouts.push({ ms, run }); return () => undefined; }),
       resolveTarget: (url, signal) => gate.run('interactive', async () => {
         previewRequests += 1;
         return { id: 'UCabcdefghijklmnopqrstuv', title: '頻道', url };
@@ -190,7 +191,8 @@ describe('YouTube request channel (P-T3)', () => {
 
     const abort = new AbortController();
     const preview = subscriptions.preview('https://www.youtube.com/@example', abort.signal);
-    cancel(abort);
+    expect(timeouts).toHaveLength(1);
+    trigger(timeouts[0]!.run, abort);
     await expect(preview).rejects.toMatchObject({ code });
     expect(gate.status().state).toBe('busy');
     finishRunning();

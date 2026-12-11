@@ -5,7 +5,7 @@ import type { ChangeFeed } from '../../../app/runtime/index.js';
 import { CHANGE_KINDS, parseCursor, type ChangeBatch, type ChangeKind } from '../../../shared/api/changes.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
 import { maskSecretsJson } from '../../../shared/lib/redact.js';
-import { backgroundTimers, systemTimers } from '../../../shared/lib/time.js';
+import { backgroundTimers, systemTimers, type Timers } from '../../../shared/lib/time.js';
 
 export const MAX_STREAMS = 16;
 // External: A comment line keeps an idle server-sent events connection open through sleep and proxies.
@@ -13,7 +13,7 @@ export const MAX_STREAMS = 16;
 const HEARTBEAT_MS = 30_000;
 const MAX_WAIT_SECONDS = 60;
 
-export function registerChangeRoutes(app: FastifyInstance, changes: ChangeFeed): void {
+export function registerChangeRoutes(app: FastifyInstance, changes: ChangeFeed, timers: Timers = systemTimers): void {
   const started = new WeakMap<object, string>();
   app.addHook('onRequest', async (request) => { started.set(request, changes.revision); });
   // External: Fastify still runs onSend for a request an earlier hook replied to, without the onRequest hook above.
@@ -90,17 +90,18 @@ export function registerChangeRoutes(app: FastifyInstance, changes: ChangeFeed):
     const now = read();
     if (now.reset || now.batches.length > 0 || wait === 0) return now;
     return new Promise((resolve) => {
+      let cancelTimer = () => {};
       const finish = () => {
         if (!waiting.has(finish)) return;
+        waiting.delete(finish);
         cancelTimer();
         unsubscribe();
-        waiting.delete(finish);
         resolve(read());
       };
-      const cancelTimer = systemTimers.after(wait * 1000, finish);
-      const unsubscribe = changes.subscribe((batch) => { if (matches(batch)) finish(); });
       waiting.add(finish);
+      const unsubscribe = changes.subscribe((batch) => { if (matches(batch)) finish(); });
       reply.raw.once('close', finish);
+      cancelTimer = timers.after(wait * 1000, finish);
     });
   });
 }

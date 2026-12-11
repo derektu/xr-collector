@@ -152,6 +152,11 @@ itOnPosix('quotes the POSIX delete command', async () => {
     .rejects.toThrow(`rm -r '${lock.replace(quotes, "it'\\''s-\u2018\u2019\u201A\u201B")}'`);
 });
 
+function fakeClock() {
+  let time = 0;
+  return { now: () => time, sleep: async (ms: number) => { time += ms; } };
+}
+
 function pendingDeleteOptions(platform: string, failures: number) {
   const inspections = { count: 0 };
   return {
@@ -163,6 +168,7 @@ function pendingDeleteOptions(platform: string, failures: number) {
         return null;
       }),
       platform,
+      ...fakeClock(),
     },
   };
 }
@@ -201,7 +207,7 @@ it.each([
     if (inspected >= releasedAfter) await rm(lock, { recursive: true });
     return { pid, uid, startedAt: 'dead' };
   };
-  const outcome = await withOwnedDirectoryLock(lock, async () => 'acquired', { ...lockOptions('b2', holderRuns), busyWaitMs })
+  const outcome = await withOwnedDirectoryLock(lock, async () => 'acquired', { ...lockOptions('b2', holderRuns), busyWaitMs, ...fakeClock() })
     .catch((error: Error) => error.message);
   expect(outcome).toBe(result);
   expect(inspected > 1).toBe(waited);

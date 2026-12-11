@@ -17,10 +17,12 @@ export const supervised = () => process.env[SUPERVISED] === '1';
  * the supervisor started is stopped (stopRun); the flows that were still running and the processes
  * ended are printed, and it resolves with the interruption's exit code.
  */
-export async function superviseFlows(args, { limit = FLOWS_RUN_LIMIT, runs = runsRoot() } = {}) {
+export async function superviseFlows(args, { limit = FLOWS_RUN_LIMIT, runs = runsRoot(), deadline } = {}) {
   const since = Date.now();
   try {
-    return await runWithinLimit('flows run', process.execPath, args, { limit, environment: { ...process.env, [SUPERVISED]: '1' } });
+    return await runWithinLimit('flows run', process.execPath, args, {
+      limit, ...(deadline ? { deadline } : {}), environment: { ...process.env, [SUPERVISED]: '1' },
+    });
   } catch (error) {
     if (!(error instanceof StoppedRun)) throw error;
     console.error(error.message);

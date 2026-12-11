@@ -16,3 +16,13 @@ export const WAIT_LIMIT_MS = 10_000;
 export function eventually<T>(check: () => T | Promise<T>): Promise<T> {
   return vi.waitFor(check, { timeout: WAIT_LIMIT_MS, interval: 20 });
 }
+
+/**
+ * Lets pure in-memory promise continuations run before a test asserts their outcome. Never use this
+ * to wait for I/O, timers or another process.
+ */
+export async function flushMicrotasks(turns = 3): Promise<void> {
+  for (let index = 0; index < turns; index += 1) {
+    await new Promise<void>((resolve) => queueMicrotask(resolve));
+  }
+}

@@ -4,6 +4,10 @@ import { execFileSync, spawn, type ChildProcess, type SpawnOptions } from 'node:
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { waitFor } from '../scripts/lib/wait.mjs';
+
+export const WAIT_LIMIT_MS = 10_000;
+export const IDLE_PROCESS_SOURCE = 'new MessageChannel().port1.onmessage = () => {}';
 
 const roots: string[] = [];
 const children: ChildProcess[] = [];
@@ -50,6 +54,16 @@ export function start(command: string, args: string[], options: SpawnOptions = {
   const child = spawn(command, args, { stdio: 'ignore', ...options });
   children.push(child);
   return child;
+}
+
+/** Spawns a Node child process that stays idle until stopped, and cleans it up after the test. */
+export function startIdle(extraArgs: string[] = [], options: SpawnOptions = {}) {
+  return start(process.execPath, ['-e', IDLE_PROCESS_SOURCE, ...extraArgs], options);
+}
+
+/** Polls `check` up to the shared test wait limit. */
+export function waitForState<T>(check: () => T | Promise<T>, label: string, interval = 20) {
+  return waitFor(check, label, { timeout: WAIT_LIMIT_MS, interval });
 }
 
 /** The PID of a process that has already exited. */

@@ -30,7 +30,8 @@ const roots: string[] = [];
 
 beforeEach(() => { process.env.TZ = 'Asia/Taipei'; });
 afterEach(async () => {
-  process.env.TZ = originalZone;
+  if (originalZone === undefined) delete process.env.TZ;
+  else process.env.TZ = originalZone;
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })));
 });
 

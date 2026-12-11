@@ -1,10 +1,11 @@
 // Broken, a killed packaging run leaves processes still writing into the checkout.
 import { EventEmitter } from 'node:events';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { runOwnedProcess, terminateOwnedProcessTree } from '../../../scripts/lib/owned-process.mjs';
+import { IDLE_CHILD_SOURCE } from '../../support/idle-process.js';
 import { eventually } from '../../support/wait.js';
 
 const roots: string[] = [];
@@ -17,9 +18,9 @@ it.skipIf(process.platform === 'win32')('kills a detached POSIX child and its gr
   const script = `
     const { spawn } = require('node:child_process');
     const { writeFileSync } = require('node:fs');
-    const child = spawn('sleep', ['60'], { stdio: 'ignore' });
+    const child = spawn(process.execPath, ['-e', ${JSON.stringify(IDLE_CHILD_SOURCE)}], { stdio: 'ignore' });
     writeFileSync(${JSON.stringify(state)}, JSON.stringify({ parent: process.pid, child: child.pid }));
-    setInterval(() => {}, 1000);
+    ${IDLE_CHILD_SOURCE};
   `;
   const controller = new AbortController();
   const tracking: string[] = [];
@@ -31,10 +32,14 @@ it.skipIf(process.platform === 'win32')('kills a detached POSIX child and its gr
       finished: async () => { tracking.push('finished'); },
     },
   });
-  await eventually(() => stat(state));
-  const pids = JSON.parse(await readFile(state, 'utf8')) as { parent: number; child: number };
-  controller.abort(new Error('test abort'));
-  await expect(running).rejects.toThrow(/test abort/u);
+  let pids: { parent: number; child: number };
+  try {
+    pids = await eventually(async () => JSON.parse(await readFile(state, 'utf8')) as { parent: number; child: number });
+    controller.abort(new Error('test abort'));
+    await expect(running).rejects.toThrow(/test abort/u);
+  } finally {
+    controller.abort(new Error('test abort'));
+  }
   expect(tracking).toEqual(['starting', 'active', 'finished']);
   for (const pid of [pids.parent, pids.child]) expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }));
 });

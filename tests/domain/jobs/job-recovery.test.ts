@@ -519,6 +519,7 @@ describe('lost network (#128)', () => {
     const accepted = await g.manager.submitItem('youtube', watchUrl(id));
     await eventually(() => expect(g.manager.get(accepted.job.id).state).toBe('queued'));
     await eventually(() => expect(net.pause.has('offline')).toBe(true));
+    await g.quiet();
     expect(net.state.probes).toBe(1);
     expect(g.manager.get(accepted.job.id)).not.toHaveProperty('retry');
     expect(g.timers).toEqual([]);
@@ -544,6 +545,7 @@ describe('lost network (#128)', () => {
     const g = await w.boot();
     const accepted = await g.manager.submitCheck('youtube', subscribed, 'manual');
     await eventually(() => expect(net.pause.has('offline')).toBe(true));
+    await g.quiet();
     expect(g.manager.get(accepted.job.id).state).toBe('queued');
     expect(w.subs.of('ended')).toEqual([]);
 

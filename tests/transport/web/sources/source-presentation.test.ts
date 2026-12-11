@@ -32,7 +32,7 @@ import { PRODUCT_DECLARATIONS } from '../../../support/product-sources.js';
 
 const originalZone = process.env.TZ;
 beforeEach(() => { process.env.TZ = 'Asia/Taipei'; });
-afterEach(() => { process.env.TZ = originalZone; });
+afterEach(() => { if (originalZone === undefined) delete process.env.TZ; else process.env.TZ = originalZone; });
 
 function source(overrides: Partial<SubscriptionEntry>): SubscriptionEntry {
   return {

@@ -1,7 +1,7 @@
 // Broken, an Agent cannot see or change a document's status, an unauthorized request can, a status
 // filter mixes in the other status, or search shows a stale status.
 import { memoryCatalogVault } from '../../../support/document-vault-stubs.js';
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -138,6 +138,8 @@ describe('document status over HTTP', () => {
     const { root, collector, events, changes } = await setup({ index: async (document) => { indexed.push(document.id); } });
     const http = await app(collector);
     const file = filePath(root, 'ch1aaaaaaa1');
+    const old = new Date('2020-01-01T00:00:00Z');
+    await utimes(file, old, old);
     const [text, { mtimeMs }] = [await readFile(file, 'utf8'), await stat(file)];
 
     const same = await http.inject({ method: 'PUT', url: statusPath('youtube:ch1aaaaaaa1'), headers: agent, payload: { status: 'published' } });

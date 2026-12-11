@@ -43,7 +43,7 @@ describe('subscription presentation (A6)', () => {
 describe('subscription status (N75-T4)', () => {
   const originalZone = process.env.TZ;
   beforeEach(() => { process.env.TZ = 'Asia/Taipei'; });
-  afterEach(() => { process.env.TZ = originalZone; });
+  afterEach(() => { if (originalZone === undefined) delete process.env.TZ; else process.env.TZ = originalZone; });
 
   it('carries every status with its progress, retry time, failures in a row and next check', () => {
     const now = new Date('2026-10-15T06:00:00.000Z');

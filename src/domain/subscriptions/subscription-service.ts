@@ -20,7 +20,7 @@ import type {
   FailureClass, ItemDeclaration, SubscriptionDefinition, SubscriptionTarget, UrlCollectionDefinition,
 } from '../../shared/sources/source-contract.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
-import { deadline } from '../../shared/lib/time.js';
+import { backgroundTimers, type Timers } from '../../shared/lib/time.js';
 import type { JobView, JobError, JobSubmission, SkipReason } from '../../shared/jobs/job-types.js';
 import type { DocumentMetadata } from '../../shared/documents/document-types.js';
 import type { PublisherCounts } from '../../shared/documents/document-vault.js';
@@ -56,7 +56,7 @@ export interface SubscriptionServiceOptions {
   loginRequired?: (subscription: SubscriptionRecord) => boolean;
   onAutoPaused?: (subscription: SubscriptionRecord) => void | Promise<void>;
   now?: () => Date;
-  previewTimeoutMs?: number;
+  timers?: Timers;
 }
 
 export interface StartRunRequest {
@@ -132,8 +132,9 @@ export class SubscriptionService {
     if (input.kind !== 'subscription') throw new CollectorError('invalid_subscription', this.collection.prompts.subscriptionInputHint);
     const target = await withTimeout(
       (signal) => this.options.resolveTarget(input.url, signal),
-      this.options.previewTimeoutMs ?? PREVIEW_TIMEOUT_MS,
+      PREVIEW_TIMEOUT_MS,
       `解析${this.subscription.targetNoun}逾時，請稍後再試。`,
+      this.options.timers ?? backgroundTimers,
       cancel,
     );
     const existing = await this.store.get(target.id);
@@ -411,11 +412,23 @@ async function deleteQuietly(
   }
 }
 
-function withTimeout<T>(work: (signal: AbortSignal) => Promise<T>, timeoutMs: number, message: string, cancel?: AbortSignal): Promise<T> {
-  const signal = AbortSignal.any([deadline(timeoutMs, new CollectorError('network_error', message)), ...(cancel ? [cancel] : [])]);
+async function withTimeout<T>(
+  work: (signal: AbortSignal) => Promise<T>,
+  timeoutMs: number,
+  message: string,
+  timers: Timers,
+  cancel?: AbortSignal,
+): Promise<T> {
+  const timeout = new AbortController();
+  const cancelTimer = timers.after(timeoutMs, () => timeout.abort(new CollectorError('network_error', message)));
+  const signal = AbortSignal.any([timeout.signal, ...(cancel ? [cancel] : [])]);
   const stopped = new Promise<never>((_, reject) => {
     if (signal.aborted) reject(signal.reason);
     else signal.addEventListener('abort', () => reject(signal.reason), { once: true });
   });
-  return Promise.race([work(signal), stopped]);
+  try {
+    return await Promise.race([work(signal), stopped]);
+  } finally {
+    cancelTimer();
+  }
 }

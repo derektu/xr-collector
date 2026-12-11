@@ -125,7 +125,7 @@ describe('document presentation', () => {
 describe('published dates', () => {
   const timeZone = process.env.TZ;
   beforeEach(() => { process.env.TZ = 'America/Los_Angeles'; });
-  afterEach(() => { process.env.TZ = timeZone; });
+  afterEach(() => { if (timeZone === undefined) delete process.env.TZ; else process.env.TZ = timeZone; });
 
   it('keeps a date-only value as recorded because Date parses date-only strings as UTC midnight', () => {
     expect(publishedDate('2026-09-01')).toBe('2026-09-01');
