@@ -27,7 +27,7 @@ const FAILURES: Readonly<Record<string, FailureClass>> = {
   article_missing: 'retry_next_check',
 };
 
-const RSS_PACING = {
+export const RSS_PACING = {
   group: 'rss',
   label: 'RSS',
   waitRangeMs: { min: 1_000, max: 3_000 },

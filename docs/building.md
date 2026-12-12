@@ -92,7 +92,7 @@ App 隨程式附帶 runtime 程式（yt-dlp、Deno）、搜尋詞庫、Agent Ski
 | `npm run test:watch` | Vitest watch 模式 |
 | `npm run lint` | ESLint，規則見 `eslint.config.ts` 與 [程式規範](code-guidelines.md) |
 | `npm run typecheck` | 產品程式 typecheck；`build` 先跑它 |
-| `npm run typecheck:tests` | 測試（`tests/`）、lint 規則（`tooling/`）與 `eslint.config.ts` 的 typecheck；不在 `build` 裡，測試還沒跟上產品簽章時仍能 build 與啟動 |
+| `npm run typecheck:tests` | 測試（`tests/`）、lint 規則（`tooling/`）、verify skill 的 server（`.claude/skills/verify/scripts/*.mts`）與 `eslint.config.ts` 的 typecheck。server 是受測 checkout 自己的檔案，以一般的 import 使用同一個 checkout 的產品模組；傳給產品的選項物件，不論直接寫在呼叫裡、先存成變數或放在條件展開裡，都以 `satisfies` 宣告它要符合的選項型別，所以刪掉 server 仍在傳的選項時 typecheck 失敗；不在 `build` 裡，測試還沒跟上產品簽章時仍能 build 與啟動 |
 | `npm run verify` | lint、Vitest、測試 typecheck、產品程式 typecheck 與 Node／Web build，每個步驟有[時間上限](project-validation.md#自動檢查)；PR 前必跑，CI 執行同一個指令 |
 
 `npm run build` 的輸出在 `dist/`：`build:node` 先清空 `dist/node` 再以 `tsc` 編譯，Vite 也先清空 `dist/web`，`build:extension` 以 `vite.extension.config.ts` 清空並建置 `dist/extension`。`tsc` 不會刪除對不到 src 檔的輸出，先清空讓 `dist/` 只有這次 build 的檔案，打包收進的 `dist/node/**` 因此不含舊檔。
