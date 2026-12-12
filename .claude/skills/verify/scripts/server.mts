@@ -42,35 +42,38 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { simulateLatency } from './lib/simulated-latency.mjs';
+import { createSourcePlugins, sourceRegistry } from '../../../../src/app/plugins/index.js';
+import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
+import { publishedSince } from '../../../../src/shared/documents/published.js';
+import { startCollectorServer } from '../../../../src/transport/server/collector-server.js';
+import { bundledResources } from '../../../../src/app/runtime/bundled-resources.js';
+import { PacingGate } from '../../../../src/domain/pacing/pacing-gate.js';
+import { openCollectorLog } from '../../../../src/domain/log/index.js';
+import { youtubeSource } from '../../../../src/domain/sources/youtube/adapter.js';
+import { youtubePlugin, YOUTUBE_PACING } from '../../../../src/domain/sources/youtube/server.js';
+import { createRssPlugin, RSS_PACING } from '../../../../src/domain/sources/rss/server.js';
+import { createNotePlugin } from '../../../../src/domain/sources/note/server.js';
+import { createWebPlugin, WEB_PACING } from '../../../../src/domain/sources/web/server.js';
+import { createVaultDirectory } from '../../../../src/domain/vault/vault-directory.js';
+import { VaultSelection } from '../../../../src/domain/vault/vault-selection.js';
+import { exportFolder, backupFolder } from '../../../../src/domain/vault/exchange/transfer-files.js';
+import { rss2, atom, page, webArticle, navigationPage, paragraphsAbout } from '../../../../tests/support/synthetic-feeds.js';
+import { UpdateService } from '../../../../src/domain/updates/update-service.js';
+import { backgroundTimers, systemTimers } from '../../../../src/shared/lib/time.js';
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
+import type { VaultServiceOptions } from '../../../../src/app/runtime/collector-runtime.js';
+import type { CollectorServerOptions } from '../../../../src/transport/server/collector-server.js';
+import type { GatePriority, PacingGateOptions } from '../../../../src/domain/pacing/pacing-gate.js';
+import type { ConnectivityOptions } from '../../../../src/domain/jobs/connectivity.js';
+import type { PluginRuntime } from '../../../../src/shared/sources/source-contract.js';
+import type { SyntheticArticle } from '../../../../tests/support/synthetic-feeds.js';
 
 const checkout = path.resolve(process.env.XR_VERIFY_CHECKOUT!);
 const run = path.resolve(process.env.XR_VERIFY_RUN!);
 const data = process.env.XR_VERIFY_DATA ?? 'synthetic';
 const vaultMode = process.env.XR_VERIFY_VAULT_MODE ?? 'selected';
 const port = (name: string) => Number(process.env[`XR_VERIFY_${name}_PORT`]);
-const load = (relative: string) => import(pathToFileURL(path.join(checkout, relative)).href);
-
-const { createSourcePlugins, sourceRegistry } = await load('src/app/plugins/index.ts');
-const { CollectorError } = await load('src/shared/lib/collector-error.ts');
-const { publishedSince } = await load('src/shared/documents/published.ts');
-const { startCollectorServer } = await load('src/transport/server/collector-server.ts');
-const { bundledResources } = await load('src/app/runtime/bundled-resources.ts');
-const { PacingGate } = await load('src/domain/pacing/pacing-gate.ts');
-const { openCollectorLog } = await load('src/domain/log/index.ts');
-const { youtubeSource } = await load('src/domain/sources/youtube/adapter.ts');
-const { youtubePlugin, YOUTUBE_PACING } = await load('src/domain/sources/youtube/server.ts');
-const { createRssPlugin, rssDefinition } = await load('src/domain/sources/rss/server.ts');
-const { createNotePlugin } = await load('src/domain/sources/note/server.ts');
-const { createWebPlugin, webDefinition } = await load('src/domain/sources/web/server.ts');
-const { createVaultDirectory } = await load('src/domain/vault/vault-directory.ts');
-const { VaultSelection } = await load('src/domain/vault/vault-selection.ts');
-const { exportFolder, backupFolder } = await load('src/domain/vault/exchange/transfer-files.ts');
-const { rss2, atom, page, webArticle, navigationPage, paragraphsAbout } = await load('tests/support/synthetic-feeds.ts');
-const { UpdateService } = await load('src/domain/updates/update-service.ts');
-const { backgroundTimers, systemTimers } = await load('src/shared/lib/time.ts');
-const { parse: parseYaml, stringify: stringifyYaml } = await import('yaml');
 
 const profilePath = path.join(run, 'profile');
 const log = openCollectorLog({ folder: path.join(profilePath, 'logs') });
@@ -227,7 +230,7 @@ function syntheticFeedServer() {
     if (fixture && pathname === `/updates/${fixture.payloadName}`) {
       const settings = catalog().updates;
       const body = settings.payloadMode === 'corrupt' ? Buffer.from(fixture.payload) : fixture.payload;
-      if (settings.payloadMode === 'corrupt') body[body.length - 1] ^= 0xff;
+      if (settings.payloadMode === 'corrupt') body.writeUInt8(body.readUInt8(body.length - 1) ^ 0xff, body.length - 1);
       response.writeHead(200, { 'content-type': 'application/zip', 'content-length': body.byteLength });
       const holding = () => catalog().updates?.holdPayload === true;
       if (!holding()) { response.end(body); return; }
@@ -257,14 +260,13 @@ function syntheticFeedServer() {
       .then(() => { if (!response.destroyed) answer(); });
   });
   // Feed builders take Date values; the catalog stores ISO strings.
-  const revive = (articles: Array<Record<string, unknown>> = []) => articles.map((article) => ({
-    ...article, publishedAt: article.publishedAt ? new Date(String(article.publishedAt)) : null,
-  }));
+  const revive = (articles: Array<Omit<SyntheticArticle, 'publishedAt'> & { publishedAt?: string | null }> = []): SyntheticArticle[] =>
+    articles.map((article) => ({ ...article, publishedAt: article.publishedAt ? new Date(article.publishedAt) : null }));
   return new Promise<typeof server>((resolve) => server.listen(port('FEEDS'), '127.0.0.1', () => resolve(server)));
 }
 
 async function syntheticSources() {
-  const fast = { log, statePath: null, waitRangeMs: { min: 100, max: 250 } };
+  const fast = { log, statePath: null, waitRangeMs: { min: 100, max: 250 } } satisfies PacingGateOptions;
   // A YouTube cooldown lasts until the flow ends it (youtube.endCooldown). Its timer is the gate's
   // only one longer than a minute; the gap between two requests stays a plain timer.
   const youtubeGate = await PacingGate.open(YOUTUBE_PACING, {
@@ -280,13 +282,13 @@ async function syntheticSources() {
       every: backgroundTimers.every,
     },
   });
-  const rssGate = await PacingGate.open(rssDefinition.urlCollection.pacing, fast);
-  const webGate = await PacingGate.open(webDefinition.urlCollection.pacing, fast);
+  const rssGate = await PacingGate.open(RSS_PACING, fast);
+  const webGate = await PacingGate.open(WEB_PACING, fast);
   const gates = new Map([[youtubeGate.group, youtubeGate], [webGate.group, webGate], [rssGate.group, rssGate]]);
   const youtube = () => catalog().youtube ?? { channels: [] };
 
   const channels = {
-    resolve: (inputUrl: string, options: { priority?: string; signal?: AbortSignal } = {}) =>
+    resolve: (inputUrl: string, options: { priority?: GatePriority; signal?: AbortSignal } = {}) =>
       youtubeGate.run(options.priority ?? 'interactive', async () => {
         await simulateLatency(400);
         cutOff();
@@ -297,7 +299,7 @@ async function syntheticSources() {
         if (!found) throw new CollectorError('invalid_subscription', '無法辨認這個 YouTube 頻道。');
         return { id: found.id, title: found.title, url: `https://www.youtube.com/channel/${found.id}/videos` };
       }, options.signal),
-    listVideos: (channel: { id: string }, listing: { offset: number; limit: number }, options: { priority?: string; signal?: AbortSignal } = {}) =>
+    listVideos: (channel: { id: string }, listing: { offset: number; limit: number }, options: { priority?: GatePriority; signal?: AbortSignal } = {}) =>
       youtubeGate.run(options.priority ?? 'background', async () => {
         await simulateLatency(200);
         cutOff();
@@ -332,13 +334,13 @@ async function syntheticSources() {
         cutOff();
         return {
           videoId: video.videoId, sourceUrl: video.canonicalUrl, title: found.title, channelId: owner.id, channelTitle: owner.title,
-          publishedAt: found.publishedAt, languageCode: 'zh-Hant', languageName: '中文（合成）', subtitleKind: 'manual',
+          publishedAt: found.publishedAt, languageCode: 'zh-Hant', languageName: '中文（合成）', subtitleKind: 'manual' as const,
           bodyMarkdown: found.body ?? `【合成字幕】${found.title}。這是驗證用的合成內容，不是真實影片。\n\n## 第二段\n\n合成段落，用來檢查閱讀頁排版。`,
         };
       }, options.signal);
     },
   };
-  const runtime = { profilePath, env: process.env, program, gate: (group: string) => gates.get(group)! };
+  const runtime = { profilePath, env: process.env, program, gate: (group: string) => gates.get(group)! } satisfies PluginRuntime;
   const plugins = [youtubePlugin(youtubeSource(capture, channels)), createNotePlugin(), createWebPlugin(runtime), createRssPlugin(runtime)];
   return { registry: sourceRegistry(plugins), plugins, pacing: [...gates.values()] };
 }
@@ -372,15 +374,15 @@ const syntheticConnectivity = {
   probe: (signal: AbortSignal) => fetch(`http://127.0.0.1:${port('FEEDS')}/connectivity`, { signal, cache: 'no-store' })
     .then((response) => response.status === 204, () => false),
   offlineRecheckMs: 2_000,
-};
+} satisfies Omit<ConnectivityOptions, 'pause'>;
 /** The polls of the schedulers running now: the open Vault's, replaced when it reloads or switches. */
 const schedulerPolls = new Set<() => Promise<void>>();
 const runtime = await startCollectorServer({
   profilePath,
   log,
   sources: sources.registry,
-  ...(updateService ? { buildInfo: fixtureBuildInfo, updates: updateService } : {}),
-  ...(data === 'synthetic' ? { connectivity: syntheticConnectivity } : {}),
+  ...(updateService ? { buildInfo: fixtureBuildInfo, updates: updateService } satisfies Partial<CollectorServerOptions> : {}),
+  ...(data === 'synthetic' ? { connectivity: syntheticConnectivity } satisfies Partial<CollectorServerOptions> : {}),
   workspace: {
     plugins: sources.plugins,
     pacing: sources.pacing,
@@ -410,9 +412,9 @@ const runtime = await startCollectorServer({
         },
         every: systemTimers.every,
       },
-    } : {}),
+    } satisfies Partial<VaultServiceOptions> : {}),
   },
-  ...(vaultMode === 'fixed' ? { explicitVaultPath: vaultPath } : {}),
+  ...(vaultMode === 'fixed' ? { explicitVaultPath: vaultPath } satisfies Partial<CollectorServerOptions> : {}),
   // A new Vault goes in the run's Documents folder unless another place is picked, so accepting the default stays isolated.
   newVaultLocation: path.join(run, 'documents'),
   createdBy,
