@@ -4,7 +4,7 @@
 
 ## 工作目錄
 
-每個 session 在開 session 時給的目錄做票，可能是 worktree，也可能是主 checkout。不另建 worktree、不換目錄，也不改名或搬移這個目錄。branch 從最新的 `origin/main` 開，命名為 `ticket/<票號>-<短名>`。
+每個 session 在開 session 時給的目錄做票，可能是 worktree，也可能是主 checkout。不另建 worktree、不換目錄，也不改名或搬移這個目錄。branch 從最新的 `origin/main` 開，命名為 `ticket/<票號>-<短名>`。開好 branch 後，把票在看板上移到 `In Progress`。
 
 `node_modules`、下載的 runtime 與證據會跨票留在這個目錄。沒有 `node_modules`，或票改了 `package-lock.json` 時，跑 `npm ci`；第一次跑 verify 之前，跑 `npm run download:runtime`。
 
