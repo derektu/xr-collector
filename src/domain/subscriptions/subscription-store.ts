@@ -24,14 +24,22 @@ export interface SubscriptionStore {
   removals?(): Promise<SubscriptionRemoval[]>;
 }
 
+export interface JsonSubscriptionStoreOptions {
+  now?: () => Date;
+  noteChange?: NoteChange;
+}
+
 export class JsonSubscriptionStore implements SubscriptionStore {
   private mutation: Promise<void> = Promise.resolve();
   private readonly spec: SubscriptionFileSpec;
   private readonly file: string;
   private readonly filePath: string;
+  private readonly now: () => Date;
+  private readonly noteChange: NoteChange;
 
-  constructor(private readonly files: VaultFiles, readonly type: string, private readonly now: () => Date = () => new Date(),
-    private readonly noteChange: NoteChange = () => undefined) {
+  constructor(private readonly files: VaultFiles, readonly type: string, options: JsonSubscriptionStoreOptions = {}) {
+    this.now = options.now ?? (() => new Date());
+    this.noteChange = options.noteChange ?? (() => undefined);
     this.spec = files.sources.requireSubscribing(type).urlCollection.subscription;
     this.file = this.spec.storage.subscriptionsFile;
     this.filePath = path.join(files.root, ...this.file.split('/'));

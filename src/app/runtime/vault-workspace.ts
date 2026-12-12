@@ -18,7 +18,7 @@ import {
   RecentTargets,
   type SchedulerOptions,
 } from '../../domain/subscriptions/index.js';
-import { forwardingPort, JobManager, JobStore, type JobLimits, type RetryPolicy, type Connectivity } from '../../domain/jobs/index.js';
+import { forwardingPort, JobManager, JobStore, type RetryPolicy, type Connectivity } from '../../domain/jobs/index.js';
 import type { Pacing } from '../../domain/pacing/index.js';
 import type { CollectionPause } from '../../shared/jobs/collection-pause.js';
 import type { SourcePlugin } from '../../shared/sources/source-contract.js';
@@ -43,7 +43,6 @@ export interface WorkspaceOptions {
   selection: VaultSelection;
   exportFolder: string;
   backupFolder: string;
-  machineName?: string;
   createdBy: string;
   sources: SourceRegistry;
   log: LogWriter;
@@ -53,13 +52,11 @@ export interface WorkspaceOptions {
   catalogData: string;
   createSearch?: (root: string, statusChanged: () => void) => Promise<SearchRuntime>;
   jobStore?: JobStore;
-  jobLimits?: Partial<JobLimits>;
   pacing?: readonly Pacing[];
   pause?: CollectionPause;
   connectivity?: Connectivity;
   jobRetry?: Partial<RetryPolicy>;
   jobTimers?: Timers;
-  trashTimers?: Timers;
   scheduleTimer?: SchedulerOptions['setTimer'];
   fixedLocation?: boolean;
   noteChange?: NoteChange;
@@ -104,7 +101,6 @@ export class VaultWorkspace {
       sources: options.sources, selection: options.selection,
       exportFolder: options.exportFolder, backupFolder: options.backupFolder, createdBy: options.createdBy,
       noteChange: this.noteChange, log: options.log,
-      ...(options.machineName ? { machineName: options.machineName } : {}),
       ...(options.fixedLocation ? { fixedLocation: options.fixedLocation } : {}),
     }, {
       current: () => ({ vault: this.current.vault, search: this.current.runtime.search }),
@@ -175,7 +171,7 @@ export class VaultWorkspace {
   }
 
   private startPurging(): void {
-    this.current.stopPurging = this.current.collector.purgeEveryDay(this.options.trashTimers ?? backgroundTimers);
+    this.current.stopPurging = this.current.collector.purgeEveryDay(backgroundTimers);
   }
 
   private async switchFrom(previous: Bundle, reason: string): Promise<{ interruptedJobs: number; resumedJobs: number }> {
@@ -217,7 +213,7 @@ export class VaultWorkspace {
     const plugins = this.options.plugins;
     const recentTargets = new RecentTargets();
     const subscribed = plugins.filter(subscribes)
-      .map((plugin) => [plugin, new JsonSubscriptionStore(vault.files, plugin.id, undefined, this.noteChange)] as const);
+      .map((plugin) => [plugin, new JsonSubscriptionStore(vault.files, plugin.id, { noteChange: this.noteChange })] as const);
     const autoCollection = () => bundle.schedule.isEnabled();
     const jobs = new JobManager({
       vaultPath: root,
@@ -228,7 +224,6 @@ export class VaultWorkspace {
       documents: collector,
       log: this.options.log,
       subscriptions: forwardingPort(() => bundle.subscriptions),
-      ...(this.options.jobLimits ? { limits: this.options.jobLimits } : {}),
       ...(this.options.jobRetry ? { retry: this.options.jobRetry } : {}),
       ...(this.options.jobTimers ? { timers: this.options.jobTimers } : {}),
       ...(this.options.pacing ? { pacing: this.options.pacing } : {}),

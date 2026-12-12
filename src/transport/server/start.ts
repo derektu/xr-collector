@@ -31,7 +31,6 @@ export interface StartServerOptions {
   pacing?: readonly Pacing[];
   connectivity?: ConnectivityAccess;
   port: number;
-  host?: string;
   webRoot?: string;
   agentAuthorize?: (header: string | undefined) => AgentCaller | null;
   agentConnection?: AgentConnectionAccess;
@@ -78,9 +77,9 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
     ...(options.loginStartup ? { loginStartup: options.loginStartup } : {}),
     ...(options.updates ? { updates: options.updates } : {}),
     ...(options.notifications ? { notifications: options.notifications } : {}),
-    allowedHosts: [...new Set(['127.0.0.1', 'localhost', options.host ?? '127.0.0.1'])],
+    allowedHosts: ['127.0.0.1', 'localhost'],
   });
-  const host = options.host ?? '127.0.0.1';
+  const host = '127.0.0.1';
   try {
     await app.listen({ host, port: options.port });
   } catch (error) {

@@ -56,7 +56,7 @@ async function world(onAutoPaused?: (type: FakeType, subscription: SubscriptionR
     const records = await openJobRecords(jobsDirectory, SOURCES, { log: recordingLog(), now });
     const store = records.jobs;
     const collector = new Collector(memoryCatalogVault(new VaultFileWriter(root, SOURCES), { now }), undefined, { log: recordingLog() });
-    const stores = { fake: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake', now), fake2: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake2', now) };
+    const stores = { fake: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake', { now }), fake2: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake2', { now }) };
     let services!: SubscriptionServices;
     const jobs: JobManager = new JobManager({
       log: recordingLog(),

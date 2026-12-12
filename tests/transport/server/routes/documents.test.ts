@@ -217,7 +217,7 @@ describe('documents HTTP contract', () => {
     };
     const stateFile = path.join(root, 'search-state.json');
     const start = async (now: string) => {
-      const search = new ManagedTranscriptSearch(backend, vault, recordingLog(), fileSearchStateStore(stateFile), () => new Date(now));
+      const search = new ManagedTranscriptSearch(backend, vault, recordingLog(), { stateStore: fileSearchStateStore(stateFile), now: () => new Date(now) });
       await search.start();
       return createHttpApp({ sources: PRODUCT_SOURCES, collector: new Collector(vault, undefined, { log: recordingLog() }), search });
     };

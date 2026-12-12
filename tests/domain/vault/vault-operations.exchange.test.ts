@@ -14,7 +14,7 @@ import { PURGED_FILE } from '../../../src/domain/vault/documents/purged-document
 import { readVaultId, VAULT_MARKER } from '../../../src/domain/vault/vault-directory.js';
 import { importNewVault } from '../../../src/domain/vault/exchange/vault-import.js';
 import { itemStates } from '../../../src/domain/vault/exchange/vault-merge.js';
-import { registeredFiles, registeredSource } from '../../../src/domain/vault/exchange/vault-package.js';
+import { machineName, registeredFiles, registeredSource } from '../../../src/domain/vault/exchange/vault-package.js';
 import { VaultFileWriter } from '../../../src/domain/vault/vault-files.js';
 import type { VaultWorkspace } from '../../../src/app/runtime/vault-workspace.js';
 import type { ImportMode, ImportPreview } from '../../../src/shared/vault/vault-types.js';
@@ -64,7 +64,7 @@ async function remove(root: string, id: string, when: string) {
 async function purge(root: string, id: string, when: string) {
   await new Collector(memoryCatalogVault(files(root), { now: () => new Date(when) }), undefined, { log: recordingLog() }).purge(`youtube:${id}`);
 }
-const store = (root: string, when?: string) => new JsonSubscriptionStore(files(root), 'youtube', when ? () => new Date(when) : undefined);
+const store = (root: string, when?: string) => new JsonSubscriptionStore(files(root), 'youtube', when ? { now: () => new Date(when) } : {});
 const pauseCollection = (root: string) => new JsonScheduleStore(files(root)).save({ enabled: false });
 const scheduleOn = async (root: string) => (await new JsonScheduleStore(files(root)).load()).enabled;
 const counts = (documents: Partial<Record<'added' | 'updated' | 'removed', number>>, subscriptions: Partial<Record<'added' | 'updated' | 'removed', number>> = {}) => ({
@@ -195,7 +195,7 @@ const DOCUMENT_RULES: Rule[] = [
   {
     name: 'A01 a deletion on B travels back to A in a merge',
     change: async (_a, b) => { await remove(b, D2, at(1)); },
-    preview: { merge: counts({ removed: 1 }), replace: counts({ removed: 1 }), localNewer: 0, package: { fileName: 'b-1.zip', exportedAt: expect.any(String), machine: 'B' } },
+    preview: { merge: counts({ removed: 1 }), replace: counts({ removed: 1 }), localNewer: 0, package: { fileName: 'b-1.zip', exportedAt: expect.any(String), machine: machineName() } },
     documents: { [D1]: has(''), [D2]: trashed(at(1)) },
   },
   {
@@ -524,7 +524,6 @@ it('starts no new collection step while an import applies, then goes on, and a q
     await Promise.all(runs.map((run) => workspace.jobs.whenSettled(run.job.id)));
     expect(listed).toEqual(['UC123']);
   }, {
-    jobLimits: { discovery: 1 },
     channelSource: {
       resolve: async () => ({ id: 'UC123', title: '測試頻道', url: 'https://www.youtube.com/channel/UC123' }),
       listVideos: async (target) => {
@@ -582,7 +581,7 @@ describe('an export', () => {
     const before = await listing();
     const file = await exportFrom(a, 'a-2');
     expect(await listing()).toEqual(before);
-    expect((await manifestOf(await readFile(file))).source).toEqual({ vaultId: await readVaultId(a.vault), machine: 'A', folderName: path.basename(a.vault) });
+    expect((await manifestOf(await readFile(file))).source).toEqual({ vaultId: await readVaultId(a.vault), machine: machineName(), folderName: path.basename(a.vault) });
   });
 
   it('creates the export folder for the suggested file but no other missing folder, and never replaces a file unasked', async () => {

@@ -1,5 +1,6 @@
 // Broken, a restart right after opening another Vault opens the previous one.
 import { existsSync, readFileSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { TranscriptSearch } from '../../../src/shared/api/search-types.js';
@@ -8,6 +9,7 @@ import { createVaultDirectory } from '../../../src/domain/vault/vault-directory.
 import { VaultOperations } from '../../../src/domain/vault/vault-operations.js';
 import { VaultSelection } from '../../../src/domain/vault/vault-selection.js';
 import { cleanUp, fakeSearch, seed, temp } from '../../support/exchange-fixtures.js';
+import { packageOf } from '../../support/package-fixtures.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';
 import { recordingLog } from '../../support/log.js';
 
@@ -36,7 +38,7 @@ async function lifecycle(): Promise<Lifecycle> {
   const operations = new VaultOperations({
     log: recordingLog(),
     sources: PRODUCT_SOURCES, selection, exportFolder: path.join(root, 'exports'),
-    backupFolder: path.join(root, 'backups'), createdBy: 'XR Collector test', machineName: '測試機', noteChange: () => undefined,
+    backupFolder: path.join(root, 'backups'), createdBy: 'XR Collector test', noteChange: () => undefined,
   }, {
     current: () => current,
     hold: async () => () => undefined,
@@ -79,5 +81,16 @@ describe('opening another Vault', () => {
     await context.operations.finished();
     expect(context.operations.status()).toMatchObject({ state: 'completed', operation: 'open', vaultPath: other });
     expect(context.steps).toEqual([`prepare, selection null`, `activate, selection ${other}`]);
+  });
+
+  it('shows the exporting machine name from the package manifest in import preview, not the local host name', async () => {
+    const context = await lifecycle();
+    const pkg = path.join(context.root, 'from-b.zip');
+    await writeFile(pkg, await packageOf([], {
+      exportedAt: '2026-11-20T08:00:00Z',
+      source: { vaultId: 'vault-b', machine: 'B', folderName: 'VaultB' },
+    }));
+    const preview = await context.operations.previewImport(pkg);
+    expect(preview.package.machine).toBe('B');
   });
 });

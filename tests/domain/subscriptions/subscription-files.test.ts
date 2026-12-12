@@ -116,7 +116,7 @@ describe('JsonSubscriptionStore', () => {
     const settings = { intervalMinutes: 30, backfillDays: 30, backfillMaxItems: 10, documentStatus: 'published' as const };
     const failure = { videoId: 'aaaaaaaaaaa', title: '影片', attempts: 2, errorCode: 'no_subtitles', failedAt: '2026-10-15T03:30:00.000Z', skipped: false };
     const root = await vault({ channels: { version: 3, channels: [{ ...row('UCa'), settings, updatedAt: '2026-09-01T00:00:00.000Z' }] } });
-    const store = new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube', () => new Date('2026-10-16T00:00:00.000Z'));
+    const store = new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube', { now: () => new Date('2026-10-16T00:00:00.000Z') });
     expect((await store.list())[0]!.failures).toBeUndefined();
     await store.update('UCa', { failures: [failure] });
     const saved = await read(root, 'youtube-channels.json') as { version: number; channels: Array<Record<string, unknown>> };
@@ -149,13 +149,13 @@ describe('JsonSubscriptionStore', () => {
 });
 
 const at = (n: number) => `2030-01-${String(n).padStart(2, '0')}T00:00:00.000Z`;
-const store = (root: string, when?: string) => new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube', when ? () => new Date(when) : undefined);
+const store = (root: string, when?: string) => new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube', when ? { now: () => new Date(when) } : {});
 
 describe('subscription change and removal times', () => {
   it('stamps a subscription when a person changes its name, address, pause or settings, and not for collection progress', async () => {
     const root = await vault({});
     let day = 1;
-    const store = new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube', () => new Date(at(day)));
+    const store = new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube', { now: () => new Date(at(day)) });
     await store.add(channel('UC123'));
     expect((await store.list())[0]!.updatedAt).toBe('2026-09-18T00:00:00.000Z');
     const stamp = async () => (await store.list())[0]!.updatedAt;

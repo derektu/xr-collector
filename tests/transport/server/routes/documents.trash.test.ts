@@ -99,7 +99,7 @@ describe('a trashed document in reads and search (#2)', () => {
       backend,
       vault,
       recordingLog(),
-      { load: async () => ({ lastRebuiltAt: null }), save: async () => undefined },
+      { stateStore: { load: async () => ({ lastRebuiltAt: null }), save: async () => undefined } },
     );
     await search.start();
     searchRef.current = search;

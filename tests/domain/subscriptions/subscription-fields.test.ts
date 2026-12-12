@@ -58,7 +58,7 @@ describe('the field table', () => {
   async function stored(start: SubscriptionRecord, ...changes: Array<Partial<SubscriptionRecord>>): Promise<SubscriptionRecord> {
     const root = await mkdtemp(path.join(tmpdir(), 'xr-subscription-fields-'));
     roots.push(root);
-    const store = new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube', () => new Date('2030-01-01T00:00:00.000Z'));
+    const store = new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube', { now: () => new Date('2030-01-01T00:00:00.000Z') });
     await store.add(start);
     for (const change of changes) await store.update(start.id, change);
     const file = JSON.parse(await readFile(path.join(root, 'settings/youtube-channels.json'), 'utf8')) as { channels: SubscriptionRecord[] };

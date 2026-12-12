@@ -145,7 +145,7 @@ function setup(records: JobRecords = memoryJobRecords(PRODUCT_SOURCES, { log: re
 async function setupWithService() {
   const root = await mkdtemp(path.join(tmpdir(), 'xr-activity-subscriptions-'));
   directories.push(root);
-  const channelStore = new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube', clock);
+  const channelStore = new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube', { now: clock });
   let service: SubscriptionService | null = null;
   const world = build(forwardingPort(() => new SubscriptionServices(PRODUCT_SOURCES, [service!])), memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog(), now: clock }));
   service = new SubscriptionService('youtube', channelStore, world.manager, {

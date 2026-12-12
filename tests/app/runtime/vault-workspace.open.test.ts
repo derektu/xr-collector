@@ -123,7 +123,7 @@ async function open(context: Setup, { appSearch, ...rest }: OpenOverrides = {}, 
     createdBy: 'XR Collector test', capture: { capture: async (target) => video(target.videoId) },
     channelSource: { resolve: async () => ({ id: 'UC123', title: '測試頻道', url: 'https://www.youtube.com/channel/UC123' }), listVideos: async () => [] },
     searchLexicon: '', searchData: path.join(context.profile, 'search'), catalogData: path.join(context.profile, 'catalog'), exportFolder: path.join(context.root, 'exports'), backupFolder: path.join(context.root, 'backups'),
-    jobStore, jobLimits: { capture: 1 },
+    jobStore,
     ...(appSearch ? {} : { createSearch: async (destination: string) => fakeSearchRuntime(destination) }),
     ...rest,
   }));

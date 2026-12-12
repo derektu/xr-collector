@@ -84,7 +84,7 @@ async function world(options: { retry?: { maxAttempts: number; delaysMs: number[
     const vault = memoryCatalogVault(new VaultFileWriter(root, SOURCES), { now });
     const recordEvent = vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, store);
     const collector: Collector = new Collector(vault, search, { log: recordingLog(), recordEvent });
-    const stores = { fake: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake', now), fake2: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake2', now) };
+    const stores = { fake: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake', { now }), fake2: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake2', { now }) };
     let services!: Record<'fake' | 'fake2', SubscriptionService>;
     const jobs: JobManager = new JobManager({
       log: recordingLog(),
@@ -430,7 +430,7 @@ describe('exchanging a Vault that holds several source types (P-T2)', () => {
 
     await memoryCatalogVault(new VaultFileWriter(b.vault, SOURCES), { now: () => new Date(at(1)) }).add(document('fake', 'b-only'));
     await new Collector(memoryCatalogVault(new VaultFileWriter(b.vault, SOURCES), { now: () => new Date(at(1)) }), undefined, { log: recordingLog() }).delete('fake2:shared-2');
-    await new JsonSubscriptionStore(new VaultFileWriter(b.vault, SOURCES), 'fake2', () => new Date(at(1))).add(feed('fake2', 'b-feed'));
+    await new JsonSubscriptionStore(new VaultFileWriter(b.vault, SOURCES), 'fake2', { now: () => new Date(at(1)) }).add(feed('fake2', 'b-feed'));
     const file = await exportFrom(b, 'b-1');
     const replacing = await machine('A-replace', root);
     await cp(a.vault, replacing.vault, { recursive: true });
@@ -468,9 +468,9 @@ describe('exchanging a Vault that holds several source types (P-T2)', () => {
       (await new JsonSubscriptionStore(new VaultFileWriter(vault, SOURCES), type).list()).find((row) => row.id === id)?.failures;
     expect(await failuresIn(b.vault, 'fake', 'news')).toEqual([failed('news-a', 1)]);
 
-    const later = new JsonSubscriptionStore(new VaultFileWriter(b.vault, SOURCES), 'fake', () => new Date(at(2)));
+    const later = new JsonSubscriptionStore(new VaultFileWriter(b.vault, SOURCES), 'fake', { now: () => new Date(at(2)) });
     await later.update('news', { title: '新名稱', failures: [failed('news-b', 3)] });
-    await new JsonSubscriptionStore(new VaultFileWriter(b.vault, SOURCES), 'fake2', () => new Date(at(2))).add({ ...feed('fake2', 'b-feed'), failures: [failed('b-1', 2)] });
+    await new JsonSubscriptionStore(new VaultFileWriter(b.vault, SOURCES), 'fake2', { now: () => new Date(at(2)) }).add({ ...feed('fake2', 'b-feed'), failures: [failed('b-1', 2)] });
     const file = await exportFrom(b, 'b-1');
     const replacing = await machine('A-replace', root);
     await cp(a.vault, replacing.vault, { recursive: true });

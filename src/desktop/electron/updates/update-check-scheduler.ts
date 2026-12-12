@@ -7,12 +7,10 @@ export interface UpdateCheckSchedulerOptions {
   check(): Promise<unknown>;
   lastAttemptAt(): string | null;
   available(): boolean;
-  now?: () => number;
 }
 
 export function startUpdateCheckScheduler(options: UpdateCheckSchedulerOptions): { wake(): Promise<boolean>; stop(): void } {
-  const now = options.now ?? Date.now;
-  const startedAt = now();
+  const startedAt = Date.now();
   let stopped = false;
   let running: Promise<unknown> | null = null;
   let cancelTimer: (() => void) | null = null;
@@ -46,7 +44,7 @@ export function startUpdateCheckScheduler(options: UpdateCheckSchedulerOptions):
   const dueIn = () => {
     const value = attemptTime();
     if (value === null) return 0;
-    return Math.max(0, CHECK_INTERVAL_MS - (now() - value));
+    return Math.max(0, CHECK_INTERVAL_MS - (Date.now() - value));
   };
 
   arm(STARTUP_DELAY_MS, true);

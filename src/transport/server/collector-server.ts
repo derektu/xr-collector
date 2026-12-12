@@ -11,7 +11,6 @@ export interface HttpListeners extends RuntimeListeners {
 
 export interface CollectorServerOptions extends CollectorRuntimeOptions {
   uiPort: number;
-  uiHost?: string;
   webRoot?: string;
 }
 
@@ -20,13 +19,13 @@ export type CollectorServer = CollectorRuntime<HttpListeners>;
 
 /** Starts the runtime of a process with its UI and Agent HTTP listeners. */
 export function startCollectorServer(options: CollectorServerOptions): Promise<CollectorServer> {
-  const { uiPort, uiHost, webRoot, ...runtime } = options;
+  const { uiPort, webRoot, ...runtime } = options;
   return CollectorRuntime.start(runtime, (services) => startHttpListeners(services, {
-    port: uiPort, ...(uiHost ? { host: uiHost } : {}), ...(webRoot ? { webRoot } : {}),
+    port: uiPort, ...(webRoot ? { webRoot } : {}),
   }));
 }
 
-async function startHttpListeners(services: RuntimeServices, ui: { port: number; host?: string; webRoot?: string }): Promise<HttpListeners> {
+async function startHttpListeners(services: RuntimeServices, ui: { port: number; webRoot?: string }): Promise<HttpListeners> {
   const { agentConnection, extensionConnection, ...shared } = services;
   const { access } = agentConnection;
   const agent = await startAgentListener(agentConnection, extensionConnection, shared);

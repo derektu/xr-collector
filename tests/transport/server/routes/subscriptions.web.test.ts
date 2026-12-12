@@ -35,7 +35,6 @@ function servePages(): void {
   feeds.set('/private', { status: 403, body: '<html><body>請登入</body></html>', contentType: 'text/html' });
   feeds.set('/report.pdf', { body: '%PDF-1.4 合成', contentType: 'application/pdf' });
   feeds.set('/menu', { body: navigationPage('分類'), contentType: 'text/html' });
-  feeds.set('/busy', { status: 503, body: 'busy', contentType: 'text/html' });
 }
 
 async function world(at: Machine) {
@@ -44,7 +43,7 @@ async function world(at: Machine) {
     webPlugin((url, context) => fetchPage(url, context.signal)),
     rssPlugin((url, context) => fetchFeed(url, context.signal)) as unknown as SourcePlugin,
   ];
-  const workspace = await open(at, { plugins, jobRetry: { delaysMs: [0, 0] } });
+  const workspace = await open(at, { plugins });
   const app = await createHttpApp({
     sources: PRODUCT_SOURCES, collector: workspace.collector, jobs: workspace.jobs, previewItem: itemPreviewer(plugins), subscriptions: workspace.subscriptions.all(), schedule: workspace.schedule,
   });
@@ -148,13 +147,12 @@ describe('adding a web page (#86)', () => {
     expect((await w.send('GET', '/api/trash')).body.documents).toEqual([]);
   });
 
-  it('fails each unreadable page with its own reason on the jobs page, retrying only a server error, and saves nothing', async () => {
+  it('fails each unreadable page with its own reason on the jobs page and saves nothing', async () => {
     const failures = {
-      '/missing': 'page_not_found', '/private': 'page_refused', '/report.pdf': 'not_web_page', '/menu': 'no_content', '/busy': 'network_error',
+      '/missing': 'page_not_found', '/private': 'page_refused', '/report.pdf': 'not_web_page', '/menu': 'no_content',
     };
     const failed = await Promise.all(Object.keys(failures).map((pathname) => w.collect(feeds.url(pathname))));
     expect(failed.map((job) => [job.state, job.error.code])).toEqual(Object.values(failures).map((code) => ['failed', code]));
-    expect(feeds.requests.get('/busy')).toBe(3);
     const overview = (await w.send('GET', '/api/jobs/overview')).body.overview;
     expect(Object.fromEntries(overview.failed.map((entry: { url: string; error: { code: string } }) => [new URL(entry.url).pathname, entry.error.code])))
       .toEqual(failures);

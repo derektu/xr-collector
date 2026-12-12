@@ -148,9 +148,9 @@ export function notAVault(inspection: Exclude<VaultInspection, { kind: 'existing
   return inspection.kind === 'empty' ? notAVaultReason(inspection.path) : inspection.reason;
 }
 
-export async function writeVaultMarker(root: string, createdBy: string, now = new Date()): Promise<void> {
+export async function writeVaultMarker(root: string, createdBy: string): Promise<void> {
   const marker: VaultMarker = {
-    format: VAULT_FORMAT, formatVersion: FORMAT_VERSION, createdAt: localTimestamp(now), createdBy, id: randomUUID(),
+    format: VAULT_FORMAT, formatVersion: FORMAT_VERSION, createdAt: localTimestamp(new Date()), createdBy, id: randomUUID(),
   };
   await writeFile(path.join(root, VAULT_MARKER), `${JSON.stringify(marker, null, 2)}\n`, { flag: 'wx' });
 }

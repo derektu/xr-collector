@@ -50,8 +50,6 @@ export interface ConnectivityOptions {
   probe?: ConnectivityProbe;
   /** Defaults to `OFFLINE_RECHECK_MS`. */
   offlineRecheckMs?: number;
-  /** Defaults to `ONLINE_REUSE_MS`. */
-  onlineReuseMs?: number;
   now?: () => Date;
 }
 
@@ -76,11 +74,10 @@ export class Connectivity {
 
   /**
    * For a request that failed with `network_error`: confirms the device's network, or answers with
-   * an online result less than `onlineReuseMs` old.
+   * an online result less than `ONLINE_REUSE_MS` old.
    */
   confirm(): Promise<ConnectivityState> {
-    const reuseMs = this.options.onlineReuseMs ?? ONLINE_REUSE_MS;
-    if (this.state === 'online' && this.checkedAt && this.now().getTime() - this.checkedAt.getTime() < reuseMs) {
+    if (this.state === 'online' && this.checkedAt && this.now().getTime() - this.checkedAt.getTime() < ONLINE_REUSE_MS) {
       return Promise.resolve('online');
     }
     return this.check();

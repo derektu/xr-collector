@@ -9,6 +9,7 @@ import { EMPTY_TRASH, MemoryListing, unusedVaultWrite } from '../../support/docu
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import type { CollectionJob } from '../../../src/shared/jobs/job-types.js';
 import type { DocumentSummary, SavedDocument } from '../../../src/shared/documents/document-types.js';
+import { ActivityLog } from '../../../src/domain/activity/index.js';
 import { JobManager, type JobLimits } from '../../../src/domain/jobs/job-manager.js';
 import { JobStore } from '../../../src/domain/jobs/job-store.js';
 import { memoryJobRecords, openJobRecords, type JobRecords } from '../../../src/app/runtime/job-records.js';
@@ -424,13 +425,13 @@ describe('JobStore', () => {
     directory = await mkdtemp(path.join(tmpdir(), 'xr-jobs-'));
     const flushTimers: Array<() => void> = [];
     let appends = 0;
-    const records = await openJobRecords(directory, PRODUCT_SOURCES, {
+    const activity = await ActivityLog.open(directory, {
       log: recordingLog(),
       timers: timersAfter((ms, callback) => { if (ms === 1_000) flushTimers.push(callback); return () => undefined; }),
       append: async (file, data) => { appends += 1; await appendFile(file, data); },
     });
-    const store = records.jobs;
-    const { manager, source, collect } = setup({ records, limits: { discovery: 1, capture: 1 } });
+    const store = await JobStore.open(directory, PRODUCT_SOURCES, activity, recordingLog());
+    const { manager, source, collect } = setup({ store, limits: { discovery: 1, capture: 1 } });
     source.channelVideos.set('UC-BUSY', videos(2, 'b'));
     const accepted = await collect(channel('UC-BUSY', '忙碌的頻道'));
     await source.holds.reach([videoId(0, 'b')]);
@@ -442,11 +443,12 @@ describe('JobStore', () => {
     expect(appends).toBe(0);
 
     for (const fire of flushTimers.splice(0)) fire();
-    await records.activity.flush();
+    await activity.flush();
     expect(appends).toBe(1);
     expect((await readEventFiles(directory)).map((event) => event.eventType)).toEqual(expect.arrayContaining(['job.accepted', 'document.saved', 'job.completed']));
     await manager.close();
-    await records.close();
+    await activity.close();
+    await store.close();
   });
 
   it('keeps interrupted jobs when finished jobs exceed the retention limit', () => {

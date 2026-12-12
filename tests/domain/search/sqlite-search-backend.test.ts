@@ -81,7 +81,7 @@ async function withSearch<T>(
       backend,
       documentSource(documents),
       recordingLog(),
-      { load: async () => ({ lastRebuiltAt: null }), save: async () => { rebuilds += 1; } },
+      { stateStore: { load: async () => ({ lastRebuiltAt: null }), save: async () => { rebuilds += 1; } } },
     );
     await search.start();
     return await use(search, backend, rebuilds);
