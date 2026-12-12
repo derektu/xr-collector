@@ -54,7 +54,6 @@ export interface VaultOperationsOptions {
   exportFolder: string;
   backupFolder: string;
   createdBy: string;
-  machineName?: string;
   fixedLocation?: boolean;
   noteChange: NoteChange;
   log: LogWriter;
@@ -70,11 +69,9 @@ class PartialImport extends Error {
 
 export class VaultOperations {
   private readonly lock: VaultOperationLock;
-  private readonly machine: string;
   private preview: Preview | null = null;
 
   constructor(private readonly options: VaultOperationsOptions, private readonly host: OperationsHost) {
-    this.machine = options.machineName ?? machineName();
     this.lock = new VaultOperationLock({
       hold: () => host.hold(),
       idle: () => host.idle(),
@@ -144,7 +141,7 @@ export class VaultOperations {
     reporter.progress('exporting', '正在匯出…');
     const { vault } = this.host.current();
     return writePackage(vault.root, this.options.sources, file, {
-      createdBy: this.options.createdBy, exportedAt, source: { vaultId: vault.vaultId, machine: this.machine, folderName: path.basename(vault.root) },
+      createdBy: this.options.createdBy, exportedAt, source: { vaultId: vault.vaultId, machine: machineName(), folderName: path.basename(vault.root) },
     });
   }
 

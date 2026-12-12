@@ -71,8 +71,8 @@ describe('ManagedTranscriptSearch', () => {
     const search = new ManagedTranscriptSearch(
       fakeBackend([], calls),
       documentSource(() => documents),
-      recordingLog(), store,
-      () => new Date('2026-10-15T01:02:03.000Z'),
+      recordingLog(),
+      { stateStore: store, now: () => new Date('2026-10-15T01:02:03.000Z') },
     );
 
     await search.start();
@@ -91,7 +91,8 @@ describe('ManagedTranscriptSearch', () => {
     const search = new ManagedTranscriptSearch(
       fakeBackend(documents, calls),
       documentSource(() => documents),
-      recordingLog(), memoryStateStore('2026-10-01T00:00:00.000Z'),
+      recordingLog(),
+      { stateStore: memoryStateStore('2026-10-01T00:00:00.000Z') },
     );
 
     await search.start();
@@ -103,7 +104,7 @@ describe('ManagedTranscriptSearch', () => {
   it('reports a failed rebuild with its reason and keeps the previous rebuild time', async () => {
     const store = memoryStateStore('2026-10-01T00:00:00.000Z');
     const backend = { ...fakeBackend(documents, { clears: 0, upserts: [] }), clear: async () => { throw new Error('engine down'); } };
-    const search = new ManagedTranscriptSearch(backend, documentSource(() => documents), recordingLog(), store);
+    const search = new ManagedTranscriptSearch(backend, documentSource(() => documents), recordingLog(), { stateStore: store });
     await search.start();
 
     await expect(search.rebuild()).rejects.toThrow('engine down');

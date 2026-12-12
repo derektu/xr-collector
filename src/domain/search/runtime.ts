@@ -40,9 +40,10 @@ export async function startSearchRuntime(
       backend,
       options.vault,
       options.log,
-      fileSearchStateStore(files.state),
-      () => new Date(),
-      options.statusChanged,
+      {
+        stateStore: fileSearchStateStore(files.state),
+        ...(options.statusChanged ? { statusChanged: options.statusChanged } : {}),
+      },
     );
     const starting = search.start();
     const started = starting.catch(() => undefined);

@@ -69,7 +69,7 @@ async function world(connectivity?: ConnectivityAccess) {
   ];
   const plugins = [youtubePlugin(youtube), createFakePlugin(FAKE, fake, gates[1])];
   const collector = new Collector(memoryCatalogVault(new VaultFileWriter(root, SOURCES), { now }), undefined, { log: recordingLog() });
-  const stores = { youtube: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'youtube', now), fake: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake', now) };
+  const stores = { youtube: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'youtube', { now }), fake: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake', { now }) };
   const store = memoryJobRecords(SOURCES, { log: recordingLog(), now }).jobs;
   const jobs: JobManager = new JobManager({
     log: recordingLog(),

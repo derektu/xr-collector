@@ -181,7 +181,7 @@ describe('document status in search', () => {
       backend,
       vault,
       recordingLog(),
-      { load: async () => ({ lastRebuiltAt: null }), save: async () => { rebuilds += 1; } },
+      { stateStore: { load: async () => ({ lastRebuiltAt: null }), save: async () => { rebuilds += 1; } } },
     );
     await search.start();
     return { search, backend, rebuilds: () => rebuilds };

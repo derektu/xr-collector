@@ -1,9 +1,9 @@
 // Broken, the same article added twice with different tracking parameters is stored twice, or a page that
 // declares another site's address as its canonical one takes over that site's saved article.
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FetchedText } from '../../../../src/domain/content/index.js';
-import { webDefinition, webPlugin } from '../../../../src/domain/sources/web/server.js';
-import { paragraphsAbout, webArticle } from '../../../support/synthetic-feeds.js';
+import { fetchPage, webDefinition, webPlugin } from '../../../../src/domain/sources/web/server.js';
+import { paragraphsAbout, SyntheticFeeds, webArticle } from '../../../support/synthetic-feeds.js';
 
 const key = (url: string) => webDefinition.urlCollection.parseItem(url).key;
 
@@ -55,5 +55,20 @@ describe('the canonical address a page declares', () => {
     const preview = await plugin.urlCollection.previewItem!(ref, {});
     expect(preview).toMatchObject({ kind: 'item', ref: { url: expected, key: key(expected) } });
     expect((await plugin.urlCollection.captureItem(ref, {})).sourceUrl).toBe(expected);
+  });
+});
+
+describe('classifying web page failures', () => {
+  let feeds: SyntheticFeeds;
+  beforeAll(async () => { feeds = await SyntheticFeeds.start(); });
+  afterAll(async () => { await feeds.close(); });
+
+  it('classifies a 503 server error as network_error so the job manager retries it', async () => {
+    feeds.set('/busy', { status: 503, body: 'busy' });
+    const plugin = webPlugin((url, context) => fetchPage(url, context.signal));
+    const ref = webDefinition.urlCollection.parseItem(feeds.url('/busy'));
+    await expect(plugin.urlCollection.captureItem(ref, {})).rejects.toMatchObject({ code: 'network_error' });
+    expect(webDefinition.urlCollection.classifyFailure({ code: 'network_error' })).toBe('retry_now');
+    expect(webDefinition.failureLabels).toHaveProperty('network_error');
   });
 });

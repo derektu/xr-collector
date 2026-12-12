@@ -12,6 +12,14 @@ lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](buildin
 | --- | --- |
 | 依功能分子目錄的例子：`src/transport/web/sources/`、`scripts/package/`。子目錄之間直接 import 檔案，不為子目錄加 `index.ts` 轉出 | review |
 
+### 測試注入邊界
+
+| 規則 | 強制 |
+| --- | --- |
+| 時間、上限與外部動作的可選注入只放在直接使用它的那一層，以可選 options 欄位提供，不用位置參數讓正式呼叫端補佔位值 | review |
+| 以 `startCollectorServer` 啟動整套 runtime 的入口程式（包括驗證 server `.claude/skills/verify/scripts/server.mts`）需要的控制點可以留；只有單元或整合測試會傳的選項，不往上透傳，高層測不到時將該測試下移到對應層級 | review |
+| 不為了測試在公開介面暴露內部實作，也不在公開介面留下沒有呼叫端的選項 | review |
+
 ## 時間與非同步
 
 | 規則 | 強制 |

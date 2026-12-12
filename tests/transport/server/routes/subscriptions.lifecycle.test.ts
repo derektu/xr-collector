@@ -36,7 +36,7 @@ async function world(options: { failDeleting?: (id: string) => boolean } = {}) {
   const search = { index: async () => undefined, remove: async () => undefined };
   const recordEvent = vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, store);
   const collector: Collector = new Collector(memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES), { now }), search, { log: recordingLog(), recordEvent });
-  const channelStore = new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube', now);
+  const channelStore = new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube', { now });
   const jobs: JobManager = new JobManager({
     log: recordingLog(),
     sources: PRODUCT_SOURCES,

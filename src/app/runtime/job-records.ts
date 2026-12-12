@@ -10,7 +10,7 @@ export interface JobRecords {
   close(): Promise<void>;
 }
 
-export interface JobRecordsOptions extends Pick<ActivityLogOptions, 'log' | 'timers' | 'append'> {
+export interface JobRecordsOptions extends Pick<ActivityLogOptions, 'log' | 'timers'> {
   now?: () => Date;
   noteChange?: NoteChange;
 }

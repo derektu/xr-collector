@@ -59,7 +59,6 @@ export const UNGATED: RequestGate = { run: (_priority, request) => request() };
 export interface YtDlpCaptureOptions {
   binaryPath?: string;
   javaScriptRuntimePath?: string;
-  timeoutMs?: number;
   gate: RequestGate;
   run?: YtDlpRunner;
 }
@@ -127,17 +126,17 @@ export function parseJson3Transcript(input: string): string[] {
   });
 }
 
+export const YTDLP_COMMAND_TIMEOUT_MS = 90_000;
+
 export class YtDlpCapture implements YouTubeCapture {
   private readonly binaryPath: string;
   private readonly javaScriptRuntimePath: string | null;
-  private readonly timeoutMs: number;
   private readonly gate: RequestGate;
   private readonly runner: YtDlpRunner;
 
   constructor(options: YtDlpCaptureOptions) {
     this.binaryPath = options.binaryPath ?? 'yt-dlp';
     this.javaScriptRuntimePath = options.javaScriptRuntimePath ?? null;
-    this.timeoutMs = options.timeoutMs ?? 90_000;
     this.gate = options.gate;
     this.runner = options.run ?? ((args) => this.runCommand(args));
   }
@@ -233,7 +232,7 @@ export class YtDlpCapture implements YouTubeCapture {
         this.binaryPath,
         args,
         {
-          timeout: this.timeoutMs,
+          timeout: YTDLP_COMMAND_TIMEOUT_MS,
           maxBuffer: 32 * 1024 * 1024,
         },
         (error, stdout, stderr) => {

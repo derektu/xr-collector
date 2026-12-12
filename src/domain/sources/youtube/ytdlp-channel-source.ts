@@ -8,7 +8,7 @@ import type {
 } from './adapter.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
 import type { SubscriptionTarget } from '../../../shared/sources/source-contract.js';
-import { classifyYtDlpError, type RequestGate } from './ytdlp-capture.js';
+import { classifyYtDlpError, YTDLP_COMMAND_TIMEOUT_MS, type RequestGate } from './ytdlp-capture.js';
 import { VIDEO_ID_PATTERN, videoUrl } from './url.js';
 
 interface YtDlpChannelEntry {
@@ -35,7 +35,6 @@ type CommandRunner = (args: string[]) => Promise<string>;
 export interface YtDlpChannelSourceOptions {
   binaryPath?: string;
   javaScriptRuntimePath?: string;
-  timeoutMs?: number;
   gate: RequestGate;
   run?: CommandRunner;
 }
@@ -43,14 +42,12 @@ export interface YtDlpChannelSourceOptions {
 export class YtDlpChannelSource implements YouTubeChannelSource {
   private readonly binaryPath: string;
   private readonly javaScriptRuntimePath: string | null;
-  private readonly timeoutMs: number;
   private readonly commandRunner: CommandRunner;
   private readonly gate: RequestGate;
 
   constructor(options: YtDlpChannelSourceOptions) {
     this.binaryPath = options.binaryPath ?? 'yt-dlp';
     this.javaScriptRuntimePath = options.javaScriptRuntimePath ?? null;
-    this.timeoutMs = options.timeoutMs ?? 90_000;
     this.commandRunner = options.run ?? ((args) => this.runCommand(args));
     this.gate = options.gate;
   }
@@ -140,7 +137,7 @@ export class YtDlpChannelSource implements YouTubeChannelSource {
   private runCommand(args: string[]): Promise<string> {
     return new Promise((resolve, reject) => {
       execFile(this.binaryPath, args, {
-        timeout: this.timeoutMs,
+        timeout: YTDLP_COMMAND_TIMEOUT_MS,
         maxBuffer: 32 * 1024 * 1024,
       }, (error, stdout, stderr) => {
         if (!error) {

@@ -34,7 +34,10 @@ import type { CollectorRuntimeState, CollectorRuntimeStatus, NotificationAccess 
 import type { LogReader, LogWriter } from '../../shared/log/log-types.js';
 
 
-export type VaultServiceOptions = Omit<WorkspaceOptions, 'root' | 'selection' | 'createdBy' | 'pause' | 'connectivity' | 'sources' | 'log'>;
+export type VaultServiceOptions = Omit<
+  WorkspaceOptions,
+  'root' | 'selection' | 'createdBy' | 'pause' | 'connectivity' | 'sources' | 'log' | 'jobStore' | 'fixedLocation' | 'noteChange' | 'onAutoPaused'
+>;
 
 export interface CollectorRuntimeOptions {
   buildInfo?: BuildInfo;
@@ -364,7 +367,7 @@ export class CollectorRuntime<L extends RuntimeListeners = RuntimeListeners> {
   }
 }
 
-type WorkspaceServices = VaultServiceOptions & Required<Pick<WorkspaceOptions, 'sources' | 'log' | 'jobStore' | 'pause' | 'connectivity'>>;
+type WorkspaceServices = VaultServiceOptions & Required<Pick<WorkspaceOptions, 'sources' | 'log' | 'jobStore' | 'pause' | 'connectivity' | 'noteChange' | 'onAutoPaused'>>;
 
 function recordDeviceEvent(records: JobRecords | null, severity: 'info' | 'warning' | 'error', eventType: EventType, message: string, errorCode?: string): void {
   records?.activity.event({ severity, eventType, message, vaultPath: null, jobId: null, ...(errorCode ? { errorCode } : {}) });

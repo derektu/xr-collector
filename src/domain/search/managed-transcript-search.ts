@@ -27,6 +27,12 @@ export interface SearchStateStore {
   save(state: { lastRebuiltAt: string | null }): Promise<void>;
 }
 
+export interface ManagedTranscriptSearchOptions {
+  stateStore?: SearchStateStore;
+  now?: () => Date;
+  statusChanged?: () => void;
+}
+
 export class ManagedTranscriptSearch implements TranscriptSearch {
   private statusValue: SearchStatus = {
     state: 'starting',
@@ -43,14 +49,20 @@ export class ManagedTranscriptSearch implements TranscriptSearch {
   private operationTail: Promise<void> = Promise.resolve();
   private readonly pendingRemovals = new Set<string>();
 
+  private readonly stateStore: SearchStateStore | undefined;
+  private readonly now: () => Date;
+  private readonly statusChanged: (() => void) | undefined;
+
   constructor(
     private readonly backend: SearchBackend,
     private readonly source: SearchSource,
     private readonly log: LogWriter,
-    private readonly stateStore?: SearchStateStore,
-    private readonly now: () => Date = () => new Date(),
-    private readonly statusChanged?: () => void,
-  ) {}
+    options: ManagedTranscriptSearchOptions = {},
+  ) {
+    this.stateStore = options.stateStore;
+    this.now = options.now ?? (() => new Date());
+    this.statusChanged = options.statusChanged;
+  }
 
   status(): SearchStatus {
     return { ...this.currentStatus };
