@@ -1,10 +1,40 @@
 import { defineConfig } from 'vitest/config';
 
+export const ISOLATED_TESTS = [
+  'tests/app/runtime/agent-connection.test.ts',
+  'tests/desktop/electron/notifications/system-notifications.test.ts',
+  'tests/desktop/electron/tray/tray.test.ts',
+  'tests/domain/content/article.test.ts',
+  'tests/domain/search/sqlite-search-backend.test.ts',
+  'tests/domain/updates/build-info.test.ts',
+  'tests/scripts/lib/owned-directory-lock.race.test.ts',
+  'tests/shared/lib/json-file.retry.test.ts',
+] as const;
+
 export default defineConfig({
   test: {
-    include: ['tests/**/*.test.ts'],
     // A test fails on a missing state through its own wait (tests/support/wait.ts) before this bound.
     testTimeout: 30_000,
     hookTimeout: 30_000,
+    unstubEnvs: true,
+    unstubGlobals: true,
+    restoreMocks: true,
+    projects: [
+      {
+        test: {
+          name: 'shared',
+          include: ['tests/**/*.test.ts'],
+          exclude: [...ISOLATED_TESTS],
+          isolate: false,
+        },
+      },
+      {
+        test: {
+          name: 'isolated',
+          include: [...ISOLATED_TESTS],
+          isolate: true,
+        },
+      },
+    ],
   },
 });
