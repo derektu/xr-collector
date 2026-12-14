@@ -69,40 +69,93 @@ export class Collector implements DocumentCollector {
 
   save(captured: CapturedDocument, intent: SaveIntent = { explicitAt: null, status: 'published' }): Promise<{ document: SavedDocument }> {
     const id = documentId({ sourceType: captured.sourceType, sourceId: captured.key });
-    return this.exclusive(id, async () => {
-      const deletedAt = await this.vault.trash.deletedAt(id);
-      if (deletedAt === null) {
-        const document = await this.vault.add(captured, { status: intent.status });
-        this.noted(id);
-        return { document };
-      }
-      if (!explicitAfter(intent, deletedAt)) {
-        const target = this.vault.sources.subscription(captured.sourceType)?.targetNoun ?? '訂閱';
-        throw new CollectorError('document_deleted', `這份文件已刪除，自動與${target}收集會略過。`);
-      }
-      const now = this.vault.now();
-      const after = new Date(Date.parse(deletedAt) + 1);
-      const document = await this.vault.add(captured, { status: intent.status, collectedAt: now > after ? now : after });
-      await this.vault.trash.forget(id);
-      this.noted(id);
-      return { document };
-    });
+    return this.exclusive(id, async () => ({ document: await this.writeCaptured(id, captured, intent) }));
   }
 
   index(document: SavedDocument): Promise<IndexOutcome> {
     return this.exclusive(document.id, async () => {
       const current = await this.vault.read(document.id);
       if (!current) return { indexed: false, deleted: true };
-      if (!this.search) return { indexed: false, message: '搜尋服務尚未啟用。' };
-      try {
-        await this.search.index(current);
-        this.noted(current.id);
-        return { indexed: true };
-      } catch (error) {
-        this.options.log.write({ level: 'error', source: 'vault', message: 'Search index update failed', error });
-        return { indexed: false, message: '搜尋索引更新失敗，可稍後重建索引。' };
-      }
+      return this.indexDocument(current);
     });
+  }
+
+  /** Saves a synchronously captured document when absent, re-collecting a deleted one, indexes it and records the event. */
+  saveProvided(
+    captured: CapturedDocument,
+    status: DocumentStatus = 'published',
+  ): Promise<
+    | { outcome: 'created'; document: SavedDocument; indexed: boolean; indexMessage?: string }
+    | { outcome: 'existing'; document: SavedDocument; indexed: true }
+  > {
+    const id = documentId({ sourceType: captured.sourceType, sourceId: captured.key });
+    return this.exclusive(id, async () => {
+      const existing = await this.vault.getByKey({ sourceType: captured.sourceType, sourceId: captured.key });
+      if (existing) return { outcome: 'existing' as const, document: existing, indexed: true as const };
+      const document = await this.writeCaptured(id, captured, { explicitAt: 'now', status });
+      this.options.recordEvent?.({
+        eventType: 'document.saved',
+        sourceType: document.sourceType,
+        sourceId: document.sourceId,
+        sourceTitle: document.title,
+        documentId: document.id,
+        phase: 'save',
+        message: '文件已保存。',
+      });
+      const index = await this.indexDocument(document);
+      if (!index.indexed) {
+        this.options.recordEvent?.({
+          eventType: 'document.index_failed',
+          sourceType: document.sourceType,
+          sourceId: document.sourceId,
+          sourceTitle: document.title,
+          documentId: document.id,
+          phase: 'index',
+          message: '文件已保存，搜尋更新失敗。',
+        });
+      }
+      return {
+        outcome: 'created' as const,
+        document,
+        indexed: index.indexed,
+        ...(index.message ? { indexMessage: index.message } : {}),
+      };
+    });
+  }
+
+  private async writeCaptured(
+    id: string,
+    captured: CapturedDocument,
+    intent: { status: DocumentStatus; explicitAt: string | 'now' | null },
+  ): Promise<SavedDocument> {
+    const deletedAt = await this.vault.trash.deletedAt(id);
+    if (deletedAt === null) {
+      const document = await this.vault.add(captured, { status: intent.status });
+      this.noted(id);
+      return document;
+    }
+    if (intent.explicitAt !== 'now' && !explicitAfter({ explicitAt: intent.explicitAt }, deletedAt)) {
+      const target = this.vault.sources.subscription(captured.sourceType)?.targetNoun ?? '訂閱';
+      throw new CollectorError('document_deleted', `這份文件已刪除，自動與${target}收集會略過。`);
+    }
+    const now = this.vault.now();
+    const after = new Date(Date.parse(deletedAt) + 1);
+    const document = await this.vault.add(captured, { status: intent.status, collectedAt: now > after ? now : after });
+    await this.vault.trash.forget(id);
+    this.noted(id);
+    return document;
+  }
+
+  private async indexDocument(document: SavedDocument): Promise<IndexOutcome> {
+    if (!this.search) return { indexed: false, message: '搜尋服務尚未啟用。' };
+    try {
+      await this.search.index(document);
+      this.noted(document.id);
+      return { indexed: true };
+    } catch (error) {
+      this.options.log.write({ level: 'error', source: 'vault', message: 'Search index update failed', error });
+      return { indexed: false, message: '搜尋索引更新失敗，可稍後重建索引。' };
+    }
   }
 
   delete(id: string): Promise<DocumentDeletion> {

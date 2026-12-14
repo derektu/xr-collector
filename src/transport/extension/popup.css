@@ -8,9 +8,20 @@ button { cursor:pointer; }
 .brand-mark { width:24px; height:24px; flex:none; display:grid; place-items:center; border-radius:6px; color:var(--on-accent); background:var(--accent); font-size:11px; font-weight:700; }
 .popup-state { margin-left:auto; padding:2px 8px; border-radius:999px; color:var(--error-fg); background:var(--error-bg); font-size:11px; font-weight:650; white-space:nowrap; }
 .popup-state.ready { color:var(--ok); background:color-mix(in srgb, var(--ok) 12%, transparent); }
+.popup-state.info { color:var(--collecting-fg); background:var(--collecting-bg); }
 .popup p { margin:0; color:var(--secondary); line-height:1.6; }
 .popup p.popup-problem { color:var(--error-fg); }
 .popup-label { font-weight:600; }
 .popup textarea { width:100%; height:76px; padding:8px 10px; border:1px solid var(--control-border); border-radius:7px; color:var(--primary); background:var(--control); font-family:"SFMono-Regular", Consolas, monospace; font-size:12px; resize:none; }
 .popup textarea:focus-visible { outline:1px solid var(--tertiary); outline-offset:-1px; }
-.popup-actions { display:flex; gap:8px; }
+.popup-page { display:flex; flex-direction:column; gap:4px; padding:10px 12px; border:1px solid var(--border); border-radius:9px; background:var(--card); }
+.popup-page-title { margin:0; color:var(--primary); font-size:13px; font-weight:600; line-height:1.45; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.popup-page-url { margin:0; color:var(--secondary); font-size:12px; line-height:1.4; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.draft-chip { display:inline-block; margin-right:6px; padding:1px 6px; border:1px solid var(--warning); border-radius:4px; color:var(--warning); font-size:11px; font-weight:600; line-height:15px; vertical-align:1px; }
+.popup-option { display:flex; align-items:center; justify-content:space-between; gap:12px; color:var(--secondary); font-size:13px; }
+.segmented { display:inline-flex; padding:3px; border:1px solid var(--control-border); border-radius:9px; background:var(--base); }
+.segmented button { min-width:64px; height:28px; padding:0 12px; white-space:nowrap; border:0; border-radius:7px; color:var(--secondary); background:transparent; font:inherit; font-size:13px; cursor:pointer; }
+.segmented button.active { color:var(--primary); background:var(--nav-active); font-weight:600; }
+.segmented button:disabled { opacity:.55; cursor:not-allowed; }
+.popup-actions { display:flex; align-items:center; gap:8px; }
+.popup-actions .spacer { margin-left:auto; }

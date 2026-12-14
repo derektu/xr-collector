@@ -71,6 +71,19 @@ Content-Type: application/json
 ```
 
 ```http
+POST /api/pages
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{"url":"https://news.example.com/2026/11/story","html":"<!doctype html>...","title":"頁面標題","status":"published"}
+```
+
+```http
+POST /api/documents/web%3A0123456789abcdef/open
+Authorization: Bearer <token>
+```
+
+```http
 GET /api/jobs/<job-id>
 Authorization: Bearer <token>
 ```
@@ -197,6 +210,7 @@ Content-Type: application/json
 ### 網頁
 
 - 網頁只有單篇收集，沒有訂閱。`POST /api/items`（或 `POST /api/submissions`）帶 YouTube 以外的 http(s) 網址時，下載網頁 HTML、擷取正文轉成 Markdown，去掉導覽、廣告、留言等區塊與圖片；擷取不到正文時改用頁面 JSON-LD 宣告的 `articleBody`；工作種類為 `web.page`。只送 GET，也接受公司內網的網址。
+- 提交頁面 HTML：`POST /api/pages` body `{"url":"...","html":"...","title":"...","status":"published"}`（請求上限 10 MB，`title` 與 `status` 選填，`status` 預設 `published`）。一般網頁直接以送來的 HTML 同步擷取正文、保存並更新搜尋索引，不需連網，也不進入背景佇列：擷取不到標題時改用送來的 `title`（去控制字元與換行），仍沒有時為「無標題」；去重沿用下方的網址正規化與可信 canonical 規則，重複或並發送出只保留一份文件，已存在回傳 `{"outcome":"existing","document":{...},"indexed":true}` 且不改既有文件的狀態，新建回傳 `{"outcome":"created","document":{...},"indexed":true|false}`（附 `indexMessage` 時表示索引未更新），找不到正文回 422 `no_content`，超過上限回 413 `invalid_request`；已刪除（垃圾桶或已清除）的文件經手動送出會重新收集。網址屬於不使用頁面 HTML 的類型（例如 YouTube 影片頁）時，丟棄 `html`、檢查網路後交給該類型建立背景工作，回傳 `{"outcome":"queued","job":{...},"deduplicated":true|false}`；YouTube 非影片頁（頻道頁、首頁、播放清單等）回 400。
 - 網址先正規化：去掉 `#` 之後的部分與 `utm_*`、`fbclid`、`gclid` 參數，主機改小寫、去掉預設 port、合併路徑中連續的 `/`；保留 `www.`、結尾的 `/` 與其餘參數的順序，所以這些不同的網址各算一頁。文件 ID 為 `web:<16 位十六進位>`，由正規化後的網址算出，所以同一網址只加上追蹤參數時回傳既有文件（`result.outcome: existing`），不再下載。直接 `POST /api/items` 時以送來的網址算；經 `POST /api/url-recognitions` 時，`collect` 動作的網址是頁面宣告的 canonical 網址（只有與實際網址同一主機、忽略 `www.`，且是 http(s) 時採用；指向首頁而實際網址不是首頁時不採用；否則是實際網址），換了網址的同一篇文章也能去重。要去重時先辨識再照 `collect` 動作送出。
 - 文件：`type` 是 `Article`，`sourceUrl` 是 canonical 網址，`publisher.id` 是去掉 `www.` 的網域，`publisher.name` 是網站名稱（沒有時是網域），`publishedAt` 是頁面標示的發布時間（沒有時為 null），`contentExtent` 是 `full`。刪除後再收集照「刪除文件」的規則。
 - 錯誤碼：`network_error`（連線失敗、逾時或網站 5xx，自動重試）、`rate_limited`（網站回 429，自動重試）、`page_not_found`（404、410）、`page_refused`（401、403 等拒絕讀取，可能需要登入）、`not_web_page`（PDF 等不是 HTML 的內容，或網址本身是 RSS feed）、`no_content`（正文少於約 200 字）、`page_too_large`（超過 5 MB）。後五者不重試，工作結束為 `failed`，不產生文件。
@@ -288,13 +302,14 @@ Collector 在資料變動時發布變動，每一批有一個 revision，格式�
 
 ## 瀏覽器擴充功能
 
-XR Collector 隨附 Chrome 與 Edge 共用的 Extension（Manifest V3，extension ID 固定為 `idbkhhmpekinoomhidobcjhcfcaihmaf`）。Extension 連到 Agent listener，用自己的 Extension 金鑰；這把金鑰與 Agent 金鑰分開，只能呼叫標明給 Extension 用的 route（目前只有 `GET /api/extension/check`），其他 route 一律回 401 `unauthorized`。
+XR Collector 隨附 Chrome 與 Edge 共用的 Extension（Manifest V3，extension ID 固定為 `idbkhhmpekinoomhidobcjhcfcaihmaf`）。Extension 連到 Agent listener，用自己的 Extension 金鑰；這把金鑰與 Agent 金鑰分開，只能呼叫標明給 Extension 用的 route（`GET /api/extension/check`、`POST /api/pages`、`POST /api/documents/:id/open`），其他 route 一律回 401 `unauthorized`。
 
 - **安裝**：App 啟動時把解開的 Extension 放進自己的資料夾，路徑是 `GET /api/device/extension` 的 `folder`（null 表示放不進去，原因見 `device.extension_install_failed` 事件）。使用者在瀏覽器載入這個資料夾：Chrome 在 `chrome://extensions` 開啟右上角「開發人員模式」、按「載入未封裝項目」；Edge 在 `edge://extensions` 開啟左側「開發人員模式」、按「載入解壓縮」。這是系統的隱藏資料夾，選資料夾時貼上路徑：Mac 先按 ⌘⇧G，Windows 貼在「資料夾」欄。
 - **更新**：App 啟動時，資料夾裡的 Extension 檔案與 App 隨附的不同就覆蓋；使用者重開瀏覽器，或在擴充功能頁按該 Extension 的「重新載入」後生效。
 - **連線資料**：`GET /api/device/extension/connection` 回傳 `url`（Agent listener）與 `token`（以 `xr-extension-` 開頭），格式與 AI 助理的連線資料相同。使用者把它貼進 Extension 的連線設定；Agent 不代替使用者貼上，也不把它寫進 Agent 自己的設定。
 - **重設金鑰**：`POST /api/device/extension/key/reset` 只在使用者明確確認後呼叫；舊金鑰立即失效，Extension 顯示連線資料已失效，貼上新的連線資料後恢復。
-- **狀態**：`GET /api/device/extension` 的 `state` 為 `available` 時可複製連線資料；`unavailable` 時 `message` 說明原因（Agent listener 沒有啟動，或 Extension 設定無法讀寫），連線資料與重設回 409 `extension_unavailable`。
+- **狀態**：`GET /api/device/extension` 的 `state` 為 `available` 時可複製連線資料；`unavailable` 時 `message` 說明原因（Agent listener 沒有啟動，或 Extension 設定無法讀寫），連線資料與重設回 409 `extension_unavailable`。`GET /api/extension/check` 回傳 `appVersion`、`vaultReady` 與未就緒時的 `vaultMessage`。
+- **在 App 開啟文件**：`POST /api/documents/:id/open` 驗證文件存在於目前知識庫（不存在回 404 `document_not_found`，已刪除回 404 `document_deleted`）；桌面版喚起主視窗並導覽至該文件的 Reader（保留未儲存編輯的離開確認），回傳 `{"mode":"app","documentId":"..."}`；純 Web server 回傳 `{"mode":"url","documentId":"...","url":"..."}`。
 
 ## HTTP 契約
 
@@ -318,11 +333,12 @@ XR Collector 隨附 Chrome 與 Edge 共用的 Extension（Manifest V3，extensio
 | `GET /api/device/extension` | Extension 的 `state`、`message` 與 App 放 Extension 的資料夾 `folder`（放不進去為 null） |
 | `GET /api/device/extension/connection` | Extension 的連線資料 `url` 與 `token`；無法連線時回 409 `extension_unavailable` |
 | `POST /api/device/extension/key/reset` | 只在使用者明確確認後重設 Extension 金鑰；回傳新的 `connection` 與 `extension` 狀態 |
-| `GET /api/extension/check` | Extension 確認連線用，Extension 金鑰也能呼叫；回傳 `appVersion` |
+| `GET /api/extension/check` | Extension 確認連線與知識庫就緒狀態用，Extension 金鑰也能呼叫；回傳 `appVersion`、`vaultReady` 與選填 `vaultMessage` |
 | `GET`／`PUT /api/device/login-startup` | GET 回傳安裝版支援、OS read-back 與狀態；PUT 只接受 `{"enabled":true|false}`，只在已安裝的 macOS／Windows App 可改 |
 | `GET`／`POST /api/documents`、`GET /api/documents/:id` | 列表 query：`sourceType`、`publisherId`、`status`、`offset`、`limit`，回傳含 `statusCounts`；POST body `{"title":"...","bodyMarkdown":"...","status":"draft"}` 建立筆記，201 回傳 `document`；ID URL encode |
 | `PATCH /api/documents/:id` | body `{"title":"...","bodyMarkdown":"...","status":"published","updatedAt":"..."}`，`updatedAt` 是讀取時的值，`status` 可省略；回傳 `document`；文件已在別處修改回 409 `document_changed`；ID URL encode |
 | `PUT /api/documents/:id/status` | body `{"status":"published"}` 發布、`{"status":"draft"}` 改回草稿；回傳 `document`；ID URL encode |
+| `POST /api/documents/:id/open` | 在 App 開啟文件，Extension 金鑰也能呼叫；桌面版喚起主視窗導覽至 Reader 回傳 `mode: "app"`，純 Web server 回傳 `mode: "url"` 與 `url`；ID URL encode |
 | `DELETE /api/documents/:id` | 刪除文件，移到垃圾桶；回傳 `deleted`、`indexed`；已刪除回 404 `document_deleted`；ID URL encode |
 | `GET`／`DELETE /api/trash` | GET 列出垃圾桶：`documents`（含 `deletedAt`）；DELETE 經使用者確認後清空，回傳 `purged` 份數 |
 | `GET`／`DELETE /api/trash/:id` | GET 讀垃圾桶裡的文件；DELETE 經使用者確認後永久刪除，回傳 `purged`；不在垃圾桶回 404 `document_not_found`；ID URL encode |
@@ -331,6 +347,7 @@ XR Collector 隨附 Chrome 與 Edge 共用的 Extension（Manifest V3，extensio
 | `GET /api/documents/sources` | 依類型與頻道統計文件數、`subscribed` 與 `removed` |
 | `POST /api/submissions` | `{"url":"...","status":"draft"}`，依網址收集單篇或新增訂閱；`status` 選填，只用於單篇；202 回傳 `job`、`deduplicated` |
 | `POST /api/items` | `{"url":"...","status":"draft"}`，只接受單篇網址，`status` 選填；202 回傳 `job`、`deduplicated` |
+| `POST /api/pages` | `{"url":"...","html":"...","title":"...","status":"published"}`，請求上限 10 MB，Extension 金鑰也能呼叫；一般網頁同步擷取並回傳 `outcome`（`created`／`existing`）、`document`、`indexed`；其他類型（例如 YouTube 影片）建立背景工作回傳 `outcome: "queued"`、`job`、`deduplicated` |
 | `GET /api/changes` | query `after`、`wait`、`kind`、`id`；回傳 `revision`、`reset`、`batches`，見「等待變動」 |
 | `GET /api/events` | Server-Sent Events：`hello`、`change`，見「等待變動」 |
 | `GET /api/jobs` | query `state`、`limit`、`cursor`；回傳 `jobs`、`nextCursor` |

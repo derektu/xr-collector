@@ -1,12 +1,35 @@
-import type { API_ROUTES } from '../../shared/api/api-routes.js';
-import type { ExtensionConnection, ExtensionKeyPrefix } from '../../shared/api/device-types.js';
+import type {
+  API_ROUTES,
+  DocumentOpenResponse,
+  PageDocumentStatus,
+  PageSubmissionRequest,
+  PageSubmissionResponse,
+} from '../../shared/api/api-routes.js';
+import type { ExtensionCheck, ExtensionConnection, ExtensionKeyPrefix } from '../../shared/api/device-types.js';
 import { deadline } from './deadline.js';
 
-export type CheckResult = 'connected' | 'invalid' | 'not_running';
+export type { DocumentOpenResponse, PageDocumentStatus, PageSubmissionRequest, PageSubmissionResponse };
+
+export type CheckResult =
+  | { state: 'connected' }
+  | { state: 'vault_unavailable'; message: string }
+  | { state: 'invalid' }
+  | { state: 'not_running' };
+
+export type ApiCallResult<T> =
+  | { kind: 'ok'; data: T }
+  | { kind: 'invalid' }
+  | { kind: 'not_running' }
+  | { kind: 'vault_unavailable'; message: string }
+  | { kind: 'failed'; message: string };
 
 const KEY_PREFIX: ExtensionKeyPrefix = 'xr-extension-';
 const CHECK_TIMEOUT_MS = 5000;
+const SUBMIT_TIMEOUT_MS = 30_000;
 const CHECK_PATH: typeof API_ROUTES.extensionCheck.path = '/api/extension/check';
+const SUBMIT_PAGE_PATH: typeof API_ROUTES.submitPage.path = '/api/pages';
+const OPEN_DOCUMENT_PATH: typeof API_ROUTES.openDocument.path = '/api/documents/:id/open';
+const DEFAULT_VAULT_UNAVAILABLE = '知識庫目前無法使用。';
 
 export function parseConnection(text: string): ExtensionConnection | null {
   let value: unknown;
@@ -20,14 +43,104 @@ export function parseConnection(text: string): ExtensionConnection | null {
   return { url: address.origin, token: token as ExtensionConnection['token'] };
 }
 
+export function isSupportedPageUrl(url: string | undefined): url is string {
+  if (!url) return false;
+  let parsed: URL;
+  try { parsed = new URL(url); } catch { return false; }
+  return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+}
+
 export async function checkConnection(connection: ExtensionConnection, send: typeof fetch = fetch): Promise<CheckResult> {
   let response: Response;
   try {
-    response = await send(`${connection.url}${CHECK_PATH}`, { headers: { authorization: `Bearer ${connection.token}` }, cache: 'no-store',
-      signal: deadline(CHECK_TIMEOUT_MS) });
+    response = await send(`${connection.url}${CHECK_PATH}`, {
+      headers: { authorization: `Bearer ${connection.token}` },
+      cache: 'no-store',
+      signal: deadline(CHECK_TIMEOUT_MS),
+    });
   } catch {
-    return 'not_running';
+    return { state: 'not_running' };
   }
-  if (response.ok) return 'connected';
-  return response.status === 401 ? 'invalid' : 'not_running';
+  if (response.status === 401) return { state: 'invalid' };
+  if (!response.ok) return { state: 'not_running' };
+  const body = await readJson(response) as Partial<ExtensionCheck> | null;
+  if (!body || typeof body.vaultReady !== 'boolean') return { state: 'not_running' };
+  if (!body.vaultReady) {
+    const message = typeof body.vaultMessage === 'string' && body.vaultMessage.trim() ? body.vaultMessage : DEFAULT_VAULT_UNAVAILABLE;
+    return { state: 'vault_unavailable', message };
+  }
+  return { state: 'connected' };
+}
+
+export async function submitPage(
+  connection: ExtensionConnection,
+  page: PageSubmissionRequest,
+  send: typeof fetch = fetch,
+): Promise<ApiCallResult<PageSubmissionResponse>> {
+  return callApi<PageSubmissionResponse>(
+    () => send(`${connection.url}${SUBMIT_PAGE_PATH}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${connection.token}`, 'content-type': 'application/json' },
+      cache: 'no-store',
+      body: JSON.stringify(page),
+      signal: deadline(SUBMIT_TIMEOUT_MS),
+    }),
+    '無法加入這個頁面。',
+  );
+}
+
+export async function openDocument(
+  connection: ExtensionConnection,
+  id: string,
+  send: typeof fetch = fetch,
+): Promise<ApiCallResult<DocumentOpenResponse>> {
+  const path = OPEN_DOCUMENT_PATH.replace(':id', encodeURIComponent(id));
+  return callApi<DocumentOpenResponse>(
+    () => send(`${connection.url}${path}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${connection.token}` },
+      cache: 'no-store',
+      signal: deadline(CHECK_TIMEOUT_MS),
+    }),
+    '無法開啟這份文件。',
+  );
+}
+
+async function callApi<T>(request: () => Promise<Response>, fallbackError: string): Promise<ApiCallResult<T>> {
+  let response: Response;
+  try {
+    response = await request();
+  } catch {
+    return { kind: 'not_running' };
+  }
+  if (response.status === 401) return { kind: 'invalid' };
+  const body = await readJson(response);
+  if (response.ok && body !== null) return { kind: 'ok', data: body as T };
+  const error = extractError(body);
+  if ((response.status === 503 && error.code === 'vault_not_ready') || (response.status === 409 && error.code === 'vault_busy')) {
+    return { kind: 'vault_unavailable', message: error.message || DEFAULT_VAULT_UNAVAILABLE };
+  }
+  if (response.status === 413) {
+    return { kind: 'failed', message: error.message || '請求內容過大。' };
+  }
+  return { kind: 'failed', message: error.message || fallbackError };
+}
+
+async function readJson(response: Response): Promise<unknown> {
+  try {
+    return await response.json();
+  } catch {
+    return null;
+  }
+}
+
+function extractError(body: unknown): { code?: string; message?: string } {
+  if (!body || typeof body !== 'object') return {};
+  const error = (body as { error?: unknown }).error;
+  if (!error || typeof error !== 'object') return {};
+  const { code, message } = error as { code?: unknown; message?: unknown };
+  return {
+    ...(typeof code === 'string' ? { code } : {}),
+    ...(typeof message === 'string' && message.trim() ? { message } : {}),
+  };
 }

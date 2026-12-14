@@ -4,7 +4,9 @@ import { WindowCreationGate } from './window-creation.js';
 import type { LogWriter } from '../../../shared/log/log-types.js';
 
 export type DesktopTarget = 'jobs' | 'activity' | 'settings' | 'update'
-  | { kind: 'source'; type: string; id: string } | { kind: 'message'; message: string };
+  | { kind: 'source'; type: string; id: string }
+  | { kind: 'document'; id: string }
+  | { kind: 'message'; message: string };
 
 export interface WindowRuntime {
   url: string;

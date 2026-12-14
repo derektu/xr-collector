@@ -176,6 +176,7 @@ app.whenReady().then(async () => {
     extensionPackage: resources.extension,
     uiPort: 0,
     webRoot: path.join(app.getAppPath(), 'dist', 'web'),
+    openDocument: (id) => mainWindow.show({ kind: 'document', id }),
     loginStartup,
     startedAtLogin,
     updates: updateService,

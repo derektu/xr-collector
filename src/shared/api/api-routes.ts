@@ -114,6 +114,16 @@ export interface DocumentStatusChange { status: DocumentStatus }
 /** A note to create; `status` is `draft` when left out. */
 export interface NoteRequest { title: string; bodyMarkdown: string; status?: DocumentStatus }
 const DOCUMENT_EDIT_LIMIT = 8 * 1024 * 1024;
+const PAGE_HTML_LIMIT = 10 * 1024 * 1024;
+export type PageDocumentStatus = DocumentStatus;
+export interface PageSubmissionRequest { url: string; html: string; title?: string; status?: DocumentStatus }
+export type PageSubmissionResponse =
+  | { outcome: 'created'; document: SavedDocument; indexed: boolean; indexMessage?: string }
+  | { outcome: 'existing'; document: SavedDocument; indexed: true }
+  | { outcome: 'queued'; job: JobView; deduplicated: boolean };
+export type DocumentOpenResponse =
+  | { mode: 'app'; documentId: string }
+  | { mode: 'url'; documentId: string; url: string };
 export interface UrlRequest { url: string }
 /** `status` is the status of a single item's new document, `published` when omitted. */
 export interface ItemRequest extends UrlRequest { status?: DocumentStatus }
@@ -184,6 +194,7 @@ export const API_ROUTES = {
   deleteDocument: json<DocumentDeletion>()({ method: 'DELETE', path: '/api/documents/:id' }),
   updateDocument: json<{ document: SavedDocument }, DocumentContentEdit>()({ method: 'PATCH', path: '/api/documents/:id', bodyLimit: DOCUMENT_EDIT_LIMIT }),
   setDocumentStatus: json<{ document: SavedDocument }, DocumentStatusChange>()({ method: 'PUT', path: '/api/documents/:id/status' }),
+  openDocument: json<DocumentOpenResponse>()({ method: 'POST', path: '/api/documents/:id/open', extension: true }),
   trash: json<{ documents: TrashedDocumentMetadata[] }>()({ method: 'GET', path: '/api/trash' }),
   trashedDocument: json<{ document: TrashedDocument }>()({ method: 'GET', path: '/api/trash/:id' }),
   restoreDocument: json<{ document: SavedDocument }>()({ method: 'POST', path: '/api/trash/:id/restore' }),
@@ -197,6 +208,7 @@ export const API_ROUTES = {
 
   submitAddress: json<JobSubmission, ItemRequest>()({ method: 'POST', path: '/api/submissions', status: 202 }),
   collectItem: json<JobSubmission, ItemRequest>()({ method: 'POST', path: '/api/items', status: 202 }),
+  submitPage: json<PageSubmissionResponse, PageSubmissionRequest>()({ method: 'POST', path: '/api/pages', bodyLimit: PAGE_HTML_LIMIT, extension: true }),
   jobs: json<JobPage, undefined, JobListQuery>()({ method: 'GET', path: '/api/jobs', access: 'device-data' }),
   jobSummary: json<{ summary: JobSummary }, undefined, { since?: string }>()({ method: 'GET', path: '/api/jobs/summary', access: 'device-data' }),
   job: json<{ job: JobView }>()({ method: 'GET', path: '/api/jobs/:id', access: 'device-data' }),
