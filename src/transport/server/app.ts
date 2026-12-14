@@ -10,7 +10,7 @@ import { maskSecrets, redact } from '../../shared/lib/redact.js';
 import type { LoginStartupAccess } from '../../shared/api/login-startup.js';
 import { loadBuildInfo, type UpdateAccess } from '../../domain/updates/index.js';
 import type { SourceRegistry } from '../../shared/sources/source-registry.js';
-import { sourceTypeDeclarations, type ItemPreviewer } from '../../domain/sources/index.js';
+import { sourceTypeDeclarations, type ItemPreviewer, type ProvidedHtmlCapturer } from '../../domain/sources/index.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import type { CollectorRuntimeStatus, NotificationAccess } from '../../shared/api/device-types.js';
 import type { ActivityAccess } from '../../shared/activity/activity-types.js';
@@ -30,6 +30,7 @@ import { sentByOwnPageOrTool } from './own-page.js';
 import { registerJobRoutes, type CollectionJobs } from './routes/jobs.js';
 import { registerLogRoutes, registerPageLogRoute } from './routes/logs.js';
 import { networkGuard, type ConnectivityAccess } from './routes/network.js';
+import { registerPageRoutes } from './routes/pages.js';
 import { registerScheduleRoutes, type ScheduleManagement } from './routes/schedule.js';
 import { registerSubscriptionRoutes, type SubscriptionCollection } from './routes/subscriptions.js';
 import { registerVaultSetupRoutes } from './routes/vault-setup.js';
@@ -50,6 +51,9 @@ export interface HttpAppOptions {
   collector?: Collector;
   jobs?: CollectionJobs;
   previewItem?: ItemPreviewer;
+  providedHtml?: ProvidedHtmlCapturer;
+  openDocument?: (documentId: string) => void;
+  uiUrl?: () => string | null;
   activity?: ActivityAccess;
   transfer?: VaultOperations;
   subscriptions?: readonly SubscriptionCollection[];
@@ -187,16 +191,26 @@ export async function createHttpApp(options: HttpAppOptions): Promise<FastifyIns
     ...(options.pacing ? { pacing: options.pacing } : {}),
   });
   if (options.agentConnection) registerAgentRoutes(app, options.agentConnection);
-  if (options.extensionConnection) registerExtensionRoutes(app, options.extensionConnection, buildInfo);
+  if (options.extensionConnection) registerExtensionRoutes(app, options.extensionConnection, buildInfo, options.notReady, options.vaultSetup);
   if (options.log) registerLogRoutes(app, options.log);
   if (options.pageLog) registerPageLogRoute(app, options.pageLog);
   registerDocumentRoutes(app, {
     sources: options.sources, subscriptions,
     ...(options.collector ? { collector: options.collector } : {}),
     ...(options.search ? { search: options.search } : {}),
+    ...(options.openDocument ? { openDocument: options.openDocument } : {}),
+    ...(options.uiUrl ? { uiUrl: options.uiUrl } : {}),
   });
   const recognizers = sourceTypeDeclarations(options.sources);
   if (options.jobs) registerJobRoutes(app, options.jobs, recognizers, network);
+  if (options.jobs || options.collector) {
+    registerPageRoutes(app, {
+      recognizers, network,
+      ...(options.collector ? { collector: options.collector } : {}),
+      ...(options.jobs ? { jobs: options.jobs } : {}),
+      ...(options.providedHtml ? { providedHtml: options.providedHtml } : {}),
+    });
+  }
   if (activity) registerActivityRoutes(app, activity);
   if (options.schedule) registerScheduleRoutes(app, options.schedule, network);
   registerSubscriptionRoutes(app, {

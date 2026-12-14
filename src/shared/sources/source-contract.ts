@@ -216,8 +216,16 @@ export interface SubscriptionPlugin<S extends SourceSettings = SourceSettings> e
   listSubscriptionItems(target: SubscriptionTarget, context: RequestContext): AsyncIterable<ListedItem>;
 }
 
+export interface ProvidedPage {
+  url: string;
+  html: string;
+  title?: string;
+}
+
 export interface UrlCollectionPlugin<S extends SourceSettings = SourceSettings> extends Omit<UrlCollectionDefinition<S>, 'subscription'> {
   captureItem(ref: ItemRef, context: RequestContext): Promise<CapturedItem>;
+  /** Captures an item from page HTML a client already loaded; absent for types that always fetch it themselves. */
+  captureProvidedHtml?(page: ProvidedPage): Promise<CapturedItem>;
   /** Reads an item's address once before it is collected; a type without it is recognized from the address alone. */
   previewItem?(ref: ItemRef, context: RequestContext): Promise<ItemPreview>;
   login?: SourceLogin;

@@ -6,6 +6,7 @@ function actions() {
   return {
     navigate: vi.fn(),
     openSource: vi.fn(),
+    openDocument: vi.fn(),
     announce: vi.fn(),
   };
 }
@@ -17,6 +18,16 @@ describe('desktop navigation', () => {
     handleDesktopNavigation({ kind: 'source', type: 'youtube', id: 'subscription-a' }, next);
 
     expect(next.openSource).toHaveBeenCalledWith('youtube', 'subscription-a');
+    expect(next.navigate).not.toHaveBeenCalled();
+  });
+
+  it('opens the document an external open request names', () => {
+    const next = actions();
+
+    handleDesktopNavigation({ kind: 'document', id: 'web:0123456789abcdef' }, next);
+
+    expect(next.openDocument).toHaveBeenCalledWith('web:0123456789abcdef');
+    expect(next.openSource).not.toHaveBeenCalled();
     expect(next.navigate).not.toHaveBeenCalled();
   });
 

@@ -41,7 +41,7 @@ YouTube 的正文是整理過空白與段落的字幕文字，保留原文，不
 
 網頁的網址先以 WHATWG `URL` 解析（主機轉小寫、去掉預設 port），再以 `normalize-url` 去掉 `#` 之後的部分與 `utm_*`、`fbclid`、`gclid` 參數。正規化後的網址也是實際下載的網址，所以保留 `www.`、結尾的 `/`、其餘參數的順序與目錄索引檔名，這些都可能讓伺服器回不同的內容。`normalize-url` 一定會合併路徑中連續的 `/` 並統一 percent-encoding 的寫法，這兩項無法關閉，少數把它們當成不同網址的網站會讀到另一頁。同一個正規化網址只存一份，再次加入回傳既有文件、不再下載。
 
-頁面宣告的 canonical 網址只在協定是 http／https、主機與實際抓到的網址相同（忽略開頭的 `www.`），而且不是在非首頁的網址上指向首頁（路徑 `/`）時採用，否則用實際網址。頁面可以宣告任意 canonical，直接採用會讓惡意頁面頂替已保存的文章；有些網站讓每一頁的 canonical 都指向首頁，採用它會把所有文章當成首頁那一份。經網址辨識加入時以採用的 canonical 網址算 key，同一篇文章換了網址也只存一份；直接以 `POST /api/items` 加入時以送來的網址算。
+頁面宣告的 canonical 網址只在協定是 http／https、主機與實際抓到的網址相同（忽略開頭的 `www.`），而且不是在非首頁的網址上指向首頁（路徑 `/`）時採用，否則用實際網址。頁面可以宣告任意 canonical，直接採用會讓惡意頁面頂替已保存的文章；有些網站讓每一頁的 canonical 都指向首頁，採用它會把所有文章當成首頁那一份。經網址辨識加入或以 `POST /api/pages` 送出 HTML 時以採用的 canonical 網址算 key，同一篇文章換了網址也只存一份；直接以 `POST /api/items` 加入時以送來的網址算。`POST /api/pages` 擷取不到標題時改用請求帶來的 `title`（去掉控制字元與換行並限制長度），仍沒有時為「無標題」。
 
 網頁先依 HTML 規格解析（夾在 `</head>` 與 `<body>` 之間的元素算進正文所在的 body，與瀏覽器相同），再以 Mozilla Readability 找出正文。標題、網站名稱與發布時間取 Readability 讀到的值（它讀 `og:` 標籤、JSON-LD 與 `<title>`），讀不到時取 JSON-LD 的 `headline`、`publisher.name` 與 `datePublished`；網站名稱都沒有時是去掉 `www.` 的網域。標題前後以分隔符號（`|`、`｜`、`–`、`·` 等，或前後有空白的 `-`、`/`）接著網站名稱時，去掉網站名稱；`Breaking-News` 這種詞裡的 `-` 不算分隔。正文由 Readability 取出，去掉後少於約 200 字時，改用 JSON-LD 類型為 `Article`、`NewsArticle` 或 `BlogPosting`（含 `@graph` 中的）的 `articleBody`；`articleBody` 含 HTML 標籤時取其文字，否則照原文使用。也不夠時判定找不到正文；巢狀太深、解析時超出呼叫堆疊的頁面（標記或 JSON-LD）同樣判定找不到正文。
 

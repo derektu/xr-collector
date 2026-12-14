@@ -38,15 +38,20 @@ const EXTENSION_ROUTES = Object.values(API_ROUTES).filter((route) => 'extension'
 const OTHER_ROUTES = Object.values(API_ROUTES).filter((route) => !('extension' in route && route.extension) && route.path !== API_ROUTES.events.path);
 
 describe('the Extension key on the Agent listener', () => {
-  it('names only the connection check for the extension', () => {
-    expect(EXTENSION_ROUTES.map((route) => route.path)).toEqual([API_ROUTES.extensionCheck.path]);
+  it('names only the extension routes for the extension', () => {
+    expect(EXTENSION_ROUTES.map((route) => route.path)).toEqual([
+      API_ROUTES.extensionCheck.path,
+      API_ROUTES.openDocument.path,
+      API_ROUTES.submitPage.path,
+    ]);
   });
 
   it('calls the routes marked for the extension and gets 401 on every other route, while the Agent key keeps them all', async () => {
     const { agent, extension, send } = await listener();
     const extensionKey = extension.connection().token;
     const agentKey = agent.connection().token;
-    expect((await send(API_ROUTES.extensionCheck, extensionKey)).status).toBe(200);
+    const allowed = await Promise.all(EXTENSION_ROUTES.map(async (route) => [route.path, (await send(route, extensionKey)).status] as const));
+    expect(allowed.filter(([, status]) => status === 401)).toEqual([]);
     const refused = await Promise.all(OTHER_ROUTES.map(async (route) => [route.path, (await send(route, extensionKey)).status] as const));
     expect(refused.filter(([, status]) => status !== 401)).toEqual([]);
     const keepsAgentKey = [...OTHER_ROUTES, ...EXTENSION_ROUTES].filter((route) => route !== API_ROUTES.resetAgentKey);
@@ -58,8 +63,10 @@ describe('the Extension key on the Agent listener', () => {
     const { agent, extension, send } = await listener();
     const old = extension.connection().token;
     const renewed = (await extension.resetKey()).token;
-    expect((await send(API_ROUTES.extensionCheck, old)).status).toBe(401);
-    expect((await send(API_ROUTES.extensionCheck, renewed)).status).toBe(200);
+    for (const route of EXTENSION_ROUTES) {
+      expect((await send(route, old)).status, route.path).toBe(401);
+      expect((await send(route, renewed)).status, route.path).not.toBe(401);
+    }
     expect((await send(API_ROUTES.health, agent.connection().token)).status).toBe(200);
   });
 });

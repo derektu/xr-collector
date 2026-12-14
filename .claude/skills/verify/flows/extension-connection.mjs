@@ -76,17 +76,20 @@ export async function run({ instance, page, record }) {
       expect(refused === 'unset' && await popup.getByRole('alert').count() === 1, '貼上 AI 助理的連線資料不接受', { id: 'ext.popup-agent-key', actual: refused });
       await paste(await copied(shot));
       const connected = await popupState();
-      expect(connected === 'connected', '貼上設定頁複製的連線資料後已連線', { id: 'ext.popup-connected', expected: 'connected', actual: connected });
+      const readyBadge = await popup.locator('.popup-state.ready').count();
+      expect(connected === 'unsupported' && readyBadge === 1, '貼上設定頁複製的連線資料後已連線（擴充功能分頁本身不可加入）', {
+        id: 'ext.popup-connected', expected: { state: 'unsupported', readyBadge: 1 }, actual: { state: connected, readyBadge },
+      });
       await shot('popup-connected', popup);
       await popup.locator('[data-action="settings"]').click();
       const editing = await popupState();
       await shot('popup-settings', popup);
       await popup.locator('[data-action="cancel"]').click();
       const kept = await popupState();
-      expect(editing === 'settings' && kept === 'connected', '已連線時可開連線設定，取消後仍是已連線', { id: 'ext.popup-settings-cancel', expected: 'settings,connected', actual: `${editing},${kept}` });
+      expect(editing === 'settings' && kept === 'unsupported', '已連線時可開連線設定，取消後仍是已連線', { id: 'ext.popup-settings-cancel', expected: 'settings,unsupported', actual: `${editing},${kept}` });
       await popup.reload();
       const reopened = await popupState();
-      expect(reopened === 'connected', '重新開啟 popup 仍是已連線', { id: 'ext.popup-kept', expected: 'connected', actual: reopened });
+      expect(reopened === 'unsupported', '重新開啟 popup 仍是已連線', { id: 'ext.popup-kept', expected: 'unsupported', actual: reopened });
     });
 
     await record.scenario('EXT-W3', 'UI 入口拒絕 Extension 不帶金鑰的請求', async ({ expect }) => {
@@ -107,7 +110,7 @@ export async function run({ instance, page, record }) {
       await shot('popup-invalid', popup);
       await paste(await copied());
       const restored = await popupState();
-      expect(restored === 'connected', '貼上新的連線資料後已連線', { id: 'ext.popup-restored', expected: 'connected', actual: restored });
+      expect(restored === 'unsupported', '貼上新的連線資料後已連線', { id: 'ext.popup-restored', expected: 'unsupported', actual: restored });
     });
 
     await record.scenario('EXT-W5', 'App 關閉時 popup 顯示 App 未執行', async ({ expect, shot }) => {

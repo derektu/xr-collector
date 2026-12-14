@@ -56,6 +56,17 @@ describe('the canonical address a page declares', () => {
     expect(preview).toMatchObject({ kind: 'item', ref: { url: expected, key: key(expected) } });
     expect((await plugin.urlCollection.captureItem(ref, {})).sourceUrl).toBe(expected);
   });
+
+  it('normalizes a redirected fetched address without canonical so tracking parameters are stripped', async () => {
+    const body = paragraphsAbout('轉址後的文章', 4);
+    const plugin = webPlugin(async (): Promise<FetchedText> => ({
+      url: 'https://news.example/redirected?id=7&utm_source=newsletter&fbclid=xyz#top',
+      mediaType: 'text/html',
+      text: webArticle({ title: '標題', paragraphs: body }),
+    }));
+    const ref = webDefinition.urlCollection.parseItem('https://news.example/short');
+    expect((await plugin.urlCollection.captureItem(ref, {})).sourceUrl).toBe('https://news.example/redirected?id=7');
+  });
 });
 
 describe('classifying web page failures', () => {
@@ -70,5 +81,55 @@ describe('classifying web page failures', () => {
     await expect(plugin.urlCollection.captureItem(ref, {})).rejects.toMatchObject({ code: 'network_error' });
     expect(webDefinition.urlCollection.classifyFailure({ code: 'network_error' })).toBe('retry_now');
     expect(webDefinition.failureLabels).toHaveProperty('network_error');
+  });
+});
+
+describe('capturing client-provided HTML', () => {
+  const plugin = webPlugin(async () => { throw new Error('must not fetch'); });
+
+  it('extracts provided HTML without fetching, uses canonical key and falls back to sanitized submitted title', async () => {
+    const body = paragraphsAbout('登入後才能閱讀的專題文章內容', 4);
+    const html = `<!doctype html><html><head><link rel="canonical" href="https://news.example/story"></head><body><article><script>alert(1)</script>${body.map((p) => `<p>${p}</p>`).join('')}</article></body></html>`;
+    const captured = await plugin.urlCollection.captureProvidedHtml!({
+      url: 'https://www.news.example/story?utm_source=x&ref=member#top',
+      html,
+      title: '會員限定\n---\r\n專題\t報導',
+    });
+    expect(captured.sourceUrl).toBe('https://news.example/story');
+    expect(captured.key).toBe(key('https://news.example/story'));
+    expect(captured.title).toBe('會員限定 --- 專題 報導');
+    expect(captured.bodyMarkdown).not.toContain('alert(1)');
+    expect(captured.bodyMarkdown).toContain('登入後才能閱讀的專題文章內容');
+  });
+
+  it('rejects untrusted cross-host or root canonicals and falls back to the normalized submitted URL', async () => {
+    const body = paragraphsAbout('不被偽造頂替的文章', 4);
+    const crossHost = webArticle({ title: '標題', canonical: 'https://victim.example/article', paragraphs: body });
+    const capturedCross = await plugin.urlCollection.captureProvidedHtml!({
+      url: 'https://attacker.example/fake?utm_source=ad',
+      html: crossHost,
+    });
+    expect(capturedCross.sourceUrl).toBe('https://attacker.example/fake');
+    expect(capturedCross.key).toBe(key('https://attacker.example/fake'));
+
+    const siteRoot = webArticle({ title: '標題', canonical: 'https://news.example/', paragraphs: body });
+    const capturedRoot = await plugin.urlCollection.captureProvidedHtml!({
+      url: 'https://news.example/deep/article',
+      html: siteRoot,
+    });
+    expect(capturedRoot.sourceUrl).toBe('https://news.example/deep/article');
+    expect(capturedRoot.key).toBe(key('https://news.example/deep/article'));
+  });
+
+  it('rejects RSS XML and pages without article content', async () => {
+    await expect(plugin.urlCollection.captureProvidedHtml!({
+      url: 'https://news.example/feed',
+      html: '<?xml version="1.0"?><rss version="2.0"><channel><title>Feed</title></channel></rss>',
+    })).rejects.toMatchObject({ code: 'not_web_page' });
+
+    await expect(plugin.urlCollection.captureProvidedHtml!({
+      url: 'https://news.example/login',
+      html: '<!doctype html><html><head><title>登入</title></head><body><form><input name="user"></form></body></html>',
+    })).rejects.toMatchObject({ code: 'no_content' });
   });
 });

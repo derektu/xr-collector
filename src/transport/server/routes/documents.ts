@@ -16,6 +16,8 @@ export interface DocumentRouteOptions {
   collector?: Collector;
   search?: TranscriptSearch;
   subscriptions: readonly SubscriptionCollection[];
+  openDocument?: (documentId: string) => void;
+  uiUrl?: () => string | null;
 }
 
 export function registerDocumentRoutes(app: FastifyInstance, options: DocumentRouteOptions): void {
@@ -99,6 +101,16 @@ export function registerDocumentRoutes(app: FastifyInstance, options: DocumentRo
   serve(app, API_ROUTES.setDocumentStatus, async (request: FastifyRequest<{ Params: { id: string }; Body: { status?: unknown } | null }>) => ({
     document: await options.collector!.setStatus(request.params.id, requestedStatus(request.body?.status)),
   }));
+
+  serve(app, API_ROUTES.openDocument, async (request: FastifyRequest<{ Params: { id: string } }>) => {
+    const document = await options.collector!.read(request.params.id);
+    if (options.openDocument) {
+      options.openDocument(document.id);
+      return { mode: 'app' as const, documentId: document.id };
+    }
+    const base = options.uiUrl?.() ?? '';
+    return { mode: 'url' as const, documentId: document.id, url: `${base}/documents/${encodeURIComponent(document.id)}` };
+  });
 
   serve(app, API_ROUTES.deleteDocument, async (request: FastifyRequest<{ Params: { id: string } }>) =>
     options.collector!.delete(request.params.id));

@@ -5,6 +5,7 @@ import type {
   ItemRef,
   PacingDeclaration,
   PluginRuntime,
+  ProvidedPage,
   RequestContext,
   SourceDefinition,
   UrlCollectingPlugin,
@@ -61,6 +62,14 @@ export type PageFetcher = (url: string, context: RequestContext) => Promise<Fetc
 const BROWSER_USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const PAGE_ACCEPT = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8';
 const HTML_TYPES: ReadonlySet<string> = new Set(['text/html', 'application/xhtml+xml']);
+const MAX_TITLE_LENGTH = 300;
+
+function sanitizeTitle(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const cleaned = value.replace(/[\u0000-\u001F\u007F]+/gu, ' ').replace(/\s+/gu, ' ').trim();
+  if (!cleaned) return null;
+  return cleaned.length > MAX_TITLE_LENGTH ? cleaned.slice(0, MAX_TITLE_LENGTH).trim() : cleaned;
+}
 
 function pageRefusal({ reason, status }: Refusal): CollectorError {
   if (reason === 'not_found') return new CollectorError('page_not_found', '找不到這個網頁。');
@@ -105,7 +114,25 @@ export function webPlugin(fetcher: PageFetcher): UrlCollectingPlugin {
         return {
           key: ref.key,
           sourceUrl: url,
-          title: article.title ?? '無標題',
+          title: sanitizeTitle(article.title) ?? '無標題',
+          publisher: { id: host, name: article.siteName ?? host },
+          publishedAt: article.publishedAt,
+          bodyMarkdown: article.markdown,
+          contentExtent: 'full',
+          details: null,
+        };
+      },
+
+      async captureProvidedHtml(page: ProvidedPage) {
+        const submitted = pageAddress(page.url);
+        if (looksLikeFeed(page.html)) throw new CollectorError('not_web_page', '這個網址不是網頁。');
+        const article = await readArticle(page.html, submitted);
+        const url = pageAddress(trustedCanonical(article.canonical, submitted));
+        const host = siteHost(url);
+        return {
+          key: pageKey(url),
+          sourceUrl: url,
+          title: sanitizeTitle(article.title) ?? sanitizeTitle(page.title) ?? '無標題',
           publisher: { id: host, name: article.siteName ?? host },
           publishedAt: article.publishedAt,
           bodyMarkdown: article.markdown,

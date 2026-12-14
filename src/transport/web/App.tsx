@@ -116,6 +116,7 @@ export default function App() {
     handleDesktopNavigation(next, {
       navigate,
       openSource,
+      openDocument,
       announce: (message) => announce(message, 'error'),
     });
   });
@@ -169,7 +170,10 @@ export default function App() {
     const search = sourceListSearch(next);
     writeHistory('replace', window.history.state, `/${search}`);
   }, []);
-  function openDocument(id: string, from?: AppHistoryState['from']): void { go(readerPath(id), '', { returnable: true, ...(from ? { from } : {}) }); }
+  function openDocument(id: string, from?: AppHistoryState['from']): void {
+    if (readerId === id) return;
+    go(readerPath(id), '', { returnable: true, ...(from ? { from } : {}) });
+  }
   function openSource(type: string, id: string): void { go(sourcePath(type, id), '', { returnable: true }); }
   function writeNote(): void { go(NEW_NOTE_PATH, '', { returnable: true }); }
   function noteCreated(document: SavedDocument): void {

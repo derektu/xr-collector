@@ -65,8 +65,12 @@ export interface ExtensionStatus {
   state: 'available' | 'unavailable'; message: string; folder: string | null;
 }
 
-/** The answer the extension reads to learn that its connection works. */
-export interface ExtensionCheck { appVersion: string }
+/** The answer the extension reads to learn that its connection works and whether a Vault is ready. */
+export interface ExtensionCheck {
+  appVersion: string;
+  vaultReady: boolean;
+  vaultMessage?: string;
+}
 
 export interface NotificationAccess {
   read(): Promise<NotificationState>;
