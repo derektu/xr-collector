@@ -17,7 +17,7 @@ export const webUrlCollection = {
   owns: (_input: string, url: URL | null) => url !== null && (url.protocol === 'http:' || url.protocol === 'https:'),
 } satisfies UrlCollectionDeclaration;
 
-export const webDeclaration: SourcePluginDeclaration = {
+export const webDeclaration = {
   id: 'web',
   label: '網頁',
   icon: 'web',
@@ -33,4 +33,4 @@ export const webDeclaration: SourcePluginDeclaration = {
     page_too_large: '網頁太大', not_web_page: '不是網頁', no_content: '找不到正文',
   },
   urlCollection: webUrlCollection,
-};
+} satisfies SourcePluginDeclaration;

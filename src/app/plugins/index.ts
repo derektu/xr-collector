@@ -5,13 +5,16 @@ import type { SourceDefinition, SourceEntry, SourcePlugin, SourcePluginDeclarati
 import { SOURCE_DECLARATIONS } from './declarations.js';
 import { subscriptionFileExchange } from '../../domain/subscriptions/index.js';
 import {
-  createNotePlugin, createRssPlugin, createWebPlugin, createYouTubePlugin, noteDefinition, rssDefinition, webDefinition, youtubeDefinition,
+  createFilePlugin, createNotePlugin, createRssPlugin, createWebPlugin, createYouTubePlugin,
+  fileDefinition, noteDefinition, rssDefinition, webDefinition, youtubeDefinition,
 } from '../../domain/sources/server-entries.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
+import type { WorkerSpawner } from '../../shared/lib/worker-process-types.js';
 
 const SERVER_ENTRIES: Readonly<Record<string, SourceEntry>> = {
   youtube: { definition: youtubeDefinition, create: createYouTubePlugin },
   note: { definition: noteDefinition, create: createNotePlugin },
+  file: { definition: fileDefinition, create: createFilePlugin },
   web: { definition: webDefinition, create: createWebPlugin },
   rss: { definition: rssDefinition as SourceDefinition, create: createRssPlugin },
 };
@@ -60,6 +63,8 @@ export interface SourcePluginsOptions {
   env: NodeJS.ProcessEnv;
   program: ProgramLocator;
   log: LogWriter;
+  /** Custom child-process launcher for isolated worker tasks (e.g. Electron utilityProcess). */
+  spawnWorker?: WorkerSpawner;
 }
 
 /** The registry of the assembled plugins, the plugins, and one request channel per pacing group they declare. */
@@ -83,6 +88,7 @@ export async function createSourcePlugins(options: SourcePluginsOptions): Promis
     profilePath: options.profilePath,
     env: options.env,
     program: options.program,
+    ...(options.spawnWorker ? { spawnWorker: options.spawnWorker } : {}),
     gate(group: string): PacingGate {
       const gate = gates.get(group);
       if (!gate) throw new Error(`No source declares the pacing group ${group}`);

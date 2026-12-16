@@ -26,7 +26,10 @@ import { openExtensionConnection, type ExtensionConnectionAccess } from './exten
 import { DeviceVaults, type Collector, type VaultOperations } from '../../domain/vault/index.js';
 import { forwarding, subscriptionCollections, VaultWorkspace, type WorkspaceOptions } from './vault-workspace.js';
 import type { Pacing } from '../../domain/pacing/index.js';
-import { itemPreviewer, providedHtmlCapturer, type ItemPreviewer, type ProvidedHtmlCapturer } from '../../domain/sources/index.js';
+import {
+  itemPreviewer, providedFileCapturer, providedHtmlCapturer,
+  type ItemPreviewer, type ProvidedFileCapturer, type ProvidedHtmlCapturer,
+} from '../../domain/sources/index.js';
 import type { CollectionScheduler, SubscriptionService } from '../../domain/subscriptions/index.js';
 import { NotificationCenter, type SystemNotificationAdapter } from '../../domain/notifications/index.js';
 import type { EventType } from '../../shared/activity/event-catalog.js';
@@ -74,6 +77,7 @@ export interface RuntimeServices {
   collector?: Collector;
   jobs?: JobManager;
   previewItem?: ItemPreviewer;
+  providedFile?: ProvidedFileCapturer;
   providedHtml?: ProvidedHtmlCapturer;
   transfer?: VaultOperations;
   subscriptions?: SubscriptionService[];
@@ -127,6 +131,7 @@ export class CollectorRuntime<L extends RuntimeListeners = RuntimeListeners> {
     notifications: NotificationCenter,
     changes: ChangeFeed,
     private readonly stopFollowing: () => void,
+    private readonly providedFile: ProvidedFileCapturer | null,
   ) {
     this.changes = changes;
     this.pause = pause;
@@ -199,10 +204,12 @@ export class CollectorRuntime<L extends RuntimeListeners = RuntimeListeners> {
       group: (groupId, limit, cursor, severity) => records.views.group(groupId, currentWorkspace()?.activityScope() ?? { vaultPath: null }, limit, cursor, severity),
       health: () => records.views.health(),
     } : undefined;
+    const providedFile = options.workspace ? providedFileCapturer(options.workspace.plugins) : null;
     const services = options.workspace ? {
       collector: forwarding(() => current().collector),
       jobs: forwarding(() => current().jobs),
       previewItem: itemPreviewer(options.workspace.plugins),
+      ...(providedFile ? { providedFile } : {}),
       providedHtml: providedHtmlCapturer(options.workspace.plugins),
       transfer: forwarding(() => current().operations),
       subscriptions: subscriptionCollections(sources, () => current().subscriptions),
@@ -258,11 +265,12 @@ export class CollectorRuntime<L extends RuntimeListeners = RuntimeListeners> {
         runtimeStatus, notReady, vaultSetup, agentConnection, extensionConnection,
       });
       runtime = new CollectorRuntime(options, workspaceServices, vaults, instanceId, initial, agentConnection.access, listeners, records, pause, connectivity,
-        notifications, changes, stopFollowing);
+        notifications, changes, stopFollowing, providedFile);
       return runtime;
     } catch (error) {
       await agentConnection?.access.close().catch(() => undefined);
       await initial.workspace?.close().catch(() => undefined);
+      await providedFile?.close().catch(() => undefined);
       await records?.close().catch(() => undefined);
       connectivity.close();
       stopFollowing();
@@ -354,9 +362,10 @@ export class CollectorRuntime<L extends RuntimeListeners = RuntimeListeners> {
     this.connectivity.close();
     this.stopFollowing();
     const listeners = await Promise.allSettled([this.listeners.close()]);
+    const fileCloser = this.providedFile ? await Promise.allSettled([this.providedFile.close()]) : [];
     const workspace = this.workspaceValue ? await Promise.allSettled([this.workspaceValue.close()]) : [];
     const store = this.records ? await Promise.allSettled([this.records.close()]) : [];
-    const failed = [...listeners, ...workspace, ...store]
+    const failed = [...listeners, ...fileCloser, ...workspace, ...store]
       .find((result): result is PromiseRejectedResult => result.status === 'rejected');
     if (!failed) {
       this.stateValue = 'stopped';

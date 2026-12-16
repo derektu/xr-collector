@@ -1,0 +1,151 @@
+{
+  "probes": [
+    {
+      "id": "pdf-partial-ocr-citi",
+      "category": "pdf",
+      "description": "Brokerage report with mixed chart/image page",
+      "relPath": "台股券商報告/2026-12-11/2376技嘉_1151211_Citi.pdf",
+      "expectTokens": ["Gigabyte", "Neutral"],
+      "minChars": 50000,
+      "minTableRows": 100,
+      "maxReplacementChars": 0
+    },
+    {
+      "id": "pdf-cns1-tsmc",
+      "category": "pdf",
+      "description": "Taiwan Adobe-CNS1 annual report without /ToUnicode",
+      "relPath": "台股年報/2025/2330-台積電_2025年報.pdf",
+      "keepHeadersFooters": true,
+      "expectTokens": ["台灣積體電路", "合併財務報告", "查詢海外有價證券資訊"],
+      "minChars": 200000,
+      "minTableRows": 800,
+      "maxReplacementChars": 0
+    },
+    {
+      "id": "pdf-cns1-uni",
+      "category": "pdf",
+      "description": "Taiwan Adobe-CNS1 annual report",
+      "relPath": "台股年報/2025/1216-統一_2025年報.pdf",
+      "expectTokens": ["統一企業", "營業報告書"],
+      "minChars": 120000,
+      "minTableRows": 800,
+      "maxReplacementChars": 0
+    },
+    {
+      "id": "pdf-us-subset-aapl",
+      "category": "pdf",
+      "description": "US 10-Q with subset font mapping",
+      "relPath": "美股財報/2026-12/10Q/AAPL-APPLE_10-Q_2026-06-27.pdf",
+      "expectTokens": ["Apple Inc.", "CONDENSED CONSOLIDATED"],
+      "minChars": 70000,
+      "minTableRows": 250,
+      "maxReplacementChars": 0
+    },
+    {
+      "id": "pdf-us-subset-gs",
+      "category": "pdf",
+      "description": "Large 513-page US bank 10-K with subset font tables",
+      "relPath": "美股財報/2026-12/10K/GS-GOLDMAN SACHS GROUP_10-K_2025-12-31.pdf",
+      "expectTokens": ["Goldman Sachs", "Consolidated Statements of Earnings"],
+      "forbidTokens": ["Yomm’r", "ee8dcb"],
+      "minChars": 1000000,
+      "minTableRows": 1500,
+      "maxReplacementChars": 0
+    },
+    {
+      "id": "pdf-malformed-page-meiloon",
+      "category": "pdf",
+      "description": "Earnings call PDF with malformed page object",
+      "relPath": "台股法說會/2026-11/2477-美隆電_2026-11-23_中文.pdf",
+      "expectTokens": ["美隆", "財務"],
+      "minChars": 3000,
+      "maxReplacementChars": 0
+    },
+    {
+      "id": "pdf-owner-encrypted-yuanta",
+      "category": "pdf",
+      "description": "Taiwan brokerage report with owner-password permission encryption",
+      "relPath": "台股券商報告/2026-12-11/半導體產業 - 11月營收評析 - 11月營收多符合或優於預期，持續受惠AI／HPC強勁需求帶動營運_1151211_元大.pdf",
+      "expectTokens": ["半導體"],
+      "minChars": 10000,
+      "maxReplacementChars": 0
+    },
+    {
+      "id": "office-misnamed-doc",
+      "category": "office",
+      "description": "ZIP .docx misnamed as .doc (requires magic-byte sniffing)",
+      "relPath": "台股制度文件/證交所/2026-12_書表與作業手冊/Market Testing Schedule20261021(zh).doc",
+      "expectTokens": ["市場測試"],
+      "minChars": 500,
+      "minTableRows": 10,
+      "maxReplacementChars": 0
+    },
+    {
+      "id": "office-legacy-doc",
+      "category": "office",
+      "description": "Legacy OLE2 binary .doc contract from TPEx",
+      "relPath": "台股制度文件/櫃買中心/2026-12_債券發行人專區/國際債券櫃檯買賣契約.doc",
+      "expectTokens": ["櫃檯買賣契約"],
+      "minChars": 3000,
+      "maxReplacementChars": 5
+    },
+    {
+      "id": "office-docx-twse",
+      "category": "office",
+      "description": "Large TWSE operational manual .docx with 400+ table rows",
+      "relPath": "台股制度文件/證交所/2026-12_書表與作業手冊/O-006-A10 公開申購配售電腦作業手冊_20240722.docx",
+      "expectTokens": ["公開申購配售"],
+      "minChars": 20000,
+      "minTableRows": 300,
+      "maxReplacementChars": 0
+    },
+    {
+      "id": "office-xlsx-twse",
+      "category": "office",
+      "description": "TWSE monthly statistical .xlsx with formatted numbers",
+      "relPath": "台股市場統計/證交所/專業證券經紀商財務資料_2026-10.xlsx",
+      "minChars": 5000,
+      "minTableRows": 50,
+      "maxReplacementChars": 0
+    },
+    {
+      "id": "office-xls-large",
+      "category": "office",
+      "description": "Large 5.8 MB legacy BIFF8 .xls statistical report from TWSE",
+      "relPath": "台股市場統計/證交所/證券交易統計表_2026-11.xls",
+      "maxOutputChars": null,
+      "expectTokens": ["台泥", "20,189,298,230"],
+      "minChars": 3500000,
+      "minTableRows": 30000,
+      "maxReplacementChars": 0
+    },
+    {
+      "id": "office-pptx-tables",
+      "category": "office",
+      "description": "Earnings call .pptx with structured tables and SmartArt diagram",
+      "relPath": "台股法說會/2026-10/1203-味王_2026-10-14_中文.pptx",
+      "expectTokens": ["合併報表損益簡表", "泰國味王"],
+      "minChars": 4000,
+      "minTableRows": 80,
+      "maxReplacementChars": 0
+    },
+    {
+      "id": "office-legacy-ppt",
+      "category": "office",
+      "description": "Large 16.8 MB legacy binary .ppt earnings call deck",
+      "relPath": "台股法說會/2026-11/3607-谷崧_2026-11-30_中文.ppt",
+      "expectTokens": ["主要產品營業比重"],
+      "minChars": 2000,
+      "maxReplacementChars": 0
+    },
+    {
+      "id": "office-csv",
+      "category": "office",
+      "description": "US filings index CSV table",
+      "relPath": "美股財報/2026-12/list.csv",
+      "minChars": 30000,
+      "minTableRows": 150,
+      "maxReplacementChars": 0
+    }
+  ]
+}

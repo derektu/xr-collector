@@ -1,3 +1,4 @@
+import { MAX_FILE_BYTES } from '../files/file-limits.js';
 import type { ChangeBatch } from './changes.js';
 import type { ActivityLogHealth, ActivityGroupPage, ActivityPage, ActivitySummaryPage } from '../activity/activity-types.js';
 import type {
@@ -115,12 +116,17 @@ export interface DocumentStatusChange { status: DocumentStatus }
 export interface NoteRequest { title: string; bodyMarkdown: string; status?: DocumentStatus }
 const DOCUMENT_EDIT_LIMIT = 8 * 1024 * 1024;
 const PAGE_HTML_LIMIT = 10 * 1024 * 1024;
+const FILE_UPLOAD_BODY_LIMIT = MAX_FILE_BYTES + 1024 * 1024;
 export type PageDocumentStatus = DocumentStatus;
 export interface PageSubmissionRequest { url: string; html: string; title?: string; status?: DocumentStatus }
 export type PageSubmissionResponse =
   | { outcome: 'created'; document: SavedDocument; indexed: boolean; indexMessage?: string }
   | { outcome: 'existing'; document: SavedDocument; indexed: true }
   | { outcome: 'queued'; job: JobView; deduplicated: boolean };
+export interface FileUploadQuery { fileName: string; status?: DocumentStatus }
+export type FileSubmissionResponse =
+  | { outcome: 'created'; document: SavedDocument; indexed: boolean; indexMessage?: string; warnings?: string[] }
+  | { outcome: 'existing'; document: SavedDocument; indexed: true };
 export type DocumentOpenResponse =
   | { mode: 'app'; documentId: string }
   | { mode: 'url'; documentId: string; url: string };
@@ -209,6 +215,7 @@ export const API_ROUTES = {
   submitAddress: json<JobSubmission, ItemRequest>()({ method: 'POST', path: '/api/submissions', status: 202 }),
   collectItem: json<JobSubmission, ItemRequest>()({ method: 'POST', path: '/api/items', status: 202 }),
   submitPage: json<PageSubmissionResponse, PageSubmissionRequest>()({ method: 'POST', path: '/api/pages', bodyLimit: PAGE_HTML_LIMIT, extension: true }),
+  submitFile: json<FileSubmissionResponse, undefined, FileUploadQuery>()({ method: 'POST', path: '/api/files', bodyLimit: FILE_UPLOAD_BODY_LIMIT }),
   jobs: json<JobPage, undefined, JobListQuery>()({ method: 'GET', path: '/api/jobs', access: 'device-data' }),
   jobSummary: json<{ summary: JobSummary }, undefined, { since?: string }>()({ method: 'GET', path: '/api/jobs/summary', access: 'device-data' }),
   job: json<{ job: JobView }>()({ method: 'GET', path: '/api/jobs/:id', access: 'device-data' }),

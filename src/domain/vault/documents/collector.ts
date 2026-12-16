@@ -24,7 +24,7 @@ import { documentExcerpt } from '../../../shared/documents/document-text.js';
 import type { CapturedDocument } from '../../../shared/sources/source-contract.js';
 import { documentId } from '../../../shared/documents/document-id.js';
 import type { VaultEventRecorder } from '../../../shared/activity/activity-types.js';
-import type { DocumentVault, PublisherDocuments } from '../../../shared/documents/document-vault.js';
+import type { DocumentVault, NewDocument, PublisherDocuments } from '../../../shared/documents/document-vault.js';
 import type { DocumentCollector, IndexOutcome, SaveIntent } from '../../../shared/documents/document-collector.js';
 import type { LogWriter } from '../../../shared/log/log-types.js';
 import type { Timers } from '../../../shared/lib/time.js';
@@ -82,8 +82,9 @@ export class Collector implements DocumentCollector {
 
   /** Saves a synchronously captured document when absent, re-collecting a deleted one, indexes it and records the event. */
   saveProvided(
-    captured: CapturedDocument,
+    captured: NewDocument,
     status: DocumentStatus = 'published',
+    options: { detail?: string } = {},
   ): Promise<
     | { outcome: 'created'; document: SavedDocument; indexed: boolean; indexMessage?: string }
     | { outcome: 'existing'; document: SavedDocument; indexed: true }
@@ -100,6 +101,7 @@ export class Collector implements DocumentCollector {
         sourceTitle: document.title,
         documentId: document.id,
         phase: 'save',
+        ...(options.detail ? { detail: options.detail } : {}),
         message: '文件已保存。',
       });
       const index = await this.indexDocument(document);
@@ -125,7 +127,7 @@ export class Collector implements DocumentCollector {
 
   private async writeCaptured(
     id: string,
-    captured: CapturedDocument,
+    captured: NewDocument,
     intent: { status: DocumentStatus; explicitAt: string | 'now' | null },
   ): Promise<SavedDocument> {
     const deletedAt = await this.vault.trash.deletedAt(id);

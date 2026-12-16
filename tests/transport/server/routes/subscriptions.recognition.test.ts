@@ -44,7 +44,7 @@ describe('source type declarations (T-01)', () => {
 
     expect(response.statusCode).toBe(200);
     const { sourceTypes } = response.json();
-    expect(sourceTypes.map((type: { id: string }) => type.id)).toEqual(['youtube', 'note', 'web', 'rss']);
+    expect(sourceTypes.map((type: { id: string }) => type.id)).toEqual(['youtube', 'note', 'file', 'web', 'rss']);
     const [youtube] = sourceTypes;
     expect(youtube).toMatchObject({
       label: 'YouTube', icon: 'youtube', requiresLogin: false,

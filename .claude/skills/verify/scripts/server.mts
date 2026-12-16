@@ -53,6 +53,7 @@ import { openCollectorLog } from '../../../../src/domain/log/index.js';
 import { youtubeSource } from '../../../../src/domain/sources/youtube/adapter.js';
 import { youtubePlugin, YOUTUBE_PACING } from '../../../../src/domain/sources/youtube/server.js';
 import { createRssPlugin, RSS_PACING } from '../../../../src/domain/sources/rss/server.js';
+import { createFilePlugin } from '../../../../src/domain/sources/file/server.js';
 import { createNotePlugin } from '../../../../src/domain/sources/note/server.js';
 import { createWebPlugin, WEB_PACING } from '../../../../src/domain/sources/web/server.js';
 import { createVaultDirectory } from '../../../../src/domain/vault/vault-directory.js';
@@ -341,7 +342,7 @@ async function syntheticSources() {
     },
   };
   const runtime = { profilePath, env: process.env, program, gate: (group: string) => gates.get(group)! } satisfies PluginRuntime;
-  const plugins = [youtubePlugin(youtubeSource(capture, channels)), createNotePlugin(), createWebPlugin(runtime), createRssPlugin(runtime)];
+  const plugins = [youtubePlugin(youtubeSource(capture, channels)), createNotePlugin(), createFilePlugin(runtime), createWebPlugin(runtime), createRssPlugin(runtime)];
   return { registry: sourceRegistry(plugins), plugins, pacing: [...gates.values()] };
 }
 

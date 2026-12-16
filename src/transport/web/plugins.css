@@ -1,5 +1,5 @@
-[data-theme="duskblue"] { --badge-youtube-bg:#2a1e2a; --badge-youtube-fg:#ff7a7a; --badge-rss-bg:#2e2418; --badge-rss-fg:#ffa94d; --badge-note-bg:#1e2a2a; --badge-note-fg:#6fd3c4; --badge-web-bg:#1b2636; --badge-web-fg:#7fb0f5; }
-[data-theme="silverblue"] { --badge-youtube-bg:#fbe5e5; --badge-youtube-fg:#c62828; --badge-rss-bg:#fdebd8; --badge-rss-fg:#c25e00; --badge-note-bg:#dcf3ef; --badge-note-fg:#00796b; --badge-web-bg:#e2ecfa; --badge-web-fg:#1f5cb8; }
+[data-theme="duskblue"] { --badge-youtube-bg:#2a1e2a; --badge-youtube-fg:#ff7a7a; --badge-rss-bg:#2e2418; --badge-rss-fg:#ffa94d; --badge-note-bg:#1e2a2a; --badge-note-fg:#6fd3c4; --badge-file-bg:#1b2a3a; --badge-file-fg:#8fb8e0; --badge-web-bg:#1b2636; --badge-web-fg:#7fb0f5; }
+[data-theme="silverblue"] { --badge-youtube-bg:#fbe5e5; --badge-youtube-fg:#c62828; --badge-rss-bg:#fdebd8; --badge-rss-fg:#c25e00; --badge-note-bg:#dcf3ef; --badge-note-fg:#00796b; --badge-file-bg:#e1ecf7; --badge-file-fg:#2d6aa3; --badge-web-bg:#e2ecfa; --badge-web-fg:#1f5cb8; }
 .type-badge.type-youtube { color:var(--badge-youtube-fg); background:var(--badge-youtube-bg); }
 .log-type.type-youtube { color:var(--badge-youtube-fg); }
 .type-badge.type-rss { color:var(--badge-rss-fg); background:var(--badge-rss-bg); }
@@ -8,3 +8,5 @@
 .log-type.type-note { color:var(--badge-note-fg); }
 .type-badge.type-web { color:var(--badge-web-fg); background:var(--badge-web-bg); }
 .log-type.type-web { color:var(--badge-web-fg); }
+.type-badge.type-file { color:var(--badge-file-fg); background:var(--badge-file-bg); }
+.log-type.type-file { color:var(--badge-file-fg); }

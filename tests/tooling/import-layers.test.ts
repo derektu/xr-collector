@@ -10,7 +10,8 @@ type Allowance = 'types' | 'values';
 const SAME_LAYER: Readonly<Record<string, Readonly<Record<string, Allowance>>>> = {
   'domain/jobs': { 'domain/pacing': 'types' },
   'domain/subscriptions': { 'domain/jobs': 'types' },
-  'domain/sources': { 'domain/pacing': 'types', 'domain/content': 'values' },
+  'domain/file-extraction': { 'domain/content': 'values' },
+  'domain/sources': { 'domain/pacing': 'types', 'domain/content': 'values', 'domain/file-extraction': 'values' },
 };
 
 const NOT_BELOW: Readonly<Record<string, readonly string[]>> = {

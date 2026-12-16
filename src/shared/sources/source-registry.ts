@@ -1,5 +1,5 @@
 import type {
-  PacingDeclaration, SourceDefinition, SourcePluginDeclaration, SubscribingDefinition, SubscriptionDeclaration, UrlCollectionDeclaration, UrlCollectionDefinition,
+  FileImportDeclaration, PacingDeclaration, SourceDefinition, SourcePluginDeclaration, SubscribingDefinition, SubscriptionDeclaration, UrlCollectionDeclaration, UrlCollectionDefinition,
 } from './source-contract.js';
 import type { SubscriptionExchange } from '../subscriptions/subscription-exchange.js';
 import type { JobRole } from '../jobs/job-types.js';
@@ -13,6 +13,10 @@ export type UrlCollectingDeclaration = SourcePluginDeclaration<SubscriptionSetti
 /** A source type with subscriptions, which collect their items from addresses too. */
 export type SubscribingDeclaration = SourcePluginDeclaration<SubscriptionSettings>
   & { urlCollection: UrlCollectionDeclaration<SubscriptionSettings> & { subscription: SubscriptionDeclaration<SubscriptionSettings> } };
+
+/** A source type that imports local files. */
+export type FileImportingDeclaration = SourcePluginDeclaration<SubscriptionSettings>
+  & { fileImport: FileImportDeclaration };
 
 function declarationWithCommonSettings(declaration: SourcePluginDeclaration): SourcePluginDeclaration<SubscriptionSettings> {
   const { urlCollection, ...rest } = declaration;
@@ -40,15 +44,21 @@ export function subscribes<D extends { urlCollection?: { subscription?: object }
   return declaration.urlCollection?.subscription !== undefined;
 }
 
+/** Whether a type, at any layer of the contract, imports local files. */
+export function importsFiles<D extends { fileImport?: object }>(declaration: D): declaration is D & { fileImport: NonNullable<D['fileImport']> } {
+  return declaration.fileImport !== undefined;
+}
+
 /**
  * The source types as the core uses them: each subscribing type's settings carry the settings every
- * type has (`documentStatus`) besides the ones its plugin declares. `urlCollecting` and `subscribing`
- * list the types that collect by address and the ones with subscriptions, in the declared order.
+ * type has (`documentStatus`) besides the ones its plugin declares. `urlCollecting`, `subscribing`
+ * and `fileImporting` list the types with each capability, in the declared order.
  */
 export class SourceDeclarations {
   readonly list: readonly SourcePluginDeclaration<SubscriptionSettings>[];
   readonly urlCollecting: readonly UrlCollectingDeclaration[];
   readonly subscribing: readonly SubscribingDeclaration[];
+  readonly fileImporting: readonly FileImportingDeclaration[];
   private readonly byId: ReadonlyMap<string, SourcePluginDeclaration<SubscriptionSettings>>;
 
   constructor(declared: readonly SourcePluginDeclaration[]) {
@@ -62,6 +72,7 @@ export class SourceDeclarations {
     this.list = Object.freeze([...list]);
     this.urlCollecting = Object.freeze(list.filter(collectsByUrl));
     this.subscribing = Object.freeze(list.filter(subscribes));
+    this.fileImporting = Object.freeze(list.filter(importsFiles));
     this.byId = byId;
     if (new.target === SourceDeclarations) Object.freeze(this);
   }

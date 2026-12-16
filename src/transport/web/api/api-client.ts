@@ -43,7 +43,10 @@ import type {
   AgentConnectionStatus,
   AgentPortSetting,
 } from '../../../shared/api/device-types.js';
-import { API_ROUTES, routePath, type ApiRoute, type BodyOf, type PathParams, type QueryOf, type ResponseOf, type SubscriptionKey, type ActivityParameters } from '../../../shared/api/api-routes.js';
+import {
+  API_ROUTES, routePath,
+  type ActivityParameters, type ApiRoute, type BodyOf, type FileSubmissionResponse, type PathParams, type QueryOf, type ResponseOf, type SubscriptionKey,
+} from '../../../shared/api/api-routes.js';
 import type { PageLogEntry } from '../../../shared/log/log-types.js';
 import { pageOfView } from './activity-view.js';
 import { ApiError } from './api-error.js';
@@ -293,6 +296,18 @@ export const api = {
 
   async setTrashRetention(retentionDays: TrashRetentionDays): Promise<TrashRetentionDays> {
     return (await call(API_ROUTES.setTrashRetention, { body: { retentionDays } })).retentionDays;
+  },
+
+  async uploadFile(file: File, status: DocumentStatus, signal?: AbortSignal): Promise<FileSubmissionResponse> {
+    const parameters = new URLSearchParams({ fileName: file.name, status });
+    const response = await fetch(`${API_ROUTES.submitFile.path}?${parameters.toString()}`, {
+      method: API_ROUTES.submitFile.method,
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: file,
+      ...(signal ? { signal } : {}),
+    });
+    if (!response.ok) throw await apiError(response);
+    return response.json() as Promise<FileSubmissionResponse>;
   },
 
   collect(url: string): Promise<JobSubmission> {

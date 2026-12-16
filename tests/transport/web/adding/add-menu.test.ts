@@ -30,7 +30,7 @@ function recognition(overrides: Partial<UrlRecognition>): UrlRecognition {
 
 describe('add menus (N75-T2)', () => {
   it('lists every item of both menus and marks the ones not supported yet', () => {
-    expect(DOCUMENT_ADD_ITEMS.map((item) => [item.label, item.mode])).toEqual([['網址', 'url'], ['檔案', null], ['寫筆記', 'note']]);
+    expect(DOCUMENT_ADD_ITEMS.map((item) => [item.label, item.mode])).toEqual([['網址', 'url'], ['檔案', 'file'], ['寫筆記', 'note']]);
     expect(subscriptionAddItems(PRODUCT_DECLARATIONS).map((item) => [item.label, item.mode])).toEqual([
       ['YouTube 頻道', 'youtube-channel'], ['RSS', 'rss-feed'], ['X 帳號', null], ['Facebook 粉專', null],
     ]);
@@ -54,7 +54,7 @@ describe('add menus (N75-T2)', () => {
     };
     expect(dialog(subscriptionAddItems(PRODUCT_DECLARATIONS), 'facebook')).toEqual(['訂閱 Facebook 粉專', '目前還不支援 Facebook 粉專。']);
     expect(dialog(subscriptionAddItems(PRODUCT_DECLARATIONS), 'x')).toEqual(['訂閱 X 帳號', '目前還不支援 X 帳號。']);
-    expect(dialog(DOCUMENT_ADD_ITEMS, 'file')).toEqual(['加入檔案', '目前還不支援檔案。']);
+    expect(unsupportedText({ label: '檔案' })).toBe('目前還不支援檔案。');
   });
 
   it('the URL dialog uses the hint of the one type that adds single items, and a general hint once several do', () => {

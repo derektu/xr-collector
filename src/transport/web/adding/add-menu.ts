@@ -27,11 +27,11 @@ export interface AddMenuItem<Choice extends string = AddMode> {
   needsNetwork: boolean;
 }
 
-export type DocumentAddChoice = AddMode | 'note';
+export type DocumentAddChoice = AddMode | 'file' | 'note';
 
 export const DOCUMENT_ADD_ITEMS: readonly AddMenuItem<DocumentAddChoice>[] = [
   { id: 'url', label: '網址', dialogTitle: '加入網址', mode: 'url', needsNetwork: true },
-  { id: 'file', label: '檔案', dialogTitle: '加入檔案', mode: null, needsNetwork: false },
+  { id: 'file', label: '檔案', dialogTitle: '加入檔案', mode: 'file', needsNetwork: false },
   { id: 'note', label: '寫筆記', dialogTitle: '寫筆記', mode: 'note', needsNetwork: false },
 ];
 

@@ -10,7 +10,7 @@ import { maskSecrets, redact } from '../../shared/lib/redact.js';
 import type { LoginStartupAccess } from '../../shared/api/login-startup.js';
 import { loadBuildInfo, type UpdateAccess } from '../../domain/updates/index.js';
 import type { SourceRegistry } from '../../shared/sources/source-registry.js';
-import { sourceTypeDeclarations, type ItemPreviewer, type ProvidedHtmlCapturer } from '../../domain/sources/index.js';
+import { sourceTypeDeclarations, type ItemPreviewer, type ProvidedFileCapturer, type ProvidedHtmlCapturer } from '../../domain/sources/index.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import type { CollectorRuntimeStatus, NotificationAccess } from '../../shared/api/device-types.js';
 import type { ActivityAccess } from '../../shared/activity/activity-types.js';
@@ -25,6 +25,7 @@ import { registerChangeRoutes } from './routes/changes.js';
 import { registerDeviceRoutes } from './routes/device.js';
 import { registerDocumentRoutes } from './routes/documents.js';
 import { registerExtensionRoutes } from './routes/extension.js';
+import { registerFileRoutes } from './routes/files.js';
 import { isApiRequest } from './api-route.js';
 import { sentByOwnPageOrTool } from './own-page.js';
 import { registerJobRoutes, type CollectionJobs } from './routes/jobs.js';
@@ -51,6 +52,7 @@ export interface HttpAppOptions {
   collector?: Collector;
   jobs?: CollectionJobs;
   previewItem?: ItemPreviewer;
+  providedFile?: ProvidedFileCapturer;
   providedHtml?: ProvidedHtmlCapturer;
   openDocument?: (documentId: string) => void;
   uiUrl?: () => string | null;
@@ -210,6 +212,9 @@ export async function createHttpApp(options: HttpAppOptions): Promise<FastifyIns
       ...(options.jobs ? { jobs: options.jobs } : {}),
       ...(options.providedHtml ? { providedHtml: options.providedHtml } : {}),
     });
+  }
+  if (options.collector && options.providedFile) {
+    await registerFileRoutes(app, { collector: options.collector, providedFile: options.providedFile, closing });
   }
   if (activity) registerActivityRoutes(app, activity);
   if (options.schedule) registerScheduleRoutes(app, options.schedule, network);
