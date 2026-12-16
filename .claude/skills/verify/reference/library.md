@@ -47,6 +47,4 @@ node $V state --run <runDir>
 
 ## 畫面上的穩定把手
 
-- 頁面根元素 `page-sources`／`page-documents`／`page-jobs`／`page-activity`／`page-settings`／`page-reader`／`page-source-detail`；側欄 `nav-sources`、`nav-documents`、`nav-jobs`、`nav-activity`、`nav-settings`。路由 `/`、`/documents`、`/documents/<id>`、`/jobs`、`/activity`、`/settings`、`/sources/<type>/<id>`。
-- 新增：訂閱頁 `add-subscription` → `add-item-youtube-channel`／`add-item-rss-feed`；文件頁 `add-document` → `add-item-url`。對話框 `add-dialog`、`add-url`、`add-confirm`（文字「加入」或「訂閱」且 enabled 才可按）、`add-mismatch`、`add-switch`、`add-unsupported`；單篇卡片的標題 `recognition-title`，網頁宣告 feed 時的 `add-alternative` 與 `add-alternative-switch`（`data-switch-to` 是切換後的對話框）。
-- 其餘見各功能檔。優先用 `data-testid` 與 role＋名稱，不用座標。
+優先用 `data-testid` 與 role＋名稱，不用座標；確切的 `data-testid` 與路由直接查對應的 `src/transport/web/` 元件（各頁根元素為 `page-*`，側欄為 `nav-*`）。

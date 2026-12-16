@@ -2,15 +2,15 @@ name: CI
 
 # The pull request gate: unit and integration tests, typecheck and build on a Mac, plus the verify
 # skill's own tests when the change touches its scripts. Windows, the E2E flows, the startup check
-# and packaging run in nightly.yml. A change to Markdown alone does not run the gate; the Agent
-# skill is Markdown that tests read, so it runs the gate like code.
+# A change to Markdown alone does not run the gate; the Agent skill and verify feature map are
+# Markdown that tests read, so they run the gate like code.
 on:
   push:
     branches: [main]
-    paths: ['**', '!**/*.md', 'skills/xr-collector-agent/SKILL.md']
+    paths: ['**', '!**/*.md', 'skills/xr-collector-agent/SKILL.md', '.claude/skills/verify/features/*.md']
   pull_request:
     branches: [main]
-    paths: ['**', '!**/*.md', 'skills/xr-collector-agent/SKILL.md']
+    paths: ['**', '!**/*.md', 'skills/xr-collector-agent/SKILL.md', '.claude/skills/verify/features/*.md']
   workflow_dispatch:
 
 permissions:

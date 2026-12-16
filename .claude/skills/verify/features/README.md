@@ -1,6 +1,6 @@
 # XR Collector 功能地圖
 
-驗證使用者看得到的行為時，以這個目錄為依據。先讀本頁，再照對應的功能檔操作。功能檔列出的每個入口都是驗證範圍；只走其中一個方便的入口，不算驗證了整個功能。
+功能地圖提供驗證索引：每個功能的使用者入口、子功能 ID、從程式碼不易察覺的驗證陷阱、已收錄回歸流程與待補缺口。畫面文案、`data-testid`、API 欄位以 `src/` 為準；純 API 契約以 [Agent Skill](../../../../skills/xr-collector-agent/SKILL.md) 與 `src/shared/api/api-routes.ts` 為準；操作步驟與斷言以 [`../flows/`](../flows/) 為準；單元測試覆蓋以 `tests/` 為準，功能檔不重複抄寫。
 
 | 功能 | 檔案 | 主要層級 | 已收錄流程 |
 | --- | --- | --- | --- |
@@ -27,46 +27,28 @@
 
 ## 選流程
 
-票改到哪個功能，就跑涵蓋該功能檔的流程：`flows list --feature <功能檔>` 列出它們，`flows run --feature <功能檔>` 執行。nightly 在 Mac 跑全部 Web 流程（`--web`），在 Mac 與 Windows 以隱藏視窗跑全部 Desktop 流程（`--desktop`）；改到平台層的票在本機也跑 Desktop 流程。Desktop 流程的 `visibleScenarios` 列出需要畫面上視窗的 scenario（聚焦、最小化還原、視窗實際顯示與隱藏），`flows run --desktop --visible` 以顯示的視窗跑這些流程，視窗會跳出來，先提醒使用者並集中一次跑。
+票改到哪個功能，就跑涵蓋該功能檔的流程：`flows list --feature <功能檔>` 列出它們，`flows run --feature <功能檔> --issue <N>` 執行。改到沒有已收錄流程的功能（例如外觀主題）或流程未涵蓋的子功能時，在驗收計畫明寫採用下層測試、一次性驗證或實機目視，不以流程清單為空略過驗證。merge 門檻與 nightly 的執行範圍見 [專案驗證設定](../../../../docs/project-validation.md#門檻)。Desktop 流程的 `visibleScenarios` 列出需要畫面上視窗的 scenario（聚焦、最小化還原、視窗實際顯示與隱藏），`flows run --desktop --visible --issue <N>` 會跳出視窗，執行前先提醒使用者並集中一次跑。
 
-## Backlog
+## 基準與操作慣例
 
-每個功能檔最後的 `Backlog` 列出已清點、尚未有流程斷言的項目，以子功能 ID 開頭，寫明待補的行為，以及下層測試已保護的部分。項目沒有實作前不寫進 `Regression flows`，也不寫成已覆蓋。某張票碰到該功能時，先判斷下層測試能否保護，必須經畫面才補進流程，補上後從 Backlog 移到 `Regression flows`。來源是 [#168 的盤點](https://github.com/derektu/xr-collector/issues/168#issuecomment-6470881479)。
+- 預設基準狀態為 `verify.mjs launch --issue <N>`：合成資料、`selected` Vault、空 profile；`launch` 回傳時 health 成功且搜尋為 `ready`。
+- 合成資料與失敗注入開關見 [library.md](../reference/library.md#合成資料)。
+- 前置狀態可用 `subscribe`／`collect`／`idle` 經 API 建立；被測動作依功能本身的入口執行（畫面、Agent、擴充功能、作業系統各自走自己的入口），不操作不是本次啟動的 instance。
+- 優先用 `data-testid`、role＋名稱（直接查對應的 `src/transport/web/` 元件）；原生 `<select>` 展開選單截不到，改以 `allInnerTexts()` 記進 observations。
+- 寫入類動作另以第二個觀點確認（Vault 檔案、API、重新整理後的畫面）；走不到的入口回報為 fail 或 blocked 並附上缺少的前置條件。
 
-## 基準前置狀態
+## 功能檔格式與維運
 
-- 以 `verify.mjs launch --issue <N>` 啟動新的 instance：合成資料、`selected` Vault、空的 profile。
-- `launch` 回傳時 health 成功、搜尋為 `ready`；`state --run <runDir>` 的 `vault.path` 在 run 目錄內。
-- 合成資料：頻道 A（5 支）、B（3 支）、D（3 支，單支加入用）；feed `/feed.xml`、`/atom.xml`、`/blog`；網頁文章 `/news/web-1`。網址見 `launch` 輸出的 `synthetic`。
-- 不操作不是本次啟動的 instance。
+每個功能檔以 H1 標題與一句範圍描述開頭，接著**固定依序五個 H2**：
 
-## 操作慣例
+1. `Entry points`：所有使用者入口（含空狀態、跨頁切換、Desktop／OS 入口），每條一行，至少一項。
+2. `Sub-features`：每條以 `` - `<id>`： `` 開頭，一句話定義範圍，至少一項且同檔 ID 不重複；不抄寫按鈕文案、`data-testid` 或 API 欄位細節。
+3. `Gotchas`：只在有驗證陷阱、非直覺前置條件或平台限制時記載（僅於必要陷阱定位時可提及元件把手）；沒有時寫「沒有。」。
+4. `Regression flows`：每支覆蓋本檔的流程一行，格式為 `` - `<流程名>`：`<id1>`、`<id2>` ``（必要時在括號補充平台限制，備註內不使用反引號）；沒有流程時寫「沒有已收錄的流程。」。
+5. `Backlog`：每條以本檔已定義的 `` - `<id>`： `` 開頭，說明尚未自動化的行為缺口（有打包版／目視等特殊限制時一併註明），不點名已收錄流程，也不列 `tests/` 檔案路徑；沒有項目時寫「沒有待補項目。」。
 
-- 每個功能從基準狀態開始，除非功能檔的 Preconditions 另有要求。
-- 前後相接的 scenario 串成一條流程，前一個的結束狀態是下一個的起點。
-- 前置狀態可用 `subscribe`／`collect`／`idle` 經 API 建立；被測的動作一律經畫面操作。
-- 優先用 `data-testid`、role＋名稱。原生 `<select>` 展開的選單截不到，用 `allInnerTexts()` 讀出選項寫進 observations。
+維運方式是**隨票維護加上結構測試把關**：
 
-## 證明與略過的回報
-
-- 截動作與結果；每張截圖檔名以 scenario ID 開頭。
-- 寫入類動作另以第二個觀點確認：Vault 檔案、API、重新整理後的畫面。
-- 走不到的入口回報為 fail 或 blocked，附上嘗試的步驟與缺少的前置條件，不以其他入口代替。
-
-## 功能檔格式
-
-每個檔案以 H1 標題與一段使用者看得到的行為描述開頭，接著依序六個 H2：`Sub-features`、`How to get to it (user POV)`、`Driving it with verify`（以 `Preconditions:` 開頭，每個步驟配對使用者動作、確切操作與可觀察結果）、`Gotchas`、`Regression flows`、`Backlog`。`Regression flows` 每支流程一行，以流程名開頭，列出它斷言的子功能 ID 與範圍；沒有流程時寫「沒有已收錄的流程。」`Backlog` 每項一行，以子功能 ID 開頭，不提已收錄流程的名稱；沒有項目時寫「沒有待補項目。」單元測試檢查這兩節與流程的 `covers` 一致。
-
-## 最近一次維護覆核
-
-2026-11-30，以 main `fd7aa3e` 逐份核對 15 份功能檔，並由協調者實際操作。維護只修正本 skill 的文件，未修改產品程式或流程。
-
-| 功能 | 本次執行與範圍 |
-| --- | --- |
-| 有收錄流程的 14 項功能 | 全部 23 支收錄流程在同一版本通過：Web 20 支以 `flows run --web --jobs 3`，Desktop 3 支以 `flows run --desktop`（視窗隱藏）；需顯示視窗的 scenario 未跑 |
-| 外觀主題 | 沒有收錄流程，另以 Web 操作：深色／淺色切換、重新整理後保留、Home 選跟隨系統後隨瀏覽器外觀改變；未驗焦點外框與 Desktop 偏好檔 |
-| 收集、訂閱的文件狀態與文件頁 | 另以 Web 操作沒有流程斷言的部分：單支加入選草稿、再次開啟沿用、重新整理回到正式；訂閱選草稿後 3 份文件都是草稿，詳情改回正式；來源選單的「YouTube・全部（n）」；不存在的文件 ID 顯示找不到 |
-
-來源核對補上文件頁來源選單的「<類型>・全部」與找不到文件的畫面、訂閱的預設狀態與刪除進垃圾桶、單支加入去重時保留原狀態、合併匯入讓垃圾桶裡的文件回來、選單列只有「有新版本」「可安裝」附版本、開發版不顯示側欄更新入口；選單列與登入自啟在 `Regression flows` 之後的段落移到 `Gotchas`；其餘功能檔與來源一致。
-
-本機證據位於 `.local/ticket-artifacts/maintain/`。
+- 新增或改變使用者入口、子功能、驗證陷阱，或收錄／調整回歸流程時，在同一張票同步更新對應功能檔與總表。
+- `tests/tooling/verify-flows.test.ts` 在每次 `npm test` 與 CI（含單獨修改本目錄 `.md` 的 PR）檢查：五個 H2 結構、原始清單格式、總表連結與 `Regression flows` 與流程 `covers` 一致、`Backlog` ID 合法且不點名已收錄流程、功能檔不出現 `tests/` 路徑。
+- 回歸流程本身是否仍有效，由每張票的 merge 門檻全跑與每日 nightly 自動驗證。

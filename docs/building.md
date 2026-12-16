@@ -118,7 +118,7 @@ GitHub Actions（`.github/workflows/`）的工作：
 
 | 工作 | 觸發 | 環境 | 內容 |
 | --- | --- | --- | --- |
-| Verify (Mac) | pull request 與 main push；只改 Markdown 時不執行 | macOS 15 | `npm ci`、`npm run verify` |
+| Verify (Mac) | pull request 與 main push；純改非測試讀取的 Markdown 時不執行 | macOS 15 | `npm ci`、`npm run verify` |
 | Nightly | 每天 02:00（台北）在 main，前 26 小時沒有新 commit 時跳過；也可在任何分支手動觸發 | macOS 15 與 Windows Server 2022 | 兩平台的完整驗證與打包，各 job 見 [專案驗證設定的門檻](project-validation.md#門檻) |
 
 CI 不建置正式安裝包。各層驗證在哪裡執行見 [專案驗證設定](project-validation.md#門檻)。
