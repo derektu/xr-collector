@@ -47,7 +47,7 @@ const WEB_COLLECTION = {
   pacing: WEB_PACING,
 } satisfies UrlCollectionDefinition;
 
-export const webDefinition: SourceDefinition & { urlCollection: UrlCollectionDefinition } = {
+export const webDefinition = {
   ...webDeclaration,
   urlCollection: WEB_COLLECTION,
   errorStatus: { page_not_found: 422, page_refused: 502, page_too_large: 422, not_web_page: 422, no_content: 422 },
@@ -55,7 +55,7 @@ export const webDefinition: SourceDefinition & { urlCollection: UrlCollectionDef
     write: () => ({}),
     read: () => null,
   },
-};
+} satisfies SourceDefinition;
 
 export type PageFetcher = (url: string, context: RequestContext) => Promise<FetchedText>;
 

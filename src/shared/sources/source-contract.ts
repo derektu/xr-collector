@@ -1,4 +1,5 @@
 import type { ContentExtent, DocumentMetadata, DocumentSourceType } from '../documents/document-types.js';
+import type { WorkerSpawner } from '../lib/worker-process-types.js';
 import type { SourceKindInfo, SourceSettingField } from './source-info-types.js';
 import type { SourceSettings } from '../subscriptions/subscription-types.js';
 
@@ -127,10 +128,18 @@ export interface UrlCollectionDeclaration<S extends SourceSettings = SourceSetti
   subscription?: SubscriptionDeclaration<S>;
 }
 
+/** Importing local files into the Vault: accepted extensions and size limit. */
+export interface FileImportDeclaration {
+  /** Lowercase extensions accepted without a leading dot. */
+  extensions: readonly string[];
+  /** Largest source file accepted, in bytes. */
+  maxFileBytes: number;
+}
+
 /**
  * A source type: what its documents are, and the ways it gets them. Every type declares its documents;
- * `urlCollection` is the one way a plugin declares. Notes are the built-in type without it: the core
- * creates notes itself, and the type declares only what a note document is.
+ * `urlCollection` and `fileImport` are the ways a plugin declares. Notes are the built-in type without
+ * either: the core creates notes itself, and the type declares only what a note document is.
  */
 export interface SourcePluginDeclaration<S extends SourceSettings = SourceSettings> {
   id: DocumentSourceType;
@@ -142,6 +151,7 @@ export interface SourcePluginDeclaration<S extends SourceSettings = SourceSettin
   /** Words for the type's own failure codes, whichever way of getting documents reports them. */
   failureLabels?: Readonly<Record<string, string>>;
   urlCollection?: UrlCollectionDeclaration<S>;
+  fileImport?: FileImportDeclaration;
 }
 
 export interface PacingDeclaration {
@@ -195,7 +205,7 @@ export interface SourceDefinition<S extends SourceSettings = SourceSettings> ext
 }
 
 /** A server definition of a type with subscriptions. */
-export type SubscribingDefinition<S extends SourceSettings = SourceSettings> = SourceDefinition<S>
+export type SubscribingDefinition<S extends SourceSettings = SourceSettings> = Omit<SourceDefinition<S>, 'urlCollection' | 'fileImport'>
   & { urlCollection: UrlCollectionDefinition<S> & { subscription: SubscriptionDefinition<S> } };
 
 export interface SourceLogin {
@@ -222,6 +232,25 @@ export interface ProvidedPage {
   title?: string;
 }
 
+export interface ProvidedFile {
+  fileName: string;
+  filePath: string;
+  sizeBytes: number;
+}
+
+export interface CapturedFile {
+  key: string;
+  title: string;
+  bodyMarkdown: string;
+  details: Record<string, unknown> | null;
+  warnings: string[];
+}
+
+export interface FileImportPlugin extends FileImportDeclaration {
+  captureFile(file: ProvidedFile, signal?: AbortSignal): Promise<CapturedFile>;
+  close?(): Promise<void>;
+}
+
 export interface UrlCollectionPlugin<S extends SourceSettings = SourceSettings> extends Omit<UrlCollectionDefinition<S>, 'subscription'> {
   captureItem(ref: ItemRef, context: RequestContext): Promise<CapturedItem>;
   /** Captures an item from page HTML a client already loaded; absent for types that always fetch it themselves. */
@@ -232,9 +261,13 @@ export interface UrlCollectionPlugin<S extends SourceSettings = SourceSettings> 
   subscription?: SubscriptionPlugin<S>;
 }
 
-export interface SourcePlugin<S extends SourceSettings = SourceSettings> extends Omit<SourceDefinition<S>, 'urlCollection'> {
+export interface SourcePlugin<S extends SourceSettings = SourceSettings> extends Omit<SourceDefinition<S>, 'urlCollection' | 'fileImport'> {
   urlCollection?: UrlCollectionPlugin<S>;
+  fileImport?: FileImportPlugin;
 }
+
+/** A plugin of a type that imports local files. */
+export type FileImportingPlugin<S extends SourceSettings = SourceSettings> = SourcePlugin<S> & { fileImport: FileImportPlugin };
 
 /** A plugin of a type that collects by address. */
 export type UrlCollectingPlugin<S extends SourceSettings = SourceSettings> = SourcePlugin<S> & { urlCollection: UrlCollectionPlugin<S> };
@@ -254,6 +287,8 @@ export interface PluginRuntime {
   program(name: string, environmentName: string): string;
   /** This device's request channel of a pacing group the plugin declares. */
   gate(group: string): RequestChannel;
+  /** Spawns an isolated child worker process when the host provides a custom launcher (e.g. Electron utilityProcess). */
+  spawnWorker?: WorkerSpawner;
 }
 
 export interface SourceEntry {

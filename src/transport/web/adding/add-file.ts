@@ -1,0 +1,110 @@
+import { fileExtensionOf, formatFileSize } from '../../../shared/files/file-limits.js';
+import type { FileImportDeclaration } from '../../../shared/sources/source-contract.js';
+import type { SourceDeclarations } from '../../../shared/sources/source-registry.js';
+
+export type FileEntryStatus = 'ready' | 'invalid' | 'queued' | 'running' | 'created' | 'existing' | 'failed';
+
+export interface FileEntry {
+  id: number;
+  file: File;
+  name: string;
+  ext: string;
+  sizeLabel: string;
+  status: FileEntryStatus;
+  invalidLabel: string | null;
+  documentId: string | null;
+  errorLabel: string | null;
+  errorReason: string | null;
+}
+
+export const UPLOAD_CONCURRENCY = 2;
+
+export function fileImportConfig(declarations: SourceDeclarations): {
+  extensions: ReadonlySet<string>;
+  accept: string;
+  maxFileBytes: number;
+  failureLabels: Readonly<Record<string, string>>;
+} {
+  const declaration = declarations.fileImporting[0];
+  const fileImport: FileImportDeclaration | undefined = declaration?.fileImport;
+  const list = fileImport?.extensions ?? [];
+  return {
+    extensions: new Set(list.map((ext) => ext.toLowerCase())),
+    accept: list.map((ext) => `.${ext}`).join(','),
+    maxFileBytes: fileImport?.maxFileBytes ?? 50 * 1024 * 1024,
+    failureLabels: declaration?.failureLabels ?? {},
+  };
+}
+
+export function formatFileSizeLimit(maxFileBytes: number): string {
+  const mib = 1024 * 1024;
+  if (maxFileBytes >= mib && maxFileBytes % mib === 0) {
+    return `${maxFileBytes / mib} MB`;
+  }
+  return formatFileSize(maxFileBytes);
+}
+
+export function createFileEntries(
+  files: readonly File[],
+  nextId: () => number,
+  config: { extensions: ReadonlySet<string>; maxFileBytes: number },
+): FileEntry[] {
+  const limitLabel = `超過 ${formatFileSizeLimit(config.maxFileBytes)}`;
+  return files.map((file) => {
+    const ext = fileExtensionOf(file.name);
+    const tooLarge = file.size > config.maxFileBytes;
+    const supported = ext !== '' && config.extensions.has(ext);
+    const invalidLabel = tooLarge ? limitLabel : !supported ? '不支援' : null;
+    return {
+      id: nextId(),
+      file,
+      name: file.name,
+      ext: ext || '?',
+      sizeLabel: formatFileSize(file.size),
+      status: invalidLabel ? 'invalid' : 'ready',
+      invalidLabel,
+      documentId: null,
+      errorLabel: null,
+      errorReason: null,
+    };
+  });
+}
+
+export function fileFailureLabel(code: string, failureLabels: Readonly<Record<string, string>>): string {
+  return failureLabels[code] ?? '擷取失敗';
+}
+
+export function formatImportSummary(entries: readonly Pick<FileEntry, 'status'>[]): string {
+  let created = 0;
+  let existing = 0;
+  let failed = 0;
+  for (const entry of entries) {
+    if (entry.status === 'created') created += 1;
+    else if (entry.status === 'existing') existing += 1;
+    else if (entry.status === 'failed') failed += 1;
+  }
+  const parts: string[] = [];
+  if (created > 0) parts.push(`已加入 ${created} 份`);
+  if (existing > 0) parts.push(`已存在 ${existing} 份`);
+  if (failed > 0) parts.push(`失敗 ${failed} 份`);
+  return parts.join(' · ');
+}
+
+export async function runWithConcurrency<T>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<void>,
+  signal?: AbortSignal,
+): Promise<void> {
+  let cursor = 0;
+  const count = Math.min(Math.max(1, limit), items.length);
+  const runners = Array.from({ length: count }, async () => {
+    while (cursor < items.length) {
+      if (signal?.aborted) return;
+      const index = cursor;
+      cursor += 1;
+      await worker(items[index]!);
+    }
+  });
+  await Promise.all(runners);
+}

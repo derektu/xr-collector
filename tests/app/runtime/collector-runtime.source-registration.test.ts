@@ -48,10 +48,10 @@ async function start(sources: SourceRegistry, plugins: readonly SourcePlugin[]):
 describe('a runtime and its source types', () => {
   it('does not start with plugins other than its types, in their order, and opens nothing', async () => {
     const missing = await options(PRODUCT_SOURCES, youtubePlugins());
-    await expect(startCollectorServer(missing)).rejects.toThrow('The plugins (youtube) are not the registered source types (youtube, note, web, rss)');
+    await expect(startCollectorServer(missing)).rejects.toThrow('The plugins (youtube) are not the registered source types (youtube, note, file, web, rss)');
     expect(await readdir(path.dirname(missing.profilePath))).toEqual([]);
     const reordered = await options(PRODUCT_SOURCES, [...productPlugins()].reverse());
-    await expect(startCollectorServer(reordered)).rejects.toThrow('The plugins (rss, web, note, youtube) are not the registered source types (youtube, note, web, rss)');
+    await expect(startCollectorServer(reordered)).rejects.toThrow('The plugins (rss, web, file, note, youtube) are not the registered source types (youtube, note, file, web, rss)');
   });
 
   it('runs beside a runtime of other types in the same process, each with its own', async () => {
@@ -64,7 +64,7 @@ describe('a runtime and its source types', () => {
     const types = async (runtime: CollectorServer) =>
       ((await (await get(runtime, '/api/source-types')).json()) as { sourceTypes: { id: string }[] }).sourceTypes.map((type) => type.id);
 
-    expect(await types(product)).toEqual(['youtube', 'note', 'web', 'rss']);
+    expect(await types(product)).toEqual(['youtube', 'note', 'file', 'web', 'rss']);
     expect(await types(fake)).toEqual(['fake']);
     const subscriptionTypes = async (runtime: CollectorServer) =>
       ((await (await get(runtime, '/api/subscriptions')).json()) as { types: { type: string }[] }).types.map((entry) => entry.type);

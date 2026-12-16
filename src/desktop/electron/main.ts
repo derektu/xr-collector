@@ -24,6 +24,7 @@ import { MainWindow } from './window/main-window.js';
 import { registerPageChannels } from './window/page-channels.js';
 import { exposeValidationControl } from './validation-control.js';
 import { watchSleep } from './sleep-watch.js';
+import { electronWorkerSpawner } from './file-worker-spawner.js';
 
 let runtime: CollectorServer | null = null;
 let tray: AppTray | null = null;
@@ -127,6 +128,7 @@ app.whenReady().then(async () => {
     env: process.env,
     program: resources.program,
     log,
+    spawnWorker: electronWorkerSpawner,
   });
   const buildInfo = await loadBuildInfo({ packaged: app.isPackaged });
   updater = desktopUpdater({

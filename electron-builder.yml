@@ -8,7 +8,13 @@ files:
   - dist/web/**
   - package.json
   - node_modules/**
+  - "!node_modules/@llamaindex/liteparse/*.so"
+  - "!node_modules/@llamaindex/liteparse/*.node"
 asar: true
+asarUnpack:
+  - node_modules/@llamaindex/liteparse/**
+  - node_modules/@llamaindex/liteparse-*/**
+  - node_modules/@firecrawl/anydoc-wasm/*.wasm
 publish:
   provider: github
   owner: derektu

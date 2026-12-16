@@ -46,7 +46,7 @@ export function appWithEveryRoute(overrides: Partial<HttpAppOptions> = {}): Prom
   return createHttpApp({
     sources: PRODUCT_SOURCES,
     changes: new ChangeFeed({ log: recordingLog() }),
-    collector: anyService(), jobs: anyService(), activity: anyService(), transfer: anyService(), schedule: anyService(),
+    collector: anyService(), providedFile: anyService(), jobs: anyService(), activity: anyService(), transfer: anyService(), schedule: anyService(),
     search: anyService(), vaultSetup: anyService(), loginStartup: anyService(), updates: anyService(),
     log: anyService(), pageLog: anyService(),
     notifications: anyService(), agentConnection: anyService({ download: async () => Buffer.from('zip') }), extensionConnection: anyService(),

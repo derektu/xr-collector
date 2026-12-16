@@ -12,8 +12,9 @@
 | `rss` | `Article` | 訂閱 ID 與文章在 feed 中的識別合併後取 SHA-256 的前 16 個十六進位字元；訂閱 ID 是 feed 網址的同一種雜湊 |
 | `web` | `Article` | 正規化後的網址取 SHA-256 的前 16 個十六進位字元，規則見下方「網頁」 |
 | `note` | `Note` | 建立時隨機產生的 16 個小寫十六進位字元，跟 Vault 裡與垃圾桶、已清除紀錄中的 ID 都不重複，所以兩台裝置各自寫的筆記匯入彼此時不互相覆蓋 |
+| `file` | `File` | 原始檔案位元組的 SHA-256 前 16 個小寫十六進位字元；相同內容即使檔名不同也共用同一份文件，重複加入不覆寫 |
 
-筆記是使用者在 App 裡寫的文件（`POST /api/documents`），不從網址收集：沒有 `resource`、`collector.publisher` 與 `collector.published_at`，`collector.collected_at` 是建立時間，`collector.content_extent` 是 `full`，`status` 是建立時選的狀態。
+筆記是使用者在 App 裡寫的文件（`POST /api/documents`），本機檔案是使用者或 Agent 匯入的檔案（`POST /api/files`），兩者都不從網址收集：沒有 `resource`、`collector.publisher` 與 `collector.published_at`，筆記的 `collector.collected_at` 是建立時間，`collector.content_extent` 是 `full`，`status` 是建立或加入時選的狀態。檔案文件另在 `collector.file` 記錄 `file_name`、`original_format` 與 `size_bytes`。
 
 收集到已有文件的項目時回傳既有文件，不覆寫內容。刪除的文件以同樣的格式搬到 `<vault>/.trash/<來源類型>/<來源 ID>.md`，見 [儲存與搜尋](storage-and-search.md#刪除文件)。
 
@@ -33,6 +34,7 @@
 | `collector.deleted_at` | 只在垃圾桶的檔案：刪除時間，ISO 8601；還原時移除 |
 | `collector.content_extent` | 保存的內容範圍：`full`，或 `summary`（feed 只提供摘要，畫面顯示「只有摘要」）。YouTube 一律是 `full`，表示保存了完整字幕，不表示收集了字幕以外的內容；網頁一律是 `full`，付費牆只露出開頭的文章存的是看得到的部分 |
 | `collector.subtitle` | 只有 YouTube：`language_code`、`language_name`（有取得時）與 `kind`（`manual` 或 `automatic`） |
+| `collector.file` | 只有本機檔案：`file_name`（原始檔名）、`original_format`（原始副檔名）與 `size_bytes`（原始檔案位元組數） |
 | `collector.source_tags` | 初始為空陣列 |
 
 YouTube 的正文是整理過空白與段落的字幕文字，保留原文，不做摘要或改寫，不含逐句 timestamp。字幕是純文字，寫入時跳脫 Markdown 語法字元（例如 `28\*28`、行首的 `\#`），以 Markdown 呈現時仍顯示原字；列表節錄與搜尋片段會還原這些跳脫。RSS 的正文是文章 HTML 轉成的 Markdown。網頁的正文是擷取出的文章主體（去掉導覽、廣告、留言等區塊）轉成的 Markdown，轉換方式與 RSS 相同；擷取不到夠長的正文時，改用頁面 JSON-LD 宣告的 `articleBody`，每行一段。轉換時去掉圖片與只包著圖片的連結：Reader 不載入外部圖片，留下的圖片標籤只會顯示成破圖，使用者在所見即所得的編輯器裡也刪不乾淨；新聞圖片的說明通常另有一段圖說文字。
@@ -57,7 +59,7 @@ YouTube 的正文是整理過空白與段落的字幕文字，保留原文，不
 
 reader 接受 `collector.source` 是已登錄的來源類型、且 `type` 等於該類型文件類型的檔案；它不是完整的 schema 驗證器。匯出檔還原另有語意驗證，見 [儲存與搜尋](storage-and-search.md#匯出檔)。
 
-對外的文件是固定欄位投影：`id`、`type`、`sourceType`、`sourceId`、`sourceUrl`、`title`、`publisher`、`publishedAt`、`collectedAt`、`status`，單份讀取另有 `updatedAt`（`collector.updated_at`，沒有時是 `collector.collected_at`）、`contentExtent` 與正文；codec 讀出的來源專屬資訊放在以來源類型為名的欄位，目前只有 YouTube 的 `youtube`（字幕語言與人工／自動）。沒有 `publisher_id` 的文件以 `publisher.id: null` 呈現；沒有 `resource` 的文件 `sourceUrl` 是 null，沒有 `collector.publisher` 的文件 `publisher` 是 null。未知的 frontmatter 不透過 API 呈現；讀取不改寫檔案，未知欄位保留在 Vault。
+對外的文件是固定欄位投影：`id`、`type`、`sourceType`、`sourceId`、`sourceUrl`、`title`、`publisher`、`publishedAt`、`collectedAt`、`status`，單份讀取另有 `updatedAt`（`collector.updated_at`，沒有時是 `collector.collected_at`）、`contentExtent` 與正文；codec 讀出的來源專屬資訊放在以來源類型為名的欄位：YouTube 是 `youtube`（字幕語言與人工／自動），本機檔案是 `file`（`fileName`、`originalFormat`、`sizeBytes`）。沒有 `publisher_id` 的文件以 `publisher.id: null` 呈現；沒有 `resource` 的文件 `sourceUrl` 是 null，沒有 `collector.publisher` 的文件 `publisher` 是 null。未知的 frontmatter 不透過 API 呈現；讀取不改寫檔案，未知欄位保留在 Vault。
 
 只有檔名是 `documents/<來源類型>/<來源 ID>.md` 的檔案是文件；Vault 資料夾中的其他檔案不屬於知識庫，程式不讀取，也不放進匯出檔。文件檔讀不出這個格式，或 frontmatter 的 ID 與檔名不符時，列表與匯出失敗並指出該檔案。
 

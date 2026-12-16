@@ -1,6 +1,6 @@
 import type { ChangeFeed, AgentConnectionAccess, ExtensionConnectionAccess } from '../../app/runtime/index.js';
 import type { Pacing } from '../../domain/pacing/index.js';
-import type { ItemPreviewer, ProvidedHtmlCapturer } from '../../domain/sources/index.js';
+import type { ItemPreviewer, ProvidedFileCapturer, ProvidedHtmlCapturer } from '../../domain/sources/index.js';
 import type { FastifyInstance } from 'fastify';
 import type {
   ActivityAccess, AgentCaller, ConnectivityAccess, ScheduleManagement, SubscriptionCollection, CollectionJobs, VaultSetup, NotificationAccess,
@@ -23,6 +23,7 @@ export interface StartServerOptions {
   collector?: Collector;
   jobs?: CollectionJobs;
   previewItem?: ItemPreviewer;
+  providedFile?: ProvidedFileCapturer;
   providedHtml?: ProvidedHtmlCapturer;
   openDocument?: (documentId: string) => void;
   uiUrl?: () => string | null;
@@ -63,6 +64,7 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
     ...(options.collector ? { collector: options.collector } : {}),
     ...(options.jobs ? { jobs: options.jobs } : {}),
     ...(options.previewItem ? { previewItem: options.previewItem } : {}),
+    ...(options.providedFile ? { providedFile: options.providedFile } : {}),
     ...(options.providedHtml ? { providedHtml: options.providedHtml } : {}),
     ...(options.openDocument ? { openDocument: options.openDocument } : {}),
     ...(options.uiUrl ? { uiUrl: options.uiUrl } : {}),

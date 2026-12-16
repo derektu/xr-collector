@@ -11,6 +11,7 @@
 | 文件、閱讀與搜尋 | [documents-reader-search.md](documents-reader-search.md) | Web | `core-journey`、`subscription-remove`、`documents-reader-search`、`document-editing`、`note-writing`、`workspace-content`、`search-normalization`、`live-updates` |
 | RSS | [rss.md](rss.md) | Web | `rss-rate-limit`、`workspace-content` |
 | 收集網頁 | [web-pages.md](web-pages.md) | Web | `workspace-content` |
+| 加入本機檔案 | [file-import.md](file-import.md) | Web；打包後原生子程序需 Electron | `file-import` |
 | 開始使用 | [onboarding.md](onboarding.md) | Web；原生選擇器需 Electron | `onboarding` |
 | Vault 建立、開啟、匯出與匯入 | [vault-transfer.md](vault-transfer.md) | Web；原生對話框需 Electron | `vault-transfer`、`vault-actions`、`onboarding`、`live-updates` |
 | 選單列／系統匣 | [tray.md](tray.md) | 原生 Desktop（視窗隱藏；部分 scenario 需顯示視窗） | `tray`、`notification-clicks` |

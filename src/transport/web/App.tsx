@@ -7,6 +7,7 @@ import { Activity } from './activity/Activity.js';
 import { Jobs } from './jobs/Jobs.js';
 import { activityStateSearch, type ActivityViewState } from './activity/activity-presentation.js';
 import { AddContent } from './adding/AddContent.js';
+import { AddFile } from './adding/AddFile.js';
 import type { AddMode } from './adding/add-menu.js';
 import { api } from './api/api-client.js';
 import { logPageProblem } from './api/page-log.js';
@@ -89,6 +90,7 @@ export default function App() {
   const vaultLoadError = vaultRead.error && !vaultRead.pending
     ? (vaultRead.error instanceof Error ? vaultRead.error.message : '無法連線到 Collector 服務。') : undefined;
   const [adding, setAdding] = useState<AddMode | null>(null);
+  const [addingFiles, setAddingFiles] = useState(false);
   const [trashedReader, setTrashedReader] = useState<string | null>(null);
   const [createdNote, setCreatedNote] = useState<SavedDocument | null>(null);
   const [notice, setNotice] = useState<{ tone: 'ok' | 'error'; text: string; key: number } | null>(null);
@@ -236,8 +238,8 @@ export default function App() {
     body = <Sources state={sourceListState} onState={onSourceListState} sourceTypes={sourceTypes} schedule={status.schedule}
       offline={offline} onAdd={setAdding} onOpenSource={openSource} onNotice={announce} />;
   } else if (page === 'documents') {
-    body = <Documents state={listState} offline={offline} scroller={scroller} onState={onListState} onOpen={openDocument} onNavigate={navigate} onAdd={setAdding} onWriteNote={writeNote}
-      onNotice={announce} />;
+    body = <Documents state={listState} offline={offline} scroller={scroller} onState={onListState} onOpen={openDocument} onNavigate={navigate} onAdd={setAdding}
+      onAddFile={() => setAddingFiles(true)} onWriteNote={writeNote} onNotice={announce} />;
   } else if (page === 'jobs') {
     body = <Jobs offline={offline} onNotice={announce} />;
   } else if (page === 'trash') {
@@ -273,5 +275,7 @@ export default function App() {
     </main>
     {adding ? <AddContent mode={adding} sourceTypes={sourceTypes} onClose={() => setAdding(null)} onDone={added}
       onOpenSource={(type, id) => { setAdding(null); openSource(type, id); }} /> : null}
+    {addingFiles ? <AddFile onClose={() => setAddingFiles(false)}
+      onOpenDocument={(id) => { setAddingFiles(false); openDocument(id); }} /> : null}
   </div>;
 }

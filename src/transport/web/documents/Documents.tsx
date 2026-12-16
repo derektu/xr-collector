@@ -60,7 +60,7 @@ function isListHistoryState(value: unknown): value is ListHistoryState {
   return scroll === undefined || typeof scroll === 'number';
 }
 
-export function Documents({ state, offline, scroller, onState, onOpen, onNavigate, onAdd, onWriteNote, onNotice }: {
+export function Documents({ state, offline, scroller, onState, onOpen, onNavigate, onAdd, onAddFile, onWriteNote, onNotice }: {
   state: DocumentListState;
   offline: boolean;
   scroller: () => HTMLElement | null;
@@ -68,6 +68,7 @@ export function Documents({ state, offline, scroller, onState, onOpen, onNavigat
   onOpen: (id: string) => void;
   onNavigate: (page: 'settings') => void;
   onAdd: (mode: AddMode) => void;
+  onAddFile: () => void;
   onWriteNote: () => void;
   onNotice: (message: string, tone?: 'ok' | 'error') => void;
 }) {
@@ -154,6 +155,7 @@ export function Documents({ state, offline, scroller, onState, onOpen, onNavigat
 
   function choose(choice: DocumentAddChoice): void {
     if (choice === 'note') onWriteNote();
+    else if (choice === 'file') onAddFile();
     else onAdd(choice);
   }
 
