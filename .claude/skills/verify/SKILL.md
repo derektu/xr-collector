@@ -1,6 +1,6 @@
 ---
 name: verify
-description: 以使用者的方式操作 XR Collector（local-first 的 YouTube 字幕／RSS／網頁收集桌面 App）並留下證據。Web 模式（Mac）用 headless Playwright 操作隔離的 runtime 與合成資料，需要 Electron 或平台能力時用 Playwright _electron 背景模式（Mac 與 Windows），也能啟動 npm run package:mac 的 .app 與 npm run package:win 的 .exe。驗證票的 scenario、確認畫面或 API 行為、驗證打包版、Windows 驗收、截圖交付、重現使用者回報的問題時使用。
+description: 以使用者的方式操作 XR Collector（local-first 的 YouTube 字幕／RSS／網頁／本機檔案收集桌面 App）並留下證據。Web 模式（Mac）用 headless Playwright 操作隔離的 runtime 與合成資料，需要 Electron 或平台能力時用 Playwright _electron 背景模式（Mac 與 Windows），也能啟動 npm run package:mac 的 .app 與 npm run package:win 的 .exe。驗證票的 scenario、確認畫面或 API 行為、驗證打包版、Windows 驗收、截圖交付、重現使用者回報的問題時使用。
 ---
 # verify：操作 XR Collector 並留證據
 
@@ -11,7 +11,7 @@ description: 以使用者的方式操作 XR Collector（local-first 的 YouTube 
 
 一步一個 CLI 指令適合臨時看一眼；票的驗收寫成一支流程腳本，修改後整條重跑。功能已有收錄的回歸流程時，先跑它（見「已收錄流程」）。
 
-功能地圖在 [features/README.md](features/README.md)，每個功能列出入口、操作方式、證明它可用的最終狀態與陷阱。
+功能地圖在 [features/README.md](features/README.md)，提供各功能的使用者入口、子功能索引、驗證陷阱、已收錄流程對應與待補缺口；畫面元件與操作步驟直接看 `src/` 與 `flows/`。
 
 本檔是日常 Web 驗證要用的部分。其餘按需要讀：
 
@@ -19,7 +19,7 @@ description: 以使用者的方式操作 XR Collector（local-first 的 YouTube 
 | --- | --- |
 | port、資料、程序、證據的隔離規則；`state` 讀出的資料；同一個 run 重啟；證據內容與 `check` 的比對；`stop` 的細節 | [reference/runs.md](reference/runs.md) |
 | 跑基準；收錄流程的選取、同時執行、流程的形式與共用輔助 | [reference/flows.md](reference/flows.md) |
-| 合成資料的內容、失敗注入與停住放行；函式庫一覽；CLI 單步操作；畫面上的 testid | [reference/library.md](reference/library.md) |
+| 合成資料的內容、失敗注入與停住放行；函式庫一覽；CLI 單步操作 | [reference/library.md](reference/library.md) |
 | 原生 Desktop（Electron）、打包版、startup、Windows | [reference/desktop.md](reference/desktop.md) |
 | 改 skill 自己的 `scripts/` 或 `tests/` | [reference/self-test.md](reference/self-test.md) |
 

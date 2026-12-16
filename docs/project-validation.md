@@ -6,7 +6,12 @@ XR Collector 怎麼證明一張票做對了：驗收計畫、指令、驗證層�
 
 驗收計畫寫在票面。每個 scenario 寫出防什麼、層級（單元、整合／API、Web 畫面、原生 Desktop）、預期結果，行為依平台而不同時寫出平台。需求在開發中改變時，先改票面的計畫，再驗證。
 
-回歸流程是 verify skill 的 `flows/`，[功能地圖](../.claude/skills/verify/features/README.md) 列出每個功能由哪幾支流程涵蓋。流程只收符合兩個條件的 scenario：是核心使用路徑或壞掉後果嚴重，而且下層測試抓不到。驗收計畫從本票改到的功能查出要跑的流程；功能相關但不跑的寫出原因。票沒有改畫面、但改到畫面依賴的狀態或資料時，照樣跑對應的流程。
+回歸流程是 verify skill 的 `flows/`，[功能地圖](../.claude/skills/verify/features/README.md) 列出每個功能的使用者入口、子功能 ID、驗證陷阱、涵蓋流程與待補缺口。流程只收符合兩個條件的 scenario：是核心使用路徑或壞掉後果嚴重，而且下層測試抓不到。驗收計畫從本票改到的功能查出要跑的流程；功能相關但不跑的寫出原因。票沒有改畫面、但改到畫面依賴的狀態或資料時，照樣跑對應的流程。
+
+**驗證資產維運**：功能地圖不抄寫畫面文案、`data-testid`、流程操作步驟或單元測試檔名，避免隨實作腐壞。維運採三層隨票運作，不另外安排事後大掃除：
+1. **隨票更新**：新增或改變使用者入口、子功能、驗證陷阱，或收錄／調整回歸流程時，在同一張票同步更新對應功能檔與總表。改到沒有已收錄流程的功能（例如外觀主題）或流程未涵蓋的子功能時，驗收計畫須明確寫出採用下層測試、一次性驗證或實機目視，不能因流程清單為空而略過驗證。
+2. **靜態把關**：`tests/tooling/verify-flows.test.ts` 於每個 PR 檢查功能檔五段結構、原始清單格式、總表與 `Regression flows` 與流程 `covers` 一致、`Backlog` ID 合法且不點名流程，以及不嵌入 `tests/` 路徑。
+3. **活體把關**：merge 門檻全跑本機回歸流程、每日 nightly 跑雙平台測試與打包啟動，任一流程失效立即攔截或自動開 nightly issue。
 
 每個測試檔與流程開頭寫出它防什麼：壞掉時使用者、Agent 或開發者會遇到什麼。只防開發者的標明 “Guards the developer, not the user”。
 
@@ -23,7 +28,7 @@ XR Collector 怎麼證明一張票做對了：驗收計畫、指令、驗證層�
 - 外層程序（`scripts/verify.mjs` 或 `flows run` 的 supervisor）本身被 SIGKILL 時無法收拾；連同子孫程序一起結束的呼叫端不受影響。
 - Desktop 流程在 `electron.launch` 之後、記下 App 的 PID 之前卡在同步迴圈時，supervisor 找不到那個 Electron，在 Mac 上會留下來。
 
-只改 Markdown 的修改不跑 `npm run verify`，CI 也不執行，只確認連結有效與呈現正確。`skills/xr-collector-agent/SKILL.md` 例外：測試會讀它，改它時照常跑。同一次修改含有其他檔案時照常跑。
+只改 Markdown 的修改不跑 `npm run verify`，CI 也不執行，只確認連結有效與呈現正確。`skills/xr-collector-agent/SKILL.md` 與 `.claude/skills/verify/features/*.md` 例外：測試會讀它們，改動時照常跑 `npm run verify` 與 CI（純改這兩類 Markdown 時本機不需另跑全部 E2E 回歸流程）。同一次修改含有其他檔案時照常跑。
 
 **測試的等待**：可直接等的 promise 就等它，其餘經 `tests/support/wait.ts` 的共用 helper 輪詢，上限統一 10 秒。Vitest 的 `testTimeout` 與 `hookTimeout` 統一 30 秒。由什麼強制見 [程式規範](code-guidelines.md#時間與非同步)。證明「某件事沒有發生」時，等產品排在那件事之後的步驟，再斷言；要證明某個狀態在一段時間內不變時，觀察窗寫成具名的取樣並註明為什麼需要。審查新測試時，把被測那段程式拿掉，測試必須失敗。發現新的不穩定寫法且界線明確時，補進 lint 或 `tests/tooling/test-waits.test.ts`，並在錯誤訊息寫出該怎麼改。
 

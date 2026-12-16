@@ -29,11 +29,11 @@ node scripts/dev.mjs stop
 
 ## commit 之後
 
-1. rebase 到最新的 main，跑 [merge 門檻](project-validation.md#門檻)。只改 Markdown 時不跑。
+1. rebase 到最新的 main，跑 [merge 門檻](project-validation.md#門檻)。只改 Markdown 時依該節例外決定是否執行。
 2. commit、push、開 PR（帶 `Closes #<票號>`），等 CI 通過後 rebase merge。commit 訊息與 PR 描述寫系統現在的樣子。
 3. 用 `node scripts/dev.mjs stop` 停掉 dev instance，開過 App 就關掉 App。把 `.local/ticket-artifacts/<issue>/` 複製到主 checkout 的同一路徑，不覆寫已有的檔案；主 checkout 是 `git worktree list` 的第一行。
 4. 回到最新的 main：worktree 用 `git fetch origin && git checkout --detach origin/main`，主 checkout 用 `git checkout main && git pull --ff-only`。之後刪除本機與遠端的 ticket branch。
 5. 看板移到 Done。
-6. 這個 PR 改變了使用者看得到的畫面或操作流程時，提醒使用者維護 verify skill 的功能地圖：列出 `.claude/skills/verify/` 最後一次 commit 之後 merge 的這類 PR，並建議執行 `/pstack:maintain-verification-skill`。是否執行由使用者決定，agent 不自行啟動。
+6. 不另外觸發事後的驗證文件大掃除：功能地圖與回歸流程在開工與交付該票時同步維護，結構與對應由 `tests/tooling/verify-flows.test.ts`、merge 門檻與 nightly 自動把關（規則見 [專案驗證設定](project-validation.md#驗收計畫與回歸流程)）。
 
 只有 CI 或回歸流程失敗、或 rebase 的衝突解不掉時，才停下來回報。

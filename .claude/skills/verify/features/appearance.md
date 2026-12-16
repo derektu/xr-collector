@@ -1,35 +1,23 @@
 # 外觀主題
 
-使用者在設定頁「外觀」選「跟隨系統」「深色」或「淺色」，整個 App 立即換成對應主題（深色是 duskblue、淺色是 silverblue）；選擇保存下來，重新整理或重新啟動後沿用。預設是跟隨系統。
+在設定頁切換「跟隨系統」「深色」或「淺色」主題並持久保存，並維持按鈕無焦點外框與文字輸入欄 1px 外框規則。
+
+## Entry points
+
+- 側欄「設定」（`/settings`）→「外觀」。
 
 ## Sub-features
 
-- `appearance-theme`：設定頁 `settings-appearance` 的「主題」單選群組：「跟隨系統」「深色」「淺色」三個 `role="radio"` 按鈕，選中的 `aria-checked="true"`；方向鍵（上下左右）、Home、End 在三者間切換並移動焦點，Tab 只停在選中的那一個。
-- `appearance-persist`：選擇保存：Web 存在瀏覽器的 `localStorage`（`xr-collector.theme`），Desktop 經 preload bridge 存在裝置的 `userData/appearance.json`；重新整理或重啟後沿用，跟隨系統時隨作業系統外觀改變。
-- `appearance-focus`：按鈕、開關、下拉選單與選單項目聚焦時沒有外框，不論用滑鼠或鍵盤；選單裡聚焦的項目有底色。文字輸入框聚焦時有 1px 淡外框，篩選欄與搜尋欄的外框畫在容器上。
-
-## How to get to it (user POV)
-
-- 側欄「設定」（`/settings`）→「外觀」，在「關於 XR Collector」卡片之前。
-
-## Driving it with verify
-
-Preconditions:
-
-- 基準狀態。`openPage` 預設以深色的 `colorScheme` 開頁，跟隨系統時顯示深色。
-
-- **切換主題。** `getByTestId('settings-appearance').getByRole('radio', { name: '淺色' })` 點擊；該按鈕 `aria-checked` 為 `true`，App 根元素（`.shell`）的 `data-theme` 為 `silverblue`。選「深色」為 `duskblue`。
-- **鍵盤。** 焦點在選中的按鈕上按 `ArrowRight`／`ArrowLeft`／`Home`／`End`，選中項目與焦點一起移動。
-- **保存。** 選「淺色」後 `page.reload()`，仍是淺色、`data-theme` 為 `silverblue`；`localStorage.getItem('xr-collector.theme')` 為 `light`。
-- **焦點外框。** 點「淺色」後按 `ArrowRight`，再按 Tab 再 Shift+Tab 回來，焦點所在按鈕的 computed `outline-style` 都是 `none`。點新增對話框的網址欄，`outline-style` 為 `solid`、寬 1px；點篩選欄或搜尋欄的輸入框，`.filter-input`／`.search-field` 容器的 `outline-style` 為 `solid`、寬 1px。
-- **跟隨系統。** 選「跟隨系統」後以 `page.emulateMedia({ colorScheme: 'light' | 'dark' })` 改變瀏覽器外觀，`data-theme` 跟著變。
+- `appearance-theme`：「跟隨系統」「深色」「淺色」單選切換與方向鍵／Home／End／Tab 鍵盤操作。
+- `appearance-persist`：Web 保存於 `localStorage`，Desktop 經 preload bridge 保存於裝置 `appearance.json`；跟隨系統時隨系統外觀變化。
+- `appearance-focus`：按鈕、開關與選單聚焦無外框；文字輸入框與篩選／搜尋容器聚焦有 1px 外框。
 
 ## Gotchas
 
-- Web 與 Desktop 的保存位置不同：Web 的結果不代表 Desktop 的偏好檔已寫入，Desktop 持久性要用 Electron 背景模式驗。
-- 跟隨系統時，改變瀏覽器外觀後 `data-theme` 在下一次重繪才更新；用 `waitFor` 等它，不要立即讀。
-- 還沒選知識庫時，`/settings` 只有 App 更新（`device-settings-without-vault`），沒有「外觀」。
-- 截圖的深淺色由主題決定；`themed()` 切的是瀏覽器外觀，只在「跟隨系統」時影響 App。
+- 驗證篩選欄（`.filter-input`）與搜尋欄（`.search-field`）外框前，須先有至少一筆訂閱與一份文件；空知識庫不渲染這兩個欄位。
+- `openPage` 預設使用深色 `colorScheme`；`themed()` 只在「跟隨系統」時影響畫面，改變媒體外觀後須等下一次重繪再讀 `data-theme`。
+- 未選知識庫時 `/settings` 不顯示「外觀」卡片。
+- Web 與 Desktop 保存位置不同，Desktop 偏好檔持久性須以 Electron 驗證。
 
 ## Regression flows
 
@@ -37,6 +25,6 @@ Preconditions:
 
 ## Backlog
 
-- `appearance-theme`：一個簡短的 Web 操作：切換深色／淺色並比對 `aria-checked` 與 `data-theme`，鍵盤操作一次。主題解析與鍵盤索引已有 `tests/transport/web/shell/app-shell.test.ts`。
-- `appearance-persist`：Web 重新整理後保留；跟隨系統隨瀏覽器外觀改變；Desktop 偏好檔的保存歸平台專項，讀寫規則已有 `tests/desktop/electron/window/theme-preference.test.ts`。
-- `appearance-focus`：一個簡短的 Web 操作，照上面「焦點外框」的步驟。
+- `appearance-theme`：深淺色切換與鍵盤循環操作。
+- `appearance-persist`：Web 重整保留、跟隨系統切換與 Desktop 偏好檔持久性。
+- `appearance-focus`：按鈕無外框與文字輸入框／篩選欄／搜尋欄容器外框。
