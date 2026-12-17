@@ -77,10 +77,10 @@ function isRecord(value: unknown, keyField: string, isValidSettings: (value: unk
     && typeof record.enabled === 'boolean'
     && typeof record.addedAt === 'string'
     && typeof record.updatedAt === 'string'
-    && isOptionalTime(record.lastCheckedAt)
-    && (record.checkFailures === undefined || isCheckFailures(record.checkFailures))
-    && (record.autoPausedAt === undefined || typeof record.autoPausedAt === 'string')
-    && isValidSettings(record.settings) && isOptionalTime(record.nextCheckAt) && isOptionalTime(record.lastDispatchedAt)
+    && isNullableTime(record.lastCheckedAt)
+    && (record.checkFailures === null || isCheckFailures(record.checkFailures))
+    && isNullableTime(record.autoPausedAt)
+    && isValidSettings(record.settings) && isNullableTime(record.nextCheckAt) && isNullableTime(record.lastDispatchedAt)
     && (record.outOfRange === undefined || (Array.isArray(record.outOfRange)
       && record.outOfRange.every((entry) => typeof entry?.[keyField] === 'string' && typeof entry.before === 'string')))
     && (record.failures === undefined || (Array.isArray(record.failures) && record.failures.every((entry) => isFailure(entry, keyField))));
@@ -103,6 +103,6 @@ function isFailure(value: unknown, keyField: string): boolean {
     && (entry.url === undefined || typeof entry.url === 'string');
 }
 
-function isOptionalTime(value: unknown): boolean {
-  return value === undefined || value === null || typeof value === 'string';
+function isNullableTime(value: unknown): boolean {
+  return value === null || typeof value === 'string';
 }

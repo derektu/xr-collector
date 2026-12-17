@@ -172,7 +172,7 @@ describe('a site that limits requests', () => {
     expect(endedA).not.toHaveProperty('retry');
     expect(endedB).toMatchObject({ state: 'completed', progress: { created: 1 } });
     expect(await stored(idA)).toMatchObject({ checkFailures: { count: 1, since: endedA.finishedAt, error: { code: 'rate_limited' } } });
-    expect((await stored(idB)).checkFailures).toBeUndefined();
+    expect((await stored(idB)).checkFailures).toBeNull();
     expect(events).toEqual([]);
     expect(gate.status()).toMatchObject({ cooldownUntil: null, level: 0 });
     await jobStore.flush();
@@ -183,7 +183,7 @@ describe('a site that limits requests', () => {
     feeds.set('/a.xml', { body: rss2('【合成】A 站', BLOG.slice(0, 1)) });
     const [next] = await service.startRun({ trigger: 'manual', subscriptionIds: [idA] });
     expect(await workspace.jobs.whenSettled(next!.job.id)).toMatchObject({ state: 'completed' });
-    expect((await stored(idA)).checkFailures).toBeUndefined();
+    expect((await stored(idA)).checkFailures).toBeNull();
   });
   it('counts an article whose capture meets a limit once per check and skips it after three checks, without failing the checks', async () => {
     const body = rss2('【合成】A 站', BLOG.slice(0, 1));
@@ -234,7 +234,7 @@ describe('a site that limits requests', () => {
       expect(ended.items![0]).not.toHaveProperty('retry');
       const record = await stored();
       expect(record.failures).toEqual([expect.objectContaining({ attempts, errorCode: 'rate_limited', skipped: attempts === 3 })]);
-      expect(record.checkFailures).toBeUndefined();
+      expect(record.checkFailures).toBeNull();
     }
     expect(reads).toBe(6);
 

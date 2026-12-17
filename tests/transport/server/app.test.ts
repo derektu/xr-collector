@@ -155,6 +155,11 @@ describe('HTTP app', () => {
       addedAt: '2026-09-17T00:00:00.000Z',
       updatedAt: '2026-09-17T00:00:00.000Z',
       settings: { intervalMinutes: 30, backfillDays: 30, backfillMaxItems: 10, documentStatus: 'published' as const },
+      nextCheckAt: null,
+      lastDispatchedAt: null,
+      lastCheckedAt: null,
+      checkFailures: null,
+      autoPausedAt: null,
     };
     const run = {
       id: 'run-1',
@@ -285,6 +290,7 @@ describe('HTTP app', () => {
     let record = {
       id: 'UC-paused', title: '暫停頻道', url: 'https://www.youtube.com/channel/UC-paused/videos', enabled: false,
       addedAt: '2026-09-17T00:00:00.000Z', updatedAt: '2026-09-17T00:00:00.000Z', settings: { intervalMinutes: 30, backfillDays: 30, backfillMaxItems: 10, documentStatus: 'published' as DocumentStatus },
+      nextCheckAt: null, lastDispatchedAt: null, lastCheckedAt: null, checkFailures: null, autoPausedAt: null,
     };
     const resumedWithRange: number[] = [];
     const channels = subscriptionCollection('youtube', {

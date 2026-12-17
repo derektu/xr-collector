@@ -68,7 +68,7 @@ const emptyVault: DocumentVault = {
   ...withoutDocumentChanges(),
 };
 
-function setup(source: Partial<YouTubeSource> = {}) {
+function setup(source: Partial<YouTubeSource> = {}, fixedNow?: Date) {
   const store = new MemoryChannelStore();
   const jobStore = memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog() }).jobs;
   const jobs: JobManager = new JobManager({
@@ -92,6 +92,7 @@ function setup(source: Partial<YouTubeSource> = {}) {
     autoCollection: async () => true,
     resolveTarget: async () => { throw new Error('not used'); },
     documents: EMPTY_LISTING,
+    ...(fixedNow ? { now: () => fixedNow } : {}),
   });
   return { store, jobs, channels };
 }
@@ -124,6 +125,23 @@ describe('SubscriptionService', () => {
     await jobs.close();
   });
 
+  it('checks a single enabled channel through checkNow, updates dispatch times and rejects missing or paused channels', async () => {
+    const fixedNow = new Date('2026-09-18T00:00:00.000Z');
+    const { store, jobs, channels } = setup({}, fixedNow);
+    store.channels.push(channel('one', true), channel('two', false));
+
+    const submission = await channels.checkNow('one');
+    expect(submission.job).toMatchObject({ kind: 'youtube.channel', source: { id: 'one' } });
+    expect(store.channels[0]).toMatchObject({
+      lastDispatchedAt: fixedNow.toISOString(),
+      nextCheckAt: new Date(fixedNow.getTime() + DEFAULT_POLICY.intervalMinutes * 60_000).toISOString(),
+    });
+    await expect(channels.checkNow('missing')).rejects.toMatchObject({ code: 'subscription_not_found' });
+    await expect(channels.checkNow('two')).rejects.toMatchObject({ code: 'subscription_paused' });
+    await jobs.whenSettled(submission.job.id);
+    await jobs.close();
+  });
+
   it('changes enabled state and removes channels through its interface', async () => {
     const { store, channels } = setup();
     store.channels.push(channel('one', true));
@@ -148,5 +166,10 @@ function channel(id: string, enabled: boolean): SubscriptionRecord {
     addedAt: '2026-09-17T00:00:00.000Z',
     updatedAt: '2026-09-17T00:00:00.000Z',
     settings: { ...DEFAULT_POLICY, documentStatus: 'published' },
+    nextCheckAt: null,
+    lastDispatchedAt: null,
+    lastCheckedAt: null,
+    checkFailures: null,
+    autoPausedAt: null,
   };
 }

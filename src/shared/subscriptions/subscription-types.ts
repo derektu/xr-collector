@@ -13,12 +13,12 @@ export interface SubscriptionRecord {
   updatedAt: string;
   settings: SubscriptionSettings;
   /** When the scheduler checks this subscription next; null while it is paused or until the scheduler first plans it. */
-  nextCheckAt?: string | null;
-  lastDispatchedAt?: string | null;
-  lastCheckedAt?: string | null;
-  /** The checks in a row that failed; absent once a check succeeds. */
-  checkFailures?: CheckFailures | undefined;
-  autoPausedAt?: string | undefined;
+  nextCheckAt: string | null;
+  lastDispatchedAt: string | null;
+  lastCheckedAt: string | null;
+  /** The checks in a row that failed; null once a check succeeds. */
+  checkFailures: CheckFailures | null;
+  autoPausedAt: string | null;
   outOfRange?: OutOfRangeEntry[];
   failures?: ItemFailureEntry[] | undefined;
 }
@@ -78,13 +78,11 @@ export type SubscriptionCheckStatus =
   | { state: 'auto_check_off' }
   | { state: 'login_required' };
 
-export interface Subscription extends Omit<SubscriptionRecord, 'checkFailures' | 'autoPausedAt'> {
+export interface Subscription extends SubscriptionRecord {
   status: SubscriptionStatus;
   checkStatus: SubscriptionCheckStatus;
   capturing: boolean;
   lastError: JobError | null;
-  checkFailures: CheckFailures | null;
-  autoPausedAt: string | null;
   /** The check job still queued or running, with its item progress. */
   activeJob: { id: string; done: number; total: number } | null;
   documentCount: number;

@@ -333,13 +333,13 @@ const SUBSCRIPTION_RULES: Rule[] = [
     name: '#291 a pause B made by itself does not travel in a merge, leaving A\'s subscription enabled',
     change: async (_a, b) => { await autoPause(b, at(1)); await add(b, D5); },
     preview: { merge: counts({ added: 1 }), localNewer: 0 },
-    subscription: { enabled: true, autoPausedAt: undefined, checkFailures: undefined },
+    subscription: { enabled: true, autoPausedAt: null, checkFailures: null },
   },
   {
     name: '#291 a pause B made by itself does not travel in a replace either',
     change: async (_a, b) => { await autoPause(b, at(1)); await add(b, D5); },
     preview: {}, mode: 'replace',
-    subscription: { enabled: true, autoPausedAt: undefined, checkFailures: undefined },
+    subscription: { enabled: true, autoPausedAt: null, checkFailures: null },
   },
   {
     name: '#291 a pause by the person on B travels by its newer change',
@@ -394,11 +394,11 @@ const SUBSCRIPTION_RULES: Rule[] = [
     name: 'S4 a local subscription never checked takes no lastCheckedAt from the file',
     change: async (a, b) => {
       await store(b, at(1)).update('UC123', { title: 'B 改的名稱', lastCheckedAt: at(1) });
-      const { lastCheckedAt: _lastCheckedAt, ...unchecked } = await rowOf(a);
+      const unchecked = { ...await rowOf(a), lastCheckedAt: null };
       await writeFile(path.join(a, 'settings/youtube-channels.json'), `${JSON.stringify({ version: 3, channels: [unchecked, await rowOf(a, 'UC456')] }, null, 2)}\n`);
     },
     preview: { merge: counts({}, { updated: 1 }) },
-    subscription: { title: 'B 改的名稱', lastCheckedAt: undefined },
+    subscription: { title: 'B 改的名稱', lastCheckedAt: null },
   },
 ];
 
