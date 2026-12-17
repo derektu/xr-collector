@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import type { Change } from '../../../src/shared/api/changes.js';
 import type { TranscriptSearch } from '../../../src/shared/api/search-types.js';
 import { openVault, type OpenedVault } from '../../../src/domain/vault/opened-vault.js';
 import { createVaultDirectory } from '../../../src/domain/vault/vault-directory.js';
@@ -23,6 +24,7 @@ interface Lifecycle {
   root: string;
   operations: VaultOperations;
   steps: string[];
+  changes: Change[];
 }
 
 async function lifecycle(): Promise<Lifecycle> {
@@ -33,12 +35,13 @@ async function lifecycle(): Promise<Lifecycle> {
   const selection = new VaultSelection(path.join(root, 'profile'));
   const selected = () => existsSync(selection.file) ? (JSON.parse(readFileSync(selection.file, 'utf8')) as { path: string }).path : null;
   const steps: string[] = [];
+  const changes: Change[] = [];
   let current: { vault: OpenedVault; search: TranscriptSearch } = { vault: await openVault(vault, { sources: PRODUCT_SOURCES, log: recordingLog(), catalogData: path.join(root, 'catalog') }), search: fakeSearch(vault) };
   closeCurrentVaults.push(() => current.vault.close());
   const operations = new VaultOperations({
     log: recordingLog(),
     sources: PRODUCT_SOURCES, selection, exportFolder: path.join(root, 'exports'),
-    backupFolder: path.join(root, 'backups'), createdBy: 'XR Collector test', noteChange: () => undefined,
+    backupFolder: path.join(root, 'backups'), createdBy: 'XR Collector test', noteChange: (change) => { changes.push(change); },
   }, {
     current: () => current,
     hold: async () => () => undefined,
@@ -68,7 +71,7 @@ async function lifecycle(): Promise<Lifecycle> {
     },
   });
   return {
-    root, operations, steps,
+    root, operations, steps, changes,
   };
 }
 
@@ -92,5 +95,9 @@ describe('opening another Vault', () => {
     }));
     const preview = await context.operations.previewImport(pkg);
     expect(preview.package.machine).toBe('B');
+    const status = context.operations.status();
+    expect(status).toMatchObject({ state: 'completed', operation: 'preview' });
+    expect('result' in status).toBe(false);
+    expect(context.changes).not.toContainEqual({ kind: 'vault', scope: 'contents' });
   });
 });

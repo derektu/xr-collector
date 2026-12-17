@@ -46,33 +46,58 @@ export interface VaultSetupResult {
   documentCount: number;
 }
 
-export type TransferOperation = 'export' | 'import' | 'open' | 'create';
+export type TransferOperation = 'export' | 'import' | 'preview' | 'open' | 'create';
 
-export interface TransferStatus {
-  state: 'idle' | 'waiting' | 'exporting' | 'validating' | 'extracting' | 'indexing' | 'completed' | 'error';
-  operation: TransferOperation | null;
-  message: string;
-  completedFiles: number;
-  totalFiles: number;
+export type TransferRunningState = 'waiting' | 'exporting' | 'validating' | 'extracting' | 'indexing';
+
+export interface ExportResult {
+  exportPath: string;
+  exportBytes: number;
+}
+
+export interface ImportResult {
+  importMode: ImportMode;
+  imported: ChangeCounts;
+  writtenFiles: number;
+  backupPath: string;
+}
+
+export interface RelocationResult {
+  previousVaultPath: string;
+  interruptedJobs: number;
+  resumedJobs: number;
+}
+
+export interface PartialImportFailure {
+  importMode: ImportMode;
+  backupPath: string;
+}
+
+export type TransferOperationCompleted =
+  | { state: 'completed'; operation: 'export'; message: string; result: ExportResult }
+  | { state: 'completed'; operation: 'import'; message: string; result: ImportResult }
+  | { state: 'completed'; operation: 'open' | 'create'; message: string; result: RelocationResult }
+  | { state: 'completed'; operation: 'preview'; message: string };
+
+export type TransferOperationStatus =
+  | { state: 'idle'; message: string }
+  | { state: TransferRunningState; operation: TransferOperation; message: string; completedFiles: number; totalFiles: number }
+  | TransferOperationCompleted
+  | { state: 'error'; operation: TransferOperation; message: string; errorCode: CollectorErrorCode | null; partialImport: PartialImportFailure | null };
+
+export interface TransferStatusContext {
   vaultPath: string;
-  result: TransferResult | null;
-  errorCode: CollectorErrorCode | null;
   relocationUnavailable: { code: CollectorErrorCode; message: string } | null;
 }
 
-export interface TransferResult {
-  exportPath?: string;
-  exportBytes?: number;
-  importMode?: ImportMode;
-  imported?: ChangeCounts;
-  writtenFiles?: number;
-  backupPath?: string;
-  /** Set on an import that failed after it had put some files of the export file in place. */
-  partiallyApplied?: true;
-  previousVaultPath?: string;
-  interruptedJobs?: number;
-  resumedJobs?: number;
-}
+export type TransferStatus = TransferOperationStatus & TransferStatusContext;
+
+export type ExportCompletedStatus = TransferStatusContext & {
+  state: 'completed';
+  operation: 'export';
+  message: string;
+  result: ExportResult;
+};
 
 export interface ExportSuggestion {
   folder: string;

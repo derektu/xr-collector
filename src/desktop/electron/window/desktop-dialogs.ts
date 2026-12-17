@@ -80,8 +80,8 @@ export function registerDesktopDialogs(options: DesktopDialogOptions): void {
 }
 
 function transferFile(status: TransferStatus | undefined): string | undefined {
-  if (status?.operation === 'export' && status.state === 'completed') return status.result?.exportPath;
-  if (status?.operation === 'import' && status.state === 'error' && status.result?.partiallyApplied) return status.result.backupPath;
+  if (status?.state === 'completed' && status.operation === 'export') return status.result.exportPath;
+  if (status?.state === 'error' && status.operation === 'import' && status.partialImport) return status.partialImport.backupPath;
   return undefined;
 }
 

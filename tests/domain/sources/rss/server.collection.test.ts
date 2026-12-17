@@ -16,7 +16,7 @@ import { VaultSelection } from '../../../../src/domain/vault/vault-selection.js'
 import type { VaultWorkspace } from '../../../../src/app/runtime/vault-workspace.js';
 import { atom, page, rss2, type SyntheticArticle, SyntheticFeeds } from '../../../support/synthetic-feeds.js';
 import { youtubePlugins } from '../../../support/youtube-sources.js';
-import { cleanUp, importFile, machine, open, seed, temp, type Machine } from '../../../support/exchange-fixtures.js';
+import { cleanUp, exportFile, importFile, machine, open, seed, temp, type Machine } from '../../../support/exchange-fixtures.js';
 import { eventually } from '../../../support/wait.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
@@ -258,7 +258,7 @@ describe('exchanging a Vault with YouTube and RSS (R11-T7)', () => {
     const workspace = await workspaceOf(a);
     await subscribe(workspace, feeds.url('/feed.xml'));
     await mkdir(a.exports, { recursive: true });
-    const file = (await workspace.operations.exportTo(path.join(a.exports, 'both.zip'))).result!.exportPath!;
+    const file = await exportFile(workspace, path.join(a.exports, 'both.zip'));
     const reader = await openPackage(file, PRODUCT_SOURCES);
     expect(reader.manifest.files.map((entry: { path: string }) => entry.path)).toEqual(expect.arrayContaining(['settings/rss-subscriptions.json', 'settings/youtube-channels.json']));
     reader.close();

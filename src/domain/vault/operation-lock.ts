@@ -1,27 +1,33 @@
 import { CollectorError, type CollectorErrorCode } from '../../shared/lib/collector-error.js';
-import type { TransferOperation, TransferResult, TransferStatus } from '../../shared/vault/vault-types.js';
+import type {
+  ExportResult, ImportResult, PartialImportFailure, RelocationResult, TransferOperation, TransferOperationCompleted,
+  TransferOperationStatus, TransferRunningState,
+} from '../../shared/vault/vault-types.js';
 
-export type OperationStatus = Omit<TransferStatus, 'vaultPath' | 'relocationUnavailable'>;
-type ProgressState = Exclude<OperationStatus['state'], 'idle' | 'completed' | 'error'>;
+export type OperationStatus = TransferOperationStatus;
 
-export interface OperationTerminal {
+export interface OperationFailure {
   message: string;
-  result?: TransferResult | null;
   errorCode?: CollectorErrorCode | null;
+  partialImport?: PartialImportFailure | null;
 }
 
-export interface OperationCompletion<T> extends OperationTerminal { value: T }
-
 export interface OperationReporter {
-  progress(state: ProgressState, message: string, files?: { completed: number; total: number }): void;
+  progress(state: TransferRunningState, message: string, files?: { completed: number; total: number }): void;
   files(completed: number, total?: number): void;
 }
 
-interface OperationRun<T> {
-  operation: TransferOperation;
-  body: (reporter: OperationReporter) => Promise<OperationCompletion<T>>;
-  failed: (error: unknown) => OperationTerminal;
-}
+type OperationRunBase<O extends TransferOperation, C, T> = {
+  operation: O;
+  body: (reporter: OperationReporter) => Promise<C & { value: T; message: string }>;
+  failed: (error: unknown) => OperationFailure;
+};
+
+export type OperationRun<T> =
+  | OperationRunBase<'export', { result: ExportResult }, T>
+  | OperationRunBase<'import', { result: ImportResult }, T>
+  | OperationRunBase<'open' | 'create', { result: RelocationResult }, T>
+  | OperationRunBase<'preview', object, T>;
 
 interface LockDependencies {
   hold(): Promise<() => void>;
@@ -31,9 +37,7 @@ interface LockDependencies {
 }
 
 export class VaultOperationLock {
-  private current: OperationStatus = {
-    state: 'idle', operation: null, message: '', completedFiles: 0, totalFiles: 0, result: null, errorCode: null,
-  };
+  private current: OperationStatus = { state: 'idle', message: '' };
   private get value(): OperationStatus { return this.current; }
   private set value(next: OperationStatus) {
     this.current = next;
@@ -46,7 +50,7 @@ export class VaultOperationLock {
 
   constructor(private readonly dependencies: LockDependencies) {}
 
-  status(): OperationStatus { return { ...this.value }; }
+  status(): OperationStatus { return structuredClone(this.value); }
   finished(): Promise<void> { return this.active; }
   isLocked(): boolean { return this.running; }
 
@@ -70,7 +74,7 @@ export class VaultOperationLock {
 
   setIdle(message: string): void {
     if (this.running) throw this.busyWrite();
-    this.value = { state: 'idle', operation: null, message, completedFiles: 0, totalFiles: 0, result: null, errorCode: null };
+    this.value = { state: 'idle', message };
   }
 
   private acquire(operation: TransferOperation): void {
@@ -80,36 +84,64 @@ export class VaultOperationLock {
     this.running = true;
     this.dependencies.suspend(true);
     this.value = {
-      state: 'waiting', operation, message: '正在等待目前的收集步驟完成…', completedFiles: 0, totalFiles: 0, result: null, errorCode: null,
+      state: 'waiting', operation, message: '正在等待目前的收集步驟完成…', completedFiles: 0, totalFiles: 0,
     };
   }
 
   private async perform<T>(run: OperationRun<T>): Promise<T> {
     const reporter: OperationReporter = {
       progress: (state, message, files) => {
-        this.value = { ...this.value, state, message, ...(files ? { completedFiles: files.completed, totalFiles: files.total } : {}) };
+        const current = this.current;
+        const counts = isRunning(current) ? { completedFiles: current.completedFiles, totalFiles: current.totalFiles } : { completedFiles: 0, totalFiles: 0 };
+        this.value = {
+          state, operation: run.operation, message,
+          ...(files ? { completedFiles: files.completed, totalFiles: files.total } : counts),
+        };
       },
       files: (completed, total) => {
-        this.value = { ...this.value, completedFiles: completed, ...(total === undefined ? {} : { totalFiles: total }) };
+        const current = this.current;
+        if (!isRunning(current)) return;
+        this.value = { ...current, completedFiles: completed, totalFiles: total ?? current.totalFiles };
       },
     };
     try {
       this.releaseHold = await this.dependencies.hold();
       await this.dependencies.idle();
-      const completed = await run.body(reporter);
+      const completed = await this.execute(run, reporter);
       this.release();
-      this.value = {
-        ...this.value, state: 'completed', message: completed.message, result: completed.result ?? null, errorCode: completed.errorCode ?? null,
-      };
+      this.value = completed.status;
       return completed.value;
     } catch (error) {
       this.release();
       const failed = run.failed(error);
       this.value = {
-        ...this.value, state: 'error', message: failed.message, result: failed.result ?? null,
+        state: 'error', operation: run.operation, message: failed.message,
         errorCode: failed.errorCode ?? (error instanceof CollectorError ? error.code : null),
+        partialImport: failed.partialImport ?? null,
       };
       throw error;
+    }
+  }
+
+  private async execute<T>(run: OperationRun<T>, reporter: OperationReporter): Promise<{ value: T; status: TransferOperationCompleted }> {
+    switch (run.operation) {
+      case 'export': {
+        const done = await run.body(reporter);
+        return { value: done.value, status: { state: 'completed', operation: 'export', message: done.message, result: done.result } };
+      }
+      case 'import': {
+        const done = await run.body(reporter);
+        return { value: done.value, status: { state: 'completed', operation: 'import', message: done.message, result: done.result } };
+      }
+      case 'open':
+      case 'create': {
+        const done = await run.body(reporter);
+        return { value: done.value, status: { state: 'completed', operation: run.operation, message: done.message, result: done.result } };
+      }
+      case 'preview': {
+        const done = await run.body(reporter);
+        return { value: done.value, status: { state: 'completed', operation: 'preview', message: done.message } };
+      }
     }
   }
 
@@ -122,7 +154,11 @@ export class VaultOperationLock {
   }
 
   private busyWrite(): CollectorError {
-    const operation = this.value.operation;
+    const operation = this.value.state === 'idle' ? null : this.value.operation;
     return new CollectorError('vault_busy', operation === 'open' || operation === 'create' ? '正在切換知識庫，請等它完成後再操作。' : '正在匯出或匯入知識庫，請等它完成後再操作。');
   }
+}
+
+function isRunning(status: OperationStatus): status is Extract<OperationStatus, { state: TransferRunningState }> {
+  return status.state !== 'idle' && status.state !== 'completed' && status.state !== 'error';
 }

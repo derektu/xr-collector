@@ -14,7 +14,7 @@ import type { UrlRecognition } from '../../../../src/shared/sources/source-info-
 import { createHttpApp } from '../../../../src/transport/server/app.js';
 import { itemPreviewer } from '../../../../src/domain/sources/item-preview.js';
 import { addMismatch } from '../../../../src/transport/web/adding/add-menu.js';
-import { cleanUp, importFile, machine, open, seed, temp, type Machine } from '../../../support/exchange-fixtures.js';
+import { cleanUp, exportFile, importFile, machine, open, seed, temp, type Machine } from '../../../support/exchange-fixtures.js';
 import { PRODUCT_DECLARATIONS, PRODUCT_SOURCES } from '../../../support/product-sources.js';
 import { navigationPage, paragraphsAbout, rss2, SyntheticFeeds, webArticle } from '../../../support/synthetic-feeds.js';
 import { youtubePlugins } from '../../../support/youtube-sources.js';
@@ -165,7 +165,7 @@ describe('adding a web page (#86)', () => {
     const rss = (await w.send('POST', '/api/subscriptions', { url: feeds.url('/feed.xml') })).body.job;
     await w.settled((await w.settled(rss.id)).result.followUpJobId);
     await mkdir(a.exports, { recursive: true });
-    const file = (await w.workspace.operations.exportTo(path.join(a.exports, 'three.zip'))).result!.exportPath!;
+    const file = await exportFile(w.workspace, path.join(a.exports, 'three.zip'));
     const b = await machine('B', root);
     const other = await open(b);
     const { preview } = await importFile(other, file);

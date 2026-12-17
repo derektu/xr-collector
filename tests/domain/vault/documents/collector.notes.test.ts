@@ -9,7 +9,7 @@ import { Collector } from '../../../../src/domain/vault/documents/collector.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
 import type { NewNote, SavedDocument } from '../../../../src/shared/documents/document-types.js';
 import type { NewJobEvent } from '../../../../src/shared/activity/activity-types.js';
-import { cleanUp, importFile, machine, open, seed, type Machine } from '../../../support/exchange-fixtures.js';
+import { cleanUp, exportFile, importFile, machine, open, seed, type Machine } from '../../../support/exchange-fixtures.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
 import { recordingLog } from '../../../support/log.js';
 
@@ -32,7 +32,7 @@ async function noteFiles(root: string): Promise<string[]> {
 async function exportOf(at: Machine): Promise<string> {
   const workspace = await open(at, {}, false);
   try {
-    return (await workspace.operations.exportTo(path.join(at.exports, `${at.name}.zip`))).result!.exportPath!;
+    return await exportFile(workspace, path.join(at.exports, `${at.name}.zip`));
   } finally {
     await workspace.close();
   }

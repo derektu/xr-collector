@@ -1,7 +1,9 @@
 import path from 'node:path';
 import type { EventType } from '../../shared/activity/event-catalog.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
-import type { DeviceUpdateStatus, UpdateInstallResult, UpdateOffer, UpdateSelection } from '../../shared/api/update-types.js';
+import type {
+  DeviceUpdateStatus, DeviceUpdateStatusBase, UpdateError, UpdateInstallResult, UpdateOffer, UpdateSelection,
+} from '../../shared/api/update-types.js';
 import { readJsonFile, writeJsonFile } from '../../shared/lib/json-file.js';
 import type { AppUpdater, UpdateAccess } from './types.js';
 import { updateStepText } from '../../shared/api/update-step.js';
@@ -54,8 +56,8 @@ export class UpdateService implements UpdateAccess {
     const available = options.updater.available;
     this.state = {
       phase: 'idle', currentVersion: options.currentVersion, target: options.target, installerAvailable: available,
-      offer: null, ready: null, lastAttempt: null, progress: null, lastCheckAttemptAt: null, checkedAt: null,
-      message: available ? '尚未檢查更新。' : '此執行環境無法安裝更新。', errorCode: null, detail: null,
+      lastAttempt: null, lastCheckAttemptAt: null, checkedAt: null,
+      message: available ? '尚未檢查更新。' : '此執行環境無法安裝更新。',
     };
   }
 
@@ -81,7 +83,7 @@ export class UpdateService implements UpdateAccess {
   async download(selection: UpdateSelection): Promise<DeviceUpdateStatus> {
     if (this.closed || this.state.phase === 'installing') return this.status();
     if (this.checkWork) await this.checkWork;
-    const offer = this.state.offer;
+    const offer = offerOf(this.state);
     if (!offer) throw new CollectorError('update_not_available', '目前沒有可下載的更新。');
     if (offer.version !== selection.version) throw new CollectorError('update_offer_changed', '可用更新已改變，請重新確認版本後再操作。');
     this.downloadWork ??= this.performDownload(offer).finally(() => { this.downloadWork = null; this.downloadAbort = null; });
@@ -90,12 +92,16 @@ export class UpdateService implements UpdateAccess {
 
   async apply(selection: UpdateSelection): Promise<DeviceUpdateStatus> {
     if (this.closed || this.state.phase === 'installing') return this.status();
-    const ready = this.state.ready;
+    const ready = readyOf(this.state);
     if (!ready) throw new CollectorError('update_not_ready', '請先下載更新。');
     if (ready.version !== selection.version) throw new CollectorError('update_offer_changed', '可下載的更新已改變，請重新確認版本後再操作。');
     this.saved = { ...this.saved, installing: { version: ready.version, failure: null } };
     await this.save();
-    this.set({ phase: 'installing', message: stepMessage('installing', ready.version), errorCode: null, detail: null });
+    this.transition({
+      ...this.base({ message: stepMessage('installing', ready.version) }),
+      phase: 'installing',
+      ready,
+    });
     this.options.restartToInstall();
     return this.status();
   }
@@ -123,8 +129,12 @@ export class UpdateService implements UpdateAccess {
     const attemptedAt = this.now().toISOString();
     this.saved = { ...this.saved, lastCheckAttemptAt: attemptedAt };
     await this.save();
-    const ready = this.state.ready;
-    this.set({ lastCheckAttemptAt: attemptedAt, phase: ready ? 'ready' : 'checking', message: '正在檢查更新…', errorCode: null, detail: null });
+    const ready = this.state.phase === 'ready' ? this.state.ready : null;
+    const previousOffer = offerOf(this.state);
+    const checkingBase = this.base({ lastCheckAttemptAt: attemptedAt, message: '正在檢查更新…' });
+    this.transition(ready
+      ? { ...checkingBase, phase: 'ready', ready, offer: previousOffer, checkError: null }
+      : { ...checkingBase, phase: 'checking', offer: previousOffer });
     let offer: UpdateOffer | null;
     try {
       offer = await this.options.updater.check();
@@ -132,7 +142,11 @@ export class UpdateService implements UpdateAccess {
       if (codeOf(error) !== NO_RELEASE_FOR_PLATFORM) {
         if (this.closed) return this.status();
         const detail = messageOf(error, '無法檢查更新。');
-        this.set({ phase: ready ? 'ready' : 'error', message: '無法檢查更新，請稍後再試。', errorCode: 'update_source_failed', detail });
+        const checkError: UpdateError = { code: 'update_source_failed', detail };
+        const failedBase = this.base({ message: '無法檢查更新，請稍後再試。' });
+        this.transition(ready
+          ? { ...failedBase, phase: 'ready', ready, offer: previousOffer, checkError }
+          : { ...failedBase, phase: 'error', error: checkError, offer: previousOffer });
         this.emitCheckTransition(`failed:${detail}`, 'warning', 'device.update_check_failed', detail, 'update_source_failed');
         return this.status();
       }
@@ -144,14 +158,17 @@ export class UpdateService implements UpdateAccess {
     await this.save();
     if (!offer) {
       this.lastCheckEvent = 'up_to_date';
-      this.set({ checkedAt, offer: null, phase: ready ? 'ready' : 'up_to_date',
-        message: ready ? stepMessage('ready', ready.version) : '已是最新版。', errorCode: null, detail: null });
+      this.transition(ready
+        ? { ...this.base({ checkedAt, message: stepMessage('ready', ready.version) }), phase: 'ready', ready, offer: null, checkError: null }
+        : { ...this.base({ checkedAt, message: '已是最新版。' }), phase: 'up_to_date' });
       return this.status();
     }
     const message = !ready ? stepMessage('available', offer.version)
       : ready.version === offer.version ? stepMessage('ready', ready.version)
         : `${stepMessage('ready', ready.version)}；${stepMessage('available', offer.version)}`;
-    this.set({ checkedAt, offer, phase: ready ? 'ready' : 'available', message, errorCode: null, detail: null });
+    this.transition(ready
+      ? { ...this.base({ checkedAt, message }), phase: 'ready', ready, offer, checkError: null }
+      : { ...this.base({ checkedAt, message }), phase: 'available', offer });
     this.emitCheckTransition(`available:${offer.version}`, 'info', 'device.update_available', `有新版本 ${offer.version}。`);
     return this.status();
   }
@@ -159,24 +176,50 @@ export class UpdateService implements UpdateAccess {
   private async performDownload(offer: UpdateOffer): Promise<DeviceUpdateStatus> {
     const abort = new AbortController();
     this.downloadAbort = abort;
-    this.set({ phase: 'downloading', ready: null, progress: { transferred: 0, total: 0, percent: 0 }, message: updateStepText('downloading'), errorCode: null, detail: null });
+    this.transition({
+      ...this.base({ message: updateStepText('downloading') }),
+      phase: 'downloading',
+      offer,
+      progress: { transferred: 0, total: 0, percent: 0 },
+    });
     try {
       await this.options.updater.download((transferred, total) => {
         const percent = total > 0 ? Math.floor(transferred / total * 100) : 0;
-        if (percent !== this.state.progress?.percent || total !== this.state.progress.total) {
-          this.set({ progress: { transferred, total, percent }, message: updateStepText('downloading', total > 0 ? percent : null) });
+        const current = this.state.phase === 'downloading' ? this.state.progress : null;
+        if (percent !== current?.percent || total !== current.total) {
+          this.transition({
+            ...this.base({ message: updateStepText('downloading', total > 0 ? percent : null) }),
+            phase: 'downloading',
+            offer,
+            progress: { transferred, total, percent },
+          });
         }
       }, abort.signal);
       if (abort.signal.aborted) throw abort.signal.reason;
-      this.set({ phase: 'ready', ready: offer, progress: null, message: stepMessage('ready', offer.version), errorCode: null, detail: null });
+      this.transition({
+        ...this.base({ message: stepMessage('ready', offer.version) }),
+        phase: 'ready',
+        ready: offer,
+        offer,
+        checkError: null,
+      });
       this.options.event?.('info', 'device.update_ready', `版本 ${offer.version} 已下載。`);
     } catch (error) {
       if (abort.signal.aborted) {
-        this.set({ phase: 'available', progress: null, message: stepMessage('available', offer.version), errorCode: null, detail: null });
+        this.transition({
+          ...this.base({ message: stepMessage('available', offer.version) }),
+          phase: 'available',
+          offer,
+        });
         return this.status();
       }
       const detail = messageOf(error, '下載更新失敗。');
-      this.set({ phase: 'error', progress: null, message: '下載失敗，請重新下載。', errorCode: 'update_download_failed', detail });
+      this.transition({
+        ...this.base({ message: '下載失敗，請重新下載。' }),
+        phase: 'error',
+        error: { code: 'update_download_failed', detail },
+        offer,
+      });
       this.options.event?.('error', 'device.update_download_failed', detail, 'update_download_failed');
     }
     return this.status();
@@ -184,17 +227,20 @@ export class UpdateService implements UpdateAccess {
 
   private async restore(): Promise<void> {
     this.saved = parseState(await readJsonFile(this.stateFile).catch(() => undefined));
-    this.set({ lastCheckAttemptAt: this.saved.lastCheckAttemptAt, checkedAt: this.saved.checkedAt });
+    const restoredBase = this.base({ lastCheckAttemptAt: this.saved.lastCheckAttemptAt, checkedAt: this.saved.checkedAt });
     const installing = this.saved.installing;
-    if (!installing) return;
+    if (!installing) {
+      this.transition({ ...restoredBase, phase: 'idle' });
+      return;
+    }
     const result = installResult(installing, this.options.currentVersion);
     this.saved = { ...this.saved, installing: null };
     await this.save();
     if (result.outcome === 'installed') {
-      this.set({ lastAttempt: result, message: result.message });
+      this.transition({ ...restoredBase, phase: 'idle', lastAttempt: result, message: result.message });
       this.options.event?.('info', 'device.update_installed', result.message);
     } else {
-      this.set({ lastAttempt: result });
+      this.transition({ ...restoredBase, phase: 'idle', lastAttempt: result });
       this.options.event?.('warning', 'device.update_incomplete',
         result.detail ? `${result.version} 未完成安裝：${result.detail}` : result.message, 'update_incomplete');
     }
@@ -206,8 +252,21 @@ export class UpdateService implements UpdateAccess {
     this.options.event?.(severity, type, message, code);
   }
 
-  private set(patch: Partial<DeviceUpdateStatus>): void {
-    this.state = { ...this.state, ...patch };
+  private base(overrides: Partial<DeviceUpdateStatusBase> = {}): DeviceUpdateStatusBase {
+    return {
+      currentVersion: this.state.currentVersion,
+      target: this.state.target,
+      installerAvailable: this.state.installerAvailable,
+      lastAttempt: this.state.lastAttempt,
+      lastCheckAttemptAt: this.state.lastCheckAttemptAt,
+      checkedAt: this.state.checkedAt,
+      message: this.state.message,
+      ...overrides,
+    };
+  }
+
+  private transition(next: DeviceUpdateStatus): void {
+    this.state = next;
     for (const listener of [...this.listeners]) listener();
   }
 
@@ -219,13 +278,32 @@ export class UpdateService implements UpdateAccess {
   }
 }
 
+function offerOf(state: DeviceUpdateStatus): UpdateOffer | null {
+  switch (state.phase) {
+    case 'checking':
+    case 'available':
+    case 'downloading':
+    case 'ready':
+    case 'error':
+      return state.offer;
+    case 'idle':
+    case 'up_to_date':
+    case 'installing':
+      return null;
+  }
+}
+
+function readyOf(state: DeviceUpdateStatus): UpdateOffer | null {
+  return state.phase === 'ready' || state.phase === 'installing' ? state.ready : null;
+}
+
 function stepMessage(step: 'available' | 'ready' | 'installing', version: string): string {
   return `${updateStepText(step)} ${version}`;
 }
 
 function installResult(installing: NonNullable<SavedUpdateState['installing']>, currentVersion: string): UpdateInstallResult {
   const { version } = installing;
-  if (currentVersion === version) return { version, outcome: 'installed', message: `已安裝 ${version}。`, detail: null };
+  if (currentVersion === version) return { version, outcome: 'installed', message: `已安裝 ${version}。` };
   return { version, outcome: 'incomplete', message: `${version} 未完成安裝，請手動下載安裝。`, detail: installing.failure };
 }
 

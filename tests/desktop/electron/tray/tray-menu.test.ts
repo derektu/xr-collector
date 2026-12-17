@@ -1,7 +1,7 @@
 // Broken, the tray shows the wrong status, icon or update entry, or stays outdated after a change.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { CollectionScheduleView } from '../../../../src/shared/subscriptions/subscription-types.js';
-import type { DeviceUpdateStatus } from '../../../../src/shared/api/update-types.js';
+import type { DeviceUpdateStatus, DeviceUpdateStatusBase, UpdateOffer } from '../../../../src/shared/api/update-types.js';
 import type { JobOverview, JobOverviewEntry } from '../../../../src/shared/jobs/job-types.js';
 import { menuStaleAfter, trayModel } from '../../../../src/desktop/electron/tray/tray-menu.js';
 import type { TrayModel } from '../../../../src/desktop/electron/tray/tray-menu.js';
@@ -32,9 +32,23 @@ const schedule = (overrides: ScheduleOverrides = {}): CollectionScheduleView => 
       : overrides.nextCheck,
   };
 };
-const update = (overrides: Partial<DeviceUpdateStatus> = {}): DeviceUpdateStatus => ({ phase: 'up_to_date', currentVersion: '0.1.0',
-  target: 'darwin-arm64', installerAvailable: true, offer: null, ready: null, lastAttempt: null, progress: null,
-  lastCheckAttemptAt: '2026-10-24T00:00:00.000Z', checkedAt: '2026-10-24T00:00:00.000Z', message: '', errorCode: null, detail: null, ...overrides });
+const updateBase: DeviceUpdateStatusBase = {
+  currentVersion: '0.1.0', target: 'darwin-arm64', installerAvailable: true, lastAttempt: null,
+  lastCheckAttemptAt: '2026-10-24T00:00:00.000Z', checkedAt: '2026-10-24T00:00:00.000Z', message: '',
+};
+type UpdateVariant =
+  | { phase: 'idle' | 'up_to_date' }
+  | { phase: 'checking'; offer: UpdateOffer | null }
+  | { phase: 'available'; offer: UpdateOffer }
+  | { phase: 'downloading'; offer: UpdateOffer; progress: { transferred: number; total: number; percent: number } }
+  | { phase: 'ready'; ready: UpdateOffer; offer?: UpdateOffer | null; checkError?: { code: string; detail: string } | null }
+  | { phase: 'installing'; ready: UpdateOffer }
+  | { phase: 'error'; error: { code: string; detail: string }; offer?: UpdateOffer | null };
+const update = (variant: UpdateVariant = { phase: 'up_to_date' }): DeviceUpdateStatus => {
+  if (variant.phase === 'ready') return { ...updateBase, ...variant, offer: variant.offer ?? null, checkError: variant.checkError ?? null };
+  if (variant.phase === 'error') return { ...updateBase, ...variant, offer: variant.offer ?? null };
+  return { ...updateBase, ...variant };
+};
 
 const status = (menu: TrayModel) => menu.items.flatMap((item) => item.kind === 'status' ? [item.label] : []);
 const actions = (menu: TrayModel) => menu.items.flatMap((item) => item.kind === 'action' ? [item.action] : []);
@@ -119,7 +133,7 @@ describe('tray menu (#32 T1)', () => {
   });
 
   it('ranks offline below attention and above an available update, without an update badge (#179)', () => {
-    const offered = update({ phase: 'available', offer: { version: '0.1.1' } as DeviceUpdateStatus['offer'] });
+    const offered = update({ phase: 'available', offer: { version: '0.1.1' } });
     const withAttention = trayModel({ overview: overview({ queued: [entry({})] }), schedule: schedule({ connectivity: offline }), actionable: [alert('a', 'A')], update: offered }, now);
     expect(withAttention).toMatchObject({ icon: 'attention', tooltip: { attention: 1, work: { state: 'offline' }, newVersion: null } });
     expect(withAttention.updateBadge).toBeUndefined();
@@ -139,7 +153,7 @@ describe('tray menu (#32 T1)', () => {
   });
 
   it('keeps each work-state icon while adding a persistent update shape and menu entry', () => {
-    const available = update({ phase: 'available', offer: { version: '0.1.1' } as DeviceUpdateStatus['offer'] });
+    const available = update({ phase: 'available', offer: { version: '0.1.1' } });
     const cases = [
       { overview: overview(), schedule: schedule(), icon: 'idle' },
       { overview: overview({ running: [entry({ status: { state: 'downloading' } })] }), schedule: schedule(), icon: 'collecting' },
@@ -155,7 +169,7 @@ describe('tray menu (#32 T1)', () => {
     }
     expect(trayModel({ update: available }, now).updateBadge).toBe(true);
     expect(trayModel({ update: update() }, now).updateBadge).toBeUndefined();
-    expect(trayModel({ update: update({ phase: 'ready', ready: { version: '0.1.0' } as DeviceUpdateStatus['ready'] }) }, now).updateBadge).toBeUndefined();
+    expect(trayModel({ update: update({ phase: 'ready', ready: { version: '0.1.0' } }) }, now).updateBadge).toBeUndefined();
   });
 
   it('puts App version and its distinct update action immediately before Quit', () => {
@@ -166,16 +180,15 @@ describe('tray menu (#32 T1)', () => {
   });
 
   it('describes each active App update phase without starting another check', () => {
-    const label = (value: Partial<DeviceUpdateStatus>) => action(trayModel({ update: update(value) }, now), 'check_app_update');
-    const offer = { version: '0.1.1' } as DeviceUpdateStatus['offer'];
+    const label = (value: UpdateVariant) => action(trayModel({ update: update(value) }, now), 'check_app_update');
+    const offer: UpdateOffer = { version: '0.1.1' };
     const progress = { transferred: 62, total: 100, percent: 62 };
     expect(label({ phase: 'downloading', offer, progress })).toMatchObject({ label: { phase: 'downloading', version: null, percent: 62 } });
-    expect(label({ phase: 'downloading', progress: { transferred: 0, total: 0, percent: 0 } })).toMatchObject({ label: { phase: 'downloading', percent: null } });
-    expect(label({ phase: 'ready', ready: offer, progress })).toMatchObject({ label: { phase: 'ready', version: '0.1.1', percent: null } });
+    expect(label({ phase: 'downloading', offer, progress: { transferred: 0, total: 0, percent: 0 } })).toMatchObject({ label: { phase: 'downloading', percent: null } });
+    expect(label({ phase: 'ready', ready: offer })).toMatchObject({ label: { phase: 'ready', version: '0.1.1', percent: null } });
     expect(label({ phase: 'available', offer })).toMatchObject({ label: { phase: 'available', version: '0.1.1' } });
-    expect(label({ phase: 'available' })).toMatchObject({ label: { phase: 'available', version: null } });
     expect(label({ phase: 'installing', ready: offer })).toMatchObject({ label: { phase: 'installing', version: null, percent: null } });
-    expect(label({ phase: 'error', errorCode: 'update_failed' })).toMatchObject({ label: { phase: 'error' } });
+    expect(label({ phase: 'error', error: { code: 'update_failed', detail: 'failed' } })).toMatchObject({ label: { phase: 'error' } });
   });
 
   it('shows 0→1→2→1→0 actionable subscriptions and attention overrides operational icons and the update badge (#136)', () => {
@@ -192,7 +205,7 @@ describe('tray menu (#32 T1)', () => {
     expect(two.tooltip).toEqual({ attention: 2, work: { state: 'collecting', progress: { done: 3, total: 10 } }, newVersion: null });
     expect(two.items).toContainEqual(expect.objectContaining({ kind: 'submenu', label: { text: 'attention', count: 2 } }));
     expect(make([]).icon).toBe('idle');
-    const offered = update({ phase: 'available', offer: { version: '0.1.1' } as DeviceUpdateStatus['offer'] });
+    const offered = update({ phase: 'available', offer: { version: '0.1.1' } });
     const attentionWithUpdate = trayModel({ overview: overview(), schedule: schedule(), actionable: [alert('a', 'A')], update: offered }, now);
     expect(attentionWithUpdate.icon).toBe('attention');
     expect(attentionWithUpdate.updateBadge).toBeUndefined();

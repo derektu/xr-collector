@@ -19,7 +19,7 @@ describe('Vault access declared by routes', () => {
     });
     const transfer = {
       enterWrite: () => lock.enterWrite(),
-      status: () => ({ ...lock.status(), vaultPath: '/vault', relocationUnavailable: false }),
+      status: () => ({ ...lock.status(), vaultPath: '/vault', relocationUnavailable: null }),
     } as unknown as VaultOperations;
     const app = await createHttpApp({
       sources: PRODUCT_SOURCES,
@@ -59,7 +59,7 @@ describe('Vault access declared by routes', () => {
     let entered!: () => void;
     const bodyEntered = new Promise<void>((resolve) => { entered = resolve; });
     const work = lock.start({
-      operation: 'import',
+      operation: 'preview',
       body: async () => {
         entered();
         await new Promise<void>((resolve) => { release = resolve; });
@@ -98,7 +98,7 @@ describe('Vault access declared by routes', () => {
       notReady: () => notReady,
       transfer: anyService({
         enterWrite: () => lock.enterWrite(),
-        status: () => ({ ...lock.status(), vaultPath: '/vault', relocationUnavailable: false }),
+        status: () => ({ ...lock.status(), vaultPath: '/vault', relocationUnavailable: null }),
       }),
     });
     apps.push(app);
@@ -135,7 +135,7 @@ describe('Vault access declared by routes', () => {
     let entered!: () => void;
     const bodyEntered = new Promise<void>((resolve) => { entered = resolve; });
     const work = lock.start({
-      operation: 'import',
+      operation: 'preview',
       body: async () => {
         entered();
         await new Promise<void>((resolve) => { release = resolve; });

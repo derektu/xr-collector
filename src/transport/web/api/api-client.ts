@@ -15,6 +15,7 @@ import type {
 } from '../../../shared/documents/document-types.js';
 import type { TrashRetentionDays } from '../../../shared/documents/trash-retention.js';
 import type {
+  ExportCompletedStatus,
   TransferStatus,
   VaultInspection,
   NewVaultCheck,
@@ -357,7 +358,7 @@ export const api = {
     return call(API_ROUTES.exportSuggestion);
   },
 
-  exportVault(path: string, overwrite: boolean): Promise<TransferStatus> {
+  exportVault(path: string, overwrite: boolean): Promise<ExportCompletedStatus> {
     return call(API_ROUTES.exportVault, { body: { path, overwrite } });
   },
 

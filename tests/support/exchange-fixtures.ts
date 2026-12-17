@@ -130,6 +130,11 @@ export async function fileOf(folder: string, name: string, bytes: Buffer): Promi
   return file;
 }
 
+/** Exports the active Vault to `file` and returns the written export path. */
+export async function exportFile(workspace: VaultWorkspace, file: string): Promise<string> {
+  return (await workspace.operations.exportTo(file)).result.exportPath;
+}
+
 /** Previews and applies an import, returning the preview and the final status. */
 export async function importFile(workspace: VaultWorkspace, file: string, mode: ImportMode = 'merge') {
   const preview = await workspace.operations.previewImport(file);

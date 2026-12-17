@@ -4,21 +4,28 @@ import { downloadPercent, updateStepText, type UpdateStep } from '../../../share
 export function sidebarUpdate(status: DeviceUpdateStatus): UpdateStep | null {
   if (!status.installerAvailable) return null;
   switch (status.phase) {
-    case 'available': return status.offer ? 'available' : null;
-    case 'downloading': return status.phase;
-    case 'ready': case 'installing': return status.ready ? status.phase : null;
-    default: return null;
+    case 'available':
+    case 'downloading':
+    case 'ready':
+    case 'installing':
+      return status.phase;
+    case 'idle':
+    case 'checking':
+    case 'up_to_date':
+    case 'error':
+      return null;
   }
 }
 
 export function sidebarUpdateLabel(status: DeviceUpdateStatus): string | null {
   const step = sidebarUpdate(status);
-  return step ? updateStepText(step, downloadPercent(status.progress)) : null;
+  if (!step) return null;
+  return updateStepText(step, status.phase === 'downloading' ? downloadPercent(status.progress) : null);
 }
 
 export type UpdateMessageTone = 'problem' | 'offer' | 'plain';
 
 export function updateMessageTone(status: DeviceUpdateStatus): UpdateMessageTone {
-  if (status.errorCode) return 'problem';
-  return status.phase === 'available' || status.ready ? 'offer' : 'plain';
+  if (status.phase === 'error' || (status.phase === 'ready' && status.checkError !== null)) return 'problem';
+  return status.phase === 'available' || status.phase === 'ready' || status.phase === 'installing' ? 'offer' : 'plain';
 }
