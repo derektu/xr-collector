@@ -162,8 +162,8 @@ export class JobRunner {
     for (const gate of options.pacing ?? []) {
       this.gates.set(gate.group, gate);
       this.unsubscribePacing.push(gate.subscribe((event) => this.onPacing(gate.group, event)));
-      const until = gate.status().cooldownUntil;
-      if (until) this.enterCooldown(gate.group, until);
+      const status = gate.status();
+      if (status.state === 'cooldown') this.enterCooldown(gate.group, status.cooldownUntil);
     }
     this.unsubscribePause = options.pause?.subscribe(({ paused }) => {
       if (paused) this.stopWaitingSteps('收集已暫停。');

@@ -1,5 +1,5 @@
 import { useState, type ReactElement } from 'react';
-import type { PackageDescription, VaultSetupRequest, VaultSetupResult, VaultSetupStatus } from '../../../shared/vault/vault-types.js';
+import type { NotReadyVaultSetupStatus, PackageDescription, VaultSetupRequest, VaultSetupResult, VaultSetupStatus } from '../../../shared/vault/vault-types.js';
 import { BuildInfoCard } from '../settings/BuildInfoCard.js';
 import { api } from '../api/api-client.js';
 import { ApiError } from '../api/api-error.js';
@@ -12,7 +12,7 @@ function errorMessage(error: unknown): string {
 }
 
 export function VaultOnboarding({ status, onStatus, onReady }: {
-  status: VaultSetupStatus;
+  status: NotReadyVaultSetupStatus;
   onStatus: (status: VaultSetupStatus) => void;
   onReady: (result: VaultSetupResult) => void;
 }) {

@@ -621,9 +621,9 @@ describe('failed items of a type the core does not name (N69-T5–T7)', () => {
     await w.subscribe('fake', 'r');
     const empty = await check(w, 'r');
     await w.service('fake').setEnabled('r', false);
-    const subscription = (await w.service('fake').listSubscriptions()).find((entry) => entry.id === 'r')!;
+    const failures = await w.service('fake').itemFailures('r');
     const documents = (await everyDocument(w.collector)).filter((document) => document.publisher?.id === 'r');
-    const record = collectionRecord(SOURCES, 'fake', subscription, documents, w.service('fake').checkJobs('r'));
+    const record = collectionRecord(SOURCES, 'fake', failures, documents, w.service('fake').checkJobs('r'));
     expect(record.map((entry) => entry.kind === 'check' ? `check:${entry.created}/${entry.failed}` : `${entry.kind}:${'key' in entry ? entry.key : undefined}`)).toEqual([
       'check:0/1', `failed:${failing}`, 'check:1/2', `collected:${ok}`, `skipped:${gone}`,
     ]);

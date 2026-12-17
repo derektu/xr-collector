@@ -6,6 +6,7 @@ import type { BuildInfo } from '../../shared/api/update-types.js';
 import type { TranscriptSearch } from '../../shared/api/search-types.js';
 import type {
   NewVaultCheck,
+  ReadyVaultSetupStatus,
   VaultSetup,
   VaultSetupRequest,
   VaultSetupResult,
@@ -304,15 +305,26 @@ export class CollectorRuntime<L extends RuntimeListeners = RuntimeListeners> {
   }
 
   vaultStatus(): VaultSetupStatus {
+    if (this.workspaceValue) return this.readyVaultStatus(this.workspaceValue);
     return {
-      state: this.workspaceValue ? 'ready' : 'not_ready',
-      vaultPath: this.workspaceValue?.operations.status().vaultPath ?? null,
+      state: 'not_ready',
       newVault: {
-        location: this.workspaceValue ? path.dirname(this.workspaceValue.operations.status().vaultPath)
-          : this.options.newVaultLocation ?? path.join(homedir(), 'Documents'),
+        location: this.options.newVaultLocation ?? path.join(homedir(), 'Documents'),
         name: this.vaults.defaultName,
       },
-      failure: this.workspaceValue ? null : this.failure,
+      failure: this.failure,
+    };
+  }
+
+  private readyVaultStatus(workspace: VaultWorkspace): ReadyVaultSetupStatus {
+    const vaultPath = workspace.operations.status().vaultPath;
+    return {
+      state: 'ready',
+      vaultPath,
+      newVault: {
+        location: path.dirname(vaultPath),
+        name: this.vaults.defaultName,
+      },
     };
   }
 
@@ -334,7 +346,7 @@ export class CollectorRuntime<L extends RuntimeListeners = RuntimeListeners> {
       this.stateValue = 'ready';
       this.message = '服務已就緒。';
       this.changes.note({ kind: 'vault', scope: 'contents' });
-      return { vault: this.vaultStatus(), documentCount };
+      return { vault: this.readyVaultStatus(workspace), documentCount };
     } finally {
       this.settingUp = false;
     }

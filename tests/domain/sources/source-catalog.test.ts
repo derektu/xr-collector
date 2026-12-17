@@ -33,6 +33,7 @@ function collection(type: string, items: Subscription[]): CatalogSubscriptions {
   return {
     type,
     listSubscriptions: async () => items,
+    itemFailures: async () => [],
     checkJobs: () => [],
     pendingSubscriptions: async () => [],
   };

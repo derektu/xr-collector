@@ -6,7 +6,9 @@ import type { ExtensionConnectionAccess } from '../../../app/runtime/index.js';
 import { serve } from '../api-route.js';
 
 function extensionVaultMessage(notReadyMessage: string, vaultSetup?: VaultSetup): string {
-  return vaultSetup ? (vaultSetup.status().failure?.reason ?? '尚未設定知識庫。') : notReadyMessage;
+  if (!vaultSetup) return notReadyMessage;
+  const status = vaultSetup.status();
+  return (status.state === 'not_ready' ? status.failure?.reason : undefined) ?? '尚未設定知識庫。';
 }
 
 export function registerExtensionRoutes(

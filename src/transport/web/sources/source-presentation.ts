@@ -243,14 +243,14 @@ export interface CheckTimes {
   next: { state: 'auto_check_off' } | { state: 'none' } | ({ state: 'scheduled' } & NamedCheck);
 }
 
-export function checkTimes(schedule: Pick<CollectionSchedule, 'enabled' | 'lastCheck' | 'nextCheck'>, now: Date = new Date()): CheckTimes {
+export function checkTimes(schedule: CollectionSchedule, now: Date = new Date()): CheckTimes {
   const last = schedule.lastCheck ? { at: shortTime(schedule.lastCheck.at, now), title: schedule.lastCheck.title } : null;
   if (!schedule.enabled) return { last, next: { state: 'auto_check_off' } };
   if (!schedule.nextCheck) return { last, next: { state: 'none' } };
   return { last, next: { state: 'scheduled', at: shortTime(schedule.nextCheck.at, now), title: schedule.nextCheck.title } };
 }
 
-export function checkTimesLine(schedule: Pick<CollectionSchedule, 'enabled' | 'lastCheck' | 'nextCheck'>, now: Date = new Date()): string {
+export function checkTimesLine(schedule: CollectionSchedule, now: Date = new Date()): string {
   const times = checkTimes(schedule, now);
   const named = (check: NamedCheck) => `${shortTimeText(check.at)}（${check.title}）`;
   const last = `上次檢查 ${times.last ? named(times.last) : '尚未檢查'}`;

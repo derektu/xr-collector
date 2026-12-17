@@ -10,7 +10,6 @@ import { collectionRecord } from '../../../src/domain/sources/source-catalog.js'
 import type { ActivityCheckSummary, JobEvent } from '../../../src/shared/activity/activity-types.js';
 import type { EventType } from '../../../src/shared/activity/event-catalog.js';
 import type { CollectionJob } from '../../../src/shared/jobs/job-types.js';
-import type { Subscription } from '../../../src/shared/subscriptions/subscription-types.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';
 import { recordingLog } from '../../support/log.js';
 
@@ -206,17 +205,16 @@ describe('summary pages', () => {
 
 describe('durable summary retention (#96 A6)', () => {
   it('takes the subscription detail limit after grouping', () => {
-    const subscription = { id: 'sub-a', title: 'A', url: 'https://example.test/a', enabled: true, addedAt: at(0), settings: {} } as Subscription;
     const summaries: ActivityCheckSummary[] = Array.from({ length: 35 }, (_, index) => ({
       kind: 'check', groupId: `g${index}`, jobId: `j${index}`, sourceType: 'youtube', subscriptionId: 'sub-a', sourceTitle: 'A', trigger: 'scheduled',
       result: 'empty', created: 0, existing: 5, failed: 0, skipped: 0, count: 12,
       firstFinishedAt: at(index), lastFinishedAt: at(index), severity: 'info', message: '沒有新影片。',
     }));
-    const rows = collectionRecord(PRODUCT_SOURCES, 'youtube', subscription, [], [], summaries);
+    const rows = collectionRecord(PRODUCT_SOURCES, 'youtube', [], [], [], summaries);
     expect(rows).toHaveLength(30);
     expect(rows.every((row) => row.kind === 'check-group' && row.count === 12)).toBe(true);
 
-    const failed = collectionRecord(PRODUCT_SOURCES, 'youtube', subscription, [], [], [{
+    const failed = collectionRecord(PRODUCT_SOURCES, 'youtube', [], [], [], [{
       ...summaries[0]!, groupId: 'failed-group', jobId: 'actual-job', count: 1, result: 'other', severity: 'error',
       errorCode: 'login_required', message: '需要重新登入。',
     }]);

@@ -174,7 +174,8 @@ describe('a site that limits requests', () => {
     expect(await stored(idA)).toMatchObject({ checkFailures: { count: 1, since: endedA.finishedAt, error: { code: 'rate_limited' } } });
     expect((await stored(idB)).checkFailures).toBeNull();
     expect(events).toEqual([]);
-    expect(gate.status()).toMatchObject({ cooldownUntil: null, level: 0 });
+    expect(gate.status()).toMatchObject({ state: 'idle', level: 0 });
+    expect(gate.status()).not.toHaveProperty('cooldownUntil');
     await jobStore.flush();
     const types = (await records.views.query({ limit: 200 }, workspace.activityScope())).events.map((event) => event.eventType);
     expect(types).not.toContain('rss.rate_limited');

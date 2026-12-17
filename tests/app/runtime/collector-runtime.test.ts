@@ -444,7 +444,10 @@ describe('CollectorRuntime', () => {
     expect((await agent('/api/schedule', {
       method: 'PUT', body: JSON.stringify({ enabled: false }),
     })).status).toBe(200);
-    expect((await (await fetch(`${runtime.listeners.ui.url}/api/schedule`)).json()).schedule).toMatchObject({ enabled: false, nextCheck: null });
+    const disabledSchedule = (await (await fetch(`${runtime.listeners.ui.url}/api/schedule`)).json()).schedule;
+    expect(disabledSchedule).toMatchObject({ enabled: false });
+    expect(disabledSchedule).not.toHaveProperty('status');
+    expect(disabledSchedule).not.toHaveProperty('nextCheck');
     const pausedRun = await agent('/api/subscription-checks', {
       method: 'POST', body: JSON.stringify({ subscriptions: [{ type: 'youtube', id: 'UC-runtime' }] }),
     });
@@ -623,7 +626,7 @@ describe('CollectorRuntime Vault setup', () => {
     const runtime = await startCollectorServer({ ...setup.value, newVaultLocation: setup.suggested });
     const agent = await agentClient(runtime);
     expect((await (await agent('/api/vault/setup')).json()).vault).toEqual({
-      state: 'not_ready', vaultPath: null, newVault: { location: setup.suggested, name: 'XR Collector' }, failure: null,
+      state: 'not_ready', newVault: { location: setup.suggested, name: 'XR Collector' }, failure: null,
     });
     expect((await fetch(`${runtime.listeners.ui.url}/api/documents`)).status).toBe(503);
     const activeConnection = await connectionOf(runtime);
@@ -634,7 +637,7 @@ describe('CollectorRuntime Vault setup', () => {
     const created = await agent('/api/vault/setup', { action: 'create', location: setup.root, name: 'vault' });
     expect(created.status).toBe(200);
     expect(await created.json()).toEqual({
-      vault: { state: 'ready', vaultPath: setup.vaultPath, newVault: { location: setup.root, name: 'XR Collector' }, failure: null }, documentCount: 0,
+      vault: { state: 'ready', vaultPath: setup.vaultPath, newVault: { location: setup.root, name: 'XR Collector' } }, documentCount: 0,
     });
     expect(runtime.status()).toMatchObject({ state: 'ready', vaultPath: setup.vaultPath });
     expect((await fetch(`${runtime.listeners.ui.url}/api/documents`)).status).toBe(200);

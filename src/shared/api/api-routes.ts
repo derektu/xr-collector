@@ -16,10 +16,10 @@ import type {
 import type { BuildInfo, DeviceUpdateStatus, UpdateSelection } from './update-types.js';
 import type {
   CollectionScheduleView,
+  SubscriptionBase,
   SubscriptionDetail,
   SubscriptionList,
   SubscriptionPreview,
-  SubscriptionRecord,
   SubscriptionSettings,
 } from '../subscriptions/subscription-types.js';
 import type {
@@ -106,7 +106,7 @@ export interface HealthResponse {
 }
 export interface ChangesQuery { after?: string; wait?: number; kind?: string; id?: string }
 export interface ChangesResponse { revision: string; reset: boolean; batches: ChangeBatch[] }
-export interface PacingGroupStatus extends PacingStatus { group: string; label: string }
+export type PacingGroupStatus = PacingStatus & { group: string; label: string };
 export interface EnabledSetting { enabled: boolean }
 export interface PathRequest { path: string }
 export interface NewVaultRequest { location: string; name: string }
@@ -230,7 +230,7 @@ export const API_ROUTES = {
   subscribe: json<JobSubmission, UrlRequest & { settings?: Partial<SubscriptionSettings> }>()({ method: 'POST', path: '/api/subscriptions', status: 202 }),
   subscriptions: json<SubscriptionList, undefined, { type?: string }>()({ method: 'GET', path: '/api/subscriptions' }),
   subscription: json<SubscriptionDetail>()({ method: 'GET', path: '/api/subscriptions/:type/:id' }),
-  updateSubscription: json<{ subscription: SubscriptionRecord; submission: JobSubmission | null }, SubscriptionChange>()({ method: 'PATCH', path: '/api/subscriptions/:type/:id' }),
+  updateSubscription: json<{ subscription: SubscriptionBase; submission: JobSubmission | null }, SubscriptionChange>()({ method: 'PATCH', path: '/api/subscriptions/:type/:id' }),
   applySubscriptionSettings: json<{ updated: number; paused: number }>()({ method: 'POST', path: '/api/subscriptions/:type/:id/apply-settings' }),
   removeSubscription: json<SubscriptionRemoval, undefined, { documents?: 'keep' | 'delete' }>()({ method: 'DELETE', path: '/api/subscriptions/:type/:id' }),
 } as const;

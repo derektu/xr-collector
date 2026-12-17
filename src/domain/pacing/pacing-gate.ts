@@ -129,13 +129,10 @@ export class PacingGate implements Pacing {
   }
 
   status(): PacingStatus {
-    const cooling = this.coolingUntil() !== null;
-    return {
-      state: cooling ? 'cooldown' : this.active ? 'busy' : this.queue.length > 0 ? 'waiting' : 'idle',
-      cooldownUntil: cooling ? this.stored.cooldownUntil : null,
-      level: this.stored.level,
-      waitRangeMs: { ...this.waitRange },
-    };
+    const cooldownUntil = this.coolingUntil();
+    const shared = { level: this.stored.level, waitRangeMs: { ...this.waitRange } };
+    if (cooldownUntil !== null) return { state: 'cooldown', cooldownUntil, ...shared };
+    return { state: this.active ? 'busy' : this.queue.length > 0 ? 'waiting' : 'idle', ...shared };
   }
 
   subscribe(listener: (event: PacingEvent) => void): () => void {

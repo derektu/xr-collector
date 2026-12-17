@@ -6,6 +6,7 @@ import type { DocumentMetadata } from '../../shared/documents/document-types.js'
 import type { PublisherCounts } from '../../shared/documents/document-vault.js';
 import { MAX_CHECK_ATTEMPTS } from '../../shared/subscriptions/subscription-limits.js';
 import type {
+  ItemFailureEntry,
   PendingSubscription,
   SubscriptionCollectionEntry,
   SubscriptionEntry,
@@ -21,6 +22,7 @@ const UNLISTED_SKIPS: ReadonlySet<SkipReason> = new Set(['subscription_paused', 
 export interface CatalogSubscriptions {
   readonly type: string;
   listSubscriptions(): Promise<Subscription[]>;
+  itemFailures(id: string): Promise<readonly ItemFailureEntry[]>;
   checkJobs(id: string): JobView[];
   pendingSubscriptions?(): Promise<PendingSubscription[]>;
 }
@@ -77,11 +79,14 @@ export class SourceCatalog {
     if (!collection) throw new CollectorError('subscription_not_found', '找不到這個訂閱。');
     const subscription = (await collection.listSubscriptions()).find((candidate) => candidate.id === id);
     if (!subscription) throw new CollectorError('subscription_not_found', '找不到這個訂閱。');
-    const documents = await this.documents.publisherDocuments(type, id);
-    const summaries = await this.checkSummaries?.(type, id);
+    const [documents, failures, summaries] = await Promise.all([
+      this.documents.publisherDocuments(type, id),
+      collection.itemFailures(id),
+      this.checkSummaries?.(type, id),
+    ]);
     return {
       subscription: this.entry(type, subscription),
-      collection: collectionRecord(this.sources, type, subscription, documents, collection.checkJobs(id), summaries),
+      collection: collectionRecord(this.sources, type, failures, documents, collection.checkJobs(id), summaries),
     };
   }
 
@@ -92,7 +97,7 @@ export class SourceCatalog {
 }
 
 export function collectionRecord(
-  sources: SourceRegistry, type: string, subscription: Subscription, documents: readonly DocumentMetadata[], checks: readonly JobView[],
+  sources: SourceRegistry, type: string, failures: readonly ItemFailureEntry[], documents: readonly DocumentMetadata[], checks: readonly JobView[],
   summaries?: readonly ActivityCheckSummary[],
 ): SubscriptionCollectionEntry[] {
   const definition = sources.requireSubscribing(type);
@@ -102,7 +107,7 @@ export function collectionRecord(
     kind: 'collected', at: document.collectedAt, key: document.sourceId, title: document.title, documentId: document.id,
   }));
   const collected = new Set(documents.map((document) => document.sourceId));
-  for (const failure of subscription.failures ?? []) {
+  for (const failure of failures) {
     const key = String(failure[keyField]);
     if (collected.has(key)) continue;
     const reason = definition.failureLabels?.[failure.errorCode] ?? '收集失敗';

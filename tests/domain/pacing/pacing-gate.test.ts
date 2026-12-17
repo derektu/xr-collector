@@ -104,7 +104,7 @@ describe('YouTube request channel (P-T3)', () => {
     expect(second.started).toBe(true);
     second.finish('b');
     expect(await Promise.all(results)).toEqual(['a', 'b']);
-    expect(gate.status()).toMatchObject({ state: 'idle', cooldownUntil: null, level: 0, waitRangeMs: { min: 4_000, max: 12_000 } });
+    expect(gate.status()).toEqual({ state: 'idle', level: 0, waitRangeMs: { min: 4_000, max: 12_000 } });
   });
 
   it('draws each wait anywhere in the range', async () => {
@@ -283,7 +283,7 @@ describe('cooldown after YouTube limits requests (P-T4)', () => {
     await Promise.all([first.flush(), reopened.flush()]);
     await writeFile(statePath, JSON.stringify({ cooldownUntil: new Date(h.clock() - 1).toISOString(), level: 3, lastLimitedAt: null }));
     const later = await PacingGate.open(YOUTUBE_PACING, { ...h.options, statePath });
-    expect(later.status()).toMatchObject({ state: 'idle', cooldownUntil: null, level: 3 });
+    expect(later.status()).toEqual({ state: 'idle', level: 3, waitRangeMs: { min: 4_000, max: 12_000 } });
 
     await Promise.all([reopened.flush(), later.flush()]);
     await writeFile(statePath, '{');
@@ -317,7 +317,7 @@ describe('a group without cooldowns (RSS)', () => {
     running.fail(siteLimit);
     await expect(first).rejects.toBe(siteLimit);
     expect(siteLimit.retryAt).toBeUndefined();
-    expect(gate.status()).toMatchObject({ state: 'waiting', cooldownUntil: null, level: 0 });
+    expect(gate.status()).toEqual({ state: 'waiting', level: 0, waitRangeMs: { min: 4_000, max: 12_000 } });
     await h.advance(8_000);
     await expect(waiting).resolves.toBe('other feed');
     expect(events).toEqual([]);

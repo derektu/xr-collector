@@ -29,7 +29,7 @@ import type {
 import type { SearchQuery, SearchResponse, SearchStatusReport } from '../../../shared/api/search-types.js';
 import type {
   CollectionScheduleView,
-  SubscriptionRecord,
+  SubscriptionBase,
   SubscriptionSettings,
   SubscriptionDetail,
   SubscriptionList,
@@ -182,7 +182,7 @@ export const api = {
     return (await call(API_ROUTES.setSchedule, { body: { enabled } })).schedule;
   },
 
-  async updateSubscriptionSettings(type: string, id: string, settings: Partial<SubscriptionSettings>): Promise<SubscriptionRecord> {
+  async updateSubscriptionSettings(type: string, id: string, settings: Partial<SubscriptionSettings>): Promise<SubscriptionBase> {
     return (await call(API_ROUTES.updateSubscription, { params: { type, id }, body: { settings } })).subscription;
   },
 
@@ -190,7 +190,7 @@ export const api = {
     return call(API_ROUTES.applySubscriptionSettings, { params: { type, id } });
   },
 
-  async setSubscriptionEnabled(type: string, id: string, enabled: boolean): Promise<{ subscription: SubscriptionRecord; submission: JobSubmission | null }> {
+  async setSubscriptionEnabled(type: string, id: string, enabled: boolean): Promise<{ subscription: SubscriptionBase; submission: JobSubmission | null }> {
     return call(API_ROUTES.updateSubscription, { params: { type, id }, body: { enabled } });
   },
 

@@ -32,7 +32,9 @@ class ScriptedPacing implements Pacing {
   private listener: ((event: PacingEvent) => void) | null = null;
   private until: string | null = null;
   status(): PacingStatus {
-    return { state: this.until ? 'cooldown' : 'idle', cooldownUntil: this.until, level: this.until ? 1 : 0, waitRangeMs: { min: 0, max: 0 } };
+    return this.until
+      ? { state: 'cooldown', cooldownUntil: this.until, level: 1, waitRangeMs: { min: 0, max: 0 } }
+      : { state: 'idle', level: 0, waitRangeMs: { min: 0, max: 0 } };
   }
   subscribe(listener: (event: PacingEvent) => void): () => void {
     this.listener = listener;
