@@ -12,7 +12,8 @@ import { Collector } from '../../../src/domain/vault/documents/collector.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import type { CollectionJob, PacingStatus } from '../../../src/shared/jobs/job-types.js';
 import { workStatus } from '../../../src/domain/jobs/job-board.js';
-import { JobManager } from '../../../src/domain/jobs/job-manager.js';
+import type { JobManager } from '../../../src/domain/jobs/job-manager.js';
+import { createJobManager } from '../../support/job-manager.js';
 import { vaultEventRecorder } from '../../../src/domain/activity/vault-events.js';
 import { memoryJobRecords } from '../../../src/app/runtime/job-records.js';
 import { MemoryDocuments, SyntheticYouTube } from '../../support/synthetic-youtube.js';
@@ -56,7 +57,7 @@ async function world(options: { maxAttempts?: number; capture?: number } = {}) {
   const pacing = new ScriptedPacing();
   let autoCheck = true;
   const store = memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog(), now }).jobs;
-  const jobs: JobManager = new JobManager({
+  const jobs: JobManager = createJobManager({
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
     vaultPath: root, vaultId: 'vault-id', store, plugins: [youtubePlugin(source)], documents: collector,

@@ -10,7 +10,8 @@ import { Collector } from '../../../src/domain/vault/documents/collector.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import type { CollectionJob } from '../../../src/shared/jobs/job-types.js';
 import type { SubscriptionRecord } from '../../../src/shared/subscriptions/subscription-types.js';
-import { JobManager } from '../../../src/domain/jobs/job-manager.js';
+import type { JobManager } from '../../../src/domain/jobs/job-manager.js';
+import { createJobManager } from '../../support/job-manager.js';
 import { vaultEventRecorder } from '../../../src/domain/activity/vault-events.js';
 import { forwardingPort } from '../../../src/domain/jobs/subscription-port.js';
 import { openJobRecords } from '../../../src/app/runtime/job-records.js';
@@ -86,7 +87,7 @@ async function world(options: { retry?: { maxAttempts: number; delaysMs: number[
     const collector: Collector = new Collector(vault, search, { log: recordingLog(), recordEvent });
     const stores = { fake: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake', { now }), fake2: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake2', { now }) };
     let services!: Record<'fake' | 'fake2', SubscriptionService>;
-    const jobs: JobManager = new JobManager({
+    const jobs: JobManager = createJobManager({
       log: recordingLog(),
       sources: SOURCES,
       vaultPath: root, vaultId: 'vault-id', store, plugins, documents: collector, subscriptions: forwardingPort(() => new SubscriptionServices(SOURCES, Object.values(services))), now, timers: manualTimers,
@@ -327,7 +328,7 @@ describe('subscriptions of a type the core does not name (P-T2)', () => {
     const reopened = (await openJobRecords(w.jobsDirectory, SOURCES, { log: recordingLog(), now: () => w.clock.now })).jobs;
     const log = recordingLog();
     const remaining = new FakeSource('fake');
-    const manager = new JobManager({
+    const manager = createJobManager({
       log,
       sources: SOURCES,
       vaultPath: w.root, vaultId: 'vault-id', store: reopened, plugins: [createFakePlugin(FAKE, remaining)],

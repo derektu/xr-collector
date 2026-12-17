@@ -18,7 +18,8 @@ import {
   RecentTargets,
   type SchedulerOptions,
 } from '../../domain/subscriptions/index.js';
-import { forwardingPort, JobManager, JobStore, type RetryPolicy, type Connectivity } from '../../domain/jobs/index.js';
+import { forwardingPort, JobStore, type JobManager, type RetryPolicy, type Connectivity } from '../../domain/jobs/index.js';
+import { assembleJobManager } from './job-executors.js';
 import type { Pacing } from '../../domain/pacing/index.js';
 import type { CollectionPause } from '../../shared/jobs/collection-pause.js';
 import type { SourcePlugin } from '../../shared/sources/source-contract.js';
@@ -215,7 +216,7 @@ export class VaultWorkspace {
     const subscribed = plugins.filter(subscribes)
       .map((plugin) => [plugin, new JsonSubscriptionStore(vault.files, plugin.id, { noteChange: this.noteChange })] as const);
     const autoCollection = () => bundle.schedule.isEnabled();
-    const jobs = new JobManager({
+    const jobs = assembleJobManager({
       vaultPath: root,
       vaultId: vault.vaultId,
       store: this.jobStore,

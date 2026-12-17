@@ -5,7 +5,7 @@
 | 部分 | 程式 |
 | --- | --- |
 | 排程 | `src/domain/subscriptions/scheduler.ts` |
-| 工作的執行與回報 | `src/domain/jobs/job-manager.ts`；回報給訂閱的內容在 `src/domain/jobs/subscription-reports.ts`，活動記錄的文字與嚴重度在 `src/domain/jobs/job-activity.ts` |
+| 工作的排程、執行與回報 | `src/domain/jobs/job-runner.ts` 依 `job-executor.ts` 介面派工與執行；`src/domain/jobs/job-manager.ts` 提供提交、重試與工作看板；單篇擷取在 `src/domain/sources/item-capture.ts`，訂閱新增與檢查執行器在 `src/domain/jobs/subscription-executors.ts`，由 `src/app/runtime/job-executors.ts` 組裝；回報給訂閱的內容在 `src/domain/jobs/subscription-reports.ts`，活動記錄的文字與嚴重度在 `src/domain/jobs/job-activity.ts` |
 | 檢查跟隨它的項目（等待、重試、完成） | `src/domain/jobs/check-items.ts` |
 | 去重的工作鍵 | `src/domain/jobs/job-keys.ts` |
 | 佇列與 lane 的順序 | `src/domain/jobs/job-queue.ts` |

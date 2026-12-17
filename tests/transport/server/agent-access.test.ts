@@ -10,7 +10,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Collector } from '../../../src/domain/vault/documents/collector.js';
-import { JobManager } from '../../../src/domain/jobs/job-manager.js';
+import { createJobManager } from '../../support/job-manager.js';
 import { windowsPowerShellEnvironment } from '../../../scripts/lib/windows-powershell.mjs';
 import { memoryJobRecords } from '../../../src/app/runtime/job-records.js';
 import { UnavailableTranscriptSearch, ManagedTranscriptSearch } from '../../../src/domain/search/managed-transcript-search.js';
@@ -48,7 +48,7 @@ async function fixture() {
   }
   const capture = vi.fn();
   const collector = new Collector(vault, undefined, { log: recordingLog() });
-  const jobs = new JobManager({
+  const jobs = createJobManager({
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
     vaultPath: path.join(root, 'vault'), vaultId: 'vault-id', store: memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog() }).jobs, documents: collector,

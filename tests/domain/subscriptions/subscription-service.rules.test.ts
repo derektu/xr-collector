@@ -8,7 +8,8 @@ import { Collector } from '../../../src/domain/vault/documents/collector.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import type { CollectionJob } from '../../../src/shared/jobs/job-types.js';
 import type { SubscriptionRecord } from '../../../src/shared/subscriptions/subscription-types.js';
-import { JobManager } from '../../../src/domain/jobs/job-manager.js';
+import type { JobManager } from '../../../src/domain/jobs/job-manager.js';
+import { createJobManager } from '../../support/job-manager.js';
 import { vaultEventRecorder } from '../../../src/domain/activity/vault-events.js';
 import { openJobRecords } from '../../../src/app/runtime/job-records.js';
 import { forwardingPort } from '../../../src/domain/jobs/subscription-port.js';
@@ -58,7 +59,7 @@ async function world(onAutoPaused?: (type: FakeType, subscription: SubscriptionR
     const collector = new Collector(memoryCatalogVault(new VaultFileWriter(root, SOURCES), { now }), undefined, { log: recordingLog() });
     const stores = { fake: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake', { now }), fake2: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake2', { now }) };
     let services!: SubscriptionServices;
-    const jobs: JobManager = new JobManager({
+    const jobs: JobManager = createJobManager({
       log: recordingLog(),
       sources: SOURCES,
       vaultPath: root, vaultId: 'vault-id', store, plugins, documents: collector, subscriptions: forwardingPort(() => services), now,

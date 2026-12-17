@@ -1,6 +1,6 @@
 import { roleOf, subscriptionOf } from '../../shared/jobs/job-role.js';
 import type { SourceDeclarations } from '../../shared/sources/source-registry.js';
-import type { FailureClass, SubscriptionTarget } from '../../shared/sources/source-contract.js';
+import type { FailureClass } from '../../shared/sources/source-contract.js';
 import { MAX_CHECK_ATTEMPTS } from '../../shared/subscriptions/subscription-limits.js';
 import type { CollectionJob, JobError, SkipReason } from '../../shared/jobs/job-types.js';
 import type { NewJobEvent } from '../../shared/activity/activity-types.js';
@@ -28,12 +28,6 @@ export interface ReportHost {
 
 export class SubscriptionReports {
   constructor(private readonly host: ReportHost) {}
-
-  targetOf(item: CollectionJob): SubscriptionTarget | undefined {
-    const parent = item.parentId ? this.host.parentOf(item.parentId) : undefined;
-    if (!parent || roleOf(this.host.sources, parent) !== 'check' || !parent.source.id) return undefined;
-    return { id: parent.source.id, title: parent.source.title ?? '', url: parent.source.url };
-  }
 
   async outOfRange(item: CollectionJob): Promise<void> {
     const target = this.checkItemOf(item);

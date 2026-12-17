@@ -15,7 +15,7 @@ import type { CollectionJob } from '../../../src/shared/jobs/job-types.js';
 import type { DocumentSummary, SavedDocument } from '../../../src/shared/documents/document-types.js';
 import type { JobEvent } from '../../../src/shared/activity/activity-types.js';
 import type { SubscriptionRecord } from '../../../src/shared/subscriptions/subscription-types.js';
-import { JobManager } from '../../../src/domain/jobs/job-manager.js';
+import { createJobManager } from '../../support/job-manager.js';
 import { vaultEventRecorder } from '../../../src/domain/activity/vault-events.js';
 import { eventLine, eventText } from '../../../src/transport/web/activity/activity-presentation.js';
 import { forwardingPort, type SubscriptionPort } from '../../../src/domain/jobs/subscription-port.js';
@@ -119,7 +119,7 @@ function build(subscriptions: SubscriptionPort, records: JobRecords, limits: { c
   const source = new ScriptedSource();
   const timers: Array<() => void> = [];
   let sequence = 0;
-  const manager = new JobManager({
+  const manager = createJobManager({
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
     vaultPath: VAULT, vaultId: VAULT_ID, store, plugins: [youtubePlugin(source)], documents: new Collector(vault, { index: async () => undefined }, { log: recordingLog() }), subscriptions,

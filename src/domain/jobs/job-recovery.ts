@@ -1,5 +1,3 @@
-import { roleOf } from '../../shared/jobs/job-role.js';
-import type { SourceDeclarations } from '../../shared/sources/source-registry.js';
 import type { CollectionJob, JobError, JobRecovery, JobResult, JobStopKind, SkipReason } from '../../shared/jobs/job-types.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
 
@@ -14,22 +12,20 @@ function isInterrupted(job: CollectionJob): job is InterruptedJob {
 }
 
 export interface RecoveryHost {
-  sources: SourceDeclarations;
   log: LogWriter;
   stored(): CollectionJob[];
-  runs(type: string): boolean;
-  stopped(type: string, id: string): Promise<SkipReason | null>;
+  canRun(job: CollectionJob): boolean;
+  skipOnResume(job: CollectionJob): Promise<SkipReason | null>;
   settle(job: CollectionJob, state: 'completed' | 'failed', result: JobResult, error: JobError | null): void;
   restore(job: InterruptedJob): void;
 }
 
 export async function resumeInterrupted(host: RecoveryHost): Promise<void> {
-  const { sources } = host;
   const pending: InterruptedJob[] = [];
   const unknownTypes = new Set<string>();
   for (const job of host.stored()) {
     if (!isInterrupted(job)) continue;
-    if (!roleOf(sources, job) || !host.runs(job.source.type)) unknownTypes.add(job.kind);
+    if (!host.canRun(job)) unknownTypes.add(job.kind);
     else pending.push(job);
   }
   for (const kind of unknownTypes) {
@@ -39,8 +35,7 @@ export async function resumeInterrupted(host: RecoveryHost): Promise<void> {
   const repeated: JobError = { code: INTERRUPTED_REPEATEDLY, message: '工作多次在執行中被中斷，已停止自動接續。可重新提交。' };
   const skipped = new Set<string>();
   for (const job of pending) {
-    if (roleOf(sources, job) !== 'check') continue;
-    const reason = await host.stopped(job.source.type, job.source.id!);
+    const reason = await host.skipOnResume(job);
     if (!reason) continue;
     for (const child of pending) {
       if (child.parentId !== job.id) continue;
@@ -61,8 +56,7 @@ function byCreatedAtAscending(a: CollectionJob, b: CollectionJob): number {
   return a.createdAt.localeCompare(b.createdAt);
 }
 
-export function resumedRecord(sources: SourceDeclarations, stored: InterruptedJob, timestamp: string): CollectionJob & { recovery: JobRecovery } {
-  const startsOver = roleOf(sources, stored) !== 'item';
+export function resumedRecord(stored: InterruptedJob, startsOver: boolean, timestamp: string): CollectionJob & { recovery: JobRecovery } {
   return {
     ...stored,
     state: 'queued',

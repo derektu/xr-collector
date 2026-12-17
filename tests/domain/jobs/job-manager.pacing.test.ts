@@ -10,7 +10,8 @@ import type { DocumentVault } from '../../../src/shared/documents/document-vault
 import { EMPTY_TRASH, MemoryListing, unusedVaultWrite } from '../../support/document-vault-stubs.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import type { DocumentSummary, SavedDocument } from '../../../src/shared/documents/document-types.js';
-import { JobManager } from '../../../src/domain/jobs/job-manager.js';
+import type { JobManager } from '../../../src/domain/jobs/job-manager.js';
+import { createJobManager } from '../../support/job-manager.js';
 import type { JobStore } from '../../../src/domain/jobs/job-store.js';
 import { openJobRecords, type JobRecords } from '../../../src/app/runtime/job-records.js';
 import type {
@@ -170,7 +171,7 @@ async function world(options: { waitMs?: number } = {}) {
     const records = await openJobRecords(jobsPath, PRODUCT_SOURCES, { log: recordingLog(), now: clock });
     const store = records.jobs;
     const source = new GatedSource(gate);
-    const manager = new JobManager({
+    const manager = createJobManager({
       log: recordingLog(),
       sources: PRODUCT_SOURCES,
       vaultPath: VAULT, vaultId: VAULT_ID, store, plugins: [youtubePlugin(source)], documents: new Collector(vault, { index: async () => undefined }, { log: recordingLog() }), subscriptions: subs,
