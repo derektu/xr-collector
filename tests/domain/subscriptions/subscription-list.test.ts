@@ -2,7 +2,7 @@
 // scheduled for one already due.
 import { describe, expect, it } from 'vitest';
 import { checkStatus, type StatusContext } from '../../../src/domain/subscriptions/subscription-list.js';
-import type { CheckActivity } from '../../../src/domain/jobs/index.js';
+import type { CheckActivity } from '../../../src/domain/subscriptions/subscription-work.js';
 import type { SubscriptionCheckStatus, SubscriptionRecord } from '../../../src/shared/subscriptions/subscription-types.js';
 
 const now = new Date('2026-10-15T04:00:00.000Z');

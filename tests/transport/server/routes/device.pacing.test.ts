@@ -4,7 +4,8 @@ import { PacingGate } from '../../../../src/domain/pacing/pacing-gate.js';
 import { YOUTUBE_PACING } from '../../../../src/domain/sources/youtube/server.js';
 import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
 import type { SubscriptionPreview } from '../../../../src/shared/subscriptions/subscription-types.js';
-import { createHttpApp, type SubscriptionCollection } from '../../../../src/transport/server/app.js';
+import { createHttpApp } from '../../../../src/transport/server/app.js';
+import { subscriptionCollection, subscriptionRegistry } from '../../../support/subscription-collection.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
 import { stoppedTimers } from '../../../support/timers.js';
 import { recordingLog } from '../../../support/log.js';
@@ -17,12 +18,11 @@ describe('YouTube pacing over HTTP (P-T7)', () => {
     const gate = await PacingGate.open(YOUTUBE_PACING, { log: recordingLog(), now: () => new Date(now), timers: stoppedTimers });
     await gate.run('background', async () => { throw new CollectorError('rate_limited', 'YouTube 暫時限制連線。'); }).catch(() => undefined);
     const until = new Date(T0 + 5 * 60_000).toISOString();
-    const channels = {
-      type: 'youtube',
+    const channels = subscriptionCollection('youtube', {
       preview: (): Promise<SubscriptionPreview> => gate.run('interactive', async () => { throw new Error('not sent during a cooldown'); }),
-    } as unknown as SubscriptionCollection;
+    });
 
-    const ui = await createHttpApp({ sources: PRODUCT_SOURCES, pacing: [gate], subscriptions: [channels] });
+    const ui = await createHttpApp({ sources: PRODUCT_SOURCES, pacing: [gate], subscriptions: subscriptionRegistry([channels]) });
     const expected = { groups: [{ group: 'youtube', label: 'YouTube', state: 'cooldown', cooldownUntil: until, level: 1, waitRangeMs: { min: 4_000, max: 12_000 } }] };
     expect((await ui.inject({ method: 'GET', url: '/api/pacing' })).json()).toEqual(expected);
 

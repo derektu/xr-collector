@@ -7,6 +7,7 @@ import type {
   JobItem,
   JobPhase,
   JobResult,
+  JobSubmission,
   SkipReason,
 } from '../../shared/jobs/job-types.js';
 import type { FailureClass } from '../../shared/sources/source-contract.js';
@@ -26,7 +27,7 @@ export interface ChildJobRequest {
 export type JobExecutionResult =
   | { kind: 'completed'; result: JobResult }
   | { kind: 'skipped'; reason: SkipReason }
-  | { kind: 'waiting_children'; items: JobItem[]; stopReason?: SkipReason };
+  | { kind: 'waiting_children'; items: JobItem[] };
 
 export interface JobExecutionContext {
   /** Aborts when waiting steps yield to a hold, pause, or shutdown. */
@@ -46,6 +47,18 @@ export interface JobExecutionContext {
   now(): Date;
 }
 
+export interface EnqueueJobRequest {
+  kind: string;
+  type: string;
+  source: Omit<CollectionJob['source'], 'type'>;
+  parentId: string | null;
+  scope?: ChannelJobScope;
+  publishedNotBefore?: string;
+  documentStatus?: DocumentStatus;
+  checkpoint?: JobCheckpoint;
+  retryOf?: string;
+}
+
 export interface JobExecutor {
   readonly lane: JobLane;
   /** Phase recorded when the job starts executing; defaults to `capture` on the capture lane and `discover` on the discovery lane. */
@@ -55,4 +68,5 @@ export interface JobExecutor {
   execute(job: CollectionJob, context: JobExecutionContext): Promise<JobExecutionResult>;
   classifyFailure(job: CollectionJob, error: { code: string }): FailureClass;
   skipOnResume?(job: CollectionJob): Promise<SkipReason | null>;
+  retry?(job: CollectionJob, enqueue: (request: EnqueueJobRequest) => JobSubmission): Promise<JobSubmission> | JobSubmission;
 }

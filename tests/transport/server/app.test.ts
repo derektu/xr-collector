@@ -22,7 +22,8 @@ import type { CapturedTranscript } from '../../../src/domain/sources/youtube/ada
 import { youtubePlugin } from '../../../src/domain/sources/youtube/server.js';
 import { transcriptOf } from '../../support/youtube-documents.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';
-import { subscriptionCollection } from '../../support/subscription-collection.js';
+import { subscriptionCollection, subscriptionRegistry } from '../../support/subscription-collection.js';
+import { SubscriptionRecorder } from '../../support/subscription-recorder.js';
 import { recordingLog } from '../../support/log.js';
 
 const captured: CapturedTranscript = {
@@ -44,7 +45,7 @@ function makeCollector(): Collector {
 
 function makeServices(
   captureFailure?: CollectorError, captureGate?: Promise<void>, store: JobStore = memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog() }).jobs,
-): { collector: Collector; jobs: JobManager } {
+) {
   let saved: SavedDocument | null = null;
   const vault: DocumentVault = {
     sources: PRODUCT_SOURCES,
@@ -71,23 +72,28 @@ function makeServices(
     ...withoutDocumentChanges(),
   };
   const collector = new Collector(vault, { index: async () => undefined }, { log: recordingLog() });
+  const plugins = [youtubePlugin({
+    resolveChannel: async () => ({ id: 'UC-http', title: 'HTTP 頻道', url: 'https://www.youtube.com/channel/UC-http/videos' }),
+    discover: async () => [],
+    capture: async () => {
+      await captureGate;
+      if (captureFailure) throw captureFailure;
+      return captured;
+    },
+  })];
   const jobs = createJobManager({
     log: recordingLog(),
     vaultPath: '/vault', vaultId: 'vault-id',
     store,
     sources: PRODUCT_SOURCES,
-    plugins: [youtubePlugin({
-      resolveChannel: async () => ({ id: 'UC-http', title: 'HTTP 頻道', url: 'https://www.youtube.com/channel/UC-http/videos' }),
-      discover: async () => [],
-      capture: async () => {
-        await captureGate;
-        if (captureFailure) throw captureFailure;
-        return captured;
-      },
-    })],
+    plugins,
     documents: collector,
   });
-  return { collector, jobs };
+  const recorder = new SubscriptionRecorder(PRODUCT_SOURCES).attach(jobs, { plugins, documents: collector });
+  const subscriptions = subscriptionRegistry([subscriptionCollection('youtube', {
+    add: (url, settings) => recorder.submitAdd('youtube', url, settings as never),
+  })]);
+  return { collector, jobs, subscriptions };
 }
 
 async function settledJob(app: FastifyInstance, id: string) {
@@ -227,7 +233,7 @@ describe('HTTP app', () => {
         return [{ job: job('run-2'), deduplicated: false }];
       },
     };
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector: makeCollector(), subscriptions: [channels], schedule });
+    const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector: makeCollector(), subscriptions: subscriptionRegistry([channels]), schedule });
 
     const previewed = await app.inject({
       method: 'POST', url: '/api/subscription-previews', payload: { url: '@channel-one' },
@@ -305,7 +311,7 @@ describe('HTTP app', () => {
         return { subscription: record, submission: null };
       },
     });
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector: makeCollector(), subscriptions: [channels] });
+    const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector: makeCollector(), subscriptions: subscriptionRegistry([channels]) });
 
     const resumed = await app.inject({
       method: 'PATCH', url: `/api/subscriptions/youtube/${record.id}`, payload: { enabled: true, settings: { backfillDays: 45 } },
@@ -431,8 +437,8 @@ describe('HTTP app', () => {
 
   it('classifies a pasted address into a video or channel job', async () => {
     let release!: () => void;
-    const { collector, jobs } = makeServices(undefined, new Promise<void>((resolve) => { release = resolve; }));
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector, jobs });
+    const { collector, jobs, subscriptions } = makeServices(undefined, new Promise<void>((resolve) => { release = resolve; }));
+    const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector, jobs, subscriptions });
     const submit = (url: string) => app.inject({ method: 'POST', url: '/api/submissions', payload: { url } });
 
     const video = await submit('https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123');

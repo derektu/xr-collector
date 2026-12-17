@@ -4,7 +4,8 @@ import { INTERVAL_OPTIONS } from '../../../../src/shared/sources/collection-sett
 import { DEFAULT_POLICY } from '../../../../src/domain/sources/youtube/settings.js';
 import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
 import type { SubscriptionPreview } from '../../../../src/shared/subscriptions/subscription-types.js';
-import { createHttpApp, type SubscriptionCollection } from '../../../../src/transport/server/app.js';
+import { createHttpApp, type SubscriptionServiceView } from '../../../../src/transport/server/app.js';
+import { subscriptionCollection, subscriptionRegistry } from '../../../support/subscription-collection.js';
 import { recognizeUrl, sourceTypeDeclarations } from '../../../../src/domain/sources/source-types.js';
 import type { SourceRegistry } from '../../../../src/shared/sources/source-registry.js';
 import { PRODUCT_SOURCES, productSourcesWith } from '../../../support/product-sources.js';
@@ -24,12 +25,12 @@ function channelsWith(previews: Record<string, { enabled: boolean } | null>, fai
       autoCollection: true,
     };
   });
-  const channels = { type: 'youtube', preview, listSubscriptions: async () => [], checkJobs: () => [] } as unknown as SubscriptionCollection;
+  const channels = subscriptionCollection('youtube', { preview, listSubscriptions: async () => [], checkJobs: () => [] });
   return { channels, preview };
 }
 
-async function recognize(url: unknown, channels: SubscriptionCollection, sources: SourceRegistry = PRODUCT_SOURCES, intent?: string) {
-  const app = await createHttpApp({ sources, subscriptions: [channels] });
+async function recognize(url: unknown, channels: SubscriptionServiceView, sources: SourceRegistry = PRODUCT_SOURCES, intent?: string) {
+  const app = await createHttpApp({ sources, subscriptions: subscriptionRegistry([channels], sources) });
   const payload = { ...(url === undefined ? {} : { url }), ...(intent === undefined ? {} : { intent }) };
   const response = await app.inject({ method: 'POST', url: '/api/url-recognitions', payload });
   await app.close();
@@ -169,7 +170,7 @@ describe('URL recognition (T-02 to T-05)', () => {
     const preview = vi.fn(async (): Promise<SubscriptionPreview> => {
       throw new CollectorError('invalid_subscription', '這個網址沒有 RSS feed。');
     });
-    const feeds = { type: 'rss', preview, listSubscriptions: async () => [], checkJobs: () => [] } as unknown as SubscriptionCollection;
+    const feeds = subscriptionCollection('rss', { preview, listSubscriptions: async () => [], checkJobs: () => [] });
     const recognition = (await recognize(input, feeds, PRODUCT_SOURCES, 'subscribe')).json().recognition;
 
     expect(preview).toHaveBeenCalledWith(resolved, expect.any(AbortSignal));
@@ -181,7 +182,7 @@ describe('URL recognition (T-02 to T-05)', () => {
     const preview = vi.fn(async (): Promise<SubscriptionPreview> => ({
       type: 'rss', target, subscription: null, settings: { intervalMinutes: 60, backfillDays: 30, backfillMaxItems: 10, documentStatus: 'published' }, autoCollection: true,
     }));
-    const feeds = { type: 'rss', preview, listSubscriptions: async () => [], checkJobs: () => [] } as unknown as SubscriptionCollection;
+    const feeds = subscriptionCollection('rss', { preview, listSubscriptions: async () => [], checkJobs: () => [] });
     const recognition = (await recognize('https://example.com/', feeds, PRODUCT_SOURCES, 'subscribe')).json().recognition;
 
     expect(recognition).toMatchObject({

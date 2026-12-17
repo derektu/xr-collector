@@ -209,13 +209,13 @@ describe('comment rule', () => {
   });
 
   it('treats a file a module entry re-exports as public', async () => {
-    expect(await lintFixture('doc-comments.ts', 'src/domain/jobs/subscription-port.ts')).toHaveLength(5);
+    expect(await lintFixture('doc-comments.ts', 'src/domain/jobs/job-executor.ts')).toHaveLength(5);
   });
 
   it('finds the public files whatever folder ESLint runs from', async () => {
     const fromSrc = new ESLint({ cwd: path.join(repoRoot, 'src') });
     const code = readFileSync(path.join(fixtures, 'doc-comments.ts'), 'utf8');
-    const [result] = await fromSrc.lintText(code, { filePath: path.join(repoRoot, 'src/domain/jobs/subscription-port.ts') });
+    const [result] = await fromSrc.lintText(code, { filePath: path.join(repoRoot, 'src/domain/jobs/job-executor.ts') });
     expect(result?.messages).toHaveLength(5);
   });
 

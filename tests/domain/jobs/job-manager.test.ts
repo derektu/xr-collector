@@ -111,19 +111,24 @@ function setup(options: { limits?: Partial<JobLimits>; records?: JobRecords; sto
   const records = options.records ?? memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog() });
   const store = options.store ?? records.jobs;
   let sequence = 0;
+  const plugins = [youtubePlugin(source)];
+  const documents = new Collector(vault, search, { log: recordingLog() });
   const manager = createJobManager({
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
-    vaultPath: VAULT, vaultId: VAULT_ID, store, plugins: [youtubePlugin(source)], documents: new Collector(vault, search, { log: recordingLog() }), subscriptions: subs,
+    vaultPath: VAULT, vaultId: VAULT_ID, store, plugins, documents,
     ...(options.limits ? { limits: options.limits } : {}),
-    ...(options.recentTargets ? { recentTarget: (type: string, url: string) => options.recentTargets!.get(type, url) } : {}),
     createId: () => `job-${++sequence}`,
   });
-  subs.attach(manager);
+  subs.attach(manager, {
+    plugins,
+    documents,
+    ...(options.recentTargets ? { recentTarget: (type: string, url: string) => options.recentTargets!.get(type, url) } : {}),
+  });
   const collect = (target: SubscriptionTarget) => {
     const subscribed = subs.get('youtube', target.id)
       ?? subs.add('youtube', target, { settings: { intervalMinutes: 30, backfillDays: 60, backfillMaxItems: 50, documentStatus: 'published' } });
-    return manager.submitCheck('youtube', subscribed, 'manual');
+    return subs.submitCheck('youtube', subscribed, 'manual');
   };
   return { manager, vault, subs, source, search, store, records, collect };
 }
@@ -172,7 +177,7 @@ describe('JobManager', () => {
     const { manager, source } = setup();
     const id = videoId(3);
     const first = await manager.submitItem('youtube', watchUrl(id));
-    const repeated = await manager.submit('youtube', `https://youtu.be/${id}`);
+    const repeated = await manager.submitItem('youtube', `https://youtu.be/${id}`);
     expect(repeated).toMatchObject({ deduplicated: true, job: { id: first.job.id } });
 
     await source.holds.reach([id]);
@@ -260,16 +265,17 @@ describe('JobManager', () => {
   it('adds a resolved channel and starts its collection as a follow-up job', async () => {
     const { manager, source, subs } = setup();
     source.holdCaptures = false;
-    const added = await manager.submit('youtube', '@sample');
+    const added = await subs.submitAdd('youtube', '@sample');
     expect(added.job).toMatchObject({ kind: 'youtube.channel-add', source: { id: null, url: 'https://www.youtube.com/@sample' } });
     const job = await manager.whenSettled(added.job.id);
     expect(job).toMatchObject({ state: 'completed', result: { outcome: 'created' } });
-    const [subscribed] = subs.of('subscribed');
-    expect(subs.of('subscribed')).toEqual([{ kind: 'subscribed', type: 'youtube', id: 'UCsamplexxxxxxxxxxxxxxxx', outcome: 'created' }]);
-    expect(subs.get('youtube', subscribed!.id)?.settings).toEqual({ intervalMinutes: 30, backfillDays: 30, backfillMaxItems: 10, documentStatus: 'published' });
+    const subscriptionId = job.result!.subscriptionId!;
+    expect(subscriptionId).toBe('UCsamplexxxxxxxxxxxxxxxx');
+    expect(subs.events).toContainEqual(expect.objectContaining({ eventType: 'subscription.added', subscriptionId }));
+    expect(subs.get('youtube', subscriptionId)?.settings).toEqual({ intervalMinutes: 30, backfillDays: 30, backfillMaxItems: 10, documentStatus: 'published' });
     const followUp = await manager.whenSettled(job.result!.followUpJobId!);
-    expect(followUp).toMatchObject({ kind: 'youtube.channel', source: { id: subscribed!.id }, result: { outcome: 'empty' } });
-    expect(subs.of('checked')).toEqual([expect.objectContaining({ id: subscribed!.id, candidates: [], collecting: [] })]);
+    expect(followUp).toMatchObject({ kind: 'youtube.channel', source: { id: subscriptionId }, result: { outcome: 'empty' } });
+    expect(subs.get('youtube', subscriptionId)?.lastCheckedAt).toBe(followUp.finishedAt);
   });
 
   it('names a previewed subscription request from acceptance and subscribes to that target after the preview expires', async () => {
@@ -288,11 +294,11 @@ describe('JobManager', () => {
     const previewed = channel('UCpreviewedxxxxxxxxxxxxx', '預覽的頻道');
     recentTargets.remember('youtube', 'https://www.youtube.com/@previewed', previewed);
 
-    const blocker = await manager.submit('youtube', '@blocker');
+    const blocker = await subs.submitAdd('youtube', '@blocker');
     await eventually(() => expect(manager.get(blocker.job.id).phase).toBe('resolve'));
-    const added = await manager.submit('youtube', '@previewed');
+    const added = await subs.submitAdd('youtube', '@previewed');
     expect(added.job).toMatchObject({ state: 'queued', source: { id: null, title: '預覽的頻道' } });
-    expect(manager.subscriptionWork('youtube').adds).toEqual([
+    expect(subs.work('youtube').adds).toEqual([
       expect.objectContaining({ jobId: blocker.job.id, title: null }),
       expect.objectContaining({ jobId: added.job.id, title: '預覽的頻道' }),
     ]);
@@ -308,9 +314,9 @@ describe('JobManager', () => {
   });
 
   it('rejects playlists and unknown addresses before accepting a job', async () => {
-    const { manager } = setup();
-    await expect(manager.submit('youtube', 'https://www.youtube.com/playlist?list=PL123')).rejects.toMatchObject({ code: 'unsupported_url' });
-    await expect(manager.submit('youtube', 'https://example.com/watch?v=abcdefghijk')).rejects.toMatchObject({ code: 'invalid_url' });
+    const { manager, subs } = setup();
+    await expect(subs.submitAdd('youtube', 'https://www.youtube.com/playlist?list=PL123')).rejects.toMatchObject({ code: 'unsupported_url' });
+    await expect(subs.submitAdd('youtube', 'https://example.com/watch?v=abcdefghijk')).rejects.toMatchObject({ code: 'invalid_url' });
     expect(manager.list().jobs).toEqual([]);
   });
 
@@ -327,7 +333,7 @@ describe('JobManager', () => {
     const other = createJobManager({
       log: recordingLog(),
       sources: PRODUCT_SOURCES,
-      vaultPath: '/vaults/b', vaultId: VAULT_ID, store, plugins: [youtubePlugin(source)], documents: new Collector(new MemoryVault(), undefined, { log: recordingLog() }), subscriptions: new SubscriptionRecorder(),
+      vaultPath: '/vaults/b', vaultId: VAULT_ID, store, plugins: [youtubePlugin(source)], documents: new Collector(new MemoryVault(), undefined, { log: recordingLog() }),
     });
     expect(other.list().jobs).toEqual([]);
     expect(() => other.get(first.jobs[0]!.id)).toThrowError(expect.objectContaining({ code: 'job_not_found' }));
@@ -373,14 +379,63 @@ describe('JobManager', () => {
 
     const second = setup({ limits: { discovery: 1 } });
     second.source.resolveChannel = source.resolveChannel;
-    const adding = await second.manager.submit('youtube', '@late');
+    const adding = await second.subs.submitAdd('youtube', '@late');
     await eventually(() => expect(second.manager.get(adding.job.id).phase).toBe('resolve'));
     const closingSecond = second.manager.close();
     releaseResolve();
     await closingSecond;
     expect(second.manager.get(adding.job.id)).toMatchObject({ state: 'interrupted', error: { code: 'interrupted' } });
     expect(second.subs.subscriptions.size).toBe(0);
-    expect(second.subs.of('subscribed')).toEqual([]);
+    expect(second.subs.events).toEqual([]);
+  });
+
+  it('delegates manual retry to the registered executor and refuses kinds whose executor has no retry handler', async () => {
+    const { manager } = setup();
+    let retriedJobId: string | null = null;
+    manager.registerExecutor('youtube.channel', {
+      lane: 'discovery',
+      classifyFailure: () => 'skip',
+      async execute() { throw new CollectorError('capture_failed', '暫時失敗。'); },
+      retry: (job, enqueue) => {
+        retriedJobId = job.id;
+        return enqueue({
+          kind: 'youtube.channel',
+          type: 'youtube',
+          source: job.source,
+          parentId: null,
+          scope: { trigger: 'manual' },
+          retryOf: job.id,
+        });
+      },
+    });
+    const failed = await manager.whenSettled((await manager.submitJob({
+      kind: 'youtube.channel',
+      type: 'youtube',
+      source: { id: 'UC-retry-delegate', url: 'https://www.youtube.com/channel/UC-retry-delegate/videos', title: '委託重試' },
+      parentId: null,
+      scope: { trigger: 'scheduled' },
+    })).job.id);
+    expect(failed.state).toBe('failed');
+
+    const retried = await manager.retry(failed.id);
+    expect(retriedJobId).toBe(failed.id);
+    expect(retried.job).toMatchObject({ retryOf: failed.id, scope: { trigger: 'manual' } });
+    await manager.whenSettled(retried.job.id);
+
+    manager.registerExecutor('youtube.channel', {
+      lane: 'discovery',
+      classifyFailure: () => 'skip',
+      async execute() { throw new CollectorError('capture_failed', '不可重試。'); },
+    });
+    const nonRetryable = await manager.whenSettled((await manager.submitJob({
+      kind: 'youtube.channel',
+      type: 'youtube',
+      source: { id: 'UC-no-retry', url: 'https://www.youtube.com/channel/UC-no-retry/videos', title: '無重試' },
+      parentId: null,
+      scope: { trigger: 'manual' },
+    })).job.id);
+    await expect(manager.retry(nonRetryable.id)).rejects.toMatchObject({ code: 'job_not_retryable' });
+    await manager.close();
   });
 });
 

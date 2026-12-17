@@ -1,7 +1,7 @@
 // Broken, subscriptions miscount failed checks or failed items, pause when they should not, or keep
 // leaving out items that came back into range.
 import { describe, expect, it } from 'vitest';
-import type { CheckEnd } from '../../../src/domain/jobs/index.js';
+import type { CheckEnd } from '../../../src/domain/subscriptions/subscription-work.js';
 import {
   excludedItems,
   progressAfterCheck,
@@ -31,7 +31,10 @@ function record(patch: Partial<SubscriptionRecord> = {}): SubscriptionRecord {
 const failures = (count: number, since: string): CheckFailures => ({ count, since, error: gone });
 const failed = (key: string, attempts: number, skipped = false): ItemFailureEntry =>
   ({ [KEY]: key, title: key, attempts, errorCode: 'capture_failed', failedAt: at(0), skipped });
-const ended = (ms: number, end: Partial<CheckEnd> = {}): CheckEnd => ({ at: at(ms), error: gone, failureClass: 'skip', counted: true, ...end });
+const ended = (ms: number, end: Partial<Extract<CheckEnd, { ok: false }>> = {}): CheckEnd => ({
+  at: at(ms), ok: false, error: gone, failureClass: 'skip', counted: true, ...end,
+});
+const okEnd = (ms: number, counted = true): CheckEnd => ({ at: at(ms), ok: true, counted });
 
 describe('progressAfterCheckEnd', () => {
   it.each<[string, Partial<SubscriptionRecord>, CheckEnd, Partial<SubscriptionRecord> | null]>([
@@ -39,13 +42,13 @@ describe('progressAfterCheckEnd', () => {
       { lastCheckedAt: at(10 * MINUTE), checkFailures: failures(1, at(10 * MINUTE)) }],
     ['keeps counting from the first failure in a row', { checkFailures: failures(2, at(0)) }, ended(10 * MINUTE),
       { lastCheckedAt: at(10 * MINUTE), checkFailures: failures(3, at(0)) }],
-    ['clears the failures on a success', { checkFailures: failures(3, at(0)) }, ended(10 * MINUTE, { error: null, failureClass: null }),
+    ['clears the failures on a success', { checkFailures: failures(3, at(0)) }, okEnd(10 * MINUTE),
       { lastCheckedAt: at(10 * MINUTE), checkFailures: null }],
     ['records only the time of a check end that needs a new sign-in', { checkFailures: failures(1, at(0)) },
       ended(10 * MINUTE, { failureClass: 'login_required' }), { lastCheckedAt: at(10 * MINUTE) }],
     ['records only the time of a check end that says nothing about the listing', { checkFailures: failures(1, at(0)) },
       ended(10 * MINUTE, { counted: false }), { lastCheckedAt: at(10 * MINUTE) }],
-    ['keeps a later check time', { lastCheckedAt: at(20 * MINUTE) }, ended(10 * MINUTE, { error: null, failureClass: null }), null],
+    ['keeps a later check time', { lastCheckedAt: at(20 * MINUTE) }, okEnd(10 * MINUTE), null],
   ])('%s', (_case, current, end, patch) => {
     expect(progressAfterCheckEnd(record(current), end)).toEqual({ patch, autoPaused: null });
   });

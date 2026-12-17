@@ -4,6 +4,7 @@ export const ACTIVE: ReadonlySet<JobState> = new Set(['queued', 'running']);
 
 export interface CheckItemsHost {
   unfinished(id: string): CollectionJob | undefined;
+  isRunning(id: string): boolean;
   update(job: CollectionJob, patch: Partial<CollectionJob>): void;
   complete(check: CollectionJob, result: JobResult): void;
 }
@@ -60,7 +61,7 @@ export class CheckItems {
     if (!job.items) return job;
     return {
       ...job,
-      items: job.items.map((item) => item.state === 'queued' && item.jobId && this.host.unfinished(item.jobId)?.state === 'running'
+      items: job.items.map((item) => item.state === 'queued' && item.jobId && this.host.isRunning(item.jobId)
         ? { ...item, state: 'running' } : item),
     };
   }

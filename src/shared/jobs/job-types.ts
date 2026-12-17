@@ -1,5 +1,15 @@
 import type { DocumentSourceType, DocumentStatus } from '../documents/document-types.js';
-import type { SubscriptionSettings, WorkStatus } from '../subscriptions/subscription-types.js';
+import type { SubscriptionSettings } from '../subscriptions/subscription-types.js';
+
+export type RetryCause =
+  | { reason: 'rate_limited' }
+  | { reason: 'failed'; error: JobError; attempt: number; maxAttempts: number };
+
+export type WorkStatus =
+  | { state: 'queued' }
+  | { state: 'checking' }
+  | { state: 'downloading' }
+  | { state: 'retrying'; at: string; cause: RetryCause };
 
 export type ChannelJobTrigger = 'subscribe' | 'resume' | 'scheduled' | 'manual';
 

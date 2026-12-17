@@ -1,8 +1,19 @@
 import type { SourceDeclarations } from '../sources/source-registry.js';
-import type { ChannelJobTrigger, CollectionJob, JobProgress, JobRole } from './job-types.js';
+import type { ChannelJobTrigger, CollectionJob, JobProgress, JobRole, JobView } from './job-types.js';
 import type { JobEvent } from '../activity/activity-types.js';
 
+export const INTERRUPTED_REPEATEDLY = 'interrupted_repeatedly';
+
 export type RoleJob = Pick<CollectionJob, 'kind' | 'source' | 'parentId' | 'scope' | 'progress' | 'result'>;
+
+export function jobView(job: CollectionJob): JobView {
+  const { checkpoint: _checkpoint, ...view } = job;
+  return view;
+}
+
+export function isRole(sources: SourceDeclarations, job: CollectionJob, type: string, role: JobRole): boolean {
+  return job.source.type === type && roleOf(sources, job) === role;
+}
 
 /**
  * A job as its role sees it. `subscriptionId` of a check is the subscription it checks; of a

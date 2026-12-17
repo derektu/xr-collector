@@ -1,39 +1,29 @@
-import type { SubscriptionPatch, SubscriptionStore } from './subscription-store.js';
-import type { SubscriptionRemoval } from './subscription-files.js';
-import { checkPlan } from './candidates.js';
-import {
-  excludedItems,
-  progressAfterCheck,
-  progressAfterCheckEnd,
-  progressAfterItemCollected,
-  progressAfterItemFailed,
-  progressAfterItemOutOfRange,
-  type FailedItem,
-} from './collection-progress.js';
-import { checkAfter, nextCheckAfterDispatch, nextCheckAfterIntervalChange, plannedCheck, type DispatchTrigger } from './check-times.js';
-import { subscriptionList } from './subscription-list.js';
-import type { CheckEnd, CheckPlan, CheckReport, SubscribeResult } from '../jobs/index.js';
-import type { SubscriptionJobs } from './subscription-jobs.js';
 import type { VaultEventRecorder } from '../../shared/activity/activity-types.js';
-import type { SourceRegistry } from '../../shared/sources/source-registry.js';
-import type {
-  FailureClass, ItemDeclaration, SubscriptionDefinition, SubscriptionTarget, UrlCollectionDefinition,
-} from '../../shared/sources/source-contract.js';
-import { CollectorError } from '../../shared/lib/collector-error.js';
-import { backgroundTimers, type Timers } from '../../shared/lib/time.js';
-import type { JobView, JobError, JobSubmission, SkipReason } from '../../shared/jobs/job-types.js';
 import type { DocumentMetadata } from '../../shared/documents/document-types.js';
 import type { PublisherCounts } from '../../shared/documents/document-vault.js';
+import type { JobSubmission, JobView } from '../../shared/jobs/job-types.js';
+import { CollectorError } from '../../shared/lib/collector-error.js';
+import { backgroundTimers, type Timers } from '../../shared/lib/time.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
 import type {
-  CheckFailures,
-  ItemFailureEntry,
+  SubscriptionDefinition,
+  SubscriptionTarget,
+  UrlCollectionDefinition,
+} from '../../shared/sources/source-contract.js';
+import type { SourceRegistry } from '../../shared/sources/source-registry.js';
+import type {
   PendingSubscription,
   Subscription,
   SubscriptionPreview,
   SubscriptionRecord,
   SubscriptionSettings,
 } from '../../shared/subscriptions/subscription-types.js';
+import { checkAfter, nextCheckAfterIntervalChange, plannedCheck, type DispatchTrigger } from './check-times.js';
+import type { SubscriptionRemoval } from './subscription-files.js';
+import type { SubscriptionCoordinator } from './subscription-jobs.js';
+import { subscriptionList } from './subscription-list.js';
+import type { SubscriptionPatch, SubscriptionStore } from './subscription-store.js';
+import { requireCheckable, subscriptionNotFound, subscriptionSubject } from './subscription-work.js';
 
 export const PREVIEW_TIMEOUT_MS = 60_000;
 
@@ -54,7 +44,6 @@ export interface SubscriptionServiceOptions {
   documents: PublisherCounts;
   deleteDocument?: (id: string) => Promise<unknown>;
   loginRequired?: (subscription: SubscriptionRecord) => boolean;
-  onAutoPaused?: (subscription: SubscriptionRecord) => void | Promise<void>;
   now?: () => Date;
   timers?: Timers;
 }
@@ -76,19 +65,17 @@ export interface EnabledResult {
 
 export class SubscriptionService {
   private readonly now: () => Date;
-  private readonly item: ItemDeclaration;
   private readonly collection: UrlCollectionDefinition<SubscriptionSettings>;
   private readonly subscription: SubscriptionDefinition<SubscriptionSettings>;
 
   constructor(
     readonly type: string,
     private readonly store: SubscriptionStore,
-    private readonly jobs: SubscriptionJobs,
+    private readonly coordinator: SubscriptionCoordinator,
     private readonly options: SubscriptionServiceOptions,
   ) {
     this.now = options.now ?? (() => new Date());
-    const { item, urlCollection } = options.sources.requireSubscribing(type);
-    this.item = item;
+    const { urlCollection } = options.sources.requireSubscribing(type);
     this.collection = urlCollection;
     this.subscription = urlCollection.subscription;
   }
@@ -103,14 +90,14 @@ export class SubscriptionService {
     ]);
     return subscriptionList({
       type: this.type, records, publishers: counts, autoCheck, now: this.now(),
-      work: this.jobs.subscriptionWork(this.type).subscriptions,
+      work: this.coordinator.work().subscriptions,
       loginRequired: (record) => this.options.loginRequired?.(record) ?? false,
     });
   }
 
   async pendingSubscriptions(): Promise<PendingSubscription[]> {
     const subscribed = new Set((await this.store.list()).map((record) => record.id));
-    return this.jobs.subscriptionWork(this.type).adds
+    return this.coordinator.work().adds
       .filter((entry) => !entry.targetId || !subscribed.has(entry.targetId))
       .map(({ jobId, url, title, status }) => ({
         type: this.type, jobId, url, title,
@@ -123,7 +110,7 @@ export class SubscriptionService {
   }
 
   checkJobs(id: string): JobView[] {
-    return this.jobs.checkJobs(this.type).get(id) ?? [];
+    return this.coordinator.checkJobs().get(id) ?? [];
   }
 
   /** Resolves the target of `url`; `cancel` abandons the lookup, including a request still waiting for its channel. */
@@ -149,7 +136,7 @@ export class SubscriptionService {
 
   async add(inputUrl: string, settings: Partial<SubscriptionSettings> = {}): Promise<JobSubmission> {
     this.subscription.parseSettingsPatch(settings, { allowEmpty: true });
-    return this.jobs.submitSubscriptionAdd(this.type, inputUrl, { ...this.subscription.defaults, ...settings } as SubscriptionSettings);
+    return this.coordinator.submitAdd(inputUrl, { ...this.subscription.defaults, ...settings } as SubscriptionSettings);
   }
 
   async updateSettings(id: string, patch: Partial<SubscriptionSettings>): Promise<SubscriptionRecord> {
@@ -159,8 +146,12 @@ export class SubscriptionService {
       const current = records.find((candidate) => candidate.id === id);
       return new Map(current ? [[id, settingsPatch(current, { ...current.settings, ...patch } as SubscriptionSettings, now)]] : []);
     });
-    if (!record) throw this.notFound();
-    this.options.recordEvent({ eventType: 'subscription.settings_updated', message: `已更新「${record.title}」的收集設定。`, ...this.subject(id, record.title) });
+    if (!record) throw subscriptionNotFound(this.options.sources, this.type);
+    this.options.recordEvent({
+      eventType: 'subscription.settings_updated',
+      message: `已更新「${record.title}」的收集設定。`,
+      ...subscriptionSubject(this.type, id, record.title),
+    });
     return record;
   }
 
@@ -175,11 +166,12 @@ export class SubscriptionService {
         .filter((record) => record.id !== id)
         .map((record) => [record.id, settingsPatch(record, settings, now)] as const));
     });
-    if (!source) throw this.notFound();
+    if (!source) throw subscriptionNotFound(this.options.sources, this.type);
     const paused = updated.filter((record) => !record.enabled).length;
     this.options.recordEvent({
       eventType: 'subscription.settings_applied',
-      message: `已把「${source.title}」的收集設定套用到其他 ${updated.length} 個 ${this.options.sources.subscriptionKindLabel(this.type)}。`, ...this.subject(id, source.title),
+      message: `已把「${source.title}」的收集設定套用到其他 ${updated.length} 個 ${this.options.sources.subscriptionKindLabel(this.type)}。`,
+      ...subscriptionSubject(this.type, id, source.title),
     });
     return { updated: updated.length, paused };
   }
@@ -194,13 +186,17 @@ export class SubscriptionService {
 
   async setEnabled(id: string, enabled: boolean): Promise<EnabledResult> {
     const current = await this.store.get(id);
-    if (!current) throw this.notFound();
+    if (!current) throw subscriptionNotFound(this.options.sources, this.type);
     if (current.enabled === enabled) return { subscription: current, submission: null };
     if (!enabled) {
       const record = await this.store.update(id, { enabled: false, nextCheckAt: null, autoPausedAt: null });
-      if (!record) throw this.notFound();
-      this.jobs.stopSubscription(this.type, id, 'subscription_paused');
-      this.options.recordEvent({ eventType: 'subscription.paused', message: `已暫停「${record.title}」。`, ...this.subject(id, record.title) });
+      if (!record) throw subscriptionNotFound(this.options.sources, this.type);
+      this.coordinator.stopSubscription(id, 'subscription_paused');
+      this.options.recordEvent({
+        eventType: 'subscription.paused',
+        message: `已暫停「${record.title}」。`,
+        ...subscriptionSubject(this.type, id, record.title),
+      });
       return { subscription: record, submission: null };
     }
     const now = this.now();
@@ -208,9 +204,13 @@ export class SubscriptionService {
       enabled: true, checkFailures: null, autoPausedAt: null,
       lastDispatchedAt: now.toISOString(), nextCheckAt: checkAfter(now, current.settings.intervalMinutes).toISOString(),
     });
-    if (!record) throw this.notFound();
-    this.options.recordEvent({ eventType: 'subscription.resumed', message: `已恢復「${record.title}」。`, ...this.subject(id, record.title) });
-    const submission = await this.jobs.submitCheck(this.type, record, 'resume');
+    if (!record) throw subscriptionNotFound(this.options.sources, this.type);
+    this.options.recordEvent({
+      eventType: 'subscription.resumed',
+      message: `已恢復「${record.title}」。`,
+      ...subscriptionSubject(this.type, id, record.title),
+    });
+    const submission = await this.coordinator.submitCheck(record, 'resume');
     return { subscription: record, submission };
   }
 
@@ -219,8 +219,8 @@ export class SubscriptionService {
     const deleteDocument = this.options.deleteDocument;
     if (removing === 'delete' && !deleteDocument) throw new CollectorError('invalid_request', '這個知識庫不支援刪除文件。');
     const record = await this.store.get(id);
-    if (!record || !(await this.store.remove(id))) throw this.notFound();
-    this.jobs.stopSubscription(this.type, id, 'subscription_removed');
+    if (!record || !(await this.store.remove(id))) throw subscriptionNotFound(this.options.sources, this.type);
+    this.coordinator.stopSubscription(id, 'subscription_removed');
     let deleted = 0;
     let failed = 0;
     let incomplete = false;
@@ -243,18 +243,14 @@ export class SubscriptionService {
         : `已移除「${record.title}」，並刪除 ${deleted} 份文件。`;
     this.options.recordEvent({
       severity: failed > 0 ? 'warning' : 'info', eventType: 'subscription.removed', message,
-      ...this.subject(id, record.title),
+      ...subscriptionSubject(this.type, id, record.title),
     });
     return { documentsKept: kept, documentsDeleted: deleted, documentsFailed: failed };
   }
 
-  private async subscriptionDocuments(id: string): Promise<DocumentMetadata[]> {
-    return this.options.documents.publisherDocuments(this.type, id);
-  }
-
   async checkable(ids: readonly string[]): Promise<SubscriptionRecord[]> {
     const all = await this.store.list();
-    return [...new Set(ids)].map((id) => this.requireCheckable(all.find((candidate) => candidate.id === id)));
+    return [...new Set(ids)].map((id) => requireCheckable(this.options.sources, this.type, all.find((candidate) => candidate.id === id)));
   }
 
   async startRun(request: StartRunRequest): Promise<JobSubmission[]> {
@@ -271,142 +267,17 @@ export class SubscriptionService {
       if (request.trigger === 'scheduled') return [];
       throw new CollectorError('invalid_request', '沒有可檢查的訂閱。');
     }
-    return this.dispatch(selected, request.trigger);
+    return this.coordinator.dispatchChecks(selected, request.trigger);
   }
 
-  private async dispatch(selected: readonly SubscriptionRecord[], trigger: StartRunRequest['trigger']): Promise<JobSubmission[]> {
-    const now = this.now();
-    const submissions: JobSubmission[] = [];
-    for (const record of selected) {
-      submissions.push(await this.jobs.submitCheck(this.type, record, trigger));
-    }
-    await this.recordDispatch(selected.map((record) => record.id), trigger, now);
-    return submissions;
-  }
-
-  private async recordDispatch(dispatchedIds: readonly string[], trigger: StartRunRequest['trigger'], now: Date): Promise<void> {
-    const ids = new Set(dispatchedIds);
-    await this.store.updateWith((records) => new Map(records
-      .filter((record) => ids.has(record.id) && record.enabled)
-      .map((record) => [record.id, {
-        lastDispatchedAt: now.toISOString(), nextCheckAt: nextCheckAfterDispatch(record, trigger, now).toISOString(),
-      }] as const)));
-  }
-
-  private requireCheckable(record: SubscriptionRecord | null | undefined): SubscriptionRecord {
-    if (!record) throw this.notFound();
-    if (!record.enabled) throw new CollectorError('subscription_paused', `「${record.title}」已暫停，請先恢復訂閱。`);
-    return record;
-  }
-
-  async stopped(id: string): Promise<SkipReason | null> {
-    return stoppedReason(await this.store.get(id));
-  }
-
-  async checkNow(id: string): Promise<JobSubmission> {
-    const record = this.requireCheckable(await this.store.get(id));
-    const now = this.now();
-    const submission = await this.jobs.submitCheck(this.type, record, 'manual');
-    await this.recordDispatch([record.id], 'manual', now);
-    return submission;
-  }
-
-  async planCheck(id: string, at: Date): Promise<CheckPlan | { stopped: SkipReason }> {
-    const record = await this.store.get(id);
-    if (!record?.enabled) return { stopped: record ? 'subscription_paused' : 'subscription_removed' };
-    const range = this.subscription.checkRange(record.settings, at);
-    return checkPlan(record, range, excludedItems(record, this.keyField, range.since.toISOString()), record.settings.documentStatus);
-  }
-
-  async checked(id: string, report: CheckReport): Promise<SkipReason | null> {
-    const record = await this.updateProgress(id, (current) => progressAfterCheck(current, this.keyField, report));
-    return stoppedReason(record ?? await this.store.get(id));
-  }
-
-  async checkEnded(id: string, end: CheckEnd): Promise<void> {
-    let paused: CheckFailures | null | undefined;
-    const record = await this.updateProgress(id, (current) => {
-      const progress = progressAfterCheckEnd(current, end);
-      paused = progress.autoPaused;
-      return progress.patch;
-    });
-    if (!paused || !record) return;
-    this.jobs.stopSubscription(this.type, id, 'subscription_paused');
-    this.options.recordEvent({
-      eventType: 'subscription.auto_paused',
-      message: `「${record.title}」連續 ${paused.count} 次檢查失敗，已自動暫停：${paused.error.message}`,
-      errorCode: paused.error.code, ...this.subject(id, record.title),
-    });
-    try { await this.options.onAutoPaused?.(record); }
-    catch (error) { this.options.log.write({ level: 'warn', source: 'subscriptions', message: 'Unable to send auto-pause notification', error }); }
-  }
-
-  async itemCollected(id: string, itemKey: string): Promise<void> {
-    await this.updateProgress(id, (current) => progressAfterItemCollected(current, this.keyField, itemKey));
-  }
-
-  async itemFailed(id: string, item: FailedItem, error: JobError, failureClass: FailureClass): Promise<ItemFailureEntry | null> {
-    let recorded: ItemFailureEntry | null = null;
-    await this.updateProgress(id, (current) => {
-      const failure = progressAfterItemFailed(current, item, error, failureClass, {
-        keyField: this.keyField, now: this.now(), keepsUrl: !this.item.urlForKey,
-      });
-      recorded = failure?.entry ?? null;
-      return failure?.patch ?? null;
-    });
-    return recorded;
-  }
-
-  async itemOutOfRange(id: string, itemKey: string, before: string): Promise<void> {
-    await this.updateProgress(id, (current) => progressAfterItemOutOfRange(current, this.keyField, itemKey, before));
-  }
-
-  async subscribe(target: SubscriptionTarget, settings: SubscriptionSettings): Promise<SubscribeResult> {
-    const existing = await this.store.get(target.id);
-    if (existing) return { subscription: existing, outcome: 'existing', check: null };
-    const now = this.now();
-    const subscription = await this.store.add({
-      id: target.id, title: target.title, url: target.url, enabled: true, addedAt: now.toISOString(), updatedAt: now.toISOString(), lastCheckedAt: null,
-      checkFailures: null, autoPausedAt: null,
-      settings: { ...settings }, lastDispatchedAt: now.toISOString(), nextCheckAt: checkAfter(now, settings.intervalMinutes).toISOString(),
-    });
-    this.options.recordEvent({ eventType: 'subscription.added', message: `已訂閱「${subscription.title}」。`, ...this.subject(subscription.id, subscription.title) });
-    const check = await this.jobs.submitCheck(this.type, subscription, 'subscribe');
-    return { subscription, outcome: 'created', check };
-  }
-
-  private async updateProgress(
-    id: string, change: (current: SubscriptionRecord) => SubscriptionPatch | null,
-  ): Promise<SubscriptionRecord | undefined> {
-    const [record] = await this.store.updateWith((records) => {
-      const current = records.find((candidate) => candidate.id === id);
-      const patch = current ? change(current) : null;
-      return new Map(patch ? [[id, patch]] : []);
-    });
-    return record;
-  }
-
-  private get keyField(): string {
-    return this.subscription.storage.outOfRangeKeyField;
-  }
-
-  private notFound(): CollectorError {
-    return new CollectorError('subscription_not_found', `找不到這個 ${this.options.sources.subscriptionKindLabel(this.type)}訂閱。`);
-  }
-
-  private subject(id: string, title: string): { sourceType: string; sourceId: string; sourceTitle: string; subscriptionId: string; namesSource: true } {
-    return { sourceType: this.type, sourceId: id, sourceTitle: title, subscriptionId: id, namesSource: true };
+  private async subscriptionDocuments(id: string): Promise<DocumentMetadata[]> {
+    return this.options.documents.publisherDocuments(this.type, id);
   }
 }
 
 function settingsPatch(record: SubscriptionRecord, settings: SubscriptionSettings, now: Date): SubscriptionPatch {
   const next = nextCheckAfterIntervalChange(record, settings.intervalMinutes, now);
   return { settings: { ...settings }, ...(next ? { nextCheckAt: next.toISOString() } : {}) };
-}
-
-function stoppedReason(record: SubscriptionRecord | null | undefined): SkipReason | null {
-  if (!record) return 'subscription_removed';
-  return record.enabled ? null : 'subscription_paused';
 }
 
 async function deleteQuietly(

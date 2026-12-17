@@ -3,9 +3,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SubscriptionJobCoordinator } from '../../../src/domain/subscriptions/subscription-job-coordinator.js';
 import { SubscriptionService } from '../../../src/domain/subscriptions/subscription-service.js';
-import { SubscriptionServices } from '../../../src/domain/subscriptions/subscription-services.js';
-import { forwardingPort } from '../../../src/domain/jobs/subscription-port.js';
 import { CollectionScheduler, type ScheduleStore, type StoredSchedule } from '../../../src/domain/subscriptions/scheduler.js';
 import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
 import { Collector } from '../../../src/domain/vault/documents/collector.js';
@@ -52,10 +51,11 @@ async function world(schedule: StoredSchedule = { enabled: true }, pause?: Colle
   const documents = new MemoryDocuments(now);
   const channelStore = new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube');
   const collector = new Collector(documents, undefined, { log: recordingLog() });
+  const plugin = youtubePlugin(source);
   const jobs: JobManager = createJobManager({
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
-    vaultPath: root, vaultId: 'vault-id', store: memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog(), now }).jobs, plugins: [youtubePlugin(source)], documents: collector, subscriptions: forwardingPort(() => new SubscriptionServices(PRODUCT_SOURCES, [channels])), now,
+    vaultPath: root, vaultId: 'vault-id', store: memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog(), now }).jobs, plugins: [plugin], documents: collector, now,
     limits: { discovery: 2, capture: 4 }, retry: { maxAttempts: 1 }, ...(pause ? { pause } : {}), ...(connectivity ? { connectivity } : {}),
   });
   const scheduleStore = new MemoryScheduleStore(schedule);
@@ -63,10 +63,24 @@ async function world(schedule: StoredSchedule = { enabled: true }, pause?: Colle
   const eventRecords: Array<{ eventType: string; severity: string }> = [];
   let scheduler!: CollectionScheduler;
   const vaultEvents: string[] = [];
-  const channels = new SubscriptionService('youtube', channelStore, jobs, {
+  const recordEvent = (entry: { eventType: string }) => { vaultEvents.push(entry.eventType); };
+  const coordinator = new SubscriptionJobCoordinator({
+    type: 'youtube',
+    sources: PRODUCT_SOURCES,
+    store: channelStore,
+    jobs,
+    log: recordingLog(),
+    recordEvent,
+    resolveTarget: (url, context) => plugin.urlCollection.subscription.resolveTarget(url, context),
+    listSubscriptionItems: (target, context) => plugin.urlCollection.subscription.listSubscriptionItems(target, context),
+    isKnownDocument: (key) => collector.isKnown({ sourceType: 'youtube', sourceId: key }),
+    now,
+  });
+  coordinator.attach();
+  const channels = new SubscriptionService('youtube', channelStore, coordinator, {
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
-    recordEvent: (entry) => vaultEvents.push(entry.eventType),
+    recordEvent,
     autoCollection: () => scheduler.isEnabled(), resolveTarget: (url) => source.resolveChannel(url), documents: collector, now,
   });
   scheduler = new CollectionScheduler([channels], scheduleStore, {

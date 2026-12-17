@@ -5,7 +5,7 @@
 | 部分 | 程式 |
 | --- | --- |
 | 排程 | `src/domain/subscriptions/scheduler.ts` |
-| 工作的排程、執行與回報 | `src/domain/jobs/job-runner.ts` 依 `job-executor.ts` 介面派工與執行；`src/domain/jobs/job-manager.ts` 提供提交、重試與工作看板；單篇擷取在 `src/domain/sources/item-capture.ts`，訂閱新增與檢查執行器在 `src/domain/jobs/subscription-executors.ts`，由 `src/app/runtime/job-executors.ts` 組裝；回報給訂閱的內容在 `src/domain/jobs/subscription-reports.ts`，活動記錄的文字與嚴重度在 `src/domain/jobs/job-activity.ts` |
+| 工作的排程、執行與通知 | `src/domain/jobs/job-runner.ts` 依 `job-executor.ts` 介面派工、執行與發送 `onBeforeSettle` 結案前通知；`src/domain/jobs/job-manager.ts` 提供泛用提交、條件停止、委派重試與工作看板；單篇擷取在 `src/domain/sources/item-capture.ts`，由 `src/app/runtime/job-executors.ts` 註冊為單篇執行器；訂閱新增與檢查的執行器、進度記帳與自動暫停在 `src/domain/subscriptions/subscription-job-coordinator.ts`（工作事實與結案轉換在 `subscription-work.ts`）；活動記錄的文字與嚴重度在 `src/domain/jobs/job-activity.ts` |
 | 檢查跟隨它的項目（等待、重試、完成） | `src/domain/jobs/check-items.ts` |
 | 去重的工作鍵 | `src/domain/jobs/job-keys.ts` |
 | 佇列與 lane 的順序 | `src/domain/jobs/job-queue.ts` |
@@ -14,9 +14,9 @@
 | 等待條件與其計時器 | `src/domain/jobs/job-waits.ts` |
 | 請求通道與冷卻 | `src/domain/pacing/pacing-gate.ts` |
 | 斷網與睡眠 | `src/domain/jobs/connectivity.ts`、`src/shared/jobs/collection-pause.ts`；桌面版另有 `src/desktop/electron/sleep-watch.ts` |
-| 檢查結束、項目失敗與連續失敗的計入 | `src/domain/subscriptions/collection-progress.ts` 的規則，由 `subscription-service.ts` 讀出、套用、寫回 |
+| 檢查結束、項目失敗與連續失敗的計入 | `src/domain/subscriptions/collection-progress.ts` 的規則，由 `subscription-job-coordinator.ts` 在 `onBeforeSettle` 監聽器中讀出、套用、寫回 |
 | 下次檢查時間 | `src/domain/subscriptions/check-times.ts` |
-| 狀態 | `src/domain/jobs/job-board.ts`（`workStatus`）、`src/domain/subscriptions/subscription-list.ts`（`checkStatus`） |
+| 狀態 | `src/shared/jobs/work-status.ts`（`workStatus`）、`src/domain/subscriptions/subscription-list.ts`（`checkStatus`） |
 
 ## 工作
 
@@ -107,7 +107,7 @@ RSS 的每個 feed 是不同的網站，一個 feed 限流不代表其他 feed �
 
 ## 檢查結束
 
-檢查在所有項目結束後才結束；項目失敗不會讓檢查失敗。工作照實回報項目的失敗與檢查的結束，附上來源類型對錯誤的分類，以及只有工作知道的事：檢查是否被暫停、移除，或因多次中斷而停止接續。哪些失敗計入、計入後如何記錄，由訂閱決定。
+檢查在所有項目結束後才結束；項目失敗不會讓檢查失敗。結案前 `JobRunner` 透過 `onBeforeSettle` 交付工作的結案資訊（結果、包裝前與包裝後的錯誤、失敗分類與停止標記），由 `SubscriptionJobCoordinator` 決定哪些失敗計入訂閱以及如何記錄。
 
 **項目的失敗**記在訂閱上，跨檢查累計：`skip` 或累計到 `MAX_CHECK_ATTEMPTS` 時標為略過，之後的檢查不再嘗試；收集成功或離開收集範圍時清除。等冷卻的限流（`rate_limited` 分類）與需要重新登入不算項目的失敗；RSS 的限流分類為 `retry_next_check`，照常計入。
 

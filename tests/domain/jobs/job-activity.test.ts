@@ -2,9 +2,10 @@
 // floods the default view or drops out of it.
 import { describe, expect, it } from 'vitest';
 import {
-  attemptsExhaustedError, deferredEvent, discoveredEvent, resumedEvent, retryRequestedEvent, retryScheduledEvent, settledEvent,
+  attemptsExhaustedError, deferredEvent, resumedEvent, retryRequestedEvent, retryScheduledEvent, settledEvent,
   startedEvent, type SettledJob, type SourceWords,
 } from '../../../src/domain/jobs/job-activity.js';
+import { discoveredEvent } from '../../../src/domain/subscriptions/subscription-work.js';
 import type { EventSeverity } from '../../../src/shared/activity/activity-types.js';
 import type { JobError, JobProgress, JobResult, JobRole } from '../../../src/shared/jobs/job-types.js';
 

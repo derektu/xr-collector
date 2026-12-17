@@ -1,12 +1,11 @@
 import type {
   CollectionSchedule,
   PendingSubscription,
-  RetryCause,
   SubscriptionEntry,
   SubscriptionCollectionEntry,
   Subscription,
 } from '../../../shared/subscriptions/subscription-types.js';
-import type { JobError, JobView } from '../../../shared/jobs/job-types.js';
+import type { JobError, JobView, RetryCause } from '../../../shared/jobs/job-types.js';
 import type { RecognitionAction, UrlRecognition } from '../../../shared/sources/source-info-types.js';
 import type { SourceDeclarations } from '../../../shared/sources/source-registry.js';
 import { itemCount, itemNoun } from './subscription-presentation.js';

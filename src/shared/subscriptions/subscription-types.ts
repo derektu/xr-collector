@@ -1,7 +1,7 @@
 import type { ActivityCheckSummary } from '../activity/activity-types.js';
 import type { ConnectivityStatus } from '../api/device-types.js';
 import type { DocumentSourceType, DocumentStatus } from '../documents/document-types.js';
-import type { ChannelJobTrigger, JobError } from '../jobs/job-types.js';
+import type { ChannelJobTrigger, JobError, RetryCause } from '../jobs/job-types.js';
 
 export interface SubscriptionRecord {
   id: string;
@@ -54,16 +54,6 @@ export interface OutOfRangeEntry {
 }
 
 export type SubscriptionStatus = 'tracking' | 'collecting' | 'paused' | 'error';
-
-export type RetryCause =
-  | { reason: 'rate_limited' }
-  | { reason: 'failed'; error: JobError; attempt: number; maxAttempts: number };
-
-export type WorkStatus =
-  | { state: 'queued' }
-  | { state: 'checking' }
-  | { state: 'downloading' }
-  | { state: 'retrying'; at: string; cause: RetryCause };
 
 export type SubscriptionCheckStatus =
   | { state: 'queued' }

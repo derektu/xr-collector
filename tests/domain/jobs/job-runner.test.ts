@@ -1,15 +1,15 @@
 // Broken, one large subscription blocks others, duplicate work runs twice, retries or cancellations fail, or interrupted work does not resume.
 import { describe, expect, it } from 'vitest';
-import { ActivityLog } from '../../../src/domain/activity/index.js';
+import { memoryJobRecords } from '../../../src/app/runtime/job-records.js';
 import type { JobExecutor } from '../../../src/domain/jobs/job-executor.js';
-import { JobRunner, type JobLimits, type RetryPolicy } from '../../../src/domain/jobs/job-runner.js';
+import { JobRunner, type JobLimits, type JobSettlement, type RetryPolicy } from '../../../src/domain/jobs/job-runner.js';
 import { JobStore } from '../../../src/domain/jobs/job-store.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import { HeldCaptures } from '../../support/held-captures.js';
 import { recordingLog } from '../../support/log.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';
 import { timersAfter } from '../../support/timers.js';
-import { eventually } from '../../support/wait.js';
+import { eventually, flushMicrotasks } from '../../support/wait.js';
 
 const VAULT_PATH = '/vaults/runner';
 const VAULT_ID = 'vault-runner';
@@ -31,7 +31,8 @@ function makeRunner(options: {
 }) {
   const log = options.log ?? recordingLog();
   const now = options.clock ?? (() => new Date(T0));
-  const store = options.store ?? JobStore.memory(PRODUCT_SOURCES, ActivityLog.memory({ log }), log, now);
+  const records = memoryJobRecords(PRODUCT_SOURCES, { log, now });
+  const store = options.store ?? records.jobs;
   const timers: TimerEntry[] = [];
   let seq = 0;
   const runner = new JobRunner({
@@ -56,7 +57,7 @@ function makeRunner(options: {
       if (!entry.cancelled) entry.run();
     }
   };
-  return { runner, store, log, timers, fireTimers };
+  return { runner, store, records, log, timers, fireTimers };
 }
 
 describe('JobRunner', () => {
@@ -191,7 +192,7 @@ describe('JobRunner', () => {
 
   it('keeps the same deduplication key across close and resume for a custom non-source job kind', async () => {
     const log = recordingLog();
-    const store = JobStore.memory(PRODUCT_SOURCES, ActivityLog.memory({ log }), log, () => new Date(T0));
+    const store = memoryJobRecords(PRODUCT_SOURCES, { log, now: () => new Date(T0) }).jobs;
     const holds = new HeldCaptures();
     let runs = 0;
     const makeCustomExecutor = (): JobExecutor => ({
@@ -380,7 +381,7 @@ describe('JobRunner', () => {
 
   it('resumes known interrupted jobs, honors skipOnResume with children, and warns on unknown kinds', async () => {
     const log = recordingLog();
-    const store = JobStore.memory(PRODUCT_SOURCES, ActivityLog.memory({ log }), log, () => new Date(T0));
+    const store = memoryJobRecords(PRODUCT_SOURCES, { log, now: () => new Date(T0) }).jobs;
     const holds = new HeldCaptures();
 
     const firstParent: JobExecutor = {
@@ -480,5 +481,256 @@ describe('JobRunner', () => {
     expect(second.runner.get(orphanJob.job.id)).toMatchObject({ kind: 'orphan.item', state: 'interrupted' });
     expect(log.records).toContainEqual(expect.objectContaining({ level: 'warn', message: expect.stringContaining('orphan.item') }));
     await second.runner.close();
+  });
+
+  it('holds the dedupe key and keeps whenSettled pending until onBeforeSettle listeners resolve, then releases and settles', async () => {
+    const { runner } = makeRunner({ executors: new Map() });
+    runner.registerExecutor('fake.item', {
+      lane: 'capture',
+      classifyFailure: () => 'skip',
+      async execute() { return { kind: 'completed', result: { outcome: 'created' } }; },
+    });
+
+    let releaseListener!: () => void;
+    let enteredListener!: () => void;
+    const listenerEntered = new Promise<void>((resolve) => { enteredListener = resolve; });
+    const seen: JobSettlement[] = [];
+    const unsubscribe = runner.onBeforeSettle(async (settlement) => {
+      seen.push(settlement);
+      enteredListener();
+      await new Promise<void>((resolve) => { releaseListener = resolve; });
+    });
+
+    const first = await runner.submit({
+      kind: 'fake.item', type: 'fake',
+      source: { id: 'same-key', url: 'https://example.test/same-key', title: 'Same' }, parentId: null,
+    });
+    let settled = false;
+    const settledPromise = runner.whenSettled(first.job.id).then((job) => { settled = true; return job; });
+
+    await listenerEntered;
+    expect(settled).toBe(false);
+    expect(runner.get(first.job.id).state).toBe('running');
+    const duplicate = await runner.submit({
+      kind: 'fake.item', type: 'fake',
+      source: { id: 'same-key', url: 'https://example.test/same-key', title: 'Same' }, parentId: null,
+    });
+    expect(duplicate).toMatchObject({ deduplicated: true, job: { id: first.job.id } });
+
+    releaseListener();
+    const done = await settledPromise;
+    expect(settled).toBe(true);
+    expect(done).toMatchObject({ state: 'completed', result: { outcome: 'created' } });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({ kind: 'completed', stopped: false, finishedAt: done.finishedAt });
+
+    unsubscribe();
+    const next = await runner.submit({
+      kind: 'fake.item', type: 'fake',
+      source: { id: 'same-key', url: 'https://example.test/same-key', title: 'Same' }, parentId: null,
+    });
+    expect(next.deduplicated).toBe(false);
+    await runner.whenSettled(next.job.id);
+    expect(seen).toHaveLength(1);
+    await runner.close();
+  });
+
+  it('passes unwrapped sourceError with retry_next_check on exhausted retries and emits listener events before job.failed', async () => {
+    const { runner, records, fireTimers } = makeRunner({
+      executors: new Map([['fake.item', {
+        lane: 'capture',
+        classifyFailure: () => 'retry_now',
+        async execute() { throw new CollectorError('network_error', '暫時無法連線。'); },
+      }]]),
+      retry: { maxAttempts: 2, delaysMs: [1_000] },
+    });
+
+    const settlements: JobSettlement[] = [];
+    runner.onBeforeSettle((settlement, context) => {
+      settlements.push(settlement);
+      if (settlement.kind === 'failed') {
+        context.emitEvent({
+          eventType: 'subscription.item_failed',
+          errorCode: settlement.sourceError.code,
+          message: settlement.sourceError.message,
+        });
+      }
+    });
+
+    const submitted = await runner.submit({
+      kind: 'fake.item', type: 'fake',
+      source: { id: 'flaky', url: 'https://example.test/flaky', title: 'Flaky' }, parentId: null,
+    });
+    await eventually(() => expect(runner.get(submitted.job.id).retry?.attempts).toBe(1));
+    fireTimers();
+    const failed = await runner.whenSettled(submitted.job.id);
+
+    expect(failed).toMatchObject({ state: 'failed', error: { code: 'network_error', message: '暫時無法連線。（已嘗試 2 次）' } });
+    expect(settlements).toEqual([expect.objectContaining({
+      kind: 'failed',
+      failureClass: 'retry_next_check',
+      sourceError: { code: 'network_error', message: '暫時無法連線。' },
+      error: { code: 'network_error', message: '暫時無法連線。（已嘗試 2 次）' },
+      stopped: false,
+    })]);
+    const types = (await records.views.query({ jobId: submitted.job.id, limit: 20 }, { vaultPath: VAULT_PATH })).events.map((event) => event.eventType);
+    const itemFailedIndex = types.indexOf('subscription.item_failed');
+    const jobFailedIndex = types.indexOf('job.failed');
+    expect(itemFailedIndex).toBeGreaterThanOrEqual(0);
+    expect(jobFailedIndex).toBeGreaterThanOrEqual(0);
+    expect(jobFailedIndex).toBeLessThan(itemFailedIndex);
+    await runner.close();
+  });
+
+  it('reports stopped true before releasing stoppedRunning and settles even when an onBeforeSettle listener throws', async () => {
+    const holds = new HeldCaptures();
+    const log = recordingLog();
+    const { runner } = makeRunner({
+      log,
+      executors: new Map([['fake.item', {
+        lane: 'capture',
+        classifyFailure: () => 'skip',
+        async execute(job) {
+          await holds.hold(job.source.id!);
+          return { kind: 'completed', result: { outcome: 'created' } };
+        },
+      }]]),
+    });
+
+    const observed: boolean[] = [];
+    runner.onBeforeSettle(() => { throw new Error('sync listener failure'); });
+    runner.onBeforeSettle(async () => { throw new Error('async listener failure'); });
+    runner.onBeforeSettle((settlement) => { observed.push(settlement.stopped); });
+
+    const submitted = await runner.submit({
+      kind: 'fake.item', type: 'fake',
+      source: { id: 'stop-me', url: 'https://example.test/stop-me', title: 'Stop' }, parentId: null,
+    });
+    await holds.started('stop-me');
+    runner.stop(submitted.job.id, 'subscription_paused');
+    holds.release('stop-me');
+
+    const settled = await runner.whenSettled(submitted.job.id);
+    expect(settled.state).toBe('completed');
+    expect(observed).toEqual([true]);
+    expect(log.records.filter((record) => record.level === 'error' && record.message === 'Job settle listener failed')).toHaveLength(2);
+    await runner.close();
+  });
+
+  it('waits for async onBeforeSettle listeners during resume() before returning and persists the settled state', async () => {
+    const log = recordingLog();
+    const store = memoryJobRecords(PRODUCT_SOURCES, { log, now: () => new Date(T0) }).jobs;
+    const holds = new HeldCaptures();
+
+    const first = makeRunner({
+      store,
+      log,
+      executors: new Map([['fake.item', {
+        lane: 'capture',
+        classifyFailure: () => 'skip',
+        async execute(job) {
+          await holds.hold(job.source.id!);
+          return { kind: 'completed', result: { outcome: 'created' } };
+        },
+      }]]),
+    });
+    const queued = await first.runner.submit({
+      kind: 'fake.item', type: 'fake',
+      source: { id: 'skip-on-resume', url: 'https://example.test/skip-on-resume', title: 'Skip' }, parentId: null,
+    });
+    await holds.started('skip-on-resume');
+    const closing = first.runner.close();
+    holds.release('skip-on-resume');
+    await closing;
+    store.interrupt(store.get(queued.job.id)!, '模擬崩潰。', { stop: 'crash' });
+    expect(store.get(queued.job.id)?.state).toBe('interrupted');
+
+    let entered!: () => void;
+    let release!: () => void;
+    const listenerEntered = new Promise<void>((resolve) => { entered = resolve; });
+    const second = makeRunner({
+      store,
+      log,
+      executors: new Map([['fake.item', {
+        lane: 'capture',
+        classifyFailure: () => 'skip',
+        skipOnResume: async () => 'subscription_paused',
+        async execute() { return { kind: 'completed', result: { outcome: 'created' } }; },
+      }]]),
+    });
+    second.runner.onBeforeSettle(async () => {
+      entered();
+      await new Promise<void>((resolve) => { release = resolve; });
+    });
+
+    let resumeFinished = false;
+    const resuming = second.runner.resume().then(() => { resumeFinished = true; });
+    await listenerEntered;
+    await flushMicrotasks();
+    expect(resumeFinished).toBe(false);
+    expect(store.get(queued.job.id)?.state).toBe('interrupted');
+
+    release();
+    await resuming;
+    expect(resumeFinished).toBe(true);
+    expect(store.get(queued.job.id)).toMatchObject({
+      state: 'completed',
+      result: { outcome: 'skipped', skipReason: 'subscription_paused' },
+    });
+    await second.runner.close();
+  });
+
+  it('does not settle a parent job a second time when a child settles while the parent is already in onBeforeSettle', async () => {
+    const holds = new HeldCaptures();
+    let childJobId = '';
+    const { runner, records } = makeRunner({
+      executors: new Map<string, JobExecutor>([
+        ['fake.parent', {
+          lane: 'discovery',
+          classifyFailure: () => 'skip',
+          async execute(_job, context) {
+            const [item] = context.enqueueChildren([
+              { kind: 'fake.item', source: { type: 'fake', id: 'c1', url: 'https://example.test/c1', title: 'C1' } },
+            ], 'capture');
+            childJobId = item!.jobId!;
+            throw new CollectorError('parent_failed', '父工作失敗。');
+          },
+        }],
+        ['fake.item', {
+          lane: 'capture',
+          classifyFailure: () => 'skip',
+          async execute(job) {
+            await holds.hold(job.source.id!);
+            return { kind: 'completed', result: { outcome: 'created' } };
+          },
+        }],
+      ]),
+    });
+
+    const parentSettlements: Array<JobSettlement['kind']> = [];
+    runner.onBeforeSettle((settlement) => {
+      if (settlement.job.kind !== 'fake.parent') return;
+      parentSettlements.push(settlement.kind);
+      return (async () => {
+        runner.stop(childJobId, 'subscription_paused');
+        holds.release('c1');
+        await runner.whenSettled(childJobId);
+      })();
+    });
+
+    const submitted = await runner.submit({
+      kind: 'fake.parent', type: 'fake',
+      source: { id: 'p-fail', url: 'https://example.test/p-fail', title: 'Parent' }, parentId: null,
+    });
+    const settled = await runner.whenSettled(submitted.job.id);
+    await runner.whenSettled(childJobId);
+
+    expect(parentSettlements).toEqual(['failed']);
+    expect(settled).toMatchObject({ state: 'failed', error: { code: 'parent_failed' } });
+    const types = (await records.views.query({ jobId: submitted.job.id, limit: 20 }, { vaultPath: VAULT_PATH })).events
+      .filter((event) => event.jobId === submitted.job.id)
+      .map((event) => event.eventType);
+    expect(types.filter((type) => type === 'job.failed' || type === 'job.completed')).toEqual(['job.failed']);
+    await runner.close();
   });
 });

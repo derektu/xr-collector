@@ -7,7 +7,7 @@ import { ChangeFeed } from '../../../src/app/runtime/change-feed.js';
 import type { BuildInfo } from '../../../src/shared/api/update-types.js';
 import type { TranscriptSearch } from '../../../src/shared/api/search-types.js';
 import { startServer, type RunningServer } from '../../../src/transport/server/start.js';
-import type { SubscriptionCollection } from '../../../src/transport/server/app.js';
+import { subscriptionCollection, subscriptionRegistry } from '../../support/subscription-collection.js';
 import { eventually } from '../../support/wait.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';
 import { recordingLog } from '../../support/log.js';
@@ -127,15 +127,14 @@ describe('HTTP server close', () => {
     let cancelled: AbortSignal | undefined;
     let started!: () => void;
     const previewing = new Promise<void>((resolve) => { started = resolve; });
-    const channels = {
-      type: 'youtube',
+    const channels = subscriptionCollection('youtube', {
       preview: (_url: string, cancel?: AbortSignal) => new Promise((_resolve, reject) => {
         cancelled = cancel;
         started();
         cancel?.addEventListener('abort', () => reject(cancel.reason), { once: true });
       }),
-    } as unknown as SubscriptionCollection;
-    const running = await startServer({ sources: PRODUCT_SOURCES, buildInfo: info, port: 0, subscriptions: [channels] });
+    });
+    const running = await startServer({ sources: PRODUCT_SOURCES, buildInfo: info, port: 0, subscriptions: subscriptionRegistry([channels]) });
     const preview = fetch(`${running.url}/api/subscription-previews`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: 'https://www.youtube.com/@example' }),
     }).then((response) => response.status, () => 0);
