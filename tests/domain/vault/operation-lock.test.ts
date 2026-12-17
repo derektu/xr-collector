@@ -1,6 +1,7 @@
 // Broken, an export, import or Vault switch runs over another one or over a write, or a write right after one finishes is refused as busy.
 import { describe, expect, it, vi } from 'vitest';
 import { VaultOperationLock } from '../../../src/domain/vault/operation-lock.js';
+import { flushMicrotasks } from '../../support/wait.js';
 
 const deferred = <T = void>() => {
   let resolve!: (value: T | PromiseLike<T>) => void;
@@ -92,5 +93,34 @@ describe('Vault operation lock', () => {
       operation: 'export', failed: failure, body: async () => ({ value: undefined, message: 'done' }),
     })).toThrowError(/其他知識庫操作/u);
     release();
+  });
+
+  it('resolves finished() only after the active operation settles, whether it succeeds or fails', async () => {
+    const gate = deferred();
+    const held = lock();
+    let done = false;
+    void held.value.start({
+      operation: 'export', failed: failure,
+      body: async () => { await gate.promise; return { value: 'ok', message: 'done' }; },
+    });
+    const waitingSuccess = held.value.finished().then(() => { done = true; });
+    await flushMicrotasks();
+    expect(done).toBe(false);
+    gate.resolve();
+    await waitingSuccess;
+    expect(held.value.status().state).toBe('completed');
+
+    const failedGate = deferred();
+    let failedDone = false;
+    void held.value.start({
+      operation: 'export', failed: failure,
+      body: async () => { await failedGate.promise; throw new Error('boom'); },
+    });
+    const waitingFailure = held.value.finished().then(() => { failedDone = true; });
+    await flushMicrotasks();
+    expect(failedDone).toBe(false);
+    failedGate.resolve();
+    await waitingFailure;
+    expect(held.value.status()).toMatchObject({ state: 'error', message: 'boom' });
   });
 });

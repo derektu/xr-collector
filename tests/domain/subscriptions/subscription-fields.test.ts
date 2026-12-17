@@ -94,9 +94,12 @@ describe('an imported subscription', () => {
 
   it('keeps the local lastCheckedAt, also when the local record has none', () => {
     expect(importedSubscription(record, other).lastCheckedAt).toBe(record.lastCheckedAt);
-    const imported = importedSubscription({ ...record, lastCheckedAt: null, checkFailures: null }, other);
+    const { outOfRange: _outOfRange, failures: _failures, ...withoutOptionalLists } = record;
+    const imported = importedSubscription({ ...withoutOptionalLists, lastCheckedAt: null, checkFailures: null }, other);
     expect(imported.lastCheckedAt).toBeNull();
     expect(imported.checkFailures).toBeNull();
+    expect('outOfRange' in imported).toBe(false);
+    expect('failures' in imported).toBe(false);
   });
 
   it('leaves the local subscription on when it paused itself only on the other machine', () => {

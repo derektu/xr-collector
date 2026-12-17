@@ -1,4 +1,5 @@
 import { Worker } from 'node:worker_threads';
+import { isRecord } from '../../shared/lib/records.js';
 import { convertDocument } from './convert.js';
 import type { FileExtractionOptions, FileExtractionResult } from './types.js';
 
@@ -58,12 +59,13 @@ function startParentWatchdog(): Worker | null {
   }
 }
 
+function isElectronParentPort(value: unknown): value is ElectronParentPort {
+  return isRecord(value) && typeof value.on === 'function' && typeof value.postMessage === 'function';
+}
+
 function electronParentPort(): ElectronParentPort | null {
-  const candidate = (process as unknown as { parentPort?: ElectronParentPort }).parentPort;
-  if (candidate && typeof candidate.on === 'function' && typeof candidate.postMessage === 'function') {
-    return candidate;
-  }
-  return null;
+  const candidate: unknown = 'parentPort' in process ? process.parentPort : undefined;
+  return isElectronParentPort(candidate) ? candidate : null;
 }
 
 function sendReply(port: ElectronParentPort | null, payload: WorkerReply): void {

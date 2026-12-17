@@ -63,10 +63,8 @@ export class VaultOperationLock {
 
   start<T>(run: OperationRun<T>): Promise<T> {
     this.acquire(run.operation);
-    let resolveFinished!: () => void;
-    this.active = new Promise<void>((resolve) => { resolveFinished = resolve; });
-    const task = this.perform(run).finally(resolveFinished);
-    void task.catch(() => undefined);
+    const task = this.perform(run);
+    this.active = task.then(() => undefined, () => undefined);
     return task;
   }
 

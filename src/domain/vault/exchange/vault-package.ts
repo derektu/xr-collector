@@ -127,9 +127,10 @@ export async function writePackage(
   root: string, sources: SourceRegistry, file: string, info: { createdBy?: string; exportedAt?: Date; source?: PackageSource } = {},
 ): Promise<void> {
   const registered = await registeredFiles(root, sources);
-  const handle = await open(file, 'wx', 0o600);
   const zip = new yazl.ZipFile();
-  const output = zip.outputStream as unknown as Readable;
+  const output = zip.outputStream;
+  if (!(output instanceof Readable)) throw new Error('yazl outputStream is not a Readable stream');
+  const handle = await open(file, 'wx', 0o600);
   zip.on('error', (error: Error) => output.destroy(error));
   const mtime = info.exportedAt ?? new Date();
   const rows: ManifestFile[] = [];
