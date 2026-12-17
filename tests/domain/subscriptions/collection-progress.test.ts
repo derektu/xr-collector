@@ -23,7 +23,8 @@ const gone = { code: 'feed_gone', message: '這個動態已不存在。' };
 function record(patch: Partial<SubscriptionRecord> = {}): SubscriptionRecord {
   return {
     id: 'f', title: '動態', url: 'https://fake.example/feed/f', enabled: true, addedAt: at(0), updatedAt: at(0),
-    settings: { intervalMinutes: 60, documentStatus: 'published' }, ...patch,
+    settings: { intervalMinutes: 60, documentStatus: 'published' }, nextCheckAt: null, lastDispatchedAt: null, lastCheckedAt: null,
+    checkFailures: null, autoPausedAt: null, ...patch,
   };
 }
 
@@ -39,7 +40,7 @@ describe('progressAfterCheckEnd', () => {
     ['keeps counting from the first failure in a row', { checkFailures: failures(2, at(0)) }, ended(10 * MINUTE),
       { lastCheckedAt: at(10 * MINUTE), checkFailures: failures(3, at(0)) }],
     ['clears the failures on a success', { checkFailures: failures(3, at(0)) }, ended(10 * MINUTE, { error: null, failureClass: null }),
-      { lastCheckedAt: at(10 * MINUTE), checkFailures: undefined }],
+      { lastCheckedAt: at(10 * MINUTE), checkFailures: null }],
     ['records only the time of a check end that needs a new sign-in', { checkFailures: failures(1, at(0)) },
       ended(10 * MINUTE, { failureClass: 'login_required' }), { lastCheckedAt: at(10 * MINUTE) }],
     ['records only the time of a check end that says nothing about the listing', { checkFailures: failures(1, at(0)) },

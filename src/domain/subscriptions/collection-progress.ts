@@ -30,7 +30,7 @@ export function progressAfterCheckEnd(current: SubscriptionRecord, end: CheckEnd
   if (!current.lastCheckedAt || current.lastCheckedAt < end.at) patch.lastCheckedAt = end.at;
   const countsTowardFailures = end.counted && end.failureClass !== 'login_required';
   if (countsTowardFailures && !end.error) {
-    if (current.checkFailures) patch.checkFailures = undefined;
+    if (current.checkFailures) patch.checkFailures = null;
   } else if (countsTowardFailures && end.error) {
     const failures = {
       count: (current.checkFailures?.count ?? 0) + 1, since: current.checkFailures?.since ?? end.at, error: end.error,
@@ -50,7 +50,7 @@ export function progressAfterItemFailed(
 ): { patch: SubscriptionPatch; entry: ItemFailureEntry } | null {
   if (failureClass === 'login_required' || failureClass === 'rate_limited') return null;
   const entries = current.failures ?? [];
-  const previous = entries.find((entry) => entry[context.keyField] === item.key);
+  const previous = entries.find((entry) => itemKeyOf(entry, context.keyField) === item.key);
   const attempts = (previous?.attempts ?? 0) + 1;
   const entry: ItemFailureEntry = {
     [context.keyField]: item.key, title: item.title ?? previous?.title ?? '', attempts, errorCode: error.code,
@@ -61,35 +61,63 @@ export function progressAfterItemFailed(
 }
 
 export function progressAfterItemCollected(current: SubscriptionRecord, keyField: string, itemKey: string): SubscriptionPatch | null {
-  if (!current.failures?.some((entry) => entry[keyField] === itemKey)) return null;
-  return { failures: nonEmpty(current.failures.filter((entry) => entry[keyField] !== itemKey)) };
+  if (!current.failures?.some((entry) => itemKeyOf(entry, keyField) === itemKey)) return null;
+  return { failures: nonEmpty(current.failures.filter((entry) => itemKeyOf(entry, keyField) !== itemKey)) };
 }
 
 export function progressAfterItemOutOfRange(current: SubscriptionRecord, keyField: string, itemKey: string, before: string): SubscriptionPatch {
   return {
     outOfRange: [
-      ...(current.outOfRange ?? []).filter((entry) => entry[keyField] !== itemKey),
-      { [keyField]: itemKey, before } as OutOfRangeEntry,
+      ...(current.outOfRange ?? []).filter((entry) => itemKeyOf(entry, keyField) !== itemKey),
+      outOfRangeEntry(keyField, itemKey, before),
     ],
   };
 }
 
 export function progressAfterCheck(current: SubscriptionRecord, keyField: string, report: CheckReport): SubscriptionPatch | null {
   const { candidates, collecting } = report;
-  const key = (entry: OutOfRangeEntry | ItemFailureEntry) => entry[keyField] as string;
+  const listed = (entry: OutOfRangeEntry | ItemFailureEntry) => {
+    const key = itemKeyOf(entry, keyField);
+    return key !== null && candidates.has(key);
+  };
   const patch: SubscriptionPatch = {};
-  if (current.outOfRange?.some((entry) => !candidates.has(key(entry)))) {
-    patch.outOfRange = current.outOfRange.filter((entry) => candidates.has(key(entry)));
+  if (current.outOfRange?.some((entry) => !listed(entry))) {
+    patch.outOfRange = current.outOfRange.filter(listed);
   }
-  const kept = (entry: ItemFailureEntry) => candidates.has(key(entry)) && (entry.skipped || collecting.has(key(entry)));
+  const kept = (entry: ItemFailureEntry) => {
+    const key = itemKeyOf(entry, keyField);
+    return key !== null && candidates.has(key) && (entry.skipped || collecting.has(key));
+  };
   if (current.failures?.some((entry) => !kept(entry))) patch.failures = nonEmpty(current.failures.filter(kept));
   return changed(patch);
 }
 
 export function excludedItems(record: SubscriptionRecord, keyField: string, since: string): Set<string> {
-  const excluded = new Set((record.outOfRange ?? []).filter((entry) => entry.before <= since).map((entry) => entry[keyField]!));
-  for (const entry of record.failures ?? []) if (entry.skipped) excluded.add(entry[keyField] as string);
+  const excluded = new Set<string>();
+  for (const entry of record.outOfRange ?? []) {
+    if (entry.before <= since) {
+      const key = itemKeyOf(entry, keyField);
+      if (key !== null) excluded.add(key);
+    }
+  }
+  for (const entry of record.failures ?? []) {
+    if (entry.skipped) {
+      const key = itemKeyOf(entry, keyField);
+      if (key !== null) excluded.add(key);
+    }
+  }
   return excluded;
+}
+
+function itemKeyOf(entry: OutOfRangeEntry | ItemFailureEntry, keyField: string): string | null {
+  const value = entry[keyField];
+  return typeof value === 'string' ? value : null;
+}
+
+function outOfRangeEntry(keyField: string, itemKey: string, before: string): OutOfRangeEntry {
+  const entry: OutOfRangeEntry = { before };
+  entry[keyField] = itemKey;
+  return entry;
 }
 
 function nonEmpty(failures: ItemFailureEntry[]): ItemFailureEntry[] | undefined {

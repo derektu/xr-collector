@@ -160,7 +160,7 @@ async function setupWithService() {
 function subscription(id: string): SubscriptionRecord {
   return {
     id, title: `頻道 ${id}`, url: `https://www.youtube.com/channel/${id}/videos`, enabled: true, addedAt: T0.toISOString(), updatedAt: T0.toISOString(),
-    settings: { ...DEFAULT_POLICY, documentStatus: 'published' },
+    settings: { ...DEFAULT_POLICY, documentStatus: 'published' }, nextCheckAt: null, lastDispatchedAt: null, lastCheckedAt: null, checkFailures: null, autoPausedAt: null,
   };
 }
 

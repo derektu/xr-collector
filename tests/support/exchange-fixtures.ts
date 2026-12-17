@@ -52,7 +52,7 @@ export function channel(id: string, overrides: Partial<SubscriptionRecord> = {})
   const addedAt = overrides.addedAt ?? '2026-09-18T00:00:00.000Z';
   return {
     id, title: `頻道 ${id}`, url: `https://www.youtube.com/channel/${id}`, enabled: true, addedAt, updatedAt: addedAt,
-    settings, nextCheckAt: '2099-01-01T00:00:00.000Z', lastDispatchedAt: null, ...overrides,
+    settings, nextCheckAt: '2099-01-01T00:00:00.000Z', lastDispatchedAt: null, lastCheckedAt: null, checkFailures: null, autoPausedAt: null, ...overrides,
   };
 }
 

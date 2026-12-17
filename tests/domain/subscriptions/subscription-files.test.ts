@@ -29,7 +29,8 @@ const read = async (root: string, name: string) => JSON.parse(await readFile(pat
 function row(id: string, enabled = true) {
   return {
     id, title: `頻道 ${id}`, url: `https://www.youtube.com/channel/${id}/videos`, enabled, addedAt: '2026-09-01T00:00:00.000Z',
-    updatedAt: '2026-09-01T00:00:00.000Z', lastCheckedAt: '2026-10-15T03:30:00.000Z',
+    updatedAt: '2026-09-01T00:00:00.000Z', nextCheckAt: null, lastDispatchedAt: null, lastCheckedAt: '2026-10-15T03:30:00.000Z',
+    checkFailures: null, autoPausedAt: null,
   };
 }
 
@@ -100,6 +101,23 @@ describe('JsonSubscriptionStore', () => {
     const root = await vault({ channels: { version: 3, channels: [{ ...row('UCa'), settings: withoutStatus }] } });
     expect((await new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube').list())[0]!.settings)
       .toEqual({ ...withoutStatus, documentStatus: 'published' });
+  });
+
+  it('rejects records missing any nullable progress/schedule field or holding invalid values', async () => {
+    const valid = { intervalMinutes: 30, backfillDays: 30, backfillMaxItems: 10, documentStatus: 'published' as const };
+    const full = row('UCa');
+    for (const missing of ['nextCheckAt', 'lastDispatchedAt', 'lastCheckedAt', 'checkFailures', 'autoPausedAt'] as const) {
+      const record: Record<string, unknown> = { ...full, settings: valid };
+      delete record[missing];
+      const root = await vault({ channels: { version: 3, channels: [record] } });
+      await expect(new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube').list())
+        .rejects.toThrow('Invalid YouTube channel settings');
+    }
+    for (const invalid of [{ nextCheckAt: 1 }, { lastDispatchedAt: true }, { lastCheckedAt: {} }]) {
+      const broken = await vault({ channels: { version: 3, channels: [{ ...full, settings: valid, ...invalid }] } });
+      await expect(new JsonSubscriptionStore(new VaultFileWriter(broken, PRODUCT_SOURCES), 'youtube').list())
+        .rejects.toThrow('Invalid YouTube channel settings');
+    }
   });
 
   it('keeps fields the store does not know through reads and saves (R-10)', async () => {

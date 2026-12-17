@@ -26,11 +26,6 @@ export function subscriptionList(input: SubscriptionListInput): Subscription[] {
     const failures = record.enabled && !check ? record.checkFailures : undefined;
     return {
       ...record,
-      lastCheckedAt: record.lastCheckedAt ?? null,
-      checkFailures: record.checkFailures ?? null,
-      autoPausedAt: record.autoPausedAt ?? null,
-      nextCheckAt: record.nextCheckAt ?? null,
-      lastDispatchedAt: record.lastDispatchedAt ?? null,
       status: !record.enabled ? 'paused' : check ? 'collecting' : failures ? 'error' : 'tracking',
       checkStatus: checkStatus(record, check, { autoCheck: input.autoCheck, now: input.now, loginRequired: input.loginRequired(record) }),
       capturing,
@@ -55,7 +50,7 @@ export function checkStatus(
   if (!context.autoCheck) {
     return record.checkFailures ? { state: 'failing', failures: record.checkFailures.count, nextCheckAt: null } : { state: 'auto_check_off' };
   }
-  const next = record.nextCheckAt ?? null;
+  const next = record.nextCheckAt;
   if (next === null || new Date(next).getTime() <= context.now.getTime()) return { state: 'queued' };
   if (record.checkFailures) return { state: 'failing', failures: record.checkFailures.count, nextCheckAt: next };
   return { state: 'scheduled', nextCheckAt: next };

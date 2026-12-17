@@ -11,7 +11,7 @@ const iso = (clock: string) => time(clock).toISOString();
 function record(intervalMinutes: number, patch: Partial<SubscriptionRecord> = {}): SubscriptionRecord {
   return {
     id: 's', title: '訂閱', url: 'https://fake.example/feed/s', enabled: true, addedAt: iso('00:00'), updatedAt: iso('00:00'),
-    settings: { intervalMinutes, documentStatus: 'published' }, ...patch,
+    settings: { intervalMinutes, documentStatus: 'published' }, nextCheckAt: null, lastDispatchedAt: null, lastCheckedAt: null, checkFailures: null, autoPausedAt: null, ...patch,
   };
 }
 

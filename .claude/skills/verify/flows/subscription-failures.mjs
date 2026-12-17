@@ -181,9 +181,9 @@ export async function run({ instance, page, openPage, record, waitFor }) {
       const value = await storedA();
       return value.lastCheckedAt === resumed.finishedAt ? value : null;
     }, 'A check time stored', { timeout: 10_000 }).catch(storedA);
-    expect(stored.checkFailures === undefined && stored.autoPausedAt === undefined && stored.lastCheckedAt === resumed.finishedAt,
-      'Vault 檔中 A 沒有連續失敗紀錄，上次檢查是恢復後那次檢查', { id: 'w4.vault', expected: { lastCheckedAt: resumed.finishedAt },
-        actual: { checkFailures: stored.checkFailures ?? null, autoPausedAt: stored.autoPausedAt ?? null, lastCheckedAt: stored.lastCheckedAt } });
+    expect(stored.checkFailures === null && stored.autoPausedAt === null && stored.lastCheckedAt === resumed.finishedAt,
+      'Vault 檔中 A 沒有連續失敗紀錄，上次檢查是恢復後那次檢查', { id: 'w4.vault', expected: { checkFailures: null, autoPausedAt: null, lastCheckedAt: resumed.finishedAt },
+        actual: { checkFailures: stored.checkFailures, autoPausedAt: stored.autoPausedAt, lastCheckedAt: stored.lastCheckedAt } });
     await shot('row-resumed');
   });
 }

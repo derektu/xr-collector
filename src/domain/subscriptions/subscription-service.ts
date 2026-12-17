@@ -197,7 +197,7 @@ export class SubscriptionService {
     if (!current) throw this.notFound();
     if (current.enabled === enabled) return { subscription: current, submission: null };
     if (!enabled) {
-      const record = await this.store.update(id, { enabled: false, nextCheckAt: null, autoPausedAt: undefined });
+      const record = await this.store.update(id, { enabled: false, nextCheckAt: null, autoPausedAt: null });
       if (!record) throw this.notFound();
       this.jobs.stopSubscription(this.type, id, 'subscription_paused');
       this.options.recordEvent({ eventType: 'subscription.paused', message: `已暫停「${record.title}」。`, ...this.subject(id, record.title) });
@@ -205,7 +205,7 @@ export class SubscriptionService {
     }
     const now = this.now();
     const record = await this.store.update(id, {
-      enabled: true, checkFailures: undefined, autoPausedAt: undefined,
+      enabled: true, checkFailures: null, autoPausedAt: null,
       lastDispatchedAt: now.toISOString(), nextCheckAt: checkAfter(now, current.settings.intervalMinutes).toISOString(),
     });
     if (!record) throw this.notFound();
@@ -254,12 +254,7 @@ export class SubscriptionService {
 
   async checkable(ids: readonly string[]): Promise<SubscriptionRecord[]> {
     const all = await this.store.list();
-    return [...new Set(ids)].map((id) => {
-      const record = all.find((candidate) => candidate.id === id);
-      if (!record) throw this.notFound();
-      if (!record.enabled) throw new CollectorError('subscription_paused', `「${record.title}」已暫停，請先恢復訂閱。`);
-      return record;
-    });
+    return [...new Set(ids)].map((id) => this.requireCheckable(all.find((candidate) => candidate.id === id)));
   }
 
   async startRun(request: StartRunRequest): Promise<JobSubmission[]> {
@@ -285,13 +280,23 @@ export class SubscriptionService {
     for (const record of selected) {
       submissions.push(await this.jobs.submitCheck(this.type, record, trigger));
     }
-    const ids = new Set(selected.map((record) => record.id));
+    await this.recordDispatch(selected.map((record) => record.id), trigger, now);
+    return submissions;
+  }
+
+  private async recordDispatch(dispatchedIds: readonly string[], trigger: StartRunRequest['trigger'], now: Date): Promise<void> {
+    const ids = new Set(dispatchedIds);
     await this.store.updateWith((records) => new Map(records
       .filter((record) => ids.has(record.id) && record.enabled)
       .map((record) => [record.id, {
         lastDispatchedAt: now.toISOString(), nextCheckAt: nextCheckAfterDispatch(record, trigger, now).toISOString(),
       }] as const)));
-    return submissions;
+  }
+
+  private requireCheckable(record: SubscriptionRecord | null | undefined): SubscriptionRecord {
+    if (!record) throw this.notFound();
+    if (!record.enabled) throw new CollectorError('subscription_paused', `「${record.title}」已暫停，請先恢復訂閱。`);
+    return record;
   }
 
   async stopped(id: string): Promise<SkipReason | null> {
@@ -299,7 +304,11 @@ export class SubscriptionService {
   }
 
   async checkNow(id: string): Promise<JobSubmission> {
-    return (await this.startRun({ trigger: 'manual', subscriptionIds: [id] }))[0]!;
+    const record = this.requireCheckable(await this.store.get(id));
+    const now = this.now();
+    const submission = await this.jobs.submitCheck(this.type, record, 'manual');
+    await this.recordDispatch([record.id], 'manual', now);
+    return submission;
   }
 
   async planCheck(id: string, at: Date): Promise<CheckPlan | { stopped: SkipReason }> {
@@ -358,6 +367,7 @@ export class SubscriptionService {
     const now = this.now();
     const subscription = await this.store.add({
       id: target.id, title: target.title, url: target.url, enabled: true, addedAt: now.toISOString(), updatedAt: now.toISOString(), lastCheckedAt: null,
+      checkFailures: null, autoPausedAt: null,
       settings: { ...settings }, lastDispatchedAt: now.toISOString(), nextCheckAt: checkAfter(now, settings.intervalMinutes).toISOString(),
     });
     this.options.recordEvent({ eventType: 'subscription.added', message: `已訂閱「${subscription.title}」。`, ...this.subject(subscription.id, subscription.title) });

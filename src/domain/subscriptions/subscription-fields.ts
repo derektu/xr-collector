@@ -31,7 +31,7 @@ const CONTENT_FIELDS = fieldsOf('person').filter((field) => field !== PERSON_TIM
 const LOCAL_FIELDS = [...fieldsOf('identity'), ...fieldsOf('progress')];
 
 function pausedItself(record: SubscriptionRecord): boolean {
-  return !record.enabled && record.autoPausedAt !== undefined;
+  return !record.enabled && record.autoPausedAt !== null;
 }
 
 function personValue<K extends keyof SubscriptionRecord>(record: SubscriptionRecord, field: K): SubscriptionRecord[K] {
@@ -41,7 +41,7 @@ function personValue<K extends keyof SubscriptionRecord>(record: SubscriptionRec
 const IMPORTED_SCHEDULE: { [K in FieldsOf<'schedule'>]: (local: SubscriptionRecord | undefined, incoming: SubscriptionRecord) => SubscriptionRecord[K] } = {
   nextCheckAt: () => null,
   lastDispatchedAt: () => null,
-  autoPausedAt: (local, incoming) => (local && pausedItself(local) && personValue(incoming, 'enabled') ? local.autoPausedAt : undefined),
+  autoPausedAt: (local, incoming) => (local && pausedItself(local) && personValue(incoming, 'enabled') ? local.autoPausedAt : null),
 };
 
 export function subscriptionContent(record: SubscriptionRecord): string {
@@ -56,13 +56,11 @@ export function importedSubscription(local: SubscriptionRecord | undefined, inco
       else merged[field] = local[field];
     }
   } else if (pausedItself(incoming)) {
-    delete merged.checkFailures;
+    merged.checkFailures = null;
   }
   for (const [field, rule] of Object.entries(IMPORTED_SCHEDULE)) {
-    const value = rule(local, incoming);
-    if (value === undefined) delete merged[field];
-    else merged[field] = value;
+    merged[field] = rule(local, incoming);
   }
-  if (merged.autoPausedAt !== undefined) merged.enabled = false;
+  if (merged.autoPausedAt !== null) merged.enabled = false;
   return merged as unknown as SubscriptionRecord;
 }

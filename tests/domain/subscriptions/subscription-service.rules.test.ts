@@ -315,7 +315,7 @@ describe('failed checks in a row', () => {
     const success = await w.checkNow('fake', 'f');
     expect(success.state).toBe('completed');
     const record = await w.record('fake', 'f');
-    expect(record.checkFailures).toBeUndefined();
+    expect(record.checkFailures).toBeNull();
     expect(record.lastCheckedAt).toBe(success.finishedAt);
     expect((await service.listSubscriptions())[0]).toMatchObject({ status: 'tracking', lastError: null, checkFailures: null });
   });
@@ -392,8 +392,8 @@ describe('failed checks in a row', () => {
     await expect(service.checkNow('f')).rejects.toMatchObject({ code: 'subscription_paused' });
 
     const resumed = await service.setEnabled('f', true);
-    expect(resumed.subscription.checkFailures).toBeUndefined();
-    expect(resumed.subscription.autoPausedAt).toBeUndefined();
+    expect(resumed.subscription.checkFailures).toBeNull();
+    expect(resumed.subscription.autoPausedAt).toBeNull();
     const check = await w.jobs.whenSettled(resumed.submission!.job.id);
     expect(check).toMatchObject({ state: 'completed', scope: { trigger: 'resume' } });
     expect(await w.record('fake', 'f')).toMatchObject({ enabled: true, lastCheckedAt: check.finishedAt });

@@ -29,9 +29,9 @@ const other: Required<SubscriptionRecord> = {
   failures: [{ videoId: 'bbbbbbbbbb2', title: '另一支', attempts: 2, errorCode: 'capture_failed', failedAt: '2026-10-24T00:00:00.000Z', skipped: false }],
 };
 
-const { autoPausedAt: _recordPause, ...base } = record;
-const { autoPausedAt: _otherPause, ...otherByPerson } = other;
-const pausedItself = { ...record, enabled: false };
+const base: SubscriptionRecord = { ...record, autoPausedAt: null };
+const otherByPerson: SubscriptionRecord = { ...other, autoPausedAt: null };
+const pausedItself: SubscriptionRecord = { ...record, enabled: false };
 
 const fields = Object.keys(SUBSCRIPTION_FIELDS) as Array<keyof SubscriptionRecord>;
 const partOf = (part: string) => fields.filter((field) => SUBSCRIPTION_FIELDS[field] === part);
@@ -78,7 +78,7 @@ describe('the field table', () => {
   it('stamps no updatedAt when the subscription pauses itself or is resumed from that pause', async () => {
     const pause = { enabled: false, nextCheckAt: null, autoPausedAt: other.autoPausedAt };
     expect((await stored(base, pause)).updatedAt).toBe(base.updatedAt);
-    expect((await stored(base, pause, { enabled: true, autoPausedAt: undefined })).updatedAt).toBe(base.updatedAt);
+    expect((await stored(base, pause, { enabled: true, autoPausedAt: null })).updatedAt).toBe(base.updatedAt);
   });
 });
 
@@ -88,22 +88,20 @@ describe('an imported subscription', () => {
       id: 'UCa', addedAt: base.addedAt,
       title: other.title, url: other.url, enabled: false, settings: other.settings, updatedAt: other.updatedAt,
       lastCheckedAt: base.lastCheckedAt, checkFailures: base.checkFailures, outOfRange: base.outOfRange, failures: base.failures,
-      nextCheckAt: null, lastDispatchedAt: null,
+      nextCheckAt: null, lastDispatchedAt: null, autoPausedAt: null,
     });
   });
 
   it('keeps the local lastCheckedAt, also when the local record has none', () => {
     expect(importedSubscription(record, other).lastCheckedAt).toBe(record.lastCheckedAt);
-    const { lastCheckedAt: _lastCheckedAt, checkFailures: _checkFailures, ...withoutProgress } = record;
-    const imported = importedSubscription(withoutProgress, other);
-    expect('lastCheckedAt' in imported).toBe(false);
-    expect('checkFailures' in imported).toBe(false);
+    const imported = importedSubscription({ ...record, lastCheckedAt: null, checkFailures: null }, other);
+    expect(imported.lastCheckedAt).toBeNull();
+    expect(imported.checkFailures).toBeNull();
   });
 
   it('leaves the local subscription on when it paused itself only on the other machine', () => {
     const imported = importedSubscription(base, other);
-    expect(imported).toMatchObject({ enabled: true, settings: other.settings, checkFailures: base.checkFailures });
-    expect(imported).not.toHaveProperty('autoPausedAt');
+    expect(imported).toMatchObject({ enabled: true, settings: other.settings, checkFailures: base.checkFailures, autoPausedAt: null });
   });
 
   it('keeps a pause the local subscription made itself while the person setting leaves it on, on either machine', () => {
@@ -117,16 +115,17 @@ describe('an imported subscription', () => {
   it('replaces a pause the local subscription made itself with a pause by the person', () => {
     const imported = importedSubscription(pausedItself, otherByPerson);
     expect(imported.enabled).toBe(false);
-    expect(imported).not.toHaveProperty('autoPausedAt');
+    expect(imported.autoPausedAt).toBeNull();
   });
 
   it('arrives whole with a fresh schedule when the Vault does not have it, keeping fields the program does not define', () => {
     const incoming = { ...otherByPerson, cursor: 'kept' } as SubscriptionRecord;
-    expect(importedSubscription(undefined, incoming)).toEqual({ ...otherByPerson, cursor: 'kept', nextCheckAt: null, lastDispatchedAt: null });
+    expect(importedSubscription(undefined, incoming)).toEqual({ ...otherByPerson, cursor: 'kept', nextCheckAt: null, lastDispatchedAt: null, autoPausedAt: null });
   });
 
   it('arrives on, without the failures that paused it, when it paused itself on the other machine', () => {
-    const { checkFailures: _checkFailures, ...rest } = otherByPerson;
-    expect(importedSubscription(undefined, other)).toEqual({ ...rest, enabled: true, nextCheckAt: null, lastDispatchedAt: null });
+    expect(importedSubscription(undefined, other)).toEqual({
+      ...otherByPerson, enabled: true, checkFailures: null, nextCheckAt: null, lastDispatchedAt: null, autoPausedAt: null,
+    });
   });
 });
