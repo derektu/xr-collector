@@ -32,6 +32,8 @@ const STRING_TIMERS = 'xr-collector/no-string-timers';
 const TEST_TICKS = 'xr-collector/no-test-ticks';
 const ELAPSED_TIME = 'xr-collector/no-elapsed-time-assertions';
 const EFFECTS = 'xr-collector/no-effect-hooks';
+const DOUBLE_ASSERTION = 'xr-collector/no-double-assertion';
+const DEFINITE_ASSIGNMENT = 'xr-collector/no-definite-assignment';
 
 describe('timer rules', () => {
   it('report timer globals, timers reached through global objects and the timers modules, pointing at state waits', async () => {
@@ -162,6 +164,38 @@ describe('type rules', () => {
     expect(located(findings)).toEqual([`${COMMENT_RULE}:1`, `${COMMENT_RULE}:3`, `${COMMENT_RULE}:5`]);
     expect(findings.every((finding) => finding.message.includes('Fix the type instead'))).toBe(true);
     expect(findings[0]?.message).toContain('docs/code-guidelines.md, section 型別');
+  });
+
+  it('report chained type assertions in src, leaving single assertions, as const and non-src files alone', async () => {
+    const findings = await lintFixture('double-assertion.ts', 'src/domain/jobs/values.ts');
+    expect(located(findings)).toEqual([
+      `${DOUBLE_ASSERTION}:2`,
+      `${DOUBLE_ASSERTION}:3`,
+      `${DOUBLE_ASSERTION}:4`,
+      `${DOUBLE_ASSERTION}:5`,
+      `${DOUBLE_ASSERTION}:6`,
+    ]);
+    expect(findings.every((finding) => finding.message.includes('type guard or parser function'))).toBe(true);
+    expect(findings.every((finding) => finding.message.includes('docs/code-guidelines.md, section 型別'))).toBe(true);
+    expect(await lintFixture('double-assertion-ok.ts', 'src/domain/jobs/values.ts')).toEqual([]);
+    for (const lintedAs of ['tests/domain/jobs/values.test.ts', 'tooling/sample.ts', 'vite.config.ts']) {
+      expect(await lintFixture('double-assertion.ts', lintedAs), lintedAs).toEqual([]);
+    }
+  });
+
+  it('report definite assignment assertions in src, leaving normal negation, non-null access, initialized fields and non-src files alone', async () => {
+    const findings = await lintFixture('definite-assignment.ts', 'src/app/runtime/sample.ts');
+    expect(located(findings)).toEqual([
+      `${DEFINITE_ASSIGNMENT}:2`,
+      `${DEFINITE_ASSIGNMENT}:8`,
+      `${DEFINITE_ASSIGNMENT}:9`,
+    ]);
+    expect(findings.every((finding) => finding.message.includes('Initialize the value'))).toBe(true);
+    expect(findings.every((finding) => finding.message.includes('docs/code-guidelines.md, section 模組與依賴'))).toBe(true);
+    expect(await lintFixture('definite-assignment-ok.ts', 'src/app/runtime/sample.ts')).toEqual([]);
+    for (const lintedAs of ['tests/app/runtime/sample.test.ts', 'tooling/sample.ts', 'vite.config.ts']) {
+      expect(await lintFixture('definite-assignment.ts', lintedAs), lintedAs).toEqual([]);
+    }
   });
 });
 
