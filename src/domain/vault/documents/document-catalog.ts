@@ -3,6 +3,8 @@ import type { DocumentListPage, DocumentVersion, PublisherDocuments } from '../.
 import { NO_PUBLISHER_ID } from '../../../shared/documents/document-vault.js';
 import type { DocumentFilter, DocumentMetadata, DocumentStatus, DocumentStatusCounts, SavedDocument } from '../../../shared/documents/document-types.js';
 import { documentHash, documentMetadata } from '../../../shared/documents/document-hash.js';
+import { DOCUMENT_STATUSES } from '../../../shared/documents/document-status.js';
+import { sqlNullableString, sqlNumber, sqlOneOf, sqlString } from '../../../shared/lib/sqlite-rows.js';
 
 export interface FileStamp {
   mtimeMs: number;
@@ -42,15 +44,6 @@ const SCHEMA = `
 
 const LIST_ORDER = 'order by collectedAt desc, id';
 
-interface PublisherRow {
-  sourceType: string;
-  hasPublisher: number;
-  publisherId: string | null;
-  publisherName: string | null;
-  count: number;
-  latestCollectedAt: string;
-}
-
 export class DocumentCatalog {
   private readonly statements: ReturnType<typeof prepareStatements>;
 
@@ -74,11 +67,11 @@ export class DocumentCatalog {
   }
 
   stamps(): Map<string, FileStamp> {
-    return stampMap(this.statements.stamps.all() as unknown as Array<{ key: string } & FileStamp>);
+    return stampMap(this.statements.stamps.all().map(parseStampRow));
   }
 
   unreadable(): Map<string, FileStamp> {
-    return stampMap(this.statements.unreadable.all() as unknown as Array<{ key: string } & FileStamp>);
+    return stampMap(this.statements.unreadable.all().map(parseStampRow));
   }
 
   apply(change: CatalogChange): void {
@@ -99,33 +92,31 @@ export class DocumentCatalog {
     const where = filterClause(filter);
     const statusCounts: DocumentStatusCounts = { draft: 0, published: 0 };
     const counted = this.db.prepare(`select status, count(*) as n from documents where ${where.sql} group by status`).all(...where.params);
-    for (const row of counted as unknown as Array<{ status: DocumentStatus; n: number }>) statusCounts[row.status] = Number(row.n);
+    for (const raw of counted) {
+      const { status, n } = parseStatusCountRow(raw);
+      statusCounts[status] = n;
+    }
     const selected = filter.status === undefined ? where : { sql: `${where.sql} and status = ?`, params: [...where.params, filter.status] };
-    const rows = this.db.prepare(`select metadata from documents where ${selected.sql} ${LIST_ORDER} limit ? offset ?`)
-      .all(...selected.params, range.limit, range.offset) as unknown as Array<{ metadata: string }>;
+    const documents = this.db.prepare(`select metadata from documents where ${selected.sql} ${LIST_ORDER} limit ? offset ?`)
+      .all(...selected.params, range.limit, range.offset)
+      .map(parseMetadataRow);
     return {
-      documents: rows.map((row) => JSON.parse(row.metadata) as DocumentMetadata),
+      documents,
       total: filter.status === undefined ? statusCounts.draft + statusCounts.published : statusCounts[filter.status],
       statusCounts,
     };
   }
 
   publishers(): PublisherDocuments[] {
-    return (this.statements.publishers.all() as unknown as PublisherRow[]).map((row) => ({
-      sourceType: row.sourceType,
-      publisher: row.hasPublisher ? { id: row.publisherId, name: row.publisherName ?? '' } : null,
-      count: Number(row.count),
-      latestCollectedAt: row.latestCollectedAt,
-    }));
+    return this.statements.publishers.all().map(parsePublisherRow);
   }
 
   publisherDocuments(sourceType: string, publisherId: string): DocumentMetadata[] {
-    return (this.statements.publisherDocuments.all(sourceType, publisherId) as unknown as Array<{ metadata: string }>)
-      .map((row) => JSON.parse(row.metadata) as DocumentMetadata);
+    return this.statements.publisherDocuments.all(sourceType, publisherId).map(parseMetadataRow);
   }
 
   versions(): DocumentVersion[] {
-    return this.statements.versions.all() as unknown as DocumentVersion[];
+    return this.statements.versions.all().map(parseVersionRow);
   }
 }
 
@@ -175,4 +166,42 @@ function filterClause(filter: DocumentFilter): { sql: string; params: SQLInputVa
 
 function stampMap(rows: Array<{ key: string } & FileStamp>): Map<string, FileStamp> {
   return new Map(rows.map(({ key, mtimeMs, size }) => [key, { mtimeMs, size }]));
+}
+
+function parseStampRow(row: Record<string, unknown>): { key: string } & FileStamp {
+  return {
+    key: sqlString(row, 'key'),
+    mtimeMs: sqlNumber(row, 'mtimeMs'),
+    size: sqlNumber(row, 'size'),
+  };
+}
+
+function parseStatusCountRow(row: Record<string, unknown>): { status: DocumentStatus; n: number } {
+  return {
+    status: sqlOneOf(row, 'status', DOCUMENT_STATUSES),
+    n: sqlNumber(row, 'n'),
+  };
+}
+
+function parseMetadataRow(row: Record<string, unknown>): DocumentMetadata {
+  return JSON.parse(sqlString(row, 'metadata')) as DocumentMetadata;
+}
+
+function parsePublisherRow(row: Record<string, unknown>): PublisherDocuments {
+  const hasPublisher = sqlNumber(row, 'hasPublisher');
+  const publisherId = sqlNullableString(row, 'publisherId');
+  const publisherName = sqlNullableString(row, 'publisherName');
+  return {
+    sourceType: sqlString(row, 'sourceType'),
+    publisher: hasPublisher ? { id: publisherId, name: publisherName ?? '' } : null,
+    count: sqlNumber(row, 'count'),
+    latestCollectedAt: sqlString(row, 'latestCollectedAt'),
+  };
+}
+
+function parseVersionRow(row: Record<string, unknown>): DocumentVersion {
+  return {
+    id: sqlString(row, 'id'),
+    hash: sqlString(row, 'hash'),
+  };
 }

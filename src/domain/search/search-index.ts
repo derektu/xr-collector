@@ -3,6 +3,8 @@ import type { DocumentMetadata, DocumentStatus, DocumentStatusCounts, SavedDocum
 import type { SearchHit, SearchQuery, SearchResponse } from '../../shared/api/search-types.js';
 import { NO_PUBLISHER_ID, type DocumentVersion } from '../../shared/documents/document-vault.js';
 import { documentHash, documentMetadata } from '../../shared/documents/document-hash.js';
+import { DOCUMENT_STATUSES } from '../../shared/documents/document-status.js';
+import { requireSqlRow, sqlNumber, sqlOneOf, sqlString } from '../../shared/lib/sqlite-rows.js';
 import { planFragmentQuery } from './fragment-query.js';
 import { queryTerms, splitLettersFromDigits, typoCandidateTerms, wordMatch, type IndexedTerms, type MarkedTerm, type QueryTerm } from './latin-query.js';
 import type { SearchLexicon } from './search-lexicon.js';
@@ -63,11 +65,11 @@ export class SearchIndex {
   }
 
   count(): number {
-    return Number(this.statements.count.get()!.n);
+    return sqlNumber(requireSqlRow(this.statements.count.get(), 'docs count'), 'n');
   }
 
   versions(): DocumentVersion[] {
-    return this.statements.versions.all() as unknown as DocumentVersion[];
+    return this.statements.versions.all().map(parseVersionRow);
   }
 
   clear(): void {
@@ -79,7 +81,7 @@ export class SearchIndex {
 
   insert(documents: SavedDocument[]): void {
     this.transaction(() => {
-      let nextOrder = Number(this.statements.nextOrder.get()!.n);
+      let nextOrder = sqlNumber(requireSqlRow(this.statements.nextOrder.get(), 'docs nextOrder'), 'n');
       for (const document of documents) {
         const previous = this.removeRow(document.id);
         this.insertRow(document, previous ?? nextOrder++);
@@ -115,8 +117,10 @@ export class SearchIndex {
     const plan = planFragmentQuery(query.query, this.lexicon);
     const filters = filterClause(query);
     if (!plan.normalized) {
-      const rows = this.db.prepare(`select d.id, d.status from docs d where ${filters.sql} order by d.ord`).all(...filters.params);
-      return { rows: rows as unknown as MatchedRow[], fragments: [], marked: [] };
+      const rows = this.db.prepare(`select d.id, d.status from docs d where ${filters.sql} order by d.ord`)
+        .all(...filters.params)
+        .map(parseMatchedRow);
+      return { rows, fragments: [], marked: [] };
     }
     if (!plan.hasHan) {
       const { rows, marked } = this.rankedWords(this.queryTerms(plan.normalized), filters);
@@ -124,7 +128,8 @@ export class SearchIndex {
     }
     const eligibleRows = this.db.prepare(`select d.id, d.status from grams join docs d on d.rowid = grams.rowid
       where grams match ? and ${filters.sql} order by d.ord`)
-      .all(plan.groups.map(fragmentExpression).join(' AND '), ...filters.params) as unknown as MatchedRow[];
+      .all(plan.groups.map(fragmentExpression).join(' AND '), ...filters.params)
+      .map(parseMatchedRow);
     const eligible = new Map(eligibleRows.map((row) => [row.id, row]));
     const primary = this.rankedWords(this.queryTerms(plan.normalized), filters).rows.filter(({ id }) => eligible.has(id));
     const primaryIds = new Set(primary.map(({ id }) => id));
@@ -145,7 +150,7 @@ export class SearchIndex {
     const seen = new Set<string>();
     const rows: MatchedRow[] = [];
     for (const expression of tiers) {
-      for (const row of statement.all(expression, ...filters.params) as unknown as MatchedRow[]) {
+      for (const row of statement.all(expression, ...filters.params).map(parseMatchedRow)) {
         if (seen.has(row.id)) continue;
         seen.add(row.id);
         rows.push(row);
@@ -155,10 +160,12 @@ export class SearchIndex {
   }
 
   private indexedTerms(): IndexedTerms {
-    type TermRow = { term: string; docs: number };
     return {
-      startingWith: (prefix) => this.statements.termsInRange.all(prefix, `${prefix}\x7f`) as unknown as TermRow[],
-      exact: (term) => this.statements.termExact.get(term) as TermRow | undefined,
+      startingWith: (prefix) => this.statements.termsInRange.all(prefix, `${prefix}\x7f`).map(parseTermRow),
+      exact: (term) => {
+        const row = this.statements.termExact.get(term);
+        return row ? parseTermRow(row) : undefined;
+      },
       isWord: (word) => this.statements.vocabDocs.get(word) !== undefined,
     };
   }
@@ -174,7 +181,7 @@ export class SearchIndex {
   }
 
   private hit(id: string, matches: { fragments: string[]; terms: MarkedTerm[] }): SearchHit {
-    const row = this.statements.hitOf.get(id) as { metadata: string; body: string; searchBody: string };
+    const row = parseHitRow(requireSqlRow(this.statements.hitOf.get(id), `docs hit "${id}"`));
     return { ...JSON.parse(row.metadata) as DocumentMetadata, snippet: searchSnippet(row.body, row.searchBody, matches) };
   }
 
@@ -182,19 +189,24 @@ export class SearchIndex {
     const fields = [document.title, document.publisher?.name ?? '', document.bodyMarkdown].map(normalizeSearchText) as [string, string, string];
     const words = fields.map((field) => this.wordTokens(field).join(' ')) as [string, string, string];
     const terms = [...typoCandidateTerms(words)];
-    const { rowid } = this.statements.insertDoc.get(
-      document.id, order, document.sourceType, document.publisher?.id ?? null,
-      document.publishedAt ? Date.parse(document.publishedAt) : null, document.status,
-      JSON.stringify(documentMetadata(document)), document.bodyMarkdown, fields[2], terms.join(' '), documentHash(document),
-    ) as { rowid: number };
+    const inserted = requireSqlRow(
+      this.statements.insertDoc.get(
+        document.id, order, document.sourceType, document.publisher?.id ?? null,
+        document.publishedAt ? Date.parse(document.publishedAt) : null, document.status,
+        JSON.stringify(documentMetadata(document)), document.bodyMarkdown, fields[2], terms.join(' '), documentHash(document),
+      ),
+      `insert doc "${document.id}"`,
+    );
+    const rowid = sqlNumber(inserted, 'rowid');
     this.statements.insertGrams.run(rowid, ...fields.map(bigramTokens));
     this.statements.insertWords.run(rowid, ...words);
     for (const term of terms) this.statements.addTerm.run(term);
   }
 
   private removeRow(id: string): number | null {
-    const row = this.statements.rowOf.get(id) as { rowid: number; ord: number; terms: string } | undefined;
-    if (!row) return null;
+    const raw = this.statements.rowOf.get(id);
+    if (!raw) return null;
+    const row = parseStoredRow(raw);
     for (const term of row.terms.split(' ').filter(Boolean)) {
       this.statements.dropTerm.run(term);
       this.statements.deleteUnusedTerm.run(term);
@@ -289,4 +301,41 @@ function fragmentExpression(fragment: string): string {
   const tokens: string[] = [];
   for (let i = 0; i < codes.length - 1; i += 1) tokens.push(codes[i]! + codes[i + 1]!);
   return `"${tokens.join(' ')}"`;
+}
+
+function parseVersionRow(row: Record<string, unknown>): DocumentVersion {
+  return {
+    id: sqlString(row, 'id'),
+    hash: sqlString(row, 'hash'),
+  };
+}
+
+function parseMatchedRow(row: Record<string, unknown>): MatchedRow {
+  return {
+    id: sqlString(row, 'id'),
+    status: sqlOneOf(row, 'status', DOCUMENT_STATUSES),
+  };
+}
+
+function parseTermRow(row: Record<string, unknown>): { term: string; docs: number } {
+  return {
+    term: sqlString(row, 'term'),
+    docs: sqlNumber(row, 'docs'),
+  };
+}
+
+function parseHitRow(row: Record<string, unknown>): { metadata: string; body: string; searchBody: string } {
+  return {
+    metadata: sqlString(row, 'metadata'),
+    body: sqlString(row, 'body'),
+    searchBody: sqlString(row, 'searchBody'),
+  };
+}
+
+function parseStoredRow(row: Record<string, unknown>): { rowid: number; ord: number; terms: string } {
+  return {
+    rowid: sqlNumber(row, 'rowid'),
+    ord: sqlNumber(row, 'ord'),
+    terms: sqlString(row, 'terms'),
+  };
 }

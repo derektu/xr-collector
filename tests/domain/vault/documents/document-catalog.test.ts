@@ -3,6 +3,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { transcriptDocument } from '../../../../src/domain/sources/youtube/server.js';
 import { ManagedTranscriptSearch, type SearchBackend } from '../../../../src/domain/search/managed-transcript-search.js';
@@ -194,5 +195,25 @@ describe('the document catalog while the App writes', () => {
       }).toEqual({ write: step.write, titles: step.titles, drafts: step.drafts, channel: step.channel, count: step.titles.length });
       expect(reads.sort()).toEqual(page.documents.map(({ sourceId }) => sourceId).sort());
     }
+  });
+});
+
+describe('the document catalog with malformed SQLite rows', () => {
+  it('rejects a corrupt document status in the catalog instead of returning broken counts', async () => {
+    const root = await temporary();
+    const clock = { now: new Date('2026-10-01T00:00:00.000Z') };
+    const { vault } = await vaultWithCatalog(root, clock);
+    await vault.add(transcriptDocument(video('aaaaaaaaaa1')));
+    const file = catalogFile(path.join(root, 'catalog'), path.join(root, 'vault'));
+    const raw = new DatabaseSync(file);
+    try {
+      raw.prepare("update documents set status = 'bogus' where id = ?").run('youtube:aaaaaaaaaa1');
+    } finally {
+      raw.close();
+    }
+
+    const catalog = DocumentCatalog.open(file);
+    cleanup.push(() => catalog.close());
+    expect(() => catalog.page({}, { offset: 0, limit: 10 })).toThrow(/status.*bogus/u);
   });
 });

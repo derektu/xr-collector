@@ -19,11 +19,6 @@
       "count": 1
     }
   },
-  "src/domain/search/search-index.ts": {
-    "xr-collector/no-double-assertion": {
-      "count": 5
-    }
-  },
   "src/domain/sources/file/server.ts": {
     "xr-collector/no-double-assertion": {
       "count": 3
@@ -37,11 +32,6 @@
   "src/domain/subscriptions/subscription-fields.ts": {
     "xr-collector/no-double-assertion": {
       "count": 1
-    }
-  },
-  "src/domain/vault/documents/document-catalog.ts": {
-    "xr-collector/no-double-assertion": {
-      "count": 7
     }
   },
   "src/domain/vault/exchange/vault-package.ts": {

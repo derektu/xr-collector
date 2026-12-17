@@ -1,6 +1,9 @@
 import type { DocumentStatus } from './document-types.js';
 
-const STATUSES: Readonly<Record<DocumentStatus, true>> = { draft: true, published: true };
+const STATUSES: { readonly [K in DocumentStatus]: K } = { draft: 'draft', published: 'published' };
+
+/** Every valid document status. */
+export const DOCUMENT_STATUSES: readonly DocumentStatus[] = Object.values(STATUSES);
 
 function isDocumentStatus(value: unknown): value is DocumentStatus {
   return typeof value === 'string' && Object.hasOwn(STATUSES, value);
