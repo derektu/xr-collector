@@ -22,7 +22,7 @@ const documents: SavedDocument[] = [
     publisher: { id: 'channel-1', name: '測試頻道' },
     publishedAt: '2026-09-01T00:00:00.000Z',
     collectedAt: '2026-09-17T00:00:00.000Z', updatedAt: '2026-09-17T00:00:00.000Z', status: 'published',
-    youtube: { languageCode: 'zh-Hant', languageName: '繁體中文', subtitleKind: 'manual' },
+    details: { languageCode: 'zh-Hant', languageName: '繁體中文', subtitleKind: 'manual' },
     bodyMarkdown: '第一份字幕',
   },
   {
@@ -35,7 +35,7 @@ const documents: SavedDocument[] = [
     publisher: { id: 'channel-2', name: '另一個頻道' },
     publishedAt: '2026-09-02T00:00:00.000Z',
     collectedAt: '2026-09-17T00:01:00.000Z', updatedAt: '2026-09-17T00:01:00.000Z', status: 'published',
-    youtube: { languageCode: 'en', languageName: 'English', subtitleKind: 'automatic' },
+    details: { languageCode: 'en', languageName: 'English', subtitleKind: 'automatic' },
     bodyMarkdown: 'Second transcript',
   },
 ];

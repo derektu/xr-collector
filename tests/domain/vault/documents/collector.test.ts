@@ -44,7 +44,7 @@ class MemoryVault extends MemoryListing implements DocumentVault {
       publisher: { id: capture.channelId, name: capture.channelTitle },
       publishedAt: capture.publishedAt,
       collectedAt: '2026-09-17T00:00:00.000Z', updatedAt: '2026-09-17T00:00:00.000Z', status: 'published',
-      youtube: { languageCode: capture.languageCode, languageName: capture.languageName, subtitleKind: capture.subtitleKind },
+      details: { languageCode: capture.languageCode, languageName: capture.languageName, subtitleKind: capture.subtitleKind },
       bodyMarkdown: capture.bodyMarkdown,
     };
     return this.document;

@@ -59,7 +59,7 @@ class MemoryVault extends MemoryListing implements DocumentVault {
       id: `youtube:${capture.videoId}`, type: 'Transcript', title: capture.title, sourceUrl: capture.sourceUrl,
       sourceType: 'youtube', sourceId: capture.videoId, publisher: { id: capture.channelId, name: capture.channelTitle },
       publishedAt: null, collectedAt: T0.toISOString(), updatedAt: T0.toISOString(), status: options.status ?? 'published',
-      youtube: { languageCode: capture.languageCode, languageName: null, subtitleKind: 'manual' }, bodyMarkdown: capture.bodyMarkdown,
+      details: { languageCode: capture.languageCode, languageName: null, subtitleKind: 'manual' }, bodyMarkdown: capture.bodyMarkdown,
     };
     this.documents.set(capture.videoId, document);
     return document;

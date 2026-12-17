@@ -103,17 +103,20 @@ describe('documents HTTP contract', () => {
       publishedAt: '2026-09-30T00:00:00.000Z',
       collectedAt: '2026-10-01T00:00:00.000Z',
       status: 'published',
-      youtube: { languageCode: 'zh-Hant', languageName: null, subtitleKind: 'manual' },
+      details: { languageCode: 'zh-Hant', languageName: null, subtitleKind: 'manual' },
       excerpt: '段落標題 這是 current0001 的字幕正文。',
     });
     expect(page.documents[1]).toMatchObject({ publisher: { id: null, name: '未記錄 ID 的頻道' }, publishedAt: null });
     for (const document of page.documents) {
       expect(document).not.toHaveProperty('channelTitle');
       expect(document).not.toHaveProperty('languageCode');
+      expect(document).not.toHaveProperty('youtube');
     }
 
     const read = (await app.inject('/api/documents/youtube%3Acurrent0001')).json().document;
     expect(read.bodyMarkdown).toContain('## 段落標題');
+    expect(read.details).toEqual({ languageCode: 'zh-Hant', languageName: null, subtitleKind: 'manual' });
+    expect(read).not.toHaveProperty('youtube');
     expect(read).not.toHaveProperty('excerpt');
     expect(await readFile(path.join(root, 'documents', 'youtube', 'current0001.md'), 'utf8')).toContain('collector_extension');
     await app.close();
@@ -254,8 +257,12 @@ describe('documents HTTP contract', () => {
       expect(listed.documents.map((document: SavedDocument) => [document.id, document.publisher?.name])).toEqual([
         ['youtube:outside0002', '測試頻道'], ['youtube:outside0001', '改名的頻道'],
       ]);
-      const found = async (query: string) => (await app.inject(`/api/search?q=${encodeURIComponent(query)}`)).json().hits.map((hit: SavedDocument) => hit.id);
-      expect([await found('冰河'), await found('火山'), await found('沙漠')]).toEqual([['youtube:outside0001'], ['youtube:outside0002'], []]);
+      const searchHits = async (query: string) => (await app.inject(`/api/search?q=${encodeURIComponent(query)}`)).json().hits as SavedDocument[];
+      const glacierHits = await searchHits('冰河');
+      expect(glacierHits[0]?.details).toEqual({ languageCode: 'zh-Hant', languageName: null, subtitleKind: 'manual' });
+      expect(glacierHits[0]).not.toHaveProperty('youtube');
+      expect([glacierHits.map((hit) => hit.id), (await searchHits('火山')).map((hit) => hit.id), (await searchHits('沙漠')).map((hit) => hit.id)])
+        .toEqual([['youtube:outside0001'], ['youtube:outside0002'], []]);
     } finally {
       await app.close();
       await backend.close();

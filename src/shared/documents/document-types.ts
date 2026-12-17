@@ -12,12 +12,6 @@ export interface DocumentPublisher {
 }
 
 /**
- * Type-specific document details, each under a field named after its source type. Every source
- * plugin adds its own field to this interface; the core passes the field through untouched.
- */
-export interface DocumentDetails {}
-
-/**
  * How much of the item a document body holds: `full` for the whole content, `summary` for only the
  * summary the source offers.
  */
@@ -30,7 +24,7 @@ export interface DocumentStatusCounts {
   published: number;
 }
 
-export interface DocumentMetadata extends DocumentDetails {
+export interface DocumentMetadata {
   id: string;
   /** The frontmatter `type` its source type gives its documents. */
   type: string;
@@ -45,6 +39,8 @@ export interface DocumentMetadata extends DocumentDetails {
   collectedAt: string;
   status: DocumentStatus;
   contentExtent?: ContentExtent;
+  /** Source-specific details parsed by the source plugin; null when the document carries none. */
+  details: object | null;
 }
 
 export interface SavedDocument extends DocumentMetadata {

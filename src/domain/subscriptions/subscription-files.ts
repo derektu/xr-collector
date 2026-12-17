@@ -1,3 +1,4 @@
+import { isRecord } from '../../shared/lib/records.js';
 import type { CheckFailures, ItemFailureEntry, SubscriptionRecord } from '../../shared/subscriptions/subscription-types.js';
 import type { SubscriptionDefinition } from '../../shared/sources/source-contract.js';
 
@@ -15,19 +16,15 @@ export function subscriptionsFromJson(spec: SubscriptionFileSpec, value: unknown
   const stored = file && typeof file === 'object' ? file[storage.listKey] : undefined;
   const list = Array.isArray(stored) ? stored.map(withDocumentStatus) : null;
   if (!file || typeof file !== 'object' || file.version !== storage.version || !list
-    || !list.every((entry) => isRecord(entry, storage.outOfRangeKeyField, (settings) => spec.isValidSettings(settings)))) {
+    || !list.every((entry) => isSubscriptionRecord(entry, storage.outOfRangeKeyField, (settings) => spec.isValidSettings(settings)))) {
     throw new InvalidSubscriptionFile(`Invalid ${storage.description} settings`);
   }
   return list as SubscriptionRecord[];
 }
 
 function withDocumentStatus(entry: unknown): unknown {
-  if (!isObject(entry) || !isObject(entry.settings) || 'documentStatus' in entry.settings) return entry;
+  if (!isRecord(entry) || !isRecord(entry.settings) || 'documentStatus' in entry.settings) return entry;
   return { ...entry, settings: { ...entry.settings, documentStatus: 'published' } };
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 export function removalsFromJson(spec: SubscriptionFileSpec, value: unknown): SubscriptionRemoval[] {
@@ -68,7 +65,7 @@ export function scheduleEnabledFromJson(value: unknown, description: string): bo
   return file.enabled;
 }
 
-function isRecord(value: unknown, keyField: string, isValidSettings: (value: unknown) => boolean): boolean {
+function isSubscriptionRecord(value: unknown, keyField: string, isValidSettings: (value: unknown) => boolean): boolean {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const record = value as Partial<SubscriptionRecord>;
   return typeof record.id === 'string'

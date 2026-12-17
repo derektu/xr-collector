@@ -98,6 +98,6 @@ Scheduler 涵蓋所有來源類型的訂閱，到期時經 `SubscriptionService`
 
 yt-dlp 與 Deno 都由 `prepare:runtime` 下載固定版本並核對 SHA-256。終端使用者不需安裝任何 runtime。yt-dlp 採官方資料夾版（執行檔與 `_internal`），放在 runtime 目錄的 `yt-dlp/` 下：單一執行檔版每次執行都要先解壓到新的暫存目錄，系統又會檢查這些新檔案，每次呼叫因此多花數秒。
 
-文件、搜尋與 UI 使用來源無關的文件欄位（文件 ID、來源類型與來源內 ID、publisher、日期），來源專屬資訊放在各自的欄位區塊，例如 YouTube 的字幕語言；篩選以來源類型與 publisher ID 進行，不依賴顯示名稱。
+文件、搜尋與 UI 使用來源無關的文件欄位（文件 ID、來源類型與來源內 ID、publisher、日期）；來源專屬資訊由各 plugin 的 frontmatter codec 讀入固定欄位 `details`（無細節時為 `null`），對核心維持不透明，格式見 [文件格式](document-format.md#讀取)；篩選以來源類型與 publisher ID 進行，不依賴顯示名稱。
 
 Vault 保存正式文件與可攜設定；文件目錄與搜尋資料庫是裝置上的可重建資料。profile、憑證與連線資訊不隨匯出檔交換。格式與恢復責任分別見 [文件格式](document-format.md)、[儲存與搜尋](storage-and-search.md)；原生驗證、CI 與建置方式見 [專案驗證設定](project-validation.md)。

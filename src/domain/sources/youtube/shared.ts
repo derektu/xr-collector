@@ -1,3 +1,4 @@
+import { isRecord } from '../../../shared/lib/records.js';
 import type { SourcePluginDeclaration, SubscriptionDeclaration, UrlCollectionDeclaration } from '../../../shared/sources/source-contract.js';
 import type { SubtitleKind } from './adapter.js';
 import { type CollectionPolicy, YOUTUBE_SETTINGS } from './settings.js';
@@ -9,13 +10,18 @@ export interface YouTubeDocumentMetadata {
   subtitleKind: SubtitleKind;
 }
 
-declare module '../../../shared/documents/document-types.js' {
-  interface DocumentDetails {
-    youtube?: YouTubeDocumentMetadata;
-  }
+export function youtubeDetails(value: unknown): YouTubeDocumentMetadata | null {
+  if (!isRecord(value)) return null;
+  const languageCode = Object.hasOwn(value, 'languageCode') ? value.languageCode : undefined;
+  const languageName = Object.hasOwn(value, 'languageName') ? value.languageName : undefined;
+  const subtitleKind = Object.hasOwn(value, 'subtitleKind') ? value.subtitleKind : undefined;
+  if (typeof languageCode !== 'string' || languageCode.length === 0) return null;
+  if (languageName !== null && typeof languageName !== 'string') return null;
+  if (subtitleKind !== 'manual' && subtitleKind !== 'automatic') return null;
+  return { languageCode, languageName, subtitleKind };
 }
 
-export function subtitleLine(details: YouTubeDocumentMetadata | undefined): string | null {
+export function subtitleLine(details: YouTubeDocumentMetadata | null): string | null {
   if (!details) return null;
   const language = details.languageName ?? details.languageCode;
   return `字幕：${language}・${details.subtitleKind === 'manual' ? '人工字幕' : '自動字幕'}`;
@@ -55,7 +61,7 @@ export const youtubeDeclaration: SourcePluginDeclaration<CollectionPolicy> = {
     urlForKey: videoUrl,
     openOriginalLabel: '開啟原始影片',
   },
-  documentDetailLine: (document) => subtitleLine(document.youtube),
+  documentDetailLine: (document) => subtitleLine(youtubeDetails(document.details)),
   failureLabels: {
     no_subtitles: '沒有字幕', video_unavailable: '影片不存在', network_error: '網路錯誤', capture_failed: '收集失敗', rate_limited: 'YouTube 限制連線',
   },

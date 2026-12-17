@@ -37,6 +37,7 @@ function sampleDocument(id: string): SavedDocument {
     collectedAt: '2026-10-02T00:00:00.000Z',
     updatedAt: '2026-10-02T00:00:00.000Z',
     status: 'published',
+    details: null,
     bodyMarkdown: '這是一份關於森林觀測與 forest telemetry 的測試文件。',
   };
 }

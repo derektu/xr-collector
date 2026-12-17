@@ -26,7 +26,7 @@ export interface FakeSettings extends SourceSettings {
 
 export const FAKE_DEFAULTS: FakeSettings = { intervalMinutes: 60, windowDays: 30, maxItems: 5 };
 
-/** Details a fake document carries under its type's field and writes as `collector.fake_detail`. */
+/** Details a fake document carries in `details` and writes as `collector.fake_detail`. */
 export interface FakeDetails {
   rating: number;
   /** Absent in the file when null. */
@@ -143,14 +143,14 @@ export function fakeDefinition(type: string, group: string): FakeDefinition {
     },
     frontmatter: {
       write(details) {
-        const fake = details as unknown as FakeDetails;
+        const fake = details as FakeDetails;
         return { fake_detail: fake.note === null ? { rating: fake.rating } : { rating: fake.rating, note: fake.note } };
       },
       read(collector) {
         const stored = collector.fake_detail as { rating?: unknown; note?: unknown } | undefined;
         if (!stored || typeof stored.rating !== 'number') throw new Error('fake_detail is missing');
         const details: FakeDetails = { rating: stored.rating, note: typeof stored.note === 'string' ? stored.note : null };
-        return details as unknown as Record<string, unknown>;
+        return details;
       },
     },
   };
@@ -240,7 +240,7 @@ export class FakeSource {
       key: ref.key, sourceUrl: ref.url, title: item.title,
       publisher: feed ? { id: feed.id, name: feed.title } : { id: null, name: `${this.type} 作者` },
       publishedAt: item.publishedAt, bodyMarkdown: `${item.title} 的內容。`, contentExtent: 'full',
-      details: details as unknown as Record<string, unknown>,
+      details,
     };
   }
 }
