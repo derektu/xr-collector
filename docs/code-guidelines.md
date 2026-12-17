@@ -10,6 +10,10 @@ lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](buildin
 
 | 規則 | 強制 |
 | --- | --- |
+| 領域模組維持單向依賴，不形成雙向循環；啟動組裝由底層到高層線性完成，不先建立轉接物件再回填實作，也不用延後賦值（`let x!: T`、`private x!: T`）或跨模組 `Proxy` 硬解循環。線性組裝範例見 `src/app/runtime/job-executors.ts` 的 `assembleJobManager` 與 `src/app/runtime/vault-workspace.ts` 的 `makeBundle`（同檔 `VaultWorkspace` 的 `forwarding()` 用於熱切換 Vault，非解除模組循環；其 `private current!: Bundle` 屬基準線舊債） | `tests/tooling/import-layers.test.ts`；lint（`xr-collector/no-definite-assignment`，`src/**`）；review |
+| 基礎設施與排程引擎只定義具體的執行器契約與單向事件，不持有來源 plugin 或儲存實作；核心邊界以個別模組的結構測試鎖死。範例：`JobRunner`／`JobExecutor`（`src/domain/jobs/`）、`ItemCapturer`（`src/domain/sources/item-capture.ts`） | `tests/tooling/jobs-boundary.test.ts`（高風險模組各自設立）；review |
+| 依使用角色拆分服務並最小化公開介面，不把面向使用者／HTTP route 的操作與面向背景工作／事件記帳的協調混在同一類別。需要拆分或收斂的訊號：options 裡某群依賴只被少數方法使用、跨生命週期欄位混放，或同一類別同時承接同步互動與背景結案。範例：`SubscriptionService` 與 `SubscriptionJobCoordinator`（`src/domain/subscriptions/`） | review |
+| 路由與上層不手抄重複介面，直接以 `Omit`／`Pick` 從實作型別窄出視圖；公開方法必須有正式呼叫端。範例：`src/transport/server/routes/subscriptions.ts` 的 `SubscriptionServiceView` | review |
 | 依功能分子目錄的例子：`src/transport/web/sources/`、`scripts/package/`。子目錄之間直接 import 檔案，不為子目錄加 `index.ts` 轉出 | review |
 
 ### 測試注入邊界
@@ -95,16 +99,22 @@ lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](buildin
 
 | 規則 | 強制 |
 |---|---|
-| `strict` 開啟 | tsconfig |
-| 不用 `any`；用 `unknown` 加型別判斷，或寫出實際型別。範圍是所有 lint 的檔案 | lint |
-| 不用 `@ts-ignore`、`@ts-expect-error`、`@ts-nocheck`。範圍是 `src/` 與 `tests/` | lint |
+| `strict` 與 `noUncheckedIndexedAccess` 在 Node／測試（`tsconfig.node.json`、`tsconfig.tests.json`）與 Web／Extension（`tsconfig.web.json`）皆開啟；`exactOptionalPropertyTypes` 在 `tsconfig.node.json`（含繼承它的 `tsconfig.tests.json`）開啟 | tsconfig |
+| 不用 `any`；用 `unknown` 加型別判斷，或寫出實際型別。範圍是所有 lint 的檔案 | lint（`no-restricted-syntax`） |
+| 不用 `@ts-ignore`、`@ts-expect-error`、`@ts-nocheck`。範圍是 `src/` 與 `tests/` | lint（`xr-collector/comment-policy`） |
+| 禁用鏈式雙重轉型（如 `x as unknown as T`、`(x as unknown) as T`）；外部或 `unknown` 資料以 type guard 或 parser 函式驗證，或調整型別讓兩端自然相容。範例：`isRecord`（`src/domain/vault/documents/purged-documents.ts`）、`subscriptionsFromJson`（`src/domain/subscriptions/subscription-files.ts`）。範圍是 `src/**` | lint（`xr-collector/no-double-assertion`） |
+| 避免以非空斷言 `!` 繞過檢查；以條件縮窄或提取 helper 讓型別系統證明非空。範例：`SourceRegistry.requireSubscribing`（`src/shared/sources/source-registry.ts`）、`isNonEmpty`（`src/shared/jobs/work-status.ts`） | review |
+| 型別由小到大正向擴充（範例：`Subscription extends SubscriptionRecord`，見 `src/shared/subscriptions/subscription-types.ts`）；允許以 `Omit`／`Pick` 窄化介面，不用 `Omit<Big, 'k'> & { k: Other }` 逆向挖補覆寫同名欄位 | review |
+| 互斥或成對出現的狀態以帶 tag 的判別聯集表示，不用多個可空欄位袋讓非法組合存在。範例：`CheckEnd`（`src/domain/subscriptions/subscription-work.ts`）、`JobSettlement`（`src/domain/jobs/job-runner.ts`）、`JobExecutionResult`（`src/domain/jobs/job-executor.ts`）、`ItemCaptureOutcome`（`src/domain/sources/item-capture.ts`） | review |
+| 持久層與 API 契約的單值空值統一採必填 `T | null`（可空清單欄位可省略代表空清單），不混用省略／`undefined` 與 `null`，也不留舊格式相容層。範例：`SubscriptionRecord` 的 `lastCheckedAt`、`lastDispatchedAt`、`nextCheckAt`、`checkFailures`、`autoPausedAt`（`src/shared/subscriptions/subscription-types.ts`） | review |
+| 跨層或 Web／server 共用型別只定義在擁有它的 `src/shared/<domain>/*-types.ts`（範例：`WorkStatus`、`RetryCause` 在 `src/shared/jobs/job-types.ts`）；同層模組依架構表經模組入口只取型別者只定義於擁有該契約的模組（範例：`JobExecutor`、`JobSettlement` 在 `src/domain/jobs/index.ts`）。呼叫端直接引用，不留多層 `export type` 轉出鏈 | `tests/tooling/shared-type-files.test.ts`；review |
 
 ## 既有違規的基準線
 
-目前所有 lint 規則都不帶基準線，lint 報出的每一處都要改。只有導入新規則、既有違規一時改不完時，才以 ESLint bulk suppressions 把它們記成基準線（`eslint-suppressions.json`）：
+導入新規則而既有違規一時未清完時，以根目錄的 ESLint bulk suppressions（`eslint-suppressions.json`）記錄既有舊債；沒有記錄在 `eslint-suppressions.json` 裡的規則不帶基準線：
 
-- 按檔案與規則記數量，只能減少。每條規則有自己的名稱，所以一個檔案不能拿掉一種違規換成另一種。
+- 按檔案與具名規則記數量，只能減少、不能增加。每條規則有自己的名稱，所以一個檔案不能拿掉一種違規換成另一種。
 - 檔案的違規多於記錄的數量時，lint 列出該檔案這條規則的全部違規並失敗。
-- 違規少於記錄的數量時，lint 也失敗，提示以 `npx eslint --prune-suppressions .` 把記錄降到目前的數量；全部清掉後，prune 留下的空記錄連同檔案一起刪除。
+- 違規少於記錄的數量時，lint 也失敗，提示以 `npx eslint --prune-suppressions .` 把記錄降到目前的數量；全部清掉後，連同空的 `eslint-suppressions.json` 一併刪除。
 
-新增的違規不加進基準線；規則真的需要例外時，寫進 `eslint.config.ts`。
+新寫的違規一律修正，不加進基準線；規則真的需要長期例外時，寫進 `eslint.config.ts`。

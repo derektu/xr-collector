@@ -1,6 +1,8 @@
 import reactHooks from 'eslint-plugin-react-hooks';
 import tseslint from 'typescript-eslint';
 import { commentPolicy } from './tooling/eslint/comment-policy.js';
+import { noDefiniteAssignment } from './tooling/eslint/no-definite-assignment.js';
+import { noDoubleAssertion } from './tooling/eslint/no-double-assertion.js';
 import { noEffectHooks } from './tooling/eslint/no-effect-hooks.js';
 import { noElapsedTimeAssertions, noStringTimers, noTestTicks } from './tooling/eslint/no-test-time-bets.js';
 import { noTimers } from './tooling/eslint/no-timers.js';
@@ -29,6 +31,8 @@ export default [
       'xr-collector': {
         rules: {
           'comment-policy': commentPolicy,
+          'no-definite-assignment': noDefiniteAssignment,
+          'no-double-assertion': noDoubleAssertion,
           'no-effect-hooks': noEffectHooks,
           'no-timers': noTimers,
           'no-string-timers': noStringTimers,
@@ -64,6 +68,13 @@ export default [
   {
     files: ['src/**', 'tests/**'],
     rules: { 'xr-collector/comment-policy': 'error' },
+  },
+  {
+    files: ['src/**'],
+    rules: {
+      'xr-collector/no-double-assertion': 'error',
+      'xr-collector/no-definite-assignment': 'error',
+    },
   },
   {
     files: ['src/**'],
