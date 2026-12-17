@@ -8,13 +8,14 @@ import type { TranscriptSearch } from '../../shared/api/search-types.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import type { SourceRegistry } from '../../shared/sources/source-registry.js';
 import type {
-  ChangeCounts, ExportSuggestion, ImportMode, ImportPreview, TransferOperation, TransferResult, TransferStatus,
+  ChangeCounts, ExportCompletedStatus, ExportResult, ExportSuggestion, ImportMode, ImportPreview, ImportResult, PartialImportFailure,
+  RelocationResult, TransferStatus, TransferStatusContext,
 } from '../../shared/vault/vault-types.js';
 import { documentIdFromPath } from './documents/document-paths.js';
 import { createNewVault, newVaultFolder } from './new-vault.js';
 import type { OpenedVault } from './opened-vault.js';
 import {
-  VaultOperationLock, type OperationCompletion, type OperationReporter, type OperationTerminal,
+  VaultOperationLock, type OperationFailure, type OperationReporter,
 } from './operation-lock.js';
 import { backupFileName, checkExportFile, checkPackageFile, exportFileName, isSameFolder } from './exchange/transfer-files.js';
 import { inspectVaultDirectory, notAVault } from './vault-directory.js';
@@ -79,16 +80,22 @@ export class VaultOperations {
       changed: () => {
         const status = this.lock.status();
         options.noteChange({ kind: 'vault', scope: 'transfer' });
-        const changedContents = status.state === 'completed' ? status.operation !== 'export' : status.result?.partiallyApplied === true;
+        const changedContents = status.state === 'completed'
+          ? status.operation !== 'export' && status.operation !== 'preview'
+          : status.state === 'error' && status.partialImport !== null;
         if (changedContents) options.noteChange({ kind: 'vault', scope: 'contents' });
       },
     });
   }
 
   status(): TransferStatus {
+    return { ...this.lock.status(), ...this.statusContext() };
+  }
+
+  private statusContext(): TransferStatusContext {
     const problem = this.relocationProblem();
     return {
-      ...this.lock.status(), vaultPath: this.host.current().vault.root,
+      vaultPath: this.host.current().vault.root,
       relocationUnavailable: problem ? { code: problem.code, message: problem.message } : null,
     };
   }
@@ -114,7 +121,7 @@ export class VaultOperations {
     return { folder, path: path.join(folder, exportFileName(new Date())) };
   }
 
-  async exportTo(file?: unknown, overwrite = false): Promise<TransferStatus> {
+  async exportTo(file?: unknown, overwrite = false): Promise<ExportCompletedStatus> {
     const requested = file ?? this.exportSuggestion().path;
     const intoExportFolder = typeof requested === 'string' && path.isAbsolute(requested)
       && path.dirname(path.resolve(requested)) === path.resolve(this.options.exportFolder);
@@ -122,19 +129,24 @@ export class VaultOperations {
       await mkdir(this.options.exportFolder, { recursive: true });
     }
     const target = await checkExportFile(requested, overwrite);
-    await this.run('export', '匯出', async (reporter) => {
-      const temporary = `${target}.${randomUUID()}.tmp`;
-      try {
-        await this.pack(temporary, new Date(), reporter);
-        await rename(temporary, target);
-      } finally {
-        await rm(temporary, { force: true });
-      }
-      const result: TransferResult = { exportPath: target, exportBytes: (await stat(target)).size };
-      this.record('info', 'vault.exported', `已匯出知識庫：${target}`);
-      return { value: undefined, message: `已匯出：${target}`, result };
+    const completed = await this.lock.start({
+      operation: 'export',
+      body: async (reporter) => {
+        const temporary = `${target}.${randomUUID()}.tmp`;
+        try {
+          await this.pack(temporary, new Date(), reporter);
+          await rename(temporary, target);
+        } finally {
+          await rm(temporary, { force: true });
+        }
+        const result: ExportResult = { exportPath: target, exportBytes: (await stat(target)).size };
+        const message = `已匯出：${target}`;
+        this.record('info', 'vault.exported', `已匯出知識庫：${target}`);
+        return { value: { message, result }, message, result };
+      },
+      failed: (error) => this.failure(error, '匯出'),
     });
-    return this.status();
+    return { state: 'completed', operation: 'export', ...completed, ...this.statusContext() };
   }
 
   private async pack(file: string, exportedAt: Date, reporter: OperationReporter): Promise<void> {
@@ -147,25 +159,29 @@ export class VaultOperations {
 
   async previewImport(file: unknown): Promise<ImportPreview> {
     const source = await checkPackageFile(file);
-    return this.run('import', '匯入', async (reporter) => {
-      this.dropPreview();
-      reporter.progress('validating', '正在檢查匯出檔…');
-      const reader = await openPackage(source, this.options.sources);
-      try {
-        await checkPackageContent(reader, this.options.sources);
-        reporter.progress('validating', '正在比對…');
-        const comparison = await this.compare(reader);
-        const { exportedAt, source: from } = reader.manifest;
-        const value: ImportPreview = {
-          id: randomUUID(),
-          package: { fileName: path.basename(source), exportedAt: exportedAt ?? null, machine: from?.machine ?? null },
-          merge: comparison.merge, replace: comparison.replace, localNewer: comparison.localNewer,
-        };
-        this.preview = { value, comparison, file: source };
-        return { value, message: '比對完成。', result: null };
-      } finally {
-        reader.close();
-      }
+    return this.lock.start({
+      operation: 'preview',
+      body: async (reporter) => {
+        this.dropPreview();
+        reporter.progress('validating', '正在檢查匯出檔…');
+        const reader = await openPackage(source, this.options.sources);
+        try {
+          await checkPackageContent(reader, this.options.sources);
+          reporter.progress('validating', '正在比對…');
+          const comparison = await this.compare(reader);
+          const { exportedAt, source: from } = reader.manifest;
+          const value: ImportPreview = {
+            id: randomUUID(),
+            package: { fileName: path.basename(source), exportedAt: exportedAt ?? null, machine: from?.machine ?? null },
+            merge: comparison.merge, replace: comparison.replace, localNewer: comparison.localNewer,
+          };
+          this.preview = { value, comparison, file: source };
+          return { value, message: '比對完成。' };
+        } finally {
+          reader.close();
+        }
+      },
+      failed: (error) => this.failure(error, '匯入'),
     });
   }
 
@@ -192,7 +208,11 @@ export class VaultOperations {
     const preview = this.preview;
     if (mode === 'merge' && !preview.comparison.mergeKeys.length) throw new CollectorError('invalid_request', '沒有需要匯入的內容。');
     if (mode === 'replace' && !preview.comparison.replaceKeys.length) throw new CollectorError('invalid_request', '本機內容已與匯入檔相同。');
-    void this.run('import', '匯入', (reporter) => this.importOnce(preview, mode, reporter)).catch(() => undefined);
+    void this.lock.start({
+      operation: 'import',
+      body: (reporter) => this.importOnce(preview, mode, reporter),
+      failed: (error) => this.failure(error, '匯入'),
+    }).catch(() => undefined);
     this.dropPreview();
     return this.status();
   }
@@ -214,7 +234,7 @@ export class VaultOperations {
     return target;
   }
 
-  private async importOnce(preview: Preview, mode: ImportMode, reporter: OperationReporter): Promise<OperationCompletion<void>> {
+  private async importOnce(preview: Preview, mode: ImportMode, reporter: OperationReporter): Promise<{ value: void; message: string; result: ImportResult }> {
     const root = this.host.current().vault.root;
     reporter.progress('validating', '正在檢查本機資料…');
     const reader = await openPackage(preview.file, this.options.sources);
@@ -287,7 +307,11 @@ export class VaultOperations {
     const inspection = await inspectVaultDirectory(root, this.options.sources);
     if (inspection.kind !== 'existing') throw new CollectorError('vault_invalid', notAVault(inspection));
     this.dropPreview();
-    void this.run('open', '開啟其他知識庫', (reporter) => this.openOnce(inspection.path, reporter)).catch(() => undefined);
+    void this.lock.start({
+      operation: 'open',
+      body: (reporter) => this.openOnce(inspection.path, reporter),
+      failed: (error) => this.failure(error, '開啟其他知識庫'),
+    }).catch(() => undefined);
     return this.status();
   }
 
@@ -297,21 +321,25 @@ export class VaultOperations {
     const folders = { vaultRoot: this.host.current().vault.root, profilePath: this.options.selection.profilePath };
     await newVaultFolder(location, name, folders);
     this.dropPreview();
-    void this.run('create', '建立知識庫', async (reporter) => {
-      const root = await createNewVault(location, name, this.options.createdBy, folders);
-      try {
-        return await this.openOnce(root, reporter, 'created');
-      } catch (error) {
-        if (this.host.current().vault.root !== root) {
-          await rm(root, { recursive: true, force: true }).catch((cleanup: unknown) => this.options.log.write({ level: 'error', source: 'vault', message: 'Removing the new Vault failed', error: cleanup }));
+    void this.lock.start({
+      operation: 'create',
+      body: async (reporter) => {
+        const root = await createNewVault(location, name, this.options.createdBy, folders);
+        try {
+          return await this.openOnce(root, reporter, 'created');
+        } catch (error) {
+          if (this.host.current().vault.root !== root) {
+            await rm(root, { recursive: true, force: true }).catch((cleanup: unknown) => this.options.log.write({ level: 'error', source: 'vault', message: 'Removing the new Vault failed', error: cleanup }));
+          }
+          throw error;
         }
-        throw error;
-      }
+      },
+      failed: (error) => this.failure(error, '建立知識庫'),
     }).catch(() => undefined);
     return this.status();
   }
 
-  private async openOnce(root: string, reporter: OperationReporter, how: 'opened' | 'created' = 'opened'): Promise<OperationCompletion<void>> {
+  private async openOnce(root: string, reporter: OperationReporter, how: 'opened' | 'created' = 'opened'): Promise<{ value: void; message: string; result: RelocationResult }> {
     let candidate: PreparedVault | null = null;
     let previous: ReplacedVault;
     try {
@@ -331,16 +359,12 @@ export class VaultOperations {
     const paused = interruptedJobs ? `它的 ${interruptedJobs} 個收集工作已暫停，回到原知識庫時接續。` : '';
     const resumed = resumedJobs ? `這個知識庫有 ${resumedJobs} 個收集工作接續。` : '';
     const message = `已${how === 'created' ? '建立並開啟' : '開啟'}知識庫 ${root}。原知識庫保留在 ${previous.root}。${paused}${resumed}`;
-    const result: TransferResult = { previousVaultPath: previous.root, interruptedJobs, resumedJobs };
+    const result: RelocationResult = { previousVaultPath: previous.root, interruptedJobs, resumedJobs };
     this.record('info', how === 'created' ? 'vault.created' : 'vault.opened', message, null);
     return { value: undefined, message, result };
   }
 
-  private run<T>(operation: TransferOperation, label: string, body: (reporter: OperationReporter) => Promise<OperationCompletion<T>>): Promise<T> {
-    return this.lock.start({ operation, body, failed: (error) => this.failure(error, label) });
-  }
-
-  private failure(error: unknown, operation: string): OperationTerminal {
+  private failure(error: unknown, operation: string): OperationFailure {
     const partial = error instanceof PartialImport ? error : null;
     const problem = partial ? partial.cause : error;
     const reason = problem instanceof CollectorError ? problem.message : '操作失敗，請確認匯出檔、磁碟空間與搜尋服務後重試。';
@@ -349,8 +373,8 @@ export class VaultOperations {
       ? `匯入未完成，部分內容已更新：${reason}用匯入前的備份 ${partial.backupPath} 以「完全取代」匯入即可還原。`
       : reason;
     this.record('error', 'vault.transfer_failed', partial ? message : `${operation}失敗：${message}`, undefined, errorCode ?? undefined);
-    const result: TransferResult | null = partial ? { importMode: partial.mode, backupPath: partial.backupPath, partiallyApplied: true } : null;
-    return { message, result, errorCode };
+    const partialImport: PartialImportFailure | null = partial ? { importMode: partial.mode, backupPath: partial.backupPath } : null;
+    return { message, errorCode, partialImport };
   }
 
   private record(severity: 'info' | 'warning' | 'error', eventType: EventType, message: string, vaultPath?: string | null, errorCode?: string): void {

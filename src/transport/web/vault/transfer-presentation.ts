@@ -1,5 +1,8 @@
 import type { DesktopPlatform } from '../../../shared/api/device-types.js';
-import type { ChangeCounts, ItemCounts, PackageDescription, TransferStatus } from '../../../shared/vault/vault-types.js';
+import type {
+  ChangeCounts, ImportResult, ItemCounts, PackageDescription, RelocationResult, TransferOperationStatus, TransferRunningState,
+  TransferStatus,
+} from '../../../shared/vault/vault-types.js';
 
 const pad = (value: number) => String(value).padStart(2, '0');
 const day = (date: Date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
@@ -27,34 +30,43 @@ export function revealLabel(platform: DesktopPlatform): string {
   return names[fileManager(platform)];
 }
 
-export function switchesVault(status: Pick<TransferStatus, 'operation'> | null): boolean {
-  return status?.operation === 'open' || status?.operation === 'create';
+export type RunningTransferStatus = Extract<TransferOperationStatus, { state: TransferRunningState }>;
+
+export function switchesVault(status: TransferOperationStatus | null): boolean {
+  return !!status && status.state !== 'idle' && (status.operation === 'open' || status.operation === 'create');
 }
 
-export function transferRunning(status: Pick<TransferStatus, 'state'> | null): boolean {
-  return !!status && !['idle', 'completed', 'error'].includes(status.state);
+export function transferRunning<T extends TransferOperationStatus>(status: T | null): status is Extract<T, { state: TransferRunningState }> {
+  return !!status && status.state !== 'idle' && status.state !== 'completed' && status.state !== 'error';
 }
 
-export function relocationPhase(status: Pick<TransferStatus, 'state'>): 'done' | 'failed' {
-  return status.state === 'completed' ? 'done' : 'failed';
+export type RelocationOutcome =
+  | { phase: 'done'; vaultPath: string; result: RelocationResult }
+  | { phase: 'failed'; message: string };
+
+export function relocationOutcome(status: TransferStatus): RelocationOutcome {
+  if (status.state === 'completed' && (status.operation === 'open' || status.operation === 'create')) {
+    return { phase: 'done', vaultPath: status.vaultPath, result: status.result };
+  }
+  return { phase: 'failed', message: status.message };
 }
 
 export type ImportApplyOutcome =
-  | { kind: 'imported' }
+  | { kind: 'imported'; result: ImportResult }
   | { kind: 'unchanged'; reason: string }
   | { kind: 'partial'; backupPath: string };
 
-export function importApplyOutcome(status: Pick<TransferStatus, 'state' | 'message' | 'result'>): ImportApplyOutcome {
-  if (status.state !== 'error') return { kind: 'imported' };
-  const backupPath = status.result?.partiallyApplied ? status.result.backupPath : undefined;
-  return backupPath ? { kind: 'partial', backupPath } : { kind: 'unchanged', reason: status.message };
+export function importApplyOutcome(status: TransferOperationStatus): ImportApplyOutcome {
+  if (status.state === 'completed' && status.operation === 'import') return { kind: 'imported', result: status.result };
+  if (status.state === 'error' && status.partialImport) return { kind: 'partial', backupPath: status.partialImport.backupPath };
+  return { kind: 'unchanged', reason: status.message };
 }
 
-export function fileProgress(status: Pick<TransferStatus, 'state' | 'completedFiles' | 'totalFiles'>): { completed: number; total: number } | null {
+export function fileProgress(status: RunningTransferStatus): { completed: number; total: number } | null {
   return status.state === 'extracting' && status.totalFiles > 0 ? { completed: status.completedFiles, total: status.totalFiles } : null;
 }
 
-export function progressText(status: Pick<TransferStatus, 'state' | 'message' | 'completedFiles' | 'totalFiles'>): string {
+export function progressText(status: RunningTransferStatus): string {
   const files = fileProgress(status);
   return files ? `${status.message}（${files.completed}／${files.total}）` : status.message;
 }

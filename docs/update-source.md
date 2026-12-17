@@ -6,7 +6,7 @@ App 更新整套交給 electron-updater：macOS 用 `MacUpdater`（由 Squirrel.
 
 版本更新不送作業系統通知。可用版本、下載與安裝結果只透過設定頁、側欄、原生選單、系統匣圖示、裝置更新 API 與持久事件呈現。
 
-設定頁、側欄與原生選單對同一階段用同一組詞：「有新版本」「下載中 n%」「可安裝」「安裝中」，原生選單前面加「App 更新：」（`src/shared/api/update-step.ts`）。檢查失敗時設定頁以錯誤色顯示「無法檢查更新，請稍後再試。」，下載失敗顯示「下載失敗，請重新下載。」；electron-updater 的原文是英文、可能帶網址，只記在持久事件與裝置更新 API 的 `detail`。
+設定頁、側欄與原生選單對同一階段用同一組詞：「有新版本」「下載中 n%」「可安裝」「安裝中」，原生選單前面加「App 更新：」（`src/shared/api/update-step.ts`）。檢查失敗時設定頁以錯誤色顯示「無法檢查更新，請稍後再試。」，下載失敗顯示「下載失敗，請重新下載。」；electron-updater 的原文是英文、可能帶網址，只記在持久事件與裝置更新 API 的 `error.detail`（已有可安裝版本而檢查失敗時為 `checkError.detail`）。
 
 ## Feed
 

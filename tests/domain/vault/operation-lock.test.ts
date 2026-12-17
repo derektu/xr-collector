@@ -22,7 +22,9 @@ function lock(overrides: Partial<ConstructorParameters<typeof VaultOperationLock
   return { value, suspended, release };
 }
 
-const failure = (error: unknown) => ({ message: error instanceof Error ? error.message : 'failed', result: null });
+const failure = (error: unknown) => ({ message: error instanceof Error ? error.message : 'failed' });
+const exported = { exportPath: '/exports/vault.zip', exportBytes: 12 };
+const relocated = { previousVaultPath: '/vaults/old', interruptedJobs: 0, resumedJobs: 0 };
 
 describe('Vault operation lock', () => {
   it('releases collection and accepts another write before success or failure becomes observable', async () => {
@@ -38,21 +40,22 @@ describe('Vault operation lock', () => {
       idle: async () => undefined,
       suspend: () => undefined,
     });
+    expect(successfulLock.status()).toEqual({ state: 'idle', message: '' });
     await successfulLock.start({
       operation: 'export', failed: failure,
       body: async (reporter) => {
         reporter.progress('exporting', 'working');
-        return { value: undefined, message: 'done' };
+        return { value: undefined, message: 'done', result: exported };
       },
     });
     expect(successAtRelease).toBe('exporting');
     expect(successWriteAccepted).toBe(true);
-    expect(successfulLock.status().state).toBe('completed');
+    expect(successfulLock.status()).toEqual({ state: 'completed', operation: 'export', message: 'done', result: exported });
     expect(() => successfulLock.enterWrite()()).not.toThrow();
     await successfulLock.start({
-      operation: 'export', failed: failure, body: async () => ({ value: undefined, message: 'second success' }),
+      operation: 'preview', failed: failure, body: async () => ({ value: undefined, message: 'previewed' }),
     });
-    expect(successfulLock.status().message).toBe('second success');
+    expect(successfulLock.status()).toEqual({ state: 'completed', operation: 'preview', message: 'previewed' });
 
     let failureAtRelease: string | null = null;
     let failedLock!: VaultOperationLock;
@@ -66,12 +69,12 @@ describe('Vault operation lock', () => {
       body: async (reporter) => { reporter.progress('validating', 'checking'); throw new Error('broken'); },
     })).rejects.toThrow('broken');
     expect(failureAtRelease).toBe('validating');
-    expect(failedLock.status()).toMatchObject({ state: 'error', message: 'broken' });
+    expect(failedLock.status()).toEqual({ state: 'error', operation: 'export', message: 'broken', errorCode: null, partialImport: null });
     expect(() => failedLock.enterWrite()()).not.toThrow();
     await failedLock.start({
-      operation: 'export', failed: failure, body: async () => ({ value: undefined, message: 'retry success' }),
+      operation: 'export', failed: failure, body: async () => ({ value: undefined, message: 'retry success', result: exported }),
     });
-    expect(failedLock.status()).toMatchObject({ state: 'completed', message: 'retry success' });
+    expect(failedLock.status()).toEqual({ state: 'completed', operation: 'export', message: 'retry success', result: exported });
   });
 
   it('refuses a second operation and a write while an operation runs, and an operation while a write is active', async () => {
@@ -79,10 +82,10 @@ describe('Vault operation lock', () => {
     const held = lock();
     const running = held.value.start({
       operation: 'open', failed: failure,
-      body: async () => { await gate.promise; return { value: undefined, message: 'done' }; },
+      body: async () => { await gate.promise; return { value: undefined, message: 'done', result: relocated }; },
     });
     expect(() => held.value.start({
-      operation: 'export', failed: failure, body: async () => ({ value: undefined, message: 'done' }),
+      operation: 'export', failed: failure, body: async () => ({ value: undefined, message: 'done', result: exported }),
     })).toThrowError(/其他知識庫操作/u);
     expect(() => held.value.enterWrite()).toThrow(expect.objectContaining({ code: 'vault_busy' }));
     gate.resolve();
@@ -90,7 +93,7 @@ describe('Vault operation lock', () => {
 
     const release = held.value.enterWrite();
     expect(() => held.value.start({
-      operation: 'export', failed: failure, body: async () => ({ value: undefined, message: 'done' }),
+      operation: 'export', failed: failure, body: async () => ({ value: undefined, message: 'done', result: exported }),
     })).toThrowError(/其他知識庫操作/u);
     release();
   });
@@ -101,7 +104,7 @@ describe('Vault operation lock', () => {
     let done = false;
     void held.value.start({
       operation: 'export', failed: failure,
-      body: async () => { await gate.promise; return { value: 'ok', message: 'done' }; },
+      body: async () => { await gate.promise; return { value: 'ok', message: 'done', result: exported }; },
     });
     const waitingSuccess = held.value.finished().then(() => { done = true; });
     await flushMicrotasks();

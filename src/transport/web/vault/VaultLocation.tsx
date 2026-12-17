@@ -1,11 +1,11 @@
 import { useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { flushSync } from 'react-dom';
-import type { TransferStatus } from '../../../shared/vault/vault-types.js';
+import type { RelocationResult, TransferStatus } from '../../../shared/vault/vault-types.js';
 import { api } from '../api/api-client.js';
 import { errorText, ExchangeActions, followTransfer, Modal, PathField, Progress, useTransferProgress, type ChosenPathWork } from './VaultExchange.js';
 import { useLiveRead } from '../infra/use-changes.js';
 import { useRead } from '../infra/use-read.js';
-import { fileName, relocationPhase, revealLabel, switchesVault, transferRunning } from './transfer-presentation.js';
+import { fileName, relocationOutcome, revealLabel, switchesVault, transferRunning } from './transfer-presentation.js';
 import { failureNotInPreview, NewVaultFields, useNewVaultCheck } from './NewVaultFields.js';
 import { TrashRetention } from './TrashRetention.js';
 
@@ -75,9 +75,11 @@ export function VaultLocationSection({ vaultPath, counts, onNotice }: {
   </section>;
 }
 
+type CompletedRelocation = { vaultPath: string; result: RelocationResult };
+
 function useRelocation() {
   const [phase, setPhase] = useState<'input' | 'running' | 'done' | 'failed'>('input');
-  const [outcome, setOutcome] = useState<TransferStatus | null>(null);
+  const [outcome, setOutcome] = useState<CompletedRelocation | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const progress = useTransferProgress(phase === 'running');
 
@@ -86,11 +88,14 @@ function useRelocation() {
     setPhase('running');
     try {
       await request();
-      const status = await followTransfer();
-      const next = relocationPhase(status);
-      setOutcome(status);
-      if (next !== 'done') setFailure(status.message);
-      setPhase(next);
+      const settled = relocationOutcome(await followTransfer());
+      if (settled.phase === 'done') {
+        setOutcome({ vaultPath: settled.vaultPath, result: settled.result });
+        setPhase('done');
+      } else {
+        setFailure(settled.message);
+        setPhase('failed');
+      }
     } catch (error) {
       setFailure(errorText(error, '操作失敗，請稍後再試。'));
       setPhase('input');
@@ -99,13 +104,13 @@ function useRelocation() {
   return { phase, outcome, failure, progress, start, setFailure };
 }
 
-function SwitchOutcome({ outcome, done, testId }: { outcome: TransferStatus; done: string; testId: string }) {
-  const result = outcome.result;
+function SwitchOutcome({ outcome, done, testId }: { outcome: CompletedRelocation; done: string; testId: string }) {
+  const { result } = outcome;
   return <>
     <p className="transfer-done" role="status">{done}</p>
     <code className="setting-path" data-testid={testId}>{outcome.vaultPath}</code>
-    {result?.previousVaultPath ? <p>原知識庫保留在 <code>{result.previousVaultPath}</code>。{result.interruptedJobs ? `它的 ${result.interruptedJobs} 個收集工作已暫停，回到原知識庫時接續。` : ''}</p> : null}
-    {result?.resumedJobs ? <p>這個知識庫有 {result.resumedJobs} 個收集工作接續。</p> : null}
+    <p>原知識庫保留在 <code>{result.previousVaultPath}</code>。{result.interruptedJobs ? `它的 ${result.interruptedJobs} 個收集工作已暫停，回到原知識庫時接續。` : ''}</p>
+    {result.resumedJobs ? <p>這個知識庫有 {result.resumedJobs} 個收集工作接續。</p> : null}
   </>;
 }
 

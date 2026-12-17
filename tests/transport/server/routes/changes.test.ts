@@ -95,9 +95,13 @@ class FakePacing implements Pacing {
 
 class FakeUpdates implements UpdateAccess {
   private readonly listeners = new Set<() => void>();
-  private value = { phase: 'idle' } as unknown as DeviceUpdateStatus;
+  private readonly base = {
+    currentVersion: '0.1.0', target: 'darwin-arm64', installerAvailable: true,
+    lastAttempt: null, lastCheckAttemptAt: null, checkedAt: null, message: '',
+  };
+  private value: DeviceUpdateStatus = { ...this.base, phase: 'idle' };
   status() { return this.value; }
-  async check() { this.value = { phase: 'up_to_date' } as unknown as DeviceUpdateStatus; for (const listener of this.listeners) listener(); return this.value; }
+  async check() { this.value = { ...this.base, phase: 'up_to_date' }; for (const listener of this.listeners) listener(); return this.value; }
   async download() { return this.value; }
   async apply() { return this.value; }
   async cancel() { return this.value; }

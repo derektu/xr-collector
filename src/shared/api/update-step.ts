@@ -1,4 +1,4 @@
-import type { DeviceUpdateStatus } from './update-types.js';
+import type { UpdateProgress } from './update-types.js';
 
 export type UpdateStep = 'available' | 'downloading' | 'ready' | 'installing';
 
@@ -10,6 +10,6 @@ export function updateStepText(step: UpdateStep, percent: number | null = null):
   return step === 'downloading' && percent !== null ? `${STEP_TEXT.downloading} ${percent}%` : STEP_TEXT[step];
 }
 
-export function downloadPercent(progress: DeviceUpdateStatus['progress']): number | null {
-  return progress && progress.total > 0 ? progress.percent : null;
+export function downloadPercent(progress: UpdateProgress): number | null {
+  return progress.total > 0 ? progress.percent : null;
 }

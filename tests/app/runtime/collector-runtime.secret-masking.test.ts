@@ -222,11 +222,18 @@ describe('secrets in source errors', () => {
     protectSecret(searchKey);
     const leak = `agent ${token} search ${searchKey}`;
     const listeners = new Set<() => void>();
-    let update = { phase: 'idle', message: '' } as unknown as DeviceUpdateStatus;
+    const baseUpdate = {
+      currentVersion: '0.1.0', target: 'darwin-arm64', installerAvailable: true,
+      lastAttempt: null, lastCheckAttemptAt: null, checkedAt: null,
+    };
+    let update: DeviceUpdateStatus = { ...baseUpdate, phase: 'idle', message: '' };
     const updates: UpdateAccess = {
       status: () => update,
       check: async () => {
-        update = { ...update, phase: 'error', message: `無法檢查更新：${leak}`, errorCode: 'update_check_failed' };
+        update = {
+          ...baseUpdate, phase: 'error', message: `無法檢查更新：${leak}`,
+          error: { code: 'update_check_failed', detail: `detail ${leak}` }, offer: null,
+        };
         for (const listener of listeners) listener();
         return update;
       },

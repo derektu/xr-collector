@@ -20,7 +20,7 @@ import type { VaultWorkspace } from '../../../src/app/runtime/vault-workspace.js
 import type { ImportMode, ImportPreview } from '../../../src/shared/vault/vault-types.js';
 import { transcriptDocument } from '../../../src/domain/sources/youtube/server.js';
 import { bundledLexicon } from '../../support/search.js';
-import { channel, cleanUp, fileOf, importFile, machine, open, seed, settings, temp, video, type Machine, type OpenOverrides } from '../../support/exchange-fixtures.js';
+import { channel, cleanUp, exportFile, fileOf, importFile, machine, open, seed, settings, temp, video, type Machine, type OpenOverrides } from '../../support/exchange-fixtures.js';
 import { manifestOf, tampered, zipEntries } from '../../support/package-fixtures.js';
 import { eventually } from '../../support/wait.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';
@@ -78,7 +78,7 @@ async function using<T>(at: Machine, use: (workspace: VaultWorkspace) => Promise
 
 async function exportFrom(at: Machine, name: string): Promise<string> {
   await mkdir(at.exports, { recursive: true });
-  return using(at, async (workspace) => (await workspace.operations.exportTo(path.join(at.exports, `${name}.zip`))).result!.exportPath!);
+  return using(at, (workspace) => exportFile(workspace, path.join(at.exports, `${name}.zip`)));
 }
 
 const createNew = (at: Machine, packageFile: string) => importNewVault({ log: recordingLog(), sources: PRODUCT_SOURCES, packageFile, folder: at.vault, createdBy: 'XR Collector test' });
@@ -428,7 +428,11 @@ describe('the export before an import (X77-A11)', () => {
     await changeB(b.vault);
     const file = await exportFrom(b, 'b-1');
     const before = await items(a.vault);
-    const backup = await using(a, async (workspace) => (await importFile(workspace, file)).status.result!.backupPath!);
+    const backup = await using(a, async (workspace) => {
+      const { status } = await importFile(workspace, file);
+      if (status.state !== 'completed' || status.operation !== 'import') throw new Error(`Expected completed import, got ${status.state}`);
+      return status.result.backupPath;
+    });
     expect(path.dirname(backup)).toBe(a.backups);
     expect(path.basename(backup)).toMatch(/^匯入前備份 \d{4}-\d{2}-\d{2} \d{6}\.zip$/u);
     const restored = await machine('restored', a.root);
@@ -445,7 +449,9 @@ describe('the export before an import (X77-A11)', () => {
     const before = await items(a.vault);
     await using(a, async (workspace) => {
       await importFile(workspace, file);
-      expect(workspace.operations.status()).toMatchObject({ state: 'error', operation: 'import', result: null });
+      const status = workspace.operations.status();
+      expect(status).toMatchObject({ state: 'error', operation: 'import', partialImport: null });
+      expect('result' in status).toBe(false);
       expect(() => workspace.operations.enterWrite()()).not.toThrow();
     }, { backupFolder: path.join(blocked, 'backups') });
     expect(await items(a.vault)).toEqual(before);
@@ -465,12 +471,17 @@ describe('an import that fails while it applies (X77-A12)', () => {
     const { a, file, before } = await prepared();
     await using(a, async (workspace) => {
       const preview = await workspace.operations.previewImport(file);
+      const afterPreview = workspace.operations.status();
+      expect(afterPreview).toMatchObject({ state: 'completed', operation: 'preview' });
+      expect('result' in afterPreview).toBe(false);
       const entry = `documents/youtube/${D5}.md`;
       const damaged = Buffer.from((await zipEntries(await readFile(file))).get(entry)!);
       damaged[damaged.length - 2] = damaged[damaged.length - 2]! ^ 1;
       await writeFile(file, await tampered(await readFile(file), entry, damaged));
       workspace.operations.applyImport(preview.id, 'merge'); await workspace.operations.finished();
-      expect(workspace.operations.status()).toMatchObject({ state: 'error', operation: 'import', errorCode: 'invalid_request', result: null });
+      const afterFailure = workspace.operations.status();
+      expect(afterFailure).toMatchObject({ state: 'error', operation: 'import', errorCode: 'invalid_request', partialImport: null });
+      expect('result' in afterFailure).toBe(false);
       expect(await workFolders(a.vault)).toEqual([]);
     });
     expect(await items(a.vault)).toEqual(before);
@@ -489,7 +500,9 @@ describe('an import that fails while it applies (X77-A12)', () => {
       await importFile(workspace, file);
       failing.mockRestore();
       const status = workspace.operations.status();
-      expect(status).toMatchObject({ state: 'error', operation: 'import', result: { importMode: 'merge', partiallyApplied: true, backupPath: expect.any(String) } });
+      expect(status).toMatchObject({ state: 'error', operation: 'import', partialImport: { importMode: 'merge', backupPath: expect.any(String) } });
+      expect('result' in status).toBe(false);
+      if (status.state !== 'error' || !status.partialImport) throw new Error('Expected partial import failure');
       expect(await workFolders(a.vault)).toEqual([]);
       const partial = await items(a.vault);
       expect(partial).not.toEqual(before);
@@ -497,7 +510,7 @@ describe('an import that fails while it applies (X77-A12)', () => {
 
       await importFile(workspace, file);
       expect(await items(a.vault)).toEqual(after);
-      await importFile(workspace, status.result!.backupPath!, 'replace');
+      await importFile(workspace, status.partialImport.backupPath, 'replace');
       expect(workspace.operations.status().state).toBe('completed');
     });
     expect(await items(a.vault)).toEqual(new Map([...before, [`document:youtube:${D5}`, expect.stringMatching(/^deleted:/u)]]));

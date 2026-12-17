@@ -23,6 +23,7 @@ import type {
   SubscriptionSettings,
 } from '../subscriptions/subscription-types.js';
 import type {
+  ExportCompletedStatus,
   ExportSuggestion,
   ImportMode,
   ImportPreview,
@@ -181,7 +182,7 @@ export const API_ROUTES = {
   describePackage: json<{ package: PackageDescription }, PathRequest>()({ method: 'POST', path: '/api/vault/package/describe', access: 'device-data' }),
   vaultStatus: json<TransferStatus>()({ method: 'GET', path: '/api/vault/status', access: 'device-data' }),
   exportSuggestion: json<ExportSuggestion>()({ method: 'GET', path: '/api/vault/export/suggestion', access: 'vault-operation' }),
-  exportVault: json<TransferStatus, PathRequest & { overwrite: boolean }>()({ method: 'POST', path: '/api/vault/export', access: 'vault-operation' }),
+  exportVault: json<ExportCompletedStatus, PathRequest & { overwrite: boolean }>()({ method: 'POST', path: '/api/vault/export', access: 'vault-operation' }),
   previewImport: json<ImportPreview, PathRequest>()({ method: 'POST', path: '/api/vault/import/preview', access: 'vault-operation' }),
   applyImport: json<TransferStatus, { id: string; mode: ImportMode }>()({ method: 'POST', path: '/api/vault/import/apply', access: 'vault-operation', status: 202 }),
   cancelImport: json<{ cancelled: true }, { id: string }>()({ method: 'POST', path: '/api/vault/import/cancel', access: 'vault-operation' }),

@@ -79,23 +79,23 @@ export async function run({ instance, page, record, waitFor }) {
     await waitFor(async () => (await update()).phase === 'error', 'download error state');
     await page.locator('[data-testid="update-message"][data-phase="error"]').waitFor();
     const failed = await update();
-    expect(failed.phase === 'error' && failed.errorCode === 'update_download_failed' && failed.ready === null
+    expect(failed.phase === 'error' && failed.error?.code === 'update_download_failed' && !('ready' in failed)
       && await page.getByTestId('update-apply').count() === 0,
     'sha512 不符時不提供安裝，同一版本可直接重新下載', {
-      id: 'u36.download-failed', actual: { phase: failed.phase, code: failed.errorCode, ready: failed.ready },
+      id: 'u36.download-failed', actual: { phase: failed.phase, error: failed.error, hasReady: 'ready' in failed },
     });
     const statusLine = await page.getByTestId('update-message').textContent();
-    expect(statusLine === failed.message && typeof failed.detail === 'string' && failed.detail.length > 0 && !statusLine.includes(failed.detail),
-      '設定頁顯示 API 的 message，更新程式的原文只在 API 的 detail', {
-        id: 'u36.download-failed-detail', actual: { statusLine, message: failed.message, detail: failed.detail },
+    expect(statusLine === failed.message && typeof failed.error?.detail === 'string' && failed.error.detail.length > 0 && !statusLine.includes(failed.error.detail),
+      '設定頁顯示 API 的 message，更新程式的原文只在 API 的 error.detail', {
+        id: 'u36.download-failed-detail', actual: { statusLine, message: failed.message, detail: failed.error?.detail },
       });
     await shot('download-failed');
     await instance.updateCatalog((value) => { value.updates.payloadMode = 'valid'; });
     await page.getByTestId('update-download').click();
     await page.getByTestId('update-apply').waitFor();
     const ready = await update();
-    expect(ready.phase === 'ready' && ready.ready?.version === '0.1.1' && ready.progress === null,
-      '下載完成後才可重新啟動以安裝', { id: 'u36.ready', actual: { phase: ready.phase, version: ready.ready?.version, progress: ready.progress } });
+    expect(ready.phase === 'ready' && ready.ready?.version === '0.1.1' && !('progress' in ready),
+      '下載完成後才可重新啟動以安裝', { id: 'u36.ready', actual: { phase: ready.phase, version: ready.ready?.version, hasProgress: 'progress' in ready } });
   });
 
   await record.scenario('U36-W3', '檢查到更新的版本時，已下載的版本與新版下載並列', async ({ expect, shot }) => {
@@ -190,7 +190,8 @@ export async function run({ instance, page, record, waitFor }) {
     await instance.updateCatalog((value) => { value.updates.currentVersion = '0.1.2'; });
     await instance.restart({ page });
     const installed = await update();
-    expect(installed.currentVersion === '0.1.2' && installed.lastAttempt?.outcome === 'installed' && installed.lastAttempt.version === '0.1.2',
+    expect(installed.currentVersion === '0.1.2' && installed.lastAttempt?.outcome === 'installed'
+      && installed.lastAttempt.version === '0.1.2' && !('detail' in installed.lastAttempt),
       '以 0.1.2 重新啟動後，安裝結果記為已安裝', { id: 'u36.installed', actual: { currentVersion: installed.currentVersion, lastAttempt: installed.lastAttempt } });
     await page.getByTestId('nav-trash').waitFor();
     const idle = { entry: await page.getByTestId('sidebar-update').count(), version: (await page.locator('.sidebar').innerText()).includes('0.1.2') };

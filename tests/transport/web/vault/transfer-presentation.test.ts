@@ -1,7 +1,7 @@
 // Broken, export and import show wrong sizes, progress or results, or the wrong operations switch the Vault.
 import { describe, expect, it } from 'vitest';
 import {
-  changes, exportTime, fileManager, fileName, fileProgress, hasChanges, importApplyOutcome, relocationPhase, sizeLabel, switchesVault,
+  changes, exportTime, fileManager, fileName, fileProgress, hasChanges, importApplyOutcome, relocationOutcome, sizeLabel, switchesVault,
   transferRunning,
 } from '../../../../src/transport/web/vault/transfer-presentation.js';
 
@@ -18,11 +18,11 @@ describe('export and import presentation', () => {
   });
 
   it('reports progress while a transfer runs, counting files only while an import writes them', () => {
-    expect(transferRunning({ state: 'waiting' })).toBe(true);
-    expect(transferRunning({ state: 'completed' })).toBe(false);
-    expect(fileProgress({ state: 'extracting', completedFiles: 3, totalFiles: 9 })).toEqual({ completed: 3, total: 9 });
-    expect(fileProgress({ state: 'extracting', completedFiles: 0, totalFiles: 0 })).toBeNull();
-    expect(fileProgress({ state: 'exporting', completedFiles: 3, totalFiles: 9 })).toBeNull();
+    expect(transferRunning({ state: 'waiting', operation: 'import', message: '', completedFiles: 0, totalFiles: 0 })).toBe(true);
+    expect(transferRunning({ state: 'completed', operation: 'preview', message: '' })).toBe(false);
+    expect(fileProgress({ state: 'extracting', operation: 'import', message: '', completedFiles: 3, totalFiles: 9 })).toEqual({ completed: 3, total: 9 });
+    expect(fileProgress({ state: 'extracting', operation: 'import', message: '', completedFiles: 0, totalFiles: 0 })).toBeNull();
+    expect(fileProgress({ state: 'exporting', operation: 'export', message: '', completedFiles: 3, totalFiles: 9 })).toBeNull();
   });
 
   it('counts what an import changes by kind, leaving out what it does not touch', () => {
@@ -43,23 +43,31 @@ describe('export and import presentation', () => {
     expect(fileManager('darwin')).toBe('finder');
     expect(fileManager('win32')).toBe('explorer');
     expect(fileManager('other')).toBe('other');
-    expect(switchesVault({ operation: 'open' })).toBe(true);
-    expect(switchesVault({ operation: 'create' })).toBe(true);
-    expect(switchesVault({ operation: 'import' })).toBe(false);
+    expect(switchesVault({ state: 'indexing', operation: 'open', message: '', completedFiles: 0, totalFiles: 0 })).toBe(true);
+    expect(switchesVault({ state: 'indexing', operation: 'create', message: '', completedFiles: 0, totalFiles: 0 })).toBe(true);
+    expect(switchesVault({ state: 'extracting', operation: 'import', message: '', completedFiles: 0, totalFiles: 0 })).toBe(false);
+    expect(switchesVault({ state: 'idle', message: '' })).toBe(false);
   });
 
   it('tells an import that left the Vault unchanged from one that stopped after putting some files in place, which the backup or importing again settles', () => {
-    const result = { importMode: 'merge' as const, backupPath: '/backups/b.zip' };
-    expect(importApplyOutcome({ state: 'completed', message: '', result })).toEqual({ kind: 'imported' });
+    const result = { importMode: 'merge' as const, imported: counts({ added: 1 }), writtenFiles: 1, backupPath: '/backups/b.zip' };
+    expect(importApplyOutcome({ state: 'completed', operation: 'import', message: '', result })).toEqual({ kind: 'imported', result });
     const reason = '找不到檔案。';
-    expect(importApplyOutcome({ state: 'error', message: reason, result: null })).toEqual({ kind: 'unchanged', reason });
-    expect(importApplyOutcome({ state: 'error', message: '', result: { ...result, partiallyApplied: true } }))
-      .toEqual({ kind: 'partial', backupPath: '/backups/b.zip' });
+    expect(importApplyOutcome({ state: 'error', operation: 'import', message: reason, errorCode: null, partialImport: null }))
+      .toEqual({ kind: 'unchanged', reason });
+    expect(importApplyOutcome({
+      state: 'error', operation: 'import', message: '', errorCode: null,
+      partialImport: { importMode: 'merge', backupPath: '/backups/b.zip' },
+    })).toEqual({ kind: 'partial', backupPath: '/backups/b.zip' });
   });
 
   it('shows a switch as done only when it completed', () => {
-    expect(relocationPhase({ state: 'error' })).toBe('failed');
-    expect(relocationPhase({ state: 'completed' })).toBe('done');
+    const context = { vaultPath: '/vaults/next', relocationUnavailable: null };
+    const result = { previousVaultPath: '/vaults/prev', interruptedJobs: 0, resumedJobs: 1 };
+    expect(relocationOutcome({ ...context, state: 'error', operation: 'open', message: 'failed', errorCode: null, partialImport: null }))
+      .toEqual({ phase: 'failed', message: 'failed' });
+    expect(relocationOutcome({ ...context, state: 'completed', operation: 'open', message: '', result }))
+      .toEqual({ phase: 'done', vaultPath: '/vaults/next', result });
   });
 
   it('names a folder by its last segment even with a trailing separator, so a typed folder path still shows its name', () => {

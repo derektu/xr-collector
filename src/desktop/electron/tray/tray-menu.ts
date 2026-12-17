@@ -155,8 +155,25 @@ function workLines(overview: JobOverview, schedule: CollectionScheduleView, now:
   return lines;
 }
 
+function updateTargetVersion(update: DeviceUpdateStatus): string | null {
+  switch (update.phase) {
+    case 'ready':
+    case 'installing':
+      return update.ready.version;
+    case 'available':
+    case 'downloading':
+      return update.offer.version;
+    case 'checking':
+    case 'error':
+      return update.offer?.version ?? null;
+    case 'idle':
+    case 'up_to_date':
+      return null;
+  }
+}
+
 function withUpdateBadge(menu: TrayModel, update: DeviceUpdateStatus | undefined): TrayModel {
-  const version = (update?.ready ?? update?.offer)?.version;
+  const version = update ? updateTargetVersion(update) : null;
   if (['attention', 'offline'].includes(menu.icon) || !version || version === update?.currentVersion) return menu;
   return { ...menu, updateBadge: true, tooltip: { ...menu.tooltip, newVersion: version } };
 }
@@ -169,8 +186,9 @@ function actionableItems(actionable: AutoPauseNotification[]): Array<MenuItem<Tr
 
 function updateItems(update: DeviceUpdateStatus | undefined): Array<MenuItem<TrayLabel>> {
   if (!update) return [];
-  const offered = (update.ready ?? update.offer)?.version;
-  const version = (update.phase === 'available' || update.phase === 'ready') && offered ? offered : null;
+  const version = update.phase === 'available' ? update.offer.version
+    : update.phase === 'ready' ? update.ready.version
+      : null;
   const percent = update.phase === 'downloading' ? downloadPercent(update.progress) : null;
   return [
     { kind: 'status', label: { text: 'app_version', version: update.currentVersion } },

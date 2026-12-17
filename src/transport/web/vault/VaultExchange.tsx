@@ -1,6 +1,6 @@
 import { useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react';
 import { flushSync } from 'react-dom';
-import type { ExportSuggestion, ImportMode, ImportPreview, TransferResult, TransferStatus } from '../../../shared/vault/vault-types.js';
+import type { ExportResult, ExportSuggestion, ImportMode, ImportPreview, ImportResult, TransferStatus } from '../../../shared/vault/vault-types.js';
 import { api } from '../api/api-client.js';
 import { ApiError } from '../api/api-error.js';
 import { readUntil } from '../api/read-until.js';
@@ -106,7 +106,7 @@ function useSuggestedPath(given: string | undefined, pick: (suggestion: ExportSu
 function ExportDialog({ file, onClose, ref }: { file: { path: string; overwriteConfirmed: boolean } | undefined; onClose: () => void; ref: Ref<ChosenPathWork> }) {
   const [target, setTarget] = useSuggestedPath(file?.path, (suggestion) => suggestion.path);
   const [phase, setPhase] = useState<'input' | 'running' | 'exists' | 'done' | 'failed'>(file ? 'running' : 'input');
-  const [result, setResult] = useState<TransferResult | null>(null);
+  const [result, setResult] = useState<ExportResult | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const progress = useTransferProgress(phase === 'running');
   const chosen = useRef('');
@@ -165,7 +165,7 @@ function ExportDialog({ file, onClose, ref }: { file: { path: string; overwriteC
 
 type FailedApply = Exclude<ImportApplyOutcome, { kind: 'imported' }> | { kind: 'unfollowed'; reason: string };
 
-async function applyAndFollow(id: string, how: ImportMode): Promise<{ kind: 'imported'; status: TransferStatus } | FailedApply> {
+async function applyAndFollow(id: string, how: ImportMode): Promise<ImportApplyOutcome | { kind: 'unfollowed'; reason: string }> {
   try {
     await api.applyImport(id, how);
   } catch (error) {
@@ -177,8 +177,7 @@ async function applyAndFollow(id: string, how: ImportMode): Promise<{ kind: 'imp
   } catch (error) {
     return { kind: 'unfollowed', reason: errorText(error, '無法讀取匯入進度。') };
   }
-  const outcome = importApplyOutcome(status);
-  return outcome.kind === 'imported' ? { kind: 'imported', status } : outcome;
+  return importApplyOutcome(status);
 }
 
 type ImportPhase = 'input' | 'comparing' | 'preview' | 'applying' | 'done' | 'partial';
@@ -188,7 +187,7 @@ function ImportDialog({ file, onClose, ref }: { file: string | undefined; onClos
   const [phase, setPhase] = useState<ImportPhase>(file ? 'comparing' : 'input');
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [mode, setMode] = useState<ImportMode>('merge');
-  const [result, setResult] = useState<TransferStatus | null>(null);
+  const [result, setResult] = useState<ImportResult | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [backupPath, setBackupPath] = useState<string | null>(null);
   const progress = useTransferProgress(phase === 'comparing' || phase === 'applying');
@@ -227,7 +226,7 @@ function ImportDialog({ file, onClose, ref }: { file: string | undefined; onClos
     setFailure(null);
     const applied = await applyAndFollow(preview.id, how);
     if (applied.kind !== 'imported') { showFailedApply(applied); return; }
-    setResult(applied.status);
+    setResult(applied.result);
     setPhase('done');
   }
 
@@ -244,7 +243,6 @@ function ImportDialog({ file, onClose, ref }: { file: string | undefined; onClos
   const replaceable = !!preview && preview.localNewer > 0;
   const choosing = mergeable || mode === 'replace';
   const chosen = preview ? preview[mode] : null;
-  const done = result?.result;
 
   return <Modal title="匯入" width="wide" busy={phase === 'comparing' || phase === 'applying'}
     onDismiss={() => { if (phase === 'done') onClose(true); else if (phase === 'partial') onClose(false); else void cancel(); }} testId="import-dialog">
@@ -273,9 +271,9 @@ function ImportDialog({ file, onClose, ref }: { file: string | undefined; onClos
       {preview.localNewer ? <p className="hint" data-testid="import-local-newer">{localNewerText(preview.localNewer)}</p> : null}
     </div> : null}
     {phase === 'applying' ? <Progress progress={progress} fallback="正在匯入…" /> : null}
-    {phase === 'done' && result && done ? <div data-testid="import-done">
+    {phase === 'done' && result ? <div data-testid="import-done">
       <p className="transfer-done" role="status">匯入完成。</p>
-      {done.imported ? <p className="merge-counts">{changeText(done.imported)}</p> : null}
+      <p className="merge-counts">{changeText(result.imported)}</p>
     </div> : null}
     {phase === 'partial' && backupPath ? <div data-testid="import-partial">
       <p className="add-problem" role="alert">匯入未完成，部分內容已更新。用匯入前的備份以「完全取代」匯入即可還原。</p>

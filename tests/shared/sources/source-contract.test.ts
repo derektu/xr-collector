@@ -28,7 +28,7 @@ import type { CapturedDocument, SourcePlugin } from '../../../src/shared/sources
 import { createFakePlugin, FAKE, FAKE2, FAKE_DEFAULTS, FakeSource, type FakeSettings } from '../../support/fake-source-plugin.js';
 import { youtubePlugins } from '../../support/youtube-sources.js';
 import { productSourcesWith } from '../../support/product-sources.js';
-import { cleanUp, importFile, machine, open, seed, temp, type Machine } from '../../support/exchange-fixtures.js';
+import { cleanUp, exportFile, importFile, machine, open, seed, temp, type Machine } from '../../support/exchange-fixtures.js';
 import { eventually } from '../../support/wait.js';
 import { VaultFileWriter } from '../../../src/domain/vault/vault-files.js';
 import { timersAfter } from '../../support/timers.js';
@@ -427,7 +427,7 @@ describe('exchanging a Vault that holds several source types (P-T2)', () => {
   }
   async function exportFrom(machineOf: Machine, name: string): Promise<string> {
     await mkdir(machineOf.exports, { recursive: true });
-    return using(machineOf, async (workspace) => (await workspace.operations.exportTo(path.join(machineOf.exports, `${name}.zip`))).result!.exportPath!);
+    return using(machineOf, (workspace) => exportFile(workspace, path.join(machineOf.exports, `${name}.zip`)));
   }
 
   it('exports, compares, merges and replaces documents and subscriptions of every type beside YouTube\'s', async () => {

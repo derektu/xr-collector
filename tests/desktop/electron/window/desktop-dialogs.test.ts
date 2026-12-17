@@ -72,24 +72,28 @@ describe('desktop dialogs', () => {
   });
 
   it('reveals only the Vault, the finished export and the backup of a partial import the runtime reports', async () => {
-    const exported = { vaultPath: '/vault', operation: 'export', state: 'completed', result: { exportPath: '/exports/a.zip' } } as unknown as TransferStatus;
+    const context = { vaultPath: '/vault', relocationUnavailable: null, message: '' };
+    const exported: TransferStatus = {
+      ...context, operation: 'export', state: 'completed', result: { exportPath: '/exports/a.zip', exportBytes: 100 },
+    };
     const subject = dialogs({ status: exported });
     await subject.invoke('xrCollector:desktop:revealVault', '/somewhere/else');
     await subject.invoke('xrCollector:desktop:revealTransferFile', '/somewhere/else.zip');
     expect(subject.revealed).toEqual(['/vault', '/exports/a.zip']);
 
-    const running = dialogs({ status: { ...exported, state: 'exporting' } as TransferStatus });
+    const running = dialogs({ status: { ...context, operation: 'export', state: 'exporting', completedFiles: 0, totalFiles: 0 } });
     await running.invoke('xrCollector:desktop:revealTransferFile');
     expect(running.revealed).toEqual([]);
     const closed = dialogs();
     await closed.invoke('xrCollector:desktop:revealVault');
     expect(closed.revealed).toEqual([]);
 
-    const imported = { vaultPath: '/vault', operation: 'import', state: 'error', result: { backupPath: '/backups/b.zip' } } as unknown as TransferStatus;
-    const unchanged = dialogs({ status: imported });
+    const unchanged = dialogs({ status: { ...context, operation: 'import', state: 'error', errorCode: null, partialImport: null } });
     await unchanged.invoke('xrCollector:desktop:revealTransferFile');
     expect(unchanged.revealed).toEqual([]);
-    const partial = dialogs({ status: { ...imported, result: { backupPath: '/backups/b.zip', partiallyApplied: true } } as TransferStatus });
+    const partial = dialogs({
+      status: { ...context, operation: 'import', state: 'error', errorCode: null, partialImport: { importMode: 'merge', backupPath: '/backups/b.zip' } },
+    });
     await partial.invoke('xrCollector:desktop:revealTransferFile');
     expect(partial.revealed).toEqual(['/backups/b.zip']);
   });
