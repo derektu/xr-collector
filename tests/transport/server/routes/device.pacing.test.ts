@@ -34,7 +34,9 @@ describe('YouTube pacing over HTTP (P-T7)', () => {
     expect(Number(preview.headers['retry-after'])).toBeGreaterThan(0);
 
     now = T0 + 5 * 60_000 + 1;
-    expect((await ui.inject({ method: 'GET', url: '/api/pacing' })).json()).toMatchObject({ groups: [{ group: 'youtube', state: 'idle', cooldownUntil: null }] });
+    expect((await ui.inject({ method: 'GET', url: '/api/pacing' })).json()).toEqual({
+      groups: [{ group: 'youtube', label: 'YouTube', state: 'idle', level: 1, waitRangeMs: { min: 4_000, max: 12_000 } }],
+    });
     await ui.close();
   });
 

@@ -98,7 +98,7 @@ export class CollectionScheduler {
         }
       }
     }
-    return { enabled, status: enabled ? 'scheduled' : 'paused', lastCheck, nextCheck };
+    return enabled ? { enabled: true, lastCheck, nextCheck } : { enabled: false, lastCheck };
   }
 
   async updateSchedule(input: UpdateSchedule): Promise<CollectionSchedule> {

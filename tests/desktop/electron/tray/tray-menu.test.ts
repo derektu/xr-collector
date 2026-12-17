@@ -13,10 +13,25 @@ const entry = (overrides: Partial<JobOverviewEntry>): JobOverviewEntry => ({
   progress: null, status: { state: 'queued' }, error: null, failedAt: null, ...overrides,
 });
 const overview = (overrides: Partial<JobOverview> = {}): JobOverview => ({ running: [], queued: [], failed: [], ...overrides });
-const schedule = (overrides: Partial<CollectionScheduleView> = {}): CollectionScheduleView => ({
-  enabled: true, status: 'scheduled', lastCheck: null, connectivity: { state: 'online', checkedAt: null },
-  nextCheck: { type: 'youtube', subscriptionId: 's', title: 'Acquired', at: '2026-10-24T18:52:00+08:00' }, ...overrides,
-});
+type ScheduleOverrides = {
+  enabled?: boolean;
+  lastCheck?: CollectionScheduleView['lastCheck'];
+  nextCheck?: Extract<CollectionScheduleView, { enabled: true }>['nextCheck'];
+  connectivity?: CollectionScheduleView['connectivity'];
+};
+const schedule = (overrides: ScheduleOverrides = {}): CollectionScheduleView => {
+  const lastCheck = overrides.lastCheck ?? null;
+  const connectivity = overrides.connectivity ?? { state: 'online', checkedAt: null };
+  if (overrides.enabled === false) return { enabled: false, lastCheck, connectivity };
+  return {
+    enabled: true,
+    lastCheck,
+    connectivity,
+    nextCheck: overrides.nextCheck === undefined
+      ? { type: 'youtube', subscriptionId: 's', title: 'Acquired', at: '2026-10-24T18:52:00+08:00' }
+      : overrides.nextCheck,
+  };
+};
 const update = (overrides: Partial<DeviceUpdateStatus> = {}): DeviceUpdateStatus => ({ phase: 'up_to_date', currentVersion: '0.1.0',
   target: 'darwin-arm64', installerAvailable: true, offer: null, ready: null, lastAttempt: null, progress: null,
   lastCheckAttemptAt: '2026-10-24T00:00:00.000Z', checkedAt: '2026-10-24T00:00:00.000Z', message: '', errorCode: null, detail: null, ...overrides });
@@ -57,7 +72,7 @@ describe('tray menu (#32 T1)', () => {
   });
 
   it('says automatic checks are off, with its own icon and an unchecked switch', () => {
-    const menu = trayModel({ overview: overview(), schedule: schedule({ enabled: false, status: 'paused', nextCheck: null }) }, now);
+    const menu = trayModel({ overview: overview(), schedule: schedule({ enabled: false }) }, now);
     expect(menu).toMatchObject({ icon: 'auto_check_off', tooltip: { attention: 0, work: { state: 'auto_check_off' } } });
     expect(status(menu)).toEqual([{ text: 'no_work' }, { text: 'auto_check_off' }]);
     expect(action(menu, 'toggle_auto_check')).toMatchObject({ checked: false });

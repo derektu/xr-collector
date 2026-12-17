@@ -121,8 +121,7 @@ describe('HTTP app', () => {
   it('reads the schedule summary and switches automatic collection through HTTP', async () => {
     const calls: unknown[] = [];
     const scheduleValue = {
-      enabled: true,
-      status: 'scheduled' as const,
+      enabled: true as const,
       lastCheck: { type: 'youtube', subscriptionId: 'UC1', title: '頻道一', at: '2026-09-17T00:00:00.000Z' },
       nextCheck: { type: 'youtube', subscriptionId: 'UC2', title: '頻道二', at: '2026-09-17T00:15:00.000Z' },
     };
@@ -130,7 +129,7 @@ describe('HTTP app', () => {
       getSchedule: async () => scheduleValue,
       updateSchedule: async (input: { enabled: boolean }) => {
         calls.push(input);
-        return { ...scheduleValue, ...input, status: 'paused' as const, nextCheck: null };
+        return input.enabled ? scheduleValue : { enabled: false as const, lastCheck: scheduleValue.lastCheck };
       },
       runNow: async () => [],
     };
@@ -144,7 +143,7 @@ describe('HTTP app', () => {
 
     const connectivityWithoutService = { state: 'online', checkedAt: null };
     expect(read.json()).toEqual({ schedule: { ...scheduleValue, connectivity: connectivityWithoutService } });
-    expect(updated.json()).toEqual({ schedule: { ...scheduleValue, enabled: false, status: 'paused', nextCheck: null, connectivity: connectivityWithoutService } });
+    expect(updated.json()).toEqual({ schedule: { enabled: false, lastCheck: scheduleValue.lastCheck, connectivity: connectivityWithoutService } });
     for (const response of rejected) {
       expect(response.statusCode).toBe(400);
       expect(response.json().error.code).toBe('invalid_request');

@@ -88,7 +88,7 @@ class MemorySearch implements TranscriptSearch {
 class FakePacing implements Pacing {
   readonly group = 'youtube';
   private readonly listeners = new Set<(event: PacingEvent) => void>();
-  status() { return { state: 'idle' as const, cooldownUntil: null, level: 0, waitRangeMs: { min: 0, max: 0 } }; }
+  status() { return { state: 'idle' as const, level: 0, waitRangeMs: { min: 0, max: 0 } }; }
   subscribe(listener: (event: PacingEvent) => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
   emit(event: PacingEvent) { for (const listener of this.listeners) listener(event); }
 }

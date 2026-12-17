@@ -19,7 +19,7 @@ function api() {
     '/api/device/updates': { update: { phase: 'up_to_date', currentVersion: '0.1.0', progress: null } },
     '/api/device/notifications': { notifications: { active: [] } },
     '/api/jobs/overview': { overview: { running: [], queued: [], failed: [] } },
-    '/api/schedule': { schedule: { enabled: true, status: 'scheduled', lastCheck: null, connectivity: { state: 'online', checkedAt: null },
+    '/api/schedule': { schedule: { enabled: true, lastCheck: null, connectivity: { state: 'online', checkedAt: null },
       nextCheck: { type: 'youtube', subscriptionId: 's', title: 'A', at: '2026-10-24T18:52:00+08:00' } } },
   };
   vi.stubGlobal('fetch', async (url: URL) => {

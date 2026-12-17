@@ -69,7 +69,7 @@ describe('Agent authenticated HTTP access', () => {
     };
     const rebuild = search.rebuild;
     const schedule = {
-      getSchedule: vi.fn(async () => ({ enabled: false, status: 'paused' as const, lastCheck: null, nextCheck: null })),
+      getSchedule: vi.fn(async () => ({ enabled: false as const, lastCheck: null })),
       updateSchedule: vi.fn(async (value) => value),
       runNow: vi.fn(),
     };

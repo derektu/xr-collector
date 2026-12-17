@@ -1,6 +1,6 @@
 import type { CheckActivity, SubscriptionWork } from './subscription-work.js';
 import type { PublisherDocuments } from '../../shared/documents/document-vault.js';
-import type { Subscription, SubscriptionCheckStatus, SubscriptionRecord } from '../../shared/subscriptions/subscription-types.js';
+import type { Subscription, SubscriptionBase, SubscriptionCheckStatus, SubscriptionRecord } from '../../shared/subscriptions/subscription-types.js';
 
 export interface SubscriptionListInput {
   type: string;
@@ -18,6 +18,23 @@ export interface StatusContext {
   loginRequired: boolean;
 }
 
+export function subscriptionBase(record: SubscriptionRecord): SubscriptionBase {
+  return {
+    id: record.id,
+    title: record.title,
+    url: record.url,
+    enabled: record.enabled,
+    addedAt: record.addedAt,
+    updatedAt: record.updatedAt,
+    settings: record.settings,
+    nextCheckAt: record.nextCheckAt,
+    lastDispatchedAt: record.lastDispatchedAt,
+    lastCheckedAt: record.lastCheckedAt,
+    checkFailures: record.checkFailures,
+    autoPausedAt: record.autoPausedAt,
+  };
+}
+
 export function subscriptionList(input: SubscriptionListInput): Subscription[] {
   const counts = documentCounts(input.type, input.publishers);
   return input.records.map((record) => {
@@ -25,7 +42,7 @@ export function subscriptionList(input: SubscriptionListInput): Subscription[] {
     const totals = counts.get(record.id);
     const failures = record.enabled && !check ? record.checkFailures : undefined;
     return {
-      ...record,
+      ...subscriptionBase(record),
       status: !record.enabled ? 'paused' : check ? 'collecting' : failures ? 'error' : 'tracking',
       checkStatus: checkStatus(record, check, { autoCheck: input.autoCheck, now: input.now, loginRequired: input.loginRequired(record) }),
       capturing,

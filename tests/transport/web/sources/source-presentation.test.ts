@@ -181,7 +181,7 @@ describe('source presentation (T-09)', () => {
     const next: ScheduledCheck = { type: 'youtube', subscriptionId: 'UC2', title: '3Blue1Brown', at: '2026-10-15T06:30:00.000Z' };
     const last = { at: { day: 'today', time: '14:00' }, title: lastCheck.title };
     expect(checkTimes({ enabled: true, lastCheck, nextCheck: next }, now)).toEqual({ last, next: { state: 'scheduled', at: { day: 'today', time: '14:30' }, title: next.title } });
-    expect(checkTimes({ enabled: false, lastCheck, nextCheck: next }, now)).toEqual({ last, next: { state: 'auto_check_off' } });
+    expect(checkTimes({ enabled: false, lastCheck }, now)).toEqual({ last, next: { state: 'auto_check_off' } });
     expect(checkTimes({ enabled: true, lastCheck: null, nextCheck: null }, now)).toEqual({ last: null, next: { state: 'none' } });
     expect(nextCheck({ enabled: true, nextCheckAt: next.at }, true, now)).toEqual({ state: 'scheduled', at: { day: 'today', time: '14:30' } });
     expect(nextCheck({ enabled: true, nextCheckAt: next.at }, null, now)).toEqual({ state: 'scheduled', at: { day: 'today', time: '14:30' } });

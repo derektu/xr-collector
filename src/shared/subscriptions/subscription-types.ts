@@ -3,7 +3,7 @@ import type { ConnectivityStatus } from '../api/device-types.js';
 import type { DocumentSourceType, DocumentStatus } from '../documents/document-types.js';
 import type { ChannelJobTrigger, JobError, RetryCause } from '../jobs/job-types.js';
 
-export interface SubscriptionRecord {
+export interface SubscriptionBase {
   id: string;
   title: string;
   url: string;
@@ -19,6 +19,9 @@ export interface SubscriptionRecord {
   /** The checks in a row that failed; null once a check succeeds. */
   checkFailures: CheckFailures | null;
   autoPausedAt: string | null;
+}
+
+export interface SubscriptionRecord extends SubscriptionBase {
   outOfRange?: OutOfRangeEntry[];
   failures?: ItemFailureEntry[] | undefined;
 }
@@ -68,7 +71,7 @@ export type SubscriptionCheckStatus =
   | { state: 'auto_check_off' }
   | { state: 'login_required' };
 
-export interface Subscription extends SubscriptionRecord {
+export interface Subscription extends SubscriptionBase {
   status: SubscriptionStatus;
   checkStatus: SubscriptionCheckStatus;
   capturing: boolean;
@@ -150,8 +153,6 @@ export interface SubscriptionDetail {
   collection: SubscriptionCollectionEntry[];
 }
 
-export type CollectionScheduleStatus = 'paused' | 'scheduled';
-
 export interface ScheduledCheck {
   type: DocumentSourceType;
   subscriptionId: string;
@@ -159,15 +160,20 @@ export interface ScheduledCheck {
   at: string;
 }
 
-export interface CollectionSchedule {
-  enabled: boolean;
-  status: CollectionScheduleStatus;
-  /** The subscription whose `lastCheckedAt` is the newest. */
-  lastCheck: ScheduledCheck | null;
-  /** The enabled subscription due first; null while automatic collection is off. */
-  nextCheck: ScheduledCheck | null;
-}
+export type CollectionSchedule =
+  | {
+    enabled: false;
+    /** The subscription whose `lastCheckedAt` is the newest. */
+    lastCheck: ScheduledCheck | null;
+  }
+  | {
+    enabled: true;
+    /** The subscription whose `lastCheckedAt` is the newest. */
+    lastCheck: ScheduledCheck | null;
+    /** The enabled subscription due first; null when no enabled subscription has a next check planned. */
+    nextCheck: ScheduledCheck | null;
+  };
 
-export interface CollectionScheduleView extends CollectionSchedule {
+export type CollectionScheduleView = CollectionSchedule & {
   connectivity: ConnectivityStatus;
-}
+};

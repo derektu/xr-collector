@@ -16,6 +16,7 @@ export function subscriptionCollection(type: string, methods: Partial<Omit<Subsc
     type,
     list: unused('list'),
     listSubscriptions: unused('listSubscriptions'),
+    itemFailures: async () => [],
     pendingSubscriptions: async () => [],
     listRemovals: async () => [],
     preview: unused('preview'),

@@ -12,8 +12,10 @@ import type {
 } from '../../shared/sources/source-contract.js';
 import type { SourceRegistry } from '../../shared/sources/source-registry.js';
 import type {
+  ItemFailureEntry,
   PendingSubscription,
   Subscription,
+  SubscriptionBase,
   SubscriptionPreview,
   SubscriptionRecord,
   SubscriptionSettings,
@@ -21,7 +23,7 @@ import type {
 import { checkAfter, nextCheckAfterIntervalChange, plannedCheck, type DispatchTrigger } from './check-times.js';
 import type { SubscriptionRemoval } from './subscription-files.js';
 import type { SubscriptionCoordinator } from './subscription-jobs.js';
-import { subscriptionList } from './subscription-list.js';
+import { subscriptionBase, subscriptionList } from './subscription-list.js';
 import type { SubscriptionPatch, SubscriptionStore } from './subscription-store.js';
 import { requireCheckable, subscriptionNotFound, subscriptionSubject } from './subscription-work.js';
 
@@ -59,7 +61,7 @@ export interface ApplySettingsResult {
 }
 
 export interface EnabledResult {
-  subscription: SubscriptionRecord;
+  subscription: SubscriptionBase;
   submission: JobSubmission | null;
 }
 
@@ -113,6 +115,10 @@ export class SubscriptionService {
     return this.coordinator.checkJobs().get(id) ?? [];
   }
 
+  async itemFailures(id: string): Promise<readonly ItemFailureEntry[]> {
+    return (await this.store.get(id))?.failures ?? [];
+  }
+
   /** Resolves the target of `url`; `cancel` abandons the lookup, including a request still waiting for its channel. */
   async preview(url: string, cancel?: AbortSignal): Promise<SubscriptionPreview> {
     const input = this.collection.classify(url);
@@ -139,7 +145,7 @@ export class SubscriptionService {
     return this.coordinator.submitAdd(inputUrl, { ...this.subscription.defaults, ...settings } as SubscriptionSettings);
   }
 
-  async updateSettings(id: string, patch: Partial<SubscriptionSettings>): Promise<SubscriptionRecord> {
+  async updateSettings(id: string, patch: Partial<SubscriptionSettings>): Promise<SubscriptionBase> {
     this.subscription.parseSettingsPatch(patch, { allowEmpty: true });
     const now = this.now();
     const [record] = await this.store.updateWith((records) => {
@@ -152,7 +158,7 @@ export class SubscriptionService {
       message: `已更新「${record.title}」的收集設定。`,
       ...subscriptionSubject(this.type, id, record.title),
     });
-    return record;
+    return subscriptionBase(record);
   }
 
   async applySettingsToAll(id: string): Promise<ApplySettingsResult> {
@@ -187,7 +193,7 @@ export class SubscriptionService {
   async setEnabled(id: string, enabled: boolean): Promise<EnabledResult> {
     const current = await this.store.get(id);
     if (!current) throw subscriptionNotFound(this.options.sources, this.type);
-    if (current.enabled === enabled) return { subscription: current, submission: null };
+    if (current.enabled === enabled) return { subscription: subscriptionBase(current), submission: null };
     if (!enabled) {
       const record = await this.store.update(id, { enabled: false, nextCheckAt: null, autoPausedAt: null });
       if (!record) throw subscriptionNotFound(this.options.sources, this.type);
@@ -197,7 +203,7 @@ export class SubscriptionService {
         message: `已暫停「${record.title}」。`,
         ...subscriptionSubject(this.type, id, record.title),
       });
-      return { subscription: record, submission: null };
+      return { subscription: subscriptionBase(record), submission: null };
     }
     const now = this.now();
     const record = await this.store.update(id, {
@@ -211,7 +217,7 @@ export class SubscriptionService {
       ...subscriptionSubject(this.type, id, record.title),
     });
     const submission = await this.coordinator.submitCheck(record, 'resume');
-    return { subscription: record, submission };
+    return { subscription: subscriptionBase(record), submission };
   }
 
   async remove(id: string, options: { documents?: RemovedDocuments } = {}): Promise<SubscriptionRemovalResult> {

@@ -371,16 +371,21 @@ describe.each(['youtube', 'fake'] as const)('subscription and collection routes 
     await w.settled(resumed.body.submission.job.id);
 
     const schedule = (await w.send('GET', '/api/schedule')).body.schedule;
-    expect(schedule).toMatchObject({ enabled: true, status: 'scheduled' });
+    expect(schedule).toMatchObject({ enabled: true });
+    expect(schedule).not.toHaveProperty('status');
     expect(Object.keys(schedule.lastCheck).sort()).toEqual(['at', 'subscriptionId', 'title', 'type']);
     expect(schedule.lastCheck).toMatchObject({ type });
     expect(Object.keys(schedule.nextCheck).sort()).toEqual(['at', 'subscriptionId', 'title', 'type']);
-    expect(await w.send('PUT', '/api/schedule', { enabled: false })).toMatchObject({ status: 200, body: { schedule: { enabled: false, status: 'paused', nextCheck: null } } });
+    const disabledSchedule = await w.send('PUT', '/api/schedule', { enabled: false });
+    expect(disabledSchedule).toMatchObject({ status: 200, body: { schedule: { enabled: false } } });
+    expect(disabledSchedule.body.schedule).not.toHaveProperty('status');
+    expect(disabledSchedule.body.schedule).not.toHaveProperty('nextCheck');
     expect(await w.send('PUT', '/api/schedule', { enabled: 'no' })).toMatchObject({ status: 400, body: { error: { code: 'invalid_request' } } });
 
     const pacing = (await w.send('GET', '/api/pacing')).body;
     expect(pacing.groups.map((group: { group: string; label: string }) => [group.group, group.label])).toEqual([['youtube', 'YouTube'], ['fake-net', FAKE.urlCollection.pacing!.label]]);
-    expect(pacing.groups[0]).toMatchObject({ state: expect.any(String), cooldownUntil: null, level: 0, waitRangeMs: { min: expect.any(Number), max: expect.any(Number) } });
+    expect(pacing.groups[0]).toMatchObject({ state: expect.any(String), level: 0, waitRangeMs: { min: expect.any(Number), max: expect.any(Number) } });
+    expect(pacing.groups[0]).not.toHaveProperty('cooldownUntil');
     await w.close();
   });
 });

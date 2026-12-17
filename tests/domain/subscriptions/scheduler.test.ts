@@ -202,7 +202,10 @@ describe('per-subscription scheduling (A2)', () => {
     await poll(w);
     expect([w.scheduledChecks(active), w.scheduledChecks(paused)]).toEqual([1, 0]);
 
-    expect(await w.scheduler.updateSchedule({ enabled: false })).toMatchObject({ enabled: false, status: 'paused', nextCheck: null });
+    const disabled = await w.scheduler.updateSchedule({ enabled: false });
+    expect(disabled).toMatchObject({ enabled: false });
+    expect(disabled).not.toHaveProperty('status');
+    expect(disabled).not.toHaveProperty('nextCheck');
     w.advance(120 * MINUTE);
     await poll(w);
     expect(w.scheduledChecks(active)).toBe(1);
@@ -305,14 +308,21 @@ describe('per-subscription scheduling (A2)', () => {
     const second = await w.subscribe('second', { intervalMinutes: 15 });
     expect(await w.scheduler.getSchedule()).toEqual({
       enabled: true,
-      status: 'scheduled',
       lastCheck: { type: 'youtube', subscriptionId: second, title: '合成頻道 second', at: '2026-10-15T04:05:00.000Z' },
       nextCheck: { type: 'youtube', subscriptionId: second, title: '合成頻道 second', at: '2026-10-15T04:20:00.000Z' },
     });
     await w.channels.setEnabled(second, false);
-    expect((await w.scheduler.getSchedule()).nextCheck).toEqual({ type: 'youtube', subscriptionId: first, title: '合成頻道 first', at: '2026-10-15T05:00:00.000Z' });
+    const afterPause = await w.scheduler.getSchedule();
+    expect(afterPause).toEqual({
+      enabled: true,
+      lastCheck: { type: 'youtube', subscriptionId: second, title: '合成頻道 second', at: '2026-10-15T04:05:00.000Z' },
+      nextCheck: { type: 'youtube', subscriptionId: first, title: '合成頻道 first', at: '2026-10-15T05:00:00.000Z' },
+    });
     await w.scheduler.updateSchedule({ enabled: false });
-    expect(await w.scheduler.getSchedule()).toMatchObject({ status: 'paused', nextCheck: null, lastCheck: { type: 'youtube', subscriptionId: second } });
+    expect(await w.scheduler.getSchedule()).toEqual({
+      enabled: false,
+      lastCheck: { type: 'youtube', subscriptionId: second, title: '合成頻道 second', at: '2026-10-15T04:05:00.000Z' },
+    });
   });
 });
 

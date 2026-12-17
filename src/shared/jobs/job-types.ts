@@ -178,9 +178,15 @@ export interface JobSummary {
  * `cooldown`: the source limited requests and none is sent before `cooldownUntil`; `busy`: a
  * request runs; `waiting`: requests wait for their turn; `idle`: nothing is pending.
  */
-export interface PacingStatus {
-  state: 'idle' | 'busy' | 'waiting' | 'cooldown';
-  cooldownUntil: string | null;
-  level: number;
-  waitRangeMs: { min: number; max: number };
-}
+export type PacingStatus =
+  | {
+    state: 'idle' | 'busy' | 'waiting';
+    level: number;
+    waitRangeMs: { min: number; max: number };
+  }
+  | {
+    state: 'cooldown';
+    cooldownUntil: string;
+    level: number;
+    waitRangeMs: { min: number; max: number };
+  };

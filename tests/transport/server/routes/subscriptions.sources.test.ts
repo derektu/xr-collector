@@ -206,6 +206,60 @@ describe('source detail (T-07, T-08)', () => {
     await w.app.close();
   });
 
+  it('keeps outOfRange and failures out of public subscription responses while surfacing item failures in detail collection', async () => {
+    const w = await world();
+    const id = w.source.addChannel('alpha');
+    const [ok, failed, skipped, old] = w.source.publish(id, 'f', w.clock.now, [1, 2, 3, 45]);
+    const channel = w.source.channels.get(id)!;
+    const oldVideo = channel.videos.find((video) => video.id === old)!;
+    oldVideo.listedAt = new Date(w.clock.now.getTime() - 5 * 24 * 60 * MINUTE).toISOString();
+    w.source.failures.set(failed!, new CollectorError('no_subtitles', '這支影片沒有可用的字幕。'));
+    w.source.failures.set(skipped!, new CollectorError('video_unavailable', '影片不存在。'));
+
+    await w.subscribe('alpha');
+
+    const stored = (await w.channels.list()).find((record) => record.id === id)!;
+    expect(stored.outOfRange).toEqual([expect.objectContaining({ videoId: old })]);
+    expect(stored.failures).toEqual(expect.arrayContaining([
+      expect.objectContaining({ videoId: failed, skipped: false }),
+      expect.objectContaining({ videoId: skipped, skipped: true }),
+    ]));
+
+    const listed = (await w.get('/api/subscriptions')).body.subscriptions[0] as Record<string, unknown>;
+    expect(listed).not.toHaveProperty('outOfRange');
+    expect(listed).not.toHaveProperty('failures');
+
+    const detail = (await w.get(`/api/subscriptions/youtube/${encodeURIComponent(id)}`)).body;
+    expect(detail.subscription).not.toHaveProperty('outOfRange');
+    expect(detail.subscription).not.toHaveProperty('failures');
+    expect(detail.collection).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'collected', key: ok }),
+      expect.objectContaining({ kind: 'failed', key: failed, errorCode: 'no_subtitles' }),
+      expect.objectContaining({ kind: 'skipped', key: skipped, errorCode: 'video_unavailable', skippedBy: 'failure' }),
+    ]));
+
+    const patched = await w.app.inject({
+      method: 'PATCH',
+      url: `/api/subscriptions/youtube/${encodeURIComponent(id)}`,
+      headers: { authorization: 'Bearer agent-token' },
+      payload: { settings: { backfillMaxItems: 15 } },
+    });
+    expect(patched.statusCode).toBe(200);
+    expect(patched.json().subscription).not.toHaveProperty('outOfRange');
+    expect(patched.json().subscription).not.toHaveProperty('failures');
+
+    const paused = await w.app.inject({
+      method: 'PATCH',
+      url: `/api/subscriptions/youtube/${encodeURIComponent(id)}`,
+      headers: { authorization: 'Bearer agent-token' },
+      payload: { enabled: false },
+    });
+    expect(paused.statusCode).toBe(200);
+    expect(paused.json().subscription).not.toHaveProperty('outOfRange');
+    expect(paused.json().subscription).not.toHaveProperty('failures');
+    await w.app.close();
+  });
+
   it('answers 404 for an unknown source or source type', async () => {
     const w = await world();
     expect((await w.get('/api/subscriptions/youtube/UCmissing')).status).toBe(404);

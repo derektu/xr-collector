@@ -25,16 +25,24 @@ export interface PackageDescription {
   folderName: string;
 }
 
-export interface VaultSetupStatus {
-  state: 'ready' | 'not_ready';
-  vaultPath: string | null;
+export interface ReadyVaultSetupStatus {
+  state: 'ready';
+  vaultPath: string;
+  /** The folder a new Vault goes in and the name it starts with, unless the person picks others. */
+  newVault: { location: string; name: string };
+}
+
+export interface NotReadyVaultSetupStatus {
+  state: 'not_ready';
   /** The folder a new Vault goes in and the name it starts with, unless the person picks others. */
   newVault: { location: string; name: string };
   failure: { path: string; reason: string } | null;
 }
 
+export type VaultSetupStatus = ReadyVaultSetupStatus | NotReadyVaultSetupStatus;
+
 export interface VaultSetupResult {
-  vault: VaultSetupStatus;
+  vault: ReadyVaultSetupStatus;
   documentCount: number;
 }
 
