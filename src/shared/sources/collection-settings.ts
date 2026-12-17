@@ -1,6 +1,7 @@
 import type { SubscriptionDeclaration } from './source-contract.js';
 import { intervalLabel } from '../subscriptions/check-interval.js';
 import { CollectorError } from '../lib/collector-error.js';
+import { isRecord } from '../lib/records.js';
 import type { ChoiceSettingField, SourceSettingField } from './source-info-types.js';
 import type { SubscriptionSettings } from '../subscriptions/subscription-types.js';
 import type { DocumentStatus } from '../documents/document-types.js';
@@ -46,10 +47,6 @@ function requestedDocumentStatus(value: unknown): DocumentStatus {
   return status;
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 export function settingsErrors(fields: readonly SourceSettingField[], settings: Readonly<Record<string, unknown>>): Array<{ key: string; message: string }> {
   return fields.flatMap((field) => {
     const message = settingFieldError(field, settings[field.key]);
@@ -58,13 +55,13 @@ export function settingsErrors(fields: readonly SourceSettingField[], settings: 
 }
 
 export function isValidSettings(fields: readonly SourceSettingField[], value: unknown): boolean {
-  return isPlainObject(value) && settingsErrors(fields, value).length === 0;
+  return isRecord(value) && settingsErrors(fields, value).length === 0;
 }
 
 export function parseSettingsPatch(
   fields: readonly SourceSettingField[], value: unknown, options: { allowEmpty?: boolean } = {},
 ): Partial<SubscriptionSettings> {
-  if (!isPlainObject(value)) throw new CollectorError('invalid_request', '收集設定必須是 JSON 物件。');
+  if (!isRecord(value)) throw new CollectorError('invalid_request', '收集設定必須是 JSON 物件。');
   const keys = Object.keys(value);
   const unknown = keys.find((key) => !fields.some((field) => field.key === key));
   if (unknown) throw new CollectorError('invalid_request', `不支援的設定欄位：${unknown}`);
@@ -116,12 +113,12 @@ export function withCommonSettings<T extends SubscriptionDeclaration>(own: T): W
     fields: [...own.fields, DOCUMENT_STATUS_FIELD],
     defaults: { ...own.defaults, documentStatus: 'published' },
     isValidSettings(value) {
-      if (!isPlainObject(value)) return false;
+      if (!isRecord(value)) return false;
       const { documentStatus, ...rest } = value;
       return parseDocumentStatus(documentStatus) !== null && own.isValidSettings(rest);
     },
     parseSettingsPatch(value, options = {}) {
-      if (!isPlainObject(value) || !('documentStatus' in value)) return own.parseSettingsPatch(value, options);
+      if (!isRecord(value) || !('documentStatus' in value)) return own.parseSettingsPatch(value, options);
       const { documentStatus, ...rest } = value;
       return { ...own.parseSettingsPatch(rest, { allowEmpty: true }), documentStatus: requestedDocumentStatus(documentStatus) };
     },

@@ -3,7 +3,7 @@ import { mkdir, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { LogWriter } from '../../shared/log/log-types.js';
 
-export const SEARCH_INDEX_VERSION = 2;
+export const SEARCH_INDEX_VERSION = 1;
 
 export interface SearchDataFiles {
   database: string;

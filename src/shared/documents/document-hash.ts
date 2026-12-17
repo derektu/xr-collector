@@ -3,7 +3,6 @@ import type { DocumentMetadata, SavedDocument } from './document-types.js';
 
 /** The metadata a document shows in lists and search results, its fields in a fixed order. */
 export function documentMetadata(document: SavedDocument): DocumentMetadata {
-  const details = (document as unknown as Record<string, unknown>)[document.sourceType];
   return {
     id: document.id,
     type: document.type,
@@ -15,7 +14,7 @@ export function documentMetadata(document: SavedDocument): DocumentMetadata {
     publishedAt: document.publishedAt,
     collectedAt: document.collectedAt,
     status: document.status,
-    ...(details ? { [document.sourceType]: details } : {}),
+    details: document.details,
   };
 }
 

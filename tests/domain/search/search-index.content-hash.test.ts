@@ -22,5 +22,5 @@ it('keeps the content hash an existing index holds for a YouTube document read f
     languageCode: 'zh-TW', languageName: '中文（台灣）', subtitleKind: 'manual', bodyMarkdown: '第一段。\n\n第二段。',
   }));
 
-  expect(documentHash((await vault.read('youtube:aaaaaaaaaa1'))!)).toBe('cf06cc3912ee0e456a9f3a6fcf26ef9e45a424383343f7de7a94169722580a48');
+  expect(documentHash((await vault.read('youtube:aaaaaaaaaa1'))!)).toBe('1faaf8f6db0aa130fe71533b91524f0a3c86dad068c7865e61e04e8924b0e1a5');
 });

@@ -16,7 +16,7 @@ it('keeps the current version of this Vault and deletes its other versions', asy
   const searchData = path.join(profile, 'search');
   const vaultRoot = path.join(root, 'vault');
   const current = searchDataFiles(searchData, vaultRoot);
-  const otherVersion = current.database.replace(/-v\d+\.sqlite$/u, '-v1');
+  const otherVersion = current.database.replace(/-v\d+\.sqlite$/u, '-v0');
   const otherVault = searchDataFiles(searchData, path.join(root, 'other-vault'));
   await mkdir(otherVersion, { recursive: true });
   const kept = [current.database, `${current.database}-wal`, `${current.database}-shm`, current.state,

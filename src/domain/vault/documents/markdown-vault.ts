@@ -112,7 +112,7 @@ function toSavedDocument(sources: SourceRegistry, metadata: StoredMetadata, body
     updatedAt: metadata.collector.updated_at ?? metadata.collector.collected_at,
     status: storedDocumentStatus(metadata.status),
     contentExtent: metadata.collector.content_extent === 'summary' ? 'summary' : 'full',
-    ...(details ? { [sourceType]: details } : {}),
+    details,
     bodyMarkdown,
   };
 }

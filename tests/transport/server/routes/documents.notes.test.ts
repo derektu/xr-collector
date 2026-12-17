@@ -48,7 +48,7 @@ describe('creating a note over HTTP', () => {
     const document = created.json().document as SavedDocument;
     expect(document).toMatchObject({
       type: 'Note', sourceType: 'note', title: '會議筆記', bodyMarkdown: '討論了獨特字詞。', status: 'draft', sourceUrl: null, publisher: null,
-      collectedAt: '2026-11-01T00:00:00.000Z',
+      collectedAt: '2026-11-01T00:00:00.000Z', details: null,
     });
     expect(document.id).toBe(`note:${document.sourceId}`);
     const read = await http.inject({ url: `/api/documents/${encodeURIComponent(document.id)}`, headers: agent });

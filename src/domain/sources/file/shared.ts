@@ -1,4 +1,5 @@
 import { formatFileSize, MAX_FILE_BYTES, SUPPORTED_FILE_EXTENSIONS } from '../../../shared/files/file-limits.js';
+import { isRecord } from '../../../shared/lib/records.js';
 import type { FileImportDeclaration, SourcePluginDeclaration } from '../../../shared/sources/source-contract.js';
 
 export const FILE_KEY_PATTERN = /^[0-9a-f]{16}$/u;
@@ -9,13 +10,18 @@ export interface FileDocumentMetadata {
   sizeBytes: number;
 }
 
-declare module '../../../shared/documents/document-types.js' {
-  interface DocumentDetails {
-    file?: FileDocumentMetadata;
-  }
+export function fileDetails(value: unknown): FileDocumentMetadata | null {
+  if (!isRecord(value)) return null;
+  const fileName = Object.hasOwn(value, 'fileName') ? value.fileName : undefined;
+  const originalFormat = Object.hasOwn(value, 'originalFormat') ? value.originalFormat : undefined;
+  const sizeBytes = Object.hasOwn(value, 'sizeBytes') ? value.sizeBytes : undefined;
+  if (typeof fileName !== 'string' || fileName.length === 0) return null;
+  if (typeof originalFormat !== 'string' || originalFormat.length === 0) return null;
+  if (typeof sizeBytes !== 'number' || !Number.isFinite(sizeBytes) || sizeBytes < 0) return null;
+  return { fileName, originalFormat, sizeBytes };
 }
 
-export function fileDetailLine(details: FileDocumentMetadata | undefined): string | null {
+export function fileDetailLine(details: FileDocumentMetadata | null): string | null {
   if (!details) return null;
   return `${details.fileName}・${formatFileSize(details.sizeBytes)}`;
 }
@@ -35,7 +41,7 @@ export const fileDeclaration = {
     keyPattern: FILE_KEY_PATTERN,
     documentType: 'File',
   },
-  documentDetailLine: (document) => fileDetailLine(document.file),
+  documentDetailLine: (document) => fileDetailLine(fileDetails(document.details)),
   failureLabels: {
     unsupported_format: '不支援',
     file_too_large: '超過上限',

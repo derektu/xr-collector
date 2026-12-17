@@ -1,3 +1,4 @@
+import { isRecord } from '../../../shared/lib/records.js';
 import type {
   CapturedDocument,
   CapturedItem,
@@ -14,7 +15,7 @@ import type {
 } from '../../../shared/sources/source-contract.js';
 import { youtubeSource, type CapturedTranscript, type DiscoveredYouTubeVideo, type RequestOptions, type YouTubeSource } from './adapter.js';
 import type { CollectionPolicy } from './settings.js';
-import { youtubeDeclaration, youtubeUrlCollection, type YouTubeDocumentMetadata } from './shared.js';
+import { youtubeDeclaration, youtubeDetails, youtubeUrlCollection, type YouTubeDocumentMetadata } from './shared.js';
 import { classifyYouTubeInput, parseYouTubeVideoUrl } from './url.js';
 import { YtDlpCapture } from './ytdlp-capture.js';
 import { YtDlpChannelSource } from './ytdlp-channel-source.js';
@@ -77,19 +78,25 @@ export const youtubeDefinition: SubscribingDefinition<CollectionPolicy> = {
   urlCollection: YOUTUBE_COLLECTION,
   frontmatter: {
     write(details) {
-      const youtube = details as unknown as YouTubeDocumentMetadata;
+      const youtube = youtubeDetails(details);
+      if (!youtube) throw new Error('Invalid YouTube document metadata');
       const subtitle: StoredSubtitle = { language_code: youtube.languageCode, kind: youtube.subtitleKind };
       if (youtube.languageName) subtitle.language_name = youtube.languageName;
       return { subtitle };
     },
     read(collector) {
-      const subtitle = collector.subtitle as StoredSubtitle;
-      const details: YouTubeDocumentMetadata = {
-        languageCode: subtitle.language_code,
-        languageName: subtitle.language_name ?? null,
-        subtitleKind: subtitle.kind,
-      };
-      return details as unknown as Record<string, unknown>;
+      const raw = Object.hasOwn(collector, 'subtitle') ? collector.subtitle : undefined;
+      if (!isRecord(raw)) throw new Error('Invalid YouTube document metadata');
+      const languageCode = Object.hasOwn(raw, 'language_code') ? raw.language_code : undefined;
+      const languageName = Object.hasOwn(raw, 'language_name') ? raw.language_name : null;
+      const subtitleKind = Object.hasOwn(raw, 'kind') ? raw.kind : undefined;
+      const details = youtubeDetails({
+        languageCode,
+        languageName,
+        subtitleKind,
+      });
+      if (!details) throw new Error('Invalid YouTube document metadata');
+      return details;
     },
   },
 };
@@ -108,7 +115,7 @@ export function transcriptItem(transcript: CapturedTranscript): CapturedItem {
     publishedAt: transcript.publishedAt,
     bodyMarkdown: transcript.bodyMarkdown,
     contentExtent: 'full',
-    details: details as unknown as Record<string, unknown>,
+    details,
   };
 }
 

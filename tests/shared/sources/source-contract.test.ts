@@ -193,7 +193,7 @@ describe('single items of a type the core does not name (P-T2)', () => {
     });
     expect(front.collector).not.toHaveProperty('subtitle');
     const document = await w.collector.read('fake:alpha-1');
-    expect(document).toMatchObject({ sourceType: 'fake', sourceId: 'alpha-1', type: 'Article', fake: { rating: 7, note: null } });
+    expect(document).toMatchObject({ sourceType: 'fake', sourceId: 'alpha-1', type: 'Article', details: { rating: 7, note: null } });
     expect(w.indexed.has('fake:alpha-1')).toBe(true);
     await w.close();
   });
@@ -228,7 +228,7 @@ describe('subscriptions of a type the core does not name (P-T2)', () => {
     expect(await w.subscription('fake', 'news')).toMatchObject({ enabled: true, settings: { ...FAKE_DEFAULTS, maxItems: 3 } });
     expect(JSON.parse(await readFile(path.join(w.root, 'settings/fake-feeds.json'), 'utf8'))).toMatchObject({ version: 1, feeds: [{ id: 'news' }] });
     expect(await w.service('fake').preview(feedUrl('fake', 'news'))).toMatchObject({ subscription: { enabled: true, settings: { maxItems: 3 } } });
-    expect((await w.collector.read(`fake:${keys[0]}`))).toMatchObject({ publisher: { id: 'news', name: 'fake 動態 news' }, fake: { note: '來自 fake 動態 news' } });
+    expect((await w.collector.read(`fake:${keys[0]}`))).toMatchObject({ publisher: { id: 'news', name: 'fake 動態 news' }, details: { note: '來自 fake 動態 news' } });
     await w.close();
   });
 

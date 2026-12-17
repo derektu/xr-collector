@@ -32,7 +32,7 @@ export interface CapturedItem {
   publishedAt: string | null;
   bodyMarkdown: string;
   contentExtent: ContentExtent;
-  details: Record<string, unknown> | null;
+  details: object | null;
 }
 
 export interface CapturedDocument extends CapturedItem {
@@ -178,9 +178,9 @@ export interface SubscriptionStorage {
 
 export interface FrontmatterCodec {
   /** The fields to add after the core's own; their order is the order in the file. */
-  write(details: Record<string, unknown> | null): Record<string, unknown>;
+  write(details: object | null): Record<string, unknown>;
   /** The details a document carries, read from its `collector` block; throws when the fields are invalid. */
-  read(collector: Record<string, unknown>): Record<string, unknown> | null;
+  read(collector: Record<string, unknown>): object | null;
 }
 
 export interface SubscriptionDefinition<S extends SourceSettings = SourceSettings> extends SubscriptionDeclaration<S> {
@@ -242,7 +242,7 @@ export interface CapturedFile {
   key: string;
   title: string;
   bodyMarkdown: string;
-  details: Record<string, unknown> | null;
+  details: object | null;
   warnings: string[];
 }
 

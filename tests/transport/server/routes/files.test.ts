@@ -102,7 +102,7 @@ describe('POST /api/files', () => {
       body: rawText,
     });
     expect(first.status).toBe(200);
-    const created = await first.json() as { outcome: string; document: { id: string; type: string; sourceType: string; title: string; status: string; sourceUrl: null; publisher: null; updatedAt: string; file: { fileName: string; originalFormat: string; sizeBytes: number } } };
+    const created = await first.json() as { outcome: string; document: { id: string; type: string; sourceType: string; title: string; status: string; sourceUrl: null; publisher: null; updatedAt: string; details: { fileName: string; originalFormat: string; sizeBytes: number } } };
     expect(created.outcome).toBe('created');
     expect(created.document).toMatchObject({
       type: 'File',
@@ -111,8 +111,9 @@ describe('POST /api/files', () => {
       status: 'draft',
       sourceUrl: null,
       publisher: null,
-      file: { fileName: '2026_展望.md', originalFormat: 'md', sizeBytes: Buffer.byteLength(rawText, 'utf8') },
+      details: { fileName: '2026_展望.md', originalFormat: 'md', sizeBytes: Buffer.byteLength(rawText, 'utf8') },
     });
+    expect(created.document).not.toHaveProperty('file');
 
     const edited = await fetch(`${uiUrl}/api/documents/${encodeURIComponent(created.document.id)}`, {
       method: 'PATCH',
@@ -187,8 +188,9 @@ describe('POST /api/files', () => {
       body: payload,
     });
     expect(ok.status).toBe(200);
-    const okBody = await ok.json() as { outcome: string; document: { title: string; collectedAt: string; file: { originalFormat: string } } };
-    expect(okBody).toMatchObject({ outcome: 'created', document: { title: 'memo', file: { originalFormat: 'txt' } } });
+    const okBody = await ok.json() as { outcome: string; document: { title: string; collectedAt: string; details: { originalFormat: string } } };
+    expect(okBody).toMatchObject({ outcome: 'created', document: { title: 'memo', details: { originalFormat: 'txt' } } });
+    expect(okBody.document).not.toHaveProperty('file');
     expect(Number.isNaN(Date.parse(okBody.document.collectedAt))).toBe(false);
 
     const unsupported = await fetch(`${agentUrl}/api/files?fileName=doc.odt`, {

@@ -19,16 +19,6 @@
       "count": 1
     }
   },
-  "src/domain/sources/file/server.ts": {
-    "xr-collector/no-double-assertion": {
-      "count": 3
-    }
-  },
-  "src/domain/sources/youtube/server.ts": {
-    "xr-collector/no-double-assertion": {
-      "count": 3
-    }
-  },
   "src/domain/subscriptions/subscription-fields.ts": {
     "xr-collector/no-double-assertion": {
       "count": 1
@@ -41,11 +31,6 @@
   },
   "src/domain/vault/operation-lock.ts": {
     "xr-collector/no-definite-assignment": {
-      "count": 1
-    }
-  },
-  "src/shared/documents/document-hash.ts": {
-    "xr-collector/no-double-assertion": {
       "count": 1
     }
   }

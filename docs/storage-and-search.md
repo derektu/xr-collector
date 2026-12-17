@@ -196,7 +196,7 @@ YouTube 的訂閱檔是 `youtube-channels.json`，版本 3，清單欄位是 `ch
 
 比對時讀不出或格式不符的文件檔記在目錄的待修清單。清單不空時，文件頁、來源統計與訂閱列表回 `vault_invalid` 並指出那個檔案；每次查詢都再讀一次清單上的檔案，修正或移除之後下一次查詢就恢復。搜尋不受影響，只是不含這份文件。
 
-目錄檔是 `<文件目錄位置>-<Vault 路徑雜湊>-v<目錄版本>.sqlite`（另有同名加 `-wal`、`-shm` 的檔案）。文件目錄位置在桌面版是 profile 的 `catalog`，開發 server 是 `dev-catalog`，緊鄰搜尋資料。目錄版本是 `src/domain/vault/documents/catalog-file.ts` 的 `CATALOG_VERSION`，目前為 1；資料表或記錄的內容改變時加 1。版本不同就是另一個檔案，新檔案一開始是空的，開啟時從 Vault 讀出；開啟時刪除同一個 Vault 其他版本的目錄，刪不掉時只寫入程式 log。目錄與搜尋索引是兩個資料庫檔，搜尋索引換版本重建時目錄不受影響。
+目錄檔是 `<文件目錄位置>-<Vault 路徑雜湊>-v<目錄版本>.sqlite`（另有同名加 `-wal`、`-shm` 的檔案）。文件目錄位置在桌面版是 profile 的 `catalog`，開發 server 是 `dev-catalog`，緊鄰搜尋資料。目錄版本是 `src/domain/vault/documents/catalog-file.ts` 的 `CATALOG_VERSION`，目前為 1。版本不同就是另一個檔案，新檔案一開始是空的，開啟時從 Vault 讀出；開啟時刪除同一個 Vault 其他版本的目錄，刪不掉時只寫入程式 log。對外發布前資料表或記錄內容變動時不動 `CATALOG_VERSION`，改由手動刪除本機目錄檔（含 `-wal`、`-shm`）重建；對外發布後凡影響相容性的變動須將 `CATALOG_VERSION` 加 1，並在此記錄各版本差異與相容維護方式。目錄與搜尋索引是兩個資料庫檔，搜尋索引換版本重建時目錄不受影響。
 
 ## 搜尋投影
 
@@ -243,17 +243,17 @@ YouTube 的訂閱檔是 `youtube-channels.json`，版本 3，清單欄位是 `ch
 
 ### 索引版本
 
-每個 Vault 的搜尋資料放在裝置的搜尋資料目錄旁：`<搜尋資料目錄>-<Vault 路徑雜湊>-v<索引版本>.sqlite`（SQLite 另有同名加 `-wal`、`-shm` 的檔案），`<搜尋資料目錄>-<Vault 路徑雜湊>-v<索引版本>-state.json` 是重建時間。索引版本是 `src/domain/search/search-projection.ts` 的 `SEARCH_INDEX_VERSION`，目前為 2。版本不同就是另一個檔案：新版本的資料庫一開始是空的，啟動時從 Vault 全量重建。啟動時刪除同一個 Vault 其他版本的搜尋資料；刪不掉時只寫入程式 log，搜尋照常啟動。
+每個 Vault 的搜尋資料放在裝置的搜尋資料目錄旁：`<搜尋資料目錄>-<Vault 路徑雜湊>-v<索引版本>.sqlite`（SQLite 另有同名加 `-wal`、`-shm` 的檔案），`<搜尋資料目錄>-<Vault 路徑雜湊>-v<索引版本>-state.json` 是重建時間。索引版本是 `src/domain/search/search-projection.ts` 的 `SEARCH_INDEX_VERSION`，目前為 1。版本不同就是另一個檔案：新版本的資料庫一開始是空的，啟動時從 Vault 全量重建。啟動時刪除同一個 Vault 其他版本的搜尋資料；刪不掉時只寫入程式 log，搜尋照常啟動。
 
-下列任一項改變時，把 `SEARCH_INDEX_VERSION` 加 1，裝置上的索引才會換到新檔案、從 Vault 重建：
+對外發布前不動 `SEARCH_INDEX_VERSION`，格式或建置規則變動時手動刪除本機搜尋資料檔重建；對外發布後，下列任一項影響相容性的變動須將 `SEARCH_INDEX_VERSION` 加 1，並在此記錄各版本差異與舊索引的相容維護方式，裝置上的索引才會換到新檔案、從 Vault 全量重建：
 
 - 資料表、FTS5 設定或索引內容的形式
 - 文件與查詢的正規化或分詞，包括 `opencc-js` 的版本與 COCT 詞庫
 - 查詢策略
 
-`tests/domain/search/search-projection.index-version.test.ts` 記錄版本 2 使用的 `opencc-js` 版本與 COCT 詞庫的 SHA-256，換了其中一項而沒有調索引版本時失敗。其他幾項由修改的人自行判斷；沒有加 1 時，裝置沿用舊索引，查詢結果與新規則不一致。
+`tests/domain/search/search-projection.index-version.test.ts` 記錄版本 1 使用的 `opencc-js` 版本與 COCT 詞庫的 SHA-256，用來核對索引建置依賴（對外發布後換了其中一項須同步遞增 `SEARCH_INDEX_VERSION` 並補記版本差異）。
 
-來源專屬的欄位放在以來源類型為名的區塊，由 plugin 的 frontmatter codec 讀出，例如 YouTube 文件的 `youtube` 區塊含字幕語言與種類。文件內容的雜湊（`src/shared/documents/document-hash.ts` 的 `documentHash`）涵蓋 metadata、來源專屬區塊與正文，欄位順序固定，只隨內容改變；文件目錄記錄每份文件的雜湊，搜尋索引記錄它保存的那份內容的雜湊，兩邊用同一個函式算，所以兩邊的雜湊相同就表示內容相同。`tests/domain/search/search-index.content-hash.test.ts` 固定了一份 YouTube 文件的雜湊值。啟動時以文件 ID 與雜湊跟文件目錄對帳：只讀出並更新雜湊不同或新出現的文件，刪除目錄裡已經沒有的文件，其他文件不讀；索引是空的時（新版本、資料庫檔被刪除）改為全量重建。全量重建（索引是空的、使用者按重建、待移除清單過長）先清空索引，再依列表順序每次讀 100 份文件送進 worker，記憶體高峰不隨文件總數增加。全量重建完成的時間記錄在 state 檔，供設定頁與 `GET /api/search/status` 顯示。這項對帳只在啟動時進行；執行期間的收集逐筆更新索引。
+來源專屬的欄位統一放在 `details`（無細節時為 `null`），由各 plugin 的 frontmatter codec 讀出，例如 YouTube 文件的 `details` 含字幕語言與種類，本機檔案文件的 `details` 含原始檔名、副檔名與大小。文件內容的雜湊（`src/shared/documents/document-hash.ts` 的 `documentHash`）涵蓋 metadata（含 `details`）與正文，欄位順序固定，只隨內容改變；文件目錄記錄每份文件的雜湊，搜尋索引記錄它保存的那份內容的雜湊，兩邊用同一個函式算，所以兩邊的雜湊相同就表示內容相同。`tests/domain/search/search-index.content-hash.test.ts` 固定了一份 YouTube 文件的雜湊值。啟動時以文件 ID 與雜湊跟文件目錄對帳：只讀出並更新雜湊不同或新出現的文件，刪除目錄裡已經沒有的文件，其他文件不讀；索引是空的時（新版本、資料庫檔被刪除）改為全量重建。全量重建（索引是空的、使用者按重建、待移除清單過長）先清空索引，再依列表順序每次讀 100 份文件送進 worker，記憶體高峰不隨文件總數增加。全量重建完成的時間記錄在 state 檔，供設定頁與 `GET /api/search/status` 顯示。這項對帳只在啟動時進行；執行期間的收集逐筆更新索引。
 
 刪除文件時，文件 ID 先加入待移除清單，再在背景從索引刪除。搜尋時排除清單內的 ID，結果與總數都不含已刪除文件。索引刪除失敗時 ID 留在清單，下一次索引異動時再刪除；清單超過 100 筆時改為從 Vault 全量重建。清單只存在於執行中的程序；重新啟動後，啟動時的對帳刪除索引裡多出的已刪除文件，對帳完成前搜尋不提供結果。
 

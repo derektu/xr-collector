@@ -62,7 +62,7 @@ function makeServices(
         publisher: { id: input.channelId, name: input.channelTitle },
         publishedAt: input.publishedAt,
         collectedAt: '2026-09-17T00:00:00.000Z', updatedAt: '2026-09-17T00:00:00.000Z', status: 'published',
-        youtube: { languageCode: input.languageCode, languageName: input.languageName, subtitleKind: input.subtitleKind },
+        details: { languageCode: input.languageCode, languageName: input.languageName, subtitleKind: input.subtitleKind },
         bodyMarkdown: input.bodyMarkdown,
       };
       return saved;
@@ -335,7 +335,7 @@ describe('HTTP app', () => {
       publishedAt: '2026-09-12T00:00:00.000Z',
       collectedAt: '2026-09-17T00:00:00.000Z',
       status: 'published' as const,
-      youtube: { languageCode: 'zh-Hant', languageName: null, subtitleKind: 'manual' as const },
+      details: { languageCode: 'zh-Hant', languageName: null, subtitleKind: 'manual' as const },
       snippet: '…符合<mark>條件</mark>的字幕內容…',
     };
     const search = {

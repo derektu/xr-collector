@@ -1,5 +1,6 @@
 import { titleFromFileName } from '../../../shared/files/file-limits.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
+import { isRecord } from '../../../shared/lib/records.js';
 import type {
   FileImportingPlugin,
   PluginRuntime,
@@ -7,7 +8,7 @@ import type {
   SourceDefinition,
 } from '../../../shared/sources/source-contract.js';
 import { createFileExtractor, type FileExtractor } from '../../file-extraction/index.js';
-import { fileDeclaration, fileImportDeclaration, type FileDocumentMetadata } from './shared.js';
+import { fileDeclaration, fileDetails, fileImportDeclaration, type FileDocumentMetadata } from './shared.js';
 
 const MAX_TITLE_LENGTH = 300;
 
@@ -42,8 +43,9 @@ export const fileDefinition = {
   errorStatus: FILE_ERROR_STATUS,
   frontmatter: {
     write(details) {
-      const file = details as unknown as FileDocumentMetadata | null;
-      if (!file) return {};
+      if (details === null) return {};
+      const file = fileDetails(details);
+      if (!file) throw new Error('Invalid file document metadata');
       const stored: StoredFileMetadata = {
         file_name: file.fileName,
         original_format: file.originalFormat,
@@ -52,17 +54,15 @@ export const fileDefinition = {
       return { file: stored };
     },
     read(collector) {
-      const raw = collector.file as Partial<StoredFileMetadata> | undefined;
-      if (!raw || typeof raw !== 'object') return null;
-      if (typeof raw.file_name !== 'string' || typeof raw.original_format !== 'string' || typeof raw.size_bytes !== 'number') {
-        throw new Error('Invalid file document metadata');
-      }
-      const details: FileDocumentMetadata = {
-        fileName: raw.file_name,
-        originalFormat: raw.original_format,
-        sizeBytes: raw.size_bytes,
-      };
-      return details as unknown as Record<string, unknown>;
+      const raw = Object.hasOwn(collector, 'file') ? collector.file : undefined;
+      if (raw === undefined || raw === null) return null;
+      if (!isRecord(raw)) throw new Error('Invalid file document metadata');
+      const fileName = Object.hasOwn(raw, 'file_name') ? raw.file_name : undefined;
+      const originalFormat = Object.hasOwn(raw, 'original_format') ? raw.original_format : undefined;
+      const sizeBytes = Object.hasOwn(raw, 'size_bytes') ? raw.size_bytes : undefined;
+      const details = fileDetails({ fileName, originalFormat, sizeBytes });
+      if (!details) throw new Error('Invalid file document metadata');
+      return details;
     },
   },
 } satisfies SourceDefinition;
@@ -94,7 +94,7 @@ export function filePlugin(extractor: FileExtractor): FileImportingPlugin {
           key: result.sourceSha256.slice(0, 16),
           title,
           bodyMarkdown: result.markdown ?? '',
-          details: details as unknown as Record<string, unknown>,
+          details,
           warnings: result.warnings,
         };
       },
