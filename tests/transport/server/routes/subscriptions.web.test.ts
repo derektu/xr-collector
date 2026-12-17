@@ -45,7 +45,7 @@ async function world(at: Machine) {
   ];
   const workspace = await open(at, { plugins });
   const app = await createHttpApp({
-    sources: PRODUCT_SOURCES, collector: workspace.collector, jobs: workspace.jobs, previewItem: itemPreviewer(plugins), subscriptions: workspace.subscriptions.all(), schedule: workspace.schedule,
+    sources: PRODUCT_SOURCES, collector: workspace.collector, jobs: workspace.jobs, previewItem: itemPreviewer(plugins), subscriptions: workspace.subscriptions, schedule: workspace.schedule,
   });
   const send = async (method: 'GET' | 'POST' | 'DELETE', url: string, payload?: object) => {
     const response = await app.inject({ method, url, ...(payload ? { payload } : {}) });

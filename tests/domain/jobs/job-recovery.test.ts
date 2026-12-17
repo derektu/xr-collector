@@ -169,10 +169,12 @@ async function world(options: { limits?: Partial<JobLimits>; retry?: Partial<Ret
     const hangIndex = indexHangs;
     const search = { index: async () => { if (hangIndex) await never(); } };
     const timers: Timer[] = [];
+    const plugins = [youtubePlugin(source)];
+    const documents = new Collector(vault, search, { log: recordingLog() });
     const manager = createJobManager({
       log: recordingLog(),
       sources: PRODUCT_SOURCES,
-      vaultPath: VAULT, vaultId: VAULT_ID, store, plugins: [youtubePlugin(source)], documents: new Collector(vault, search, { log: recordingLog() }), subscriptions: subs,
+      vaultPath: VAULT, vaultId: VAULT_ID, store, plugins, documents,
       limits: { discovery: 1, capture: 1, ...options.limits },
       ...(options.retry ? { retry: options.retry } : {}),
       ...(options.pause ? { pause: options.pause } : {}),
@@ -185,7 +187,7 @@ async function world(options: { limits?: Partial<JobLimits>; retry?: Partial<Ret
         return () => { timer.cancelled = true; };
       }),
     });
-    subs.attach(manager);
+    subs.attach(manager, { plugins, documents, now: () => clock.now });
     return {
       store, records, manager, source, timers,
       fireTimers() {
@@ -299,7 +301,7 @@ describe('subscription requests across restarts start over (R-T3)', () => {
     const w = await world();
     w.subs.hangAfterSubscribe = afterSubscribe;
     const g1 = await w.boot((source) => { source.holdResolve = !afterSubscribe; });
-    const adding = await g1.manager.submit('youtube', 'https://www.youtube.com/@restart');
+    const adding = await w.subs.submitAdd('youtube', 'https://www.youtube.com/@restart');
     await eventually(() => expect(w.script.resolves + w.subs.subscriptions.size).toBe(afterSubscribe ? 2 : 1));
 
     const g2 = await w.crash(g1);
@@ -314,7 +316,7 @@ describe('subscription requests across restarts start over (R-T3)', () => {
     const w = await world();
     const chosen = { intervalMinutes: 180, backfillDays: 14, backfillMaxItems: 5, documentStatus: 'published' as const };
     const g1 = await w.boot((source) => { source.holdResolve = true; });
-    const adding = await g1.manager.submitSubscriptionAdd('youtube', 'https://www.youtube.com/@chosen', chosen);
+    const adding = await w.subs.submitAdd('youtube', 'https://www.youtube.com/@chosen', chosen);
     expect(adding.job.scope).toEqual({ trigger: 'subscribe' });
     await eventually(() => expect(g1.manager.get(adding.job.id).phase).toBe('resolve'));
 
@@ -334,7 +336,7 @@ describe('checks across restarts start over (R-T4)', () => {
     const subscribed = subscribe(w.subs, 'UC-resume-channel');
     w.script.channelVideos.set(subscribed.id, listed(4, 'c'));
     const g1 = await w.boot((source) => { source.holdAllCaptures = true; });
-    const accepted = await g1.manager.submitCheck('youtube', subscribed, 'manual');
+    const accepted = await w.subs.submitCheck('youtube', subscribed, 'manual');
     await g1.source.holds.started(videoId(0, 'c'));
     g1.source.release(videoId(0, 'c'));
     await g1.source.holds.started(videoId(1, 'c'));
@@ -349,8 +351,8 @@ describe('checks across restarts start over (R-T4)', () => {
     expect(w.script.captures.filter((id) => id === videoId(0, 'c'))).toHaveLength(1);
     expect([...w.vault.documents.keys()].sort()).toEqual(listed(4, 'c').map((video) => video.id).sort());
     expect(w.vault.saves).toBe(4);
-    expect(w.subs.of('ended')).toEqual([
-      { kind: 'ended', type: 'youtube', id: subscribed.id, at: done.finishedAt, errorCode: null, failureClass: null, counted: true },
+    expect(w.subs.checkEndWrites('youtube', subscribed.id)).toEqual([
+      { type: 'youtube', id: subscribed.id, at: done.finishedAt, checkFailures: null },
     ]);
   });
 
@@ -359,7 +361,7 @@ describe('checks across restarts start over (R-T4)', () => {
     const subscribed = subscribe(w.subs, 'UC-orphan-items');
     w.script.channelVideos.set(subscribed.id, listed(2, 'o'));
     const g1 = await w.boot((source) => { source.holdAllCaptures = true; });
-    const accepted = await g1.manager.submitCheck('youtube', subscribed, 'manual');
+    const accepted = await w.subs.submitCheck('youtube', subscribed, 'manual');
     await g1.source.holds.started(videoId(0, 'o'));
     const itemIds = g1.manager.get(accepted.job.id).items!.map((item) => item.jobId!);
 
@@ -368,7 +370,7 @@ describe('checks across restarts start over (R-T4)', () => {
     await g2.manager.whenSettled(accepted.job.id);
     await g2.source.holds.started(videoId(0, 'o'));
 
-    g2.manager.stopSubscription('youtube', subscribed.id, 'subscription_removed');
+    w.subs.stopSubscription('youtube', subscribed.id, 'subscription_removed');
     g2.source.release(videoId(0, 'o'));
     const items = await Promise.all(itemIds.map((id) => g2.manager.whenSettled(id)));
 
@@ -385,7 +387,7 @@ describe('checks across restarts start over (R-T4)', () => {
     const videos = listed(3, 'd').map((video, index) => ({ ...video, publishedAt: new Date(T0.getTime() + index * 60_000).toISOString() }));
     w.script.channelVideos.set(subscribed.id, videos.reverse());
     const g1 = await w.boot((source) => { source.holdDiscovery = true; });
-    const accepted = await g1.manager.submitCheck('youtube', subscribed, 'manual');
+    const accepted = await w.subs.submitCheck('youtube', subscribed, 'manual');
     await eventually(() => expect(g1.manager.get(accepted.job.id).phase).toBe('discover'));
 
     subscribed.settings = { ...subscribed.settings, backfillDays: 7, backfillMaxItems: 5 };
@@ -398,7 +400,9 @@ describe('checks across restarts start over (R-T4)', () => {
     expect(done.items!.map((item) => item.sourceId)).toEqual(listed(5, 'e').map((video) => video.id));
     const child = g2.manager.get(done.items![0]!.jobId!);
     expect(child.publishedNotBefore).toBe(new Date(w.clock.now.getTime() - 7 * 24 * 60 * 60_000).toISOString());
-    expect(w.subs.of('ended')).toEqual([expect.objectContaining({ at: w.clock.now.toISOString(), errorCode: null })]);
+    expect(w.subs.checkEndWrites('youtube', subscribed.id)).toEqual([
+      expect.objectContaining({ at: w.clock.now.toISOString(), checkFailures: null }),
+    ]);
   });
 });
 
@@ -411,7 +415,7 @@ describe('subscriptions that stopped before a restart (R-T5)', () => {
     const subscribed = subscribe(w.subs, `UC-${reason}`);
     w.script.channelVideos.set(subscribed.id, listed(3, 'p'));
     const g1 = await w.boot((source) => { source.holdAllCaptures = true; });
-    const accepted = await g1.manager.submitCheck('youtube', subscribed, 'manual');
+    const accepted = await w.subs.submitCheck('youtube', subscribed, 'manual');
     await g1.source.holds.started(videoId(0, 'p'));
     const submitted = await g1.manager.submitItem('youtube', watchUrl(videoId(2, 'p')));
     expect(submitted.deduplicated).toBe(true);
@@ -435,7 +439,7 @@ describe('subscriptions that stopped before a restart (R-T5)', () => {
     const subscribed = subscribe(w.subs, `UC-relist-${reason}`);
     w.script.channelVideos.set(subscribed.id, listed(3, 'q'));
     const g1 = await w.boot((source) => { source.holdAllCaptures = true; });
-    const accepted = await g1.manager.submitCheck('youtube', subscribed, 'manual');
+    const accepted = await w.subs.submitCheck('youtube', subscribed, 'manual');
     await g1.source.holds.started(videoId(0, 'q'));
     const restored = g1.manager.get(accepted.job.id).items!.map((item) => item.jobId!);
 
@@ -443,7 +447,7 @@ describe('subscriptions that stopped before a restart (R-T5)', () => {
     await eventually(() => expect(g2.manager.get(accepted.job.id).phase).toBe('discover'));
     await g2.source.holds.started(videoId(0, 'q'));
     stop(w.subs, subscribed);
-    g2.manager.stopSubscription('youtube', subscribed.id, reason);
+    w.subs.stopSubscription('youtube', subscribed.id, reason);
     g2.source.release(videoId(0, 'q'));
 
     const ended = await Promise.all(restored.map((id) => g2.manager.whenSettled(id)));
@@ -544,18 +548,18 @@ describe('lost network (#128)', () => {
     w.script.channelVideos.set(subscribed.id, []);
     w.script.discoverFailures.push(network());
     const g = await w.boot();
-    const accepted = await g.manager.submitCheck('youtube', subscribed, 'manual');
+    const accepted = await w.subs.submitCheck('youtube', subscribed, 'manual');
     await eventually(() => expect(net.pause.has('offline')).toBe(true));
     await g.quiet();
     expect(g.manager.get(accepted.job.id).state).toBe('queued');
-    expect(w.subs.of('ended')).toEqual([]);
+    expect(w.subs.checkEndWrites('youtube', subscribed.id)).toEqual([]);
 
     net.state.online = true;
     expect(await net.connectivity.check()).toBe('online');
     const done = await g.manager.whenSettled(accepted.job.id);
     expect(done).toMatchObject({ state: 'completed', result: { outcome: 'empty' } });
-    expect(w.subs.of('ended')).toEqual([
-      { kind: 'ended', type: 'youtube', id: subscribed.id, at: done.finishedAt, errorCode: null, failureClass: null, counted: true },
+    expect(w.subs.checkEndWrites('youtube', subscribed.id)).toEqual([
+      { type: 'youtube', id: subscribed.id, at: done.finishedAt, checkFailures: null },
     ]);
     net.connectivity.close();
   });
@@ -646,12 +650,12 @@ describe('automatic retries (R-T6, R-T7)', () => {
     w.script.discoverFailures.push(network());
     w.script.resolveFailures.push(network());
     const g = await w.boot();
-    const discovering = await g.manager.submitCheck('youtube', subscribed, 'manual');
+    const discovering = await w.subs.submitCheck('youtube', subscribed, 'manual');
     await eventually(() => expect(g.manager.get(discovering.job.id).retry?.nextAttemptAt).toBeTruthy());
     g.fireTimers();
     expect(await g.manager.whenSettled(discovering.job.id)).toMatchObject({ state: 'completed', retry: { attempts: 1 } });
 
-    const adding = await g.manager.submit('youtube', 'https://www.youtube.com/@flakyadd');
+    const adding = await w.subs.submitAdd('youtube', 'https://www.youtube.com/@flakyadd');
     await eventually(() => expect(g.manager.get(adding.job.id).retry?.nextAttemptAt).toBeTruthy());
     g.fireTimers();
     expect(await g.manager.whenSettled(adding.job.id)).toMatchObject({ state: 'completed', result: { outcome: 'created' }, retry: { attempts: 1 } });
@@ -740,7 +744,7 @@ describe('interrupted work in its subscription\'s activity (#255)', () => {
     const subscribed = subscribe(w.subs, 'UC-interrupted-item');
     w.script.channelVideos.set(subscribed.id, listed(1, 'p'));
     const g1 = await w.boot((source) => { source.holdAllCaptures = true; });
-    const check = await g1.manager.submitCheck('youtube', subscribed, 'manual');
+    const check = await w.subs.submitCheck('youtube', subscribed, 'manual');
     await g1.source.holds.started(videoId(0, 'p'));
     const itemId = g1.manager.get(check.job.id).items![0]!.jobId!;
 

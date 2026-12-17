@@ -24,13 +24,13 @@ import { openAgentConnection, type AgentConnectionHandle, type OpenedAgentConnec
 import { DEVELOPMENT_AGENT_PORT } from './agent-connection-defaults.js';
 import { openExtensionConnection, type ExtensionConnectionAccess } from './extension-connection.js';
 import { DeviceVaults, type Collector, type VaultOperations } from '../../domain/vault/index.js';
-import { forwarding, subscriptionCollections, VaultWorkspace, type WorkspaceOptions } from './vault-workspace.js';
+import { forwarding, VaultWorkspace, type WorkspaceOptions } from './vault-workspace.js';
 import type { Pacing } from '../../domain/pacing/index.js';
 import {
   itemPreviewer, providedFileCapturer, providedHtmlCapturer,
   type ItemPreviewer, type ProvidedFileCapturer, type ProvidedHtmlCapturer,
 } from '../../domain/sources/index.js';
-import type { CollectionScheduler, SubscriptionService } from '../../domain/subscriptions/index.js';
+import type { CollectionScheduler, SubscriptionServices } from '../../domain/subscriptions/index.js';
 import { NotificationCenter, type SystemNotificationAdapter } from '../../domain/notifications/index.js';
 import type { EventType } from '../../shared/activity/event-catalog.js';
 import type { CollectorRuntimeState, CollectorRuntimeStatus, NotificationAccess } from '../../shared/api/device-types.js';
@@ -80,7 +80,7 @@ export interface RuntimeServices {
   providedFile?: ProvidedFileCapturer;
   providedHtml?: ProvidedHtmlCapturer;
   transfer?: VaultOperations;
-  subscriptions?: SubscriptionService[];
+  subscriptions?: SubscriptionServices;
   schedule?: CollectionScheduler;
   search?: TranscriptSearch;
   pacing?: readonly Pacing[];
@@ -212,7 +212,7 @@ export class CollectorRuntime<L extends RuntimeListeners = RuntimeListeners> {
       ...(providedFile ? { providedFile } : {}),
       providedHtml: providedHtmlCapturer(options.workspace.plugins),
       transfer: forwarding(() => current().operations),
-      subscriptions: subscriptionCollections(sources, () => current().subscriptions),
+      subscriptions: forwarding(() => current().subscriptions),
       schedule: forwarding(() => current().schedule),
       search: forwarding<TranscriptSearch>(() => current().search),
       ...(options.workspace.pacing ? { pacing: options.workspace.pacing } : {}),

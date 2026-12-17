@@ -33,14 +33,14 @@ import { registerLogRoutes, registerPageLogRoute } from './routes/logs.js';
 import { networkGuard, type ConnectivityAccess } from './routes/network.js';
 import { registerPageRoutes } from './routes/pages.js';
 import { registerScheduleRoutes, type ScheduleManagement } from './routes/schedule.js';
-import { registerSubscriptionRoutes, type SubscriptionCollection } from './routes/subscriptions.js';
+import { registerSubscriptionRoutes, type SubscriptionRegistry, type SubscriptionServiceView } from './routes/subscriptions.js';
 import { registerVaultSetupRoutes } from './routes/vault-setup.js';
 import { registerVaultTransferRoutes } from './routes/vault-transfer.js';
 
 export type AgentCaller = 'agent' | 'extension';
 
 export type {
-  ActivityAccess, CollectionJobs, ConnectivityAccess, NotificationAccess, ScheduleManagement, SubscriptionCollection, VaultSetup,
+  ActivityAccess, CollectionJobs, ConnectivityAccess, NotificationAccess, ScheduleManagement, SubscriptionRegistry, SubscriptionServiceView, VaultSetup,
 };
 
 export interface HttpAppOptions {
@@ -58,7 +58,7 @@ export interface HttpAppOptions {
   uiUrl?: () => string | null;
   activity?: ActivityAccess;
   transfer?: VaultOperations;
-  subscriptions?: readonly SubscriptionCollection[];
+  subscriptions?: SubscriptionRegistry;
   schedule?: ScheduleManagement;
   search?: TranscriptSearch;
   pacing?: readonly Pacing[];
@@ -89,7 +89,6 @@ export async function createHttpApp(options: HttpAppOptions): Promise<FastifyIns
     return handsOutSecret ? payload : maskSecrets(payload);
   });
   const buildInfo = Object.freeze({ ...options.buildInfo ?? await loadBuildInfo() });
-  const subscriptions = options.subscriptions ?? [];
   const network = networkGuard(options.connectivity);
 
   if (options.allowedHosts) {
@@ -197,14 +196,23 @@ export async function createHttpApp(options: HttpAppOptions): Promise<FastifyIns
   if (options.log) registerLogRoutes(app, options.log);
   if (options.pageLog) registerPageLogRoute(app, options.pageLog);
   registerDocumentRoutes(app, {
-    sources: options.sources, subscriptions,
+    sources: options.sources,
+    ...(options.subscriptions ? { subscriptions: options.subscriptions } : {}),
     ...(options.collector ? { collector: options.collector } : {}),
     ...(options.search ? { search: options.search } : {}),
     ...(options.openDocument ? { openDocument: options.openDocument } : {}),
     ...(options.uiUrl ? { uiUrl: options.uiUrl } : {}),
   });
   const recognizers = sourceTypeDeclarations(options.sources);
-  if (options.jobs) registerJobRoutes(app, options.jobs, recognizers, network);
+  if (options.jobs) {
+    registerJobRoutes(app, {
+      jobs: options.jobs,
+      sources: options.sources,
+      recognizers,
+      network,
+      ...(options.subscriptions ? { subscriptions: options.subscriptions } : {}),
+    });
+  }
   if (options.jobs || options.collector) {
     registerPageRoutes(app, {
       recognizers, network,
@@ -219,7 +227,9 @@ export async function createHttpApp(options: HttpAppOptions): Promise<FastifyIns
   if (activity) registerActivityRoutes(app, activity);
   if (options.schedule) registerScheduleRoutes(app, options.schedule, network);
   registerSubscriptionRoutes(app, {
-    sources: options.sources, subscriptions, network, closing,
+    sources: options.sources,
+    ...(options.subscriptions ? { subscriptions: options.subscriptions } : {}),
+    network, closing,
     recognizers,
     ...(options.previewItem ? { previewItem: options.previewItem } : {}),
     ...(options.schedule ? { schedule: options.schedule } : {}),

@@ -171,13 +171,15 @@ async function world(options: { waitMs?: number } = {}) {
     const records = await openJobRecords(jobsPath, PRODUCT_SOURCES, { log: recordingLog(), now: clock });
     const store = records.jobs;
     const source = new GatedSource(gate);
+    const plugins = [youtubePlugin(source)];
+    const documents = new Collector(vault, { index: async () => undefined }, { log: recordingLog() });
     const manager = createJobManager({
       log: recordingLog(),
       sources: PRODUCT_SOURCES,
-      vaultPath: VAULT, vaultId: VAULT_ID, store, plugins: [youtubePlugin(source)], documents: new Collector(vault, { index: async () => undefined }, { log: recordingLog() }), subscriptions: subs,
+      vaultPath: VAULT, vaultId: VAULT_ID, store, plugins, documents,
       now: clock, timers: manualTimers, createId: () => `job-${++sequence}`, pacing: [gate],
     });
-    subs.attach(manager);
+    subs.attach(manager, { plugins, documents, now: clock });
     processes.push({ gate, store, records, manager });
     return { gate, store, records, source, manager };
   };
@@ -259,15 +261,15 @@ describe('jobs during a YouTube cooldown (P-T5)', () => {
     }, { settings: { ...DEFAULT_POLICY } });
     p.source.channelVideos.set(channel.id, [{ id: 'ccccccccccc', title: '影片', url: watchUrl('ccccccccccc'), publishedAt: null, upcoming: false }]);
     p.source.failures.set('subtitles:ccccccccccc', [limited()]);
-    const accepted = await p.manager.submitCheck('youtube', channel, 'manual');
+    const accepted = await w.subs.submitCheck('youtube', channel, 'manual');
     const until = new Date(T0 + 5 * MINUTE).toISOString();
     await eventually(() => expect(p.manager.get(accepted.job.id).items![0]).toMatchObject({ state: 'queued', wait: { reason: 'rate_limited', until } }));
     w.advance(5 * MINUTE);
     const done = await p.manager.whenSettled(accepted.job.id);
     expect(done).toMatchObject({ state: 'completed', progress: { created: 1 } });
     expect(done.items![0]!.wait).toBeUndefined();
-    expect(w.subs.of('failed')).toEqual([]);
-    expect(w.subs.of('collected')).toEqual([{ kind: 'collected', type: 'youtube', id: channel.id, key: 'ccccccccccc' }]);
+    expect(w.subs.get('youtube', channel.id)?.failures).toBeUndefined();
+    expect(w.vault.documents.has('ccccccccccc')).toBe(true);
   });
 
   it('defers a channel check limited while listing, and keeps network errors at three attempts', async () => {
@@ -277,7 +279,7 @@ describe('jobs during a YouTube cooldown (P-T5)', () => {
       id: 'UCpacingpacingpacingpaci', title: '節奏頻道', url: 'https://www.youtube.com/channel/UCpacingpacingpacingpaci/videos',
     }, { settings: { ...DEFAULT_POLICY } });
     p.source.failures.set(`list:${channel.id}`, [limited()]);
-    const check = await p.manager.submitCheck('youtube', channel, 'manual');
+    const check = await w.subs.submitCheck('youtube', channel, 'manual');
     await eventually(() => expect(p.manager.get(check.job.id)).toMatchObject({ state: 'queued', wait: { reason: 'rate_limited' } }));
     w.advance(5 * MINUTE);
     expect(await p.manager.whenSettled(check.job.id)).toMatchObject({ state: 'completed', result: { outcome: 'empty' } });

@@ -12,8 +12,8 @@ import type { JobManager } from '../../../src/domain/jobs/job-manager.js';
 import { createJobManager } from '../../support/job-manager.js';
 import { vaultEventRecorder } from '../../../src/domain/activity/vault-events.js';
 import { openJobRecords } from '../../../src/app/runtime/job-records.js';
-import { forwardingPort } from '../../../src/domain/jobs/subscription-port.js';
 import { CollectionScheduler, type ScheduleStore, type StoredSchedule } from '../../../src/domain/subscriptions/scheduler.js';
+import { SubscriptionJobCoordinator } from '../../../src/domain/subscriptions/subscription-job-coordinator.js';
 import { SubscriptionService } from '../../../src/domain/subscriptions/subscription-service.js';
 import { SubscriptionServices } from '../../../src/domain/subscriptions/subscription-services.js';
 import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
@@ -58,24 +58,40 @@ async function world(onAutoPaused?: (type: FakeType, subscription: SubscriptionR
     const store = records.jobs;
     const collector = new Collector(memoryCatalogVault(new VaultFileWriter(root, SOURCES), { now }), undefined, { log: recordingLog() });
     const stores = { fake: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake', { now }), fake2: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake2', { now }) };
-    let services!: SubscriptionServices;
     const jobs: JobManager = createJobManager({
       log: recordingLog(),
       sources: SOURCES,
-      vaultPath: root, vaultId: 'vault-id', store, plugins, documents: collector, subscriptions: forwardingPort(() => services), now,
+      vaultPath: root, vaultId: 'vault-id', store, plugins, documents: collector, now,
       limits: { discovery: 1, capture: 1 }, retry: { maxAttempts: 1 }, timers: stoppedTimers,
     });
-    const service = (type: FakeType) => new SubscriptionService(type, stores[type], jobs, {
-      log,
-      sources: SOURCES,
-      recordEvent: vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, store),
-      autoCollection: async () => true,
-      resolveTarget: (url, signal) => plugins.find((plugin) => plugin.id === type)!.urlCollection.subscription.resolveTarget(url, { priority: 'interactive', signal }),
-      documents: collector,
-      now,
-      ...(onAutoPaused ? { onAutoPaused: (subscription: SubscriptionRecord) => onAutoPaused(type, subscription) } : {}),
-    });
-    services = new SubscriptionServices(SOURCES, [service('fake'), service('fake2')]);
+    const recordEvent = vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, store);
+    const service = (type: FakeType) => {
+      const plugin = plugins.find((candidate) => candidate.id === type)!;
+      const coordinator = new SubscriptionJobCoordinator({
+        type,
+        sources: SOURCES,
+        store: stores[type],
+        jobs,
+        log,
+        recordEvent,
+        resolveTarget: (url, context) => plugin.urlCollection.subscription.resolveTarget(url, context),
+        listSubscriptionItems: (target, context) => plugin.urlCollection.subscription.listSubscriptionItems(target, context),
+        isKnownDocument: (key) => collector.isKnown({ sourceType: type, sourceId: key }),
+        now,
+        ...(onAutoPaused ? { onAutoPaused: (subscription: SubscriptionRecord) => onAutoPaused(type, subscription) } : {}),
+      });
+      coordinator.attach();
+      return new SubscriptionService(type, stores[type], coordinator, {
+        log,
+        sources: SOURCES,
+        recordEvent,
+        autoCollection: async () => true,
+        resolveTarget: (url, signal) => plugin.urlCollection.subscription.resolveTarget(url, { priority: 'interactive', signal }),
+        documents: collector,
+        now,
+      });
+    };
+    const services = new SubscriptionServices(SOURCES, [service('fake'), service('fake2')]);
     const scheduler = new CollectionScheduler(services.all(), scheduleStore, { log: recordingLog(), now, pollIntervalMs: DAY });
     return { records, store, jobs, services, stores, scheduler };
   };
@@ -102,7 +118,8 @@ async function world(onAutoPaused?: (type: FakeType, subscription: SubscriptionR
       return current.jobs.whenSettled(added.result!.followUpJobId!);
     },
     async checkNow(type: FakeType, id: string): Promise<CollectionJob> {
-      return current.jobs.whenSettled((await current.services.of(type)!.checkNow(id)).job.id);
+      const [submission] = await current.services.of(type)!.startRun({ trigger: 'manual', subscriptionIds: [id] });
+      return current.jobs.whenSettled(submission!.job.id);
     },
     async crash(): Promise<void> {
       await current.store.flush();
@@ -266,12 +283,12 @@ describe('dispatch times', () => {
     const [, held] = w.sources.fake.addFeed('f', w.clock.now, [1, 2]);
     w.sources.fake.held.add(held!);
     w.advance(10 * MINUTE);
-    const accepted = await w.services.of('fake')!.checkNow('f');
+    const [accepted] = await w.services.of('fake')!.startRun({ trigger: 'manual', subscriptionIds: ['f'] });
     await w.sources.fake.holds.reach([held!]);
     expect((await w.record('fake', 'f')).lastCheckedAt).toBe(first.finishedAt);
     w.advance(5 * MINUTE);
     w.sources.fake.release(held!);
-    const second = await w.jobs.whenSettled(accepted.job.id);
+    const second = await w.jobs.whenSettled(accepted!.job.id);
     expect(second.finishedAt).toBe(w.clock.now.toISOString());
     expect((await w.record('fake', 'f')).lastCheckedAt).toBe(second.finishedAt);
 
@@ -338,11 +355,11 @@ describe('failed checks in a row', () => {
     w.advance(10 * MINUTE);
     const [, , added] = w.sources.fake.addFeed('f', w.clock.now, [0, 1, 2]);
     w.sources.fake.held.add(added!);
-    const accepted = await w.services.of('fake')!.checkNow('f');
+    const [accepted] = await w.services.of('fake')!.startRun({ trigger: 'manual', subscriptionIds: ['f'] });
     await w.sources.fake.holds.count(1);
     await w.services.of('fake')!.setEnabled('f', false);
     w.sources.fake.release(added!);
-    const stopped = await w.jobs.whenSettled(accepted.job.id);
+    const stopped = await w.jobs.whenSettled(accepted!.job.id);
     expect(stopped.state).toBe('completed');
     expect(await w.record('fake', 'f')).toMatchObject({ lastCheckedAt: stopped.finishedAt, checkFailures: { count: 1 } });
 
@@ -353,8 +370,8 @@ describe('failed checks in a row', () => {
     expect(settled.checkFailures).toMatchObject({ count: 1 });
     w.advance(10 * MINUTE);
     w.sources.fake.listFailures.push(new CollectorError('rate_limited', '限制連線。'));
-    const limited = await w.services.of('fake')!.checkNow('f');
-    await eventually(() => expect(w.jobs.get(limited.job.id)).toMatchObject({ state: 'queued', wait: { reason: 'rate_limited' } }));
+    const [limited] = await w.services.of('fake')!.startRun({ trigger: 'manual', subscriptionIds: ['f'] });
+    await eventually(() => expect(w.jobs.get(limited!.job.id)).toMatchObject({ state: 'queued', wait: { reason: 'rate_limited' } }));
     const after = await w.record('fake', 'f');
     expect({ lastCheckedAt: after.lastCheckedAt, checkFailures: after.checkFailures })
       .toEqual({ lastCheckedAt: settled.lastCheckedAt, checkFailures: settled.checkFailures });
@@ -390,7 +407,7 @@ describe('failed checks in a row', () => {
     expect(w.log.records).toEqual([expect.objectContaining({
       level: 'warn', message: 'Unable to send auto-pause notification', error: expect.objectContaining({ message: 'system notification failed' }),
     })]);
-    await expect(service.checkNow('f')).rejects.toMatchObject({ code: 'subscription_paused' });
+    await expect(service.startRun({ trigger: 'manual', subscriptionIds: ['f'] })).rejects.toMatchObject({ code: 'subscription_paused' });
 
     const resumed = await service.setEnabled('f', true);
     expect(resumed.subscription.checkFailures).toBeNull();

@@ -76,10 +76,6 @@ export function startedEvent(role: JobRole | null, parentId: string | null, firs
   return { severity: majorStart ? 'info' : 'debug', eventType: 'job.started', message: '開始執行收集工作。', phase };
 }
 
-export function discoveredEvent(count: number, words: Pick<SourceWords, 'noun' | 'measureWord'>): JobEventEntry {
-  return { eventType: 'channel.discovered', message: `發現 ${count} ${words.measureWord}${words.noun}。`, phase: 'discover' };
-}
-
 export function settledEvent({ job, role, words, state, result, error, detail }: SettledJob): JobEventEntry {
   const progress = job.progress ?? { total: 0, done: 0, created: 0, existing: 0, failed: 0, skipped: 0 };
   const check = role === 'check' && job.scope ? {

@@ -1,8 +1,7 @@
 // Broken, adding, checking, pausing or removing a YouTube subscription fails.
 import { describe, expect, it } from 'vitest';
+import { SubscriptionJobCoordinator } from '../../../src/domain/subscriptions/subscription-job-coordinator.js';
 import { SubscriptionService } from '../../../src/domain/subscriptions/subscription-service.js';
-import { SubscriptionServices } from '../../../src/domain/subscriptions/subscription-services.js';
-import { forwardingPort } from '../../../src/domain/jobs/subscription-port.js';
 import type { SubscriptionPatch, SubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
 import { DEFAULT_POLICY } from '../../../src/domain/sources/youtube/settings.js';
 import { Collector } from '../../../src/domain/vault/documents/collector.js';
@@ -72,24 +71,39 @@ const emptyVault: DocumentVault = {
 function setup(source: Partial<YouTubeSource> = {}, fixedNow?: Date) {
   const store = new MemoryChannelStore();
   const jobStore = memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog() }).jobs;
+  const plugin = youtubePlugin({
+    resolveChannel: async () => { throw new Error('not used'); },
+    discover: async () => [],
+    capture: async () => { throw new Error('not used'); },
+    ...source,
+  });
+  const documents = new Collector(emptyVault, undefined, { log: recordingLog() });
+  const recordEvent = vaultEventRecorder({ vaultPath: '/vault', vaultId: 'vault-id' }, jobStore);
   const jobs: JobManager = createJobManager({
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
     vaultPath: '/vault', vaultId: 'vault-id',
     store: jobStore,
-    plugins: [youtubePlugin({
-      resolveChannel: async () => { throw new Error('not used'); },
-      discover: async () => [],
-      capture: async () => { throw new Error('not used'); },
-      ...source,
-    })],
-    documents: new Collector(emptyVault, undefined, { log: recordingLog() }),
-    subscriptions: forwardingPort(() => new SubscriptionServices(PRODUCT_SOURCES, [channels])),
+    plugins: [plugin],
+    documents,
   });
-  const channels = new SubscriptionService('youtube', store, jobs, {
+  const coordinator = new SubscriptionJobCoordinator({
+    type: 'youtube',
+    sources: PRODUCT_SOURCES,
+    store,
+    jobs,
+    log: recordingLog(),
+    recordEvent,
+    resolveTarget: (url, context) => plugin.urlCollection.subscription.resolveTarget(url, context),
+    listSubscriptionItems: (target, context) => plugin.urlCollection.subscription.listSubscriptionItems(target, context),
+    isKnownDocument: (key) => documents.isKnown({ sourceType: 'youtube', sourceId: key }),
+    ...(fixedNow ? { now: () => fixedNow } : {}),
+  });
+  coordinator.attach();
+  const channels = new SubscriptionService('youtube', store, coordinator, {
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
-    recordEvent: vaultEventRecorder({ vaultPath: '/vault', vaultId: 'vault-id' }, jobStore),
+    recordEvent,
     autoCollection: async () => true,
     resolveTarget: async () => { throw new Error('not used'); },
     documents: EMPTY_LISTING,
@@ -126,20 +140,20 @@ describe('SubscriptionService', () => {
     await jobs.close();
   });
 
-  it('checks a single enabled channel through checkNow, updates dispatch times and rejects missing or paused channels', async () => {
+  it('checks a single enabled channel through startRun, updates dispatch times and rejects missing or paused channels', async () => {
     const fixedNow = new Date('2026-09-18T00:00:00.000Z');
     const { store, jobs, channels } = setup({}, fixedNow);
     store.channels.push(channel('one', true), channel('two', false));
 
-    const submission = await channels.checkNow('one');
-    expect(submission.job).toMatchObject({ kind: 'youtube.channel', source: { id: 'one' } });
+    const [submission] = await channels.startRun({ trigger: 'manual', subscriptionIds: ['one'] });
+    expect(submission!.job).toMatchObject({ kind: 'youtube.channel', source: { id: 'one' } });
     expect(store.channels[0]).toMatchObject({
       lastDispatchedAt: fixedNow.toISOString(),
       nextCheckAt: new Date(fixedNow.getTime() + DEFAULT_POLICY.intervalMinutes * 60_000).toISOString(),
     });
-    await expect(channels.checkNow('missing')).rejects.toMatchObject({ code: 'subscription_not_found' });
-    await expect(channels.checkNow('two')).rejects.toMatchObject({ code: 'subscription_paused' });
-    await jobs.whenSettled(submission.job.id);
+    await expect(channels.startRun({ trigger: 'manual', subscriptionIds: ['missing'] })).rejects.toMatchObject({ code: 'subscription_not_found' });
+    await expect(channels.startRun({ trigger: 'manual', subscriptionIds: ['two'] })).rejects.toMatchObject({ code: 'subscription_paused' });
+    await jobs.whenSettled(submission!.job.id);
     await jobs.close();
   });
 

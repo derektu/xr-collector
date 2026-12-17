@@ -117,13 +117,14 @@ async function world() {
   async function boot(): Promise<{ store: JobStore; manager: JobManager }> {
     const store = (await openJobRecords(jobsDirectory, PRODUCT_SOURCES, { log: recordingLog(), now: () => clock.now })).jobs;
     stores.push(store);
+    const plugins = [youtubePlugin(source)];
     const manager = createJobManager({
       log: recordingLog(),
       sources: PRODUCT_SOURCES,
-      vaultPath: root, vaultId: 'vault-id', store, plugins: [youtubePlugin(source)], documents: collector, subscriptions: subs,
+      vaultPath: root, vaultId: 'vault-id', store, plugins, documents: collector,
       limits: { discovery: 1, capture: 1 }, now: () => clock.now, createId: () => `job-${++sequence}`,
     });
-    subs.attach(manager);
+    subs.attach(manager, { plugins, documents: collector, now: () => clock.now });
     return { store, manager };
   }
 
@@ -135,7 +136,7 @@ async function world() {
       return manager.whenSettled(submission.job.id);
     },
     async checkChannel(manager: JobManager) {
-      const submission = await manager.submitCheck('youtube', subscription, 'manual');
+      const submission = await subs.submitCheck('youtube', subscription, 'manual');
       return manager.whenSettled(submission.job.id);
     },
   };
@@ -272,7 +273,7 @@ describe('trashed and purged items and collection (#3)', () => {
     const [hold, a] = [vid('hold'), vid('alpha')];
     w.source.held.add(hold);
     w.source.listing = [hold, a];
-    const check = await manager.submitCheck('youtube', w.subscription, 'manual');
+    const check = await w.subs.submitCheck('youtube', w.subscription, 'manual');
     await w.source.capturing(hold);
     await w.vault.add(transcriptDocument(captured(a)));
     w.tick();

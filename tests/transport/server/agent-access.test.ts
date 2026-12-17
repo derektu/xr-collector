@@ -23,7 +23,7 @@ import { zipEntries } from '../../support/package-fixtures.js';
 import { documentSource, openSearchBackend } from '../../support/search.js';
 import { VaultFileWriter } from '../../../src/domain/vault/vault-files.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';
-import { subscriptionCollection } from '../../support/subscription-collection.js';
+import { subscriptionCollection, subscriptionRegistry } from '../../support/subscription-collection.js';
 import { deadline } from '../../../src/shared/lib/time.js';
 import { portBelowEphemeralRange } from '../../support/ports.js';
 import { recordingLog } from '../../support/log.js';
@@ -76,7 +76,7 @@ describe('Agent authenticated HTTP access', () => {
     const channels = subscriptionCollection('youtube', {
       list: vi.fn(async () => []), add: vi.fn(), setEnabled: vi.fn(), remove: vi.fn(), startRun: vi.fn(),
     });
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector, jobs, search, schedule, subscriptions: [channels], agentAuthorize: acceptsBearer('test-secret') });
+    const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector, jobs, search, schedule, subscriptions: subscriptionRegistry([channels]), agentAuthorize: acceptsBearer('test-secret') });
     cleanup.push(() => app.close());
     for (const url of ['/api/health', '/api/documents', '/api/search', '/api/search/status', '/api/documents/youtube:aaaaaaaaaaa', '/api/jobs', '/']) {
       for (const authorization of ['', 'Bearer wrong', 'Bearer test-secreX']) {

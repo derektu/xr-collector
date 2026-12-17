@@ -17,9 +17,9 @@ import { YOUTUBE_PACING, youtubePlugin } from '../../../../src/domain/sources/yo
 import { DEFAULT_POLICY } from '../../../../src/domain/sources/youtube/settings.js';
 import { createHttpApp, type ConnectivityAccess } from '../../../../src/transport/server/app.js';
 import { CollectionScheduler, type ScheduleStore, type StoredSchedule } from '../../../../src/domain/subscriptions/scheduler.js';
+import { SubscriptionJobCoordinator } from '../../../../src/domain/subscriptions/subscription-job-coordinator.js';
 import { SubscriptionService } from '../../../../src/domain/subscriptions/subscription-service.js';
 import { SubscriptionServices } from '../../../../src/domain/subscriptions/subscription-services.js';
-import { forwardingPort } from '../../../../src/domain/jobs/subscription-port.js';
 import { JsonSubscriptionStore } from '../../../../src/domain/subscriptions/subscription-store.js';
 import { createFakePlugin, FAKE, FAKE_DEFAULTS, FakeSource } from '../../../support/fake-source-plugin.js';
 import { productSourcesWith } from '../../../support/product-sources.js';
@@ -75,23 +75,40 @@ async function world(connectivity?: ConnectivityAccess) {
   const jobs: JobManager = createJobManager({
     log: recordingLog(),
     sources: SOURCES,
-    vaultPath: root, vaultId: 'vault-id', store, plugins, documents: collector, subscriptions: forwardingPort(() => new SubscriptionServices(SOURCES, services)), now,
+    vaultPath: root, vaultId: 'vault-id', store, plugins, documents: collector, now,
     pacing: gates, limits: { discovery: 1, capture: 2 }, retry: { maxAttempts: 1 },
   });
   let scheduler!: CollectionScheduler;
-  const service = (type: 'youtube' | 'fake') => new SubscriptionService(type, stores[type], jobs, {
-    log: recordingLog(),
-    sources: SOURCES,
-    recordEvent: vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, store),
-    autoCollection: () => scheduler.isEnabled(),
-    resolveTarget: (url, signal) => plugins.find((plugin) => plugin.id === type)!.urlCollection.subscription.resolveTarget(url, { priority: 'interactive', signal }),
-    documents: collector,
-    deleteDocument: (id) => collector.delete(id),
-    now,
-  });
-  const services = [service('youtube'), service('fake')];
-  scheduler = new CollectionScheduler(services, new MemoryScheduleStore(), { log: recordingLog(), now, pollIntervalMs: 24 * 60 * 60_000 });
-  const options = { sources: SOURCES, collector, jobs, previewItem: itemPreviewer(plugins), subscriptions: services, schedule: scheduler, pacing: gates, ...(connectivity ? { connectivity } : {}) };
+  const recordEvent = vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, store);
+  const service = (type: 'youtube' | 'fake') => {
+    const plugin = plugins.find((candidate) => candidate.id === type)!;
+    const coordinator = new SubscriptionJobCoordinator({
+      type,
+      sources: SOURCES,
+      store: stores[type],
+      jobs,
+      log: recordingLog(),
+      recordEvent,
+      resolveTarget: (url, context) => plugin.urlCollection.subscription.resolveTarget(url, context),
+      listSubscriptionItems: (target, context) => plugin.urlCollection.subscription.listSubscriptionItems(target, context),
+      isKnownDocument: (key) => collector.isKnown({ sourceType: type, sourceId: key }),
+      now,
+    });
+    coordinator.attach();
+    return new SubscriptionService(type, stores[type], coordinator, {
+      log: recordingLog(),
+      sources: SOURCES,
+      recordEvent,
+      autoCollection: () => scheduler.isEnabled(),
+      resolveTarget: (url, signal) => plugin.urlCollection.subscription.resolveTarget(url, { priority: 'interactive', signal }),
+      documents: collector,
+      deleteDocument: (id) => collector.delete(id),
+      now,
+    });
+  };
+  const subscriptions = new SubscriptionServices(SOURCES, [service('youtube'), service('fake')]);
+  scheduler = new CollectionScheduler(subscriptions.all(), new MemoryScheduleStore(), { log: recordingLog(), now, pollIntervalMs: 24 * 60 * 60_000 });
+  const options = { sources: SOURCES, collector, jobs, previewItem: itemPreviewer(plugins), subscriptions, schedule: scheduler, pacing: gates, ...(connectivity ? { connectivity } : {}) };
   const ui = await createHttpApp(options);
   const agent = await createHttpApp({ ...options, agentAuthorize: acceptsBearer(TOKEN) });
   const send = async (method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', url: string, payload?: unknown, app: FastifyInstance = agent) => {

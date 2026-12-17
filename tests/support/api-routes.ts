@@ -50,7 +50,11 @@ export function appWithEveryRoute(overrides: Partial<HttpAppOptions> = {}): Prom
     search: anyService(), vaultSetup: anyService(), loginStartup: anyService(), updates: anyService(),
     log: anyService(), pageLog: anyService(),
     notifications: anyService(), agentConnection: anyService({ download: async () => Buffer.from('zip') }), extensionConnection: anyService(),
-    subscriptions: [anyService({ type: 'youtube' })],
+    subscriptions: anyService({
+      of: () => anyService({ type: 'youtube' }),
+      all: () => [anyService({ type: 'youtube' })],
+      startChecks: async () => [],
+    }),
     pacing: [anyService({ group: 'youtube' })],
     ...overrides,
   });

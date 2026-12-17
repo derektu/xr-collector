@@ -10,15 +10,16 @@ import type { TranscriptSearch } from '../../shared/api/search-types.js';
 import { subscribes, type SourceRegistry } from '../../shared/sources/source-registry.js';
 import type { SubscriptionRecord } from '../../shared/subscriptions/subscription-types.js';
 import {
+  CollectionScheduler,
+  JsonScheduleStore,
+  JsonSubscriptionStore,
+  RecentTargets,
+  SubscriptionJobCoordinator,
   SubscriptionService,
   SubscriptionServices,
-  CollectionScheduler,
-  JsonSubscriptionStore,
-  JsonScheduleStore,
-  RecentTargets,
   type SchedulerOptions,
 } from '../../domain/subscriptions/index.js';
-import { forwardingPort, JobStore, type JobManager, type RetryPolicy, type Connectivity } from '../../domain/jobs/index.js';
+import { JobStore, type Connectivity, type JobManager, type RetryPolicy } from '../../domain/jobs/index.js';
 import { assembleJobManager } from './job-executors.js';
 import type { Pacing } from '../../domain/pacing/index.js';
 import type { CollectionPause } from '../../shared/jobs/collection-pause.js';
@@ -72,18 +73,6 @@ export function forwarding<T extends object>(target: () => T): T {
       return typeof value === 'function' ? value.bind(object) : value;
     },
   });
-}
-
-export function subscriptionCollections(sources: SourceRegistry, services: () => SubscriptionServices): SubscriptionService[] {
-  return sources.subscriptionDefinitions.map(({ id: type }) => new Proxy({} as SubscriptionService, {
-    get(_object, key) {
-      if (key === 'type') return type;
-      const service = services().of(type);
-      if (!service) throw new Error(`Source type ${type} has no subscription service`);
-      const value: unknown = Reflect.get(service, key);
-      return typeof value === 'function' ? value.bind(service) : value;
-    },
-  }));
 }
 
 export class VaultWorkspace {
@@ -213,9 +202,6 @@ export class VaultWorkspace {
     const collector = vault.collector(runtime.search, { recordEvent, noteChange: this.noteChange });
     const plugins = this.options.plugins;
     const recentTargets = new RecentTargets();
-    const subscribed = plugins.filter(subscribes)
-      .map((plugin) => [plugin, new JsonSubscriptionStore(vault.files, plugin.id, { noteChange: this.noteChange })] as const);
-    const autoCollection = () => bundle.schedule.isEnabled();
     const jobs = assembleJobManager({
       vaultPath: root,
       vaultId: vault.vaultId,
@@ -224,18 +210,32 @@ export class VaultWorkspace {
       plugins,
       documents: collector,
       log: this.options.log,
-      subscriptions: forwardingPort(() => bundle.subscriptions),
       ...(this.options.jobRetry ? { retry: this.options.jobRetry } : {}),
       ...(this.options.jobTimers ? { timers: this.options.jobTimers } : {}),
       ...(this.options.pacing ? { pacing: this.options.pacing } : {}),
       ...(this.options.pause ? { pause: this.options.pause } : {}),
       ...(this.options.connectivity ? { connectivity: this.options.connectivity } : {}),
-      recentTarget: (type, url) => recentTargets.get(type, url),
     });
     const onAutoPaused = this.options.onAutoPaused;
-    const subscriptions = new SubscriptionServices(this.options.sources, subscribed.map(([plugin, store]) => {
+    const autoCollection = () => bundle.schedule.isEnabled();
+    const services = plugins.filter(subscribes).map((plugin) => {
+      const store = new JsonSubscriptionStore(vault.files, plugin.id, { noteChange: this.noteChange });
       const { login, subscription } = plugin.urlCollection;
-      return new SubscriptionService(plugin.id, store, jobs, {
+      const coordinator = new SubscriptionJobCoordinator({
+        type: plugin.id,
+        sources: this.options.sources,
+        store,
+        jobs,
+        log: this.options.log,
+        recordEvent,
+        resolveTarget: (url, context) => subscription.resolveTarget(url, context),
+        listSubscriptionItems: (target, context) => subscription.listSubscriptionItems(target, context),
+        isKnownDocument: (key) => collector.isKnown({ sourceType: plugin.id, sourceId: key }),
+        recentTarget: (url) => recentTargets.get(plugin.id, url),
+        ...(onAutoPaused ? { onAutoPaused: (record) => onAutoPaused(vault.vaultId, plugin.id, record) } : {}),
+      });
+      coordinator.attach();
+      return new SubscriptionService(plugin.id, store, coordinator, {
         sources: this.options.sources,
         log: this.options.log,
         recordEvent,
@@ -252,9 +252,9 @@ export class VaultWorkspace {
         documents: collector,
         deleteDocument: (id) => collector.delete(id),
         ...(login ? { loginRequired: () => login.status() === 'required' } : {}),
-        ...(onAutoPaused ? { onAutoPaused: (record) => onAutoPaused(vault.vaultId, plugin.id, record) } : {}),
       });
-    }));
+    });
+    const subscriptions = new SubscriptionServices(this.options.sources, services);
     const partial = { vault, runtime, collector, subscriptions, jobs, recordEvent };
     const bundle: Bundle = { ...partial, schedule: makeScheduler(partial, this.options, this.noteChange) };
     return bundle;

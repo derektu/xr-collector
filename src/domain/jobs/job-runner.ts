@@ -1,12 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { VaultEvent } from '../../shared/activity/activity-types.js';
-import type { DocumentStatus } from '../../shared/documents/document-types.js';
 import type { CollectionPause } from '../../shared/jobs/collection-pause.js';
-import { jobEventSubject, jobKey, roleOf, type RoleJob } from '../../shared/jobs/job-role.js';
+import { jobEventSubject, jobKey, jobView, roleOf, type RoleJob } from '../../shared/jobs/job-role.js';
 import type {
-  ChannelJobScope,
   CollectionJob,
-  JobCheckpoint,
   JobError,
   JobItem,
   JobPhase,
@@ -37,8 +34,9 @@ import {
   type JobEventEntry,
   type SourceWords,
 } from './job-activity.js';
-import { jobView } from './job-board.js';
-import type { ChildJobRequest, JobExecutionContext, JobExecutor, JobLane } from './job-executor.js';
+import type { ChildJobRequest, EnqueueJobRequest, JobExecutionContext, JobExecutor, JobLane } from './job-executor.js';
+
+export type { EnqueueJobRequest } from './job-executor.js';
 import { JobKeys } from './job-keys.js';
 import { JobQueue, type QueuePlace } from './job-queue.js';
 import { type InterruptedJob, resumeInterrupted, resumedRecord } from './job-recovery.js';
@@ -65,44 +63,38 @@ export const DEFAULT_RETRY_POLICY: RetryPolicy = { maxAttempts: 3, delaysMs: [30
 
 const COOLDOWN_WITHOUT_END_MS = 5 * 60_000;
 
-export interface EnqueueJobRequest {
-  kind: string;
-  type: string;
-  source: Omit<CollectionJob['source'], 'type'>;
-  parentId: string | null;
-  scope?: ChannelJobScope;
-  publishedNotBefore?: string;
-  documentStatus?: DocumentStatus;
-  checkpoint?: JobCheckpoint;
-  retryOf?: string;
+export type JobSettlement =
+  | {
+    kind: 'completed';
+    job: CollectionJob;
+    parent: CollectionJob | undefined;
+    result: JobResult;
+    finishedAt: string;
+    stopped: boolean;
+  }
+  | {
+    kind: 'failed';
+    job: CollectionJob;
+    parent: CollectionJob | undefined;
+    error: JobError;
+    sourceError: JobError;
+    failureClass: FailureClass;
+    finishedAt: string;
+    stopped: boolean;
+  };
+
+export interface JobSettlingContext {
+  emitEvent(entry: JobEventEntry): void;
 }
 
-export interface JobLifecycleHooks {
-  /** Called right after a job finishes with `completed` or `skipped` (not `waiting_children`), before settling. */
-  onJobCompleted?(job: CollectionJob, result: JobResult): Promise<void>;
-  /** Called before a permanently failed job settles (non-retryable failure or retries exhausted). */
-  onJobFailed?(job: CollectionJob, error: JobError, failureClass: FailureClass): Promise<void>;
-  /** Called when a `waiting_children` execution reports a stop reason for the job's batch. */
-  onChildrenStopped?(job: CollectionJob, reason: SkipReason): void;
-  /**
-   * Optional async step run while holding the job's dedup key and keeping `whenSettled` pending,
-   * before persisting the final state and emitting the settled event. Return null when nothing waits.
-   */
-  beforeSettle?(
-    job: CollectionJob,
-    state: 'completed' | 'failed',
-    result: JobResult,
-    error: JobError | null,
-    finishedAt: string,
-  ): (() => Promise<void>) | null;
-}
+export type JobSettlingListener = (settlement: JobSettlement, context: JobSettlingContext) => void | Promise<void>;
 
 export interface JobRunnerOptions {
   vaultPath: string;
   vaultId: string;
   store: JobStore;
   sources: SourceRegistry;
-  executors: ReadonlyMap<string, JobExecutor>;
+  executors?: ReadonlyMap<string, JobExecutor>;
   log: LogWriter;
   limits?: Partial<JobLimits>;
   retry?: Partial<RetryPolicy>;
@@ -112,8 +104,11 @@ export interface JobRunnerOptions {
   pacing?: readonly Pacing[];
   pause?: CollectionPause;
   connectivity?: Pick<Connectivity, 'confirm'>;
-  hooks?: JobLifecycleHooks;
 }
+
+type FinishOutcome =
+  | { kind: 'completed'; result: JobResult }
+  | { kind: 'failed'; error: JobError; sourceError: JobError; failureClass: FailureClass };
 
 /** Schedules, deduplicates, retries, pauses, recovers, and tracks jobs executed by registered `JobExecutor`s. */
 export class JobRunner {
@@ -122,7 +117,10 @@ export class JobRunner {
   private readonly waits: JobWaits;
   private readonly nowFn: () => Date;
   private readonly createId: () => string;
+  private readonly executors: Map<string, JobExecutor>;
+  private readonly beforeSettleListeners = new Set<JobSettlingListener>();
   private readonly jobs = new Map<string, CollectionJob>();
+  private readonly settling = new Map<string, CollectionJob>();
   private readonly keys = new JobKeys();
   private readonly checkItems: CheckItems;
   private readonly queue = new JobQueue();
@@ -145,6 +143,7 @@ export class JobRunner {
     this.retryPolicy = { ...DEFAULT_RETRY_POLICY, ...options.retry };
     this.nowFn = options.now ?? (() => new Date());
     this.createId = options.createId ?? (() => randomUUID());
+    this.executors = new Map(options.executors);
     this.waits = new JobWaits({
       now: this.nowFn,
       timers: options.timers ?? systemTimers,
@@ -156,8 +155,9 @@ export class JobRunner {
     });
     this.checkItems = new CheckItems({
       unfinished: (id) => this.jobs.get(id),
+      isRunning: (id) => (this.jobs.get(id) ?? this.settling.get(id))?.state === 'running',
       update: (job, patch) => this.update(job, patch),
-      complete: (check, result) => this.finish(check, 'completed', result, null),
+      complete: (check, result) => this.finish(check, { kind: 'completed', result }),
     });
     for (const gate of options.pacing ?? []) {
       this.gates.set(gate.group, gate);
@@ -177,8 +177,19 @@ export class JobRunner {
 
   now(): Date { return this.nowFn(); }
 
-  hasExecutor(kind: string): boolean {
-    return this.options.executors.has(kind);
+  registerExecutor(kind: string, executor: JobExecutor): void {
+    this.executors.set(kind, executor);
+  }
+
+  executor(kind: string): JobExecutor | undefined {
+    return this.executors.get(kind);
+  }
+
+  onBeforeSettle(listener: JobSettlingListener): () => void {
+    this.beforeSettleListeners.add(listener);
+    return () => {
+      this.beforeSettleListeners.delete(listener);
+    };
   }
 
   owns(job: CollectionJob): boolean {
@@ -198,14 +209,15 @@ export class JobRunner {
   }
 
   unfinished(): CollectionJob[] {
-    return [...this.jobs.values()];
+    return [...this.jobs.values(), ...this.settling.values()];
   }
 
   unfinishedJob(id: string): CollectionJob | undefined {
-    return this.jobs.get(id);
+    return this.jobs.get(id) ?? this.settling.get(id);
   }
 
-  readonly parentOf = (id: string): CollectionJob | undefined => this.jobs.get(id) ?? this.options.store.get(id);
+  readonly parentOf = (id: string): CollectionJob | undefined =>
+    this.jobs.get(id) ?? this.settling.get(id) ?? this.options.store.get(id);
 
   live<T extends JobView>(job: T): T {
     return this.checkItems.live(job);
@@ -217,12 +229,6 @@ export class JobRunner {
 
   isStopped(id: string): boolean {
     return this.stoppedRunning.has(id);
-  }
-
-  classify(job: CollectionJob, error: { code: string }): FailureClass {
-    return this.options.executors.get(job.kind)?.classifyFailure(job, error)
-      ?? this.options.sources.urlCollectionDefinition(job.source.type)?.classifyFailure(error)
-      ?? 'skip';
   }
 
   async submit(request: EnqueueJobRequest): Promise<JobSubmission> {
@@ -297,7 +303,7 @@ export class JobRunner {
     if (!job) return;
     if (job.state === 'queued') {
       this.queue.remove(job.id, this.placeOf(job));
-      this.finish(job, 'completed', { outcome: 'skipped', skipReason: reason }, null);
+      this.finish(job, { kind: 'completed', result: { outcome: 'skipped', skipReason: reason } });
       return;
     }
     if (options.running ?? true) {
@@ -307,11 +313,6 @@ export class JobRunner {
 
   yieldKey(key: string): void {
     this.keys.yieldStoppedCheck(key);
-  }
-
-  updateActive(id: string, patch: Partial<CollectionJob>): void {
-    const job = this.jobs.get(id);
-    if (job) this.update(job, patch);
   }
 
   emitEvent(job: CollectionJob, entry: JobEventEntry): void {
@@ -341,12 +342,13 @@ export class JobRunner {
   unfinishedCount(): number {
     let count = 0;
     for (const job of this.jobs.values()) if (job.parentId === null) count += 1;
+    for (const job of this.settling.values()) if (job.parentId === null) count += 1;
     return count;
   }
 
   /** True while any job of this Vault is queued, running or waiting for its items. */
   isBusy(): boolean {
-    return this.jobs.size > 0;
+    return this.jobs.size > 0 || this.settling.size > 0;
   }
 
   /** Resolves when the job finishes, fails or is interrupted. */
@@ -367,14 +369,25 @@ export class JobRunner {
       await resumeInterrupted({
         log: this.options.log,
         stored: () => this.stored(),
-        canRun: (job) => this.options.executors.has(job.kind),
-        skipOnResume: (job) => this.options.executors.get(job.kind)?.skipOnResume?.(job) ?? Promise.resolve(null),
+        canRun: (job) => this.executors.has(job.kind),
+        skipOnResume: (job) => this.executors.get(job.kind)?.skipOnResume?.(job) ?? Promise.resolve(null),
         settle: (job, state, result, error) => {
           this.jobs.set(job.id, job);
-          this.finish(job, state, result, error);
+          if (state === 'completed') {
+            this.finish(job, { kind: 'completed', result });
+          } else {
+            const failure = error ?? { code: 'capture_failed', message: '收集失敗，請稍後再試。' };
+            this.finish(job, {
+              kind: 'failed',
+              error: failure,
+              sourceError: failure,
+              failureClass: this.classify(job, failure),
+            });
+          }
         },
         restore: (job) => this.restore(job),
       });
+      while (this.running.size > 0) await Promise.allSettled([...this.running]);
       await this.options.store.flush().catch((error: unknown) => this.options.log.write({ level: 'error', source: 'jobs', message: 'Resumed jobs are not written', error }));
     } finally {
       this.resuming = false;
@@ -401,8 +414,14 @@ export class JobRunner {
     await this.options.store.flush().catch((error: unknown) => this.options.log.write({ level: 'error', source: 'jobs', message: 'Interrupted jobs are not written', error }));
   }
 
+  private classify(job: CollectionJob, error: { code: string }): FailureClass {
+    return this.executors.get(job.kind)?.classifyFailure(job, error)
+      ?? this.options.sources.urlCollectionDefinition(job.source.type)?.classifyFailure(error)
+      ?? 'skip';
+  }
+
   private keyOf(job: RoleJob): string {
-    return this.options.executors.get(job.kind)?.dedupeKey?.(job) ?? jobKey(this.options.sources, job);
+    return this.executors.get(job.kind)?.dedupeKey?.(job) ?? jobKey(this.options.sources, job);
   }
 
   private onPacing(group: string, event: PacingEvent): void {
@@ -479,7 +498,7 @@ export class JobRunner {
   }
 
   private restore(stored: InterruptedJob): void {
-    const startsOver = this.options.executors.get(stored.kind)?.lane !== 'capture';
+    const startsOver = this.executors.get(stored.kind)?.lane !== 'capture';
     const job = resumedRecord(stored, startsOver, this.nowFn().toISOString());
     this.jobs.set(job.id, job);
     this.keys.take(job.id, this.keyOf(job));
@@ -501,7 +520,7 @@ export class JobRunner {
   }
 
   private placeOf(job: CollectionJob): QueuePlace {
-    const lane = this.options.executors.get(job.kind)?.lane ?? 'discovery';
+    const lane = this.executors.get(job.kind)?.lane ?? 'discovery';
     return lane === 'capture' ? { line: 'capture', lane: job.parentId ?? job.id } : { line: 'discovery' };
   }
 
@@ -653,12 +672,12 @@ export class JobRunner {
     if (!job) return;
     const stopped = this.stoppedRunning.get(job.id);
     if (stopped) {
-      this.finish(job, 'completed', { outcome: 'skipped', skipReason: stopped }, null);
+      this.finish(job, { kind: 'completed', result: { outcome: 'skipped', skipReason: stopped } });
       return;
     }
-    const executor = this.options.executors.get(job.kind);
+    const executor = this.executors.get(job.kind);
     if (!executor) {
-      await this.failOrRetry(job, { code: 'capture_failed', message: '收集失敗，請稍後再試。' });
+      this.failOrRetry(job, { code: 'capture_failed', message: '收集失敗，請稍後再試。' });
       return;
     }
     const { signal } = this.waitingStepsAbort;
@@ -670,7 +689,6 @@ export class JobRunner {
       if (outcome.kind === 'waiting_children') {
         if (this.jobs.has(job.id)) {
           if (!job.items) this.update(job, { ...this.checkItems.follow(job, outcome.items) });
-          if (outcome.stopReason) this.options.hooks?.onChildrenStopped?.(job, outcome.stopReason);
           if (this.jobs.has(job.id)) this.checkItems.completeIfDone(job);
         }
         return;
@@ -678,32 +696,34 @@ export class JobRunner {
       const result: JobResult = outcome.kind === 'skipped'
         ? { outcome: 'skipped', skipReason: outcome.reason }
         : outcome.result;
-      await this.options.hooks?.onJobCompleted?.(job, result);
       if (this.jobs.get(job.id) !== job) return;
-      this.finish(job, 'completed', result, null);
+      this.finish(job, { kind: 'completed', result });
     } catch (error) {
       if (await this.handledInterruption(job, error, signal)) return;
       if (this.closed) return;
-      await this.failOrRetry(job, redactedJobError(error), diagnosticDetail(error));
+      this.failOrRetry(job, redactedJobError(error), diagnosticDetail(error));
     }
   }
 
-  private async failOrRetry(job: CollectionJob, error: JobError, detail?: string): Promise<void> {
+  private failOrRetry(job: CollectionJob, error: JobError, detail?: string): void {
     const attempts = (job.retry?.attempts ?? 0) + 1;
     const failureClass = this.classify(job, error);
     if (failureClass !== 'retry_now') {
-      await this.options.hooks?.onJobFailed?.(job, error, failureClass);
       if (this.jobs.get(job.id) !== job) return;
-      this.finish(job, 'failed', { outcome: 'failed' }, error, detail);
+      this.finish(job, { kind: 'failed', error, sourceError: error, failureClass }, detail);
       return;
     }
     const maxAttempts = this.retryPolicy.maxAttempts;
     if (attempts >= maxAttempts) {
       this.update(job, { retry: { attempts, maxAttempts, nextAttemptAt: null, lastError: error } });
       this.checkItems.retryChanged(job);
-      await this.options.hooks?.onJobFailed?.(job, error, 'retry_next_check');
       if (this.jobs.get(job.id) !== job) return;
-      this.finish(job, 'failed', { outcome: 'failed' }, attemptsExhaustedError(error, attempts), detail);
+      this.finish(job, {
+        kind: 'failed',
+        error: attemptsExhaustedError(error, attempts),
+        sourceError: error,
+        failureClass: 'retry_next_check',
+      }, detail);
       return;
     }
     const delays = this.retryPolicy.delaysMs;
@@ -728,22 +748,52 @@ export class JobRunner {
     this.emitEvent(job, startedEvent(roleOf(this.options.sources, job), job.parentId, firstStart, phase));
   }
 
-  private finish(job: CollectionJob, state: 'completed' | 'failed', result: JobResult, error: JobError | null, detail?: string): void {
+  private finish(job: CollectionJob, outcome: FinishOutcome, detail?: string): void {
+    if (this.settling.has(job.id)) return;
     const finishedAt = this.nowFn().toISOString();
-    const finalize = this.options.hooks?.beforeSettle?.(job, state, result, error, finishedAt) ?? null;
-    if (!finalize) {
+    const stopped = this.stoppedRunning.has(job.id);
+    const state = outcome.kind;
+    const result: JobResult = outcome.kind === 'completed' ? outcome.result : { outcome: 'failed' };
+    const error = outcome.kind === 'failed' ? outcome.error : null;
+    if (this.beforeSettleListeners.size === 0) {
       this.settle(job, state, result, error, finishedAt, detail);
       return;
     }
+    const parent = job.parentId ? this.parentOf(job.parentId) : undefined;
+    const settlement: JobSettlement = outcome.kind === 'completed'
+      ? { kind: 'completed', job, parent, result: outcome.result, finishedAt, stopped }
+      : {
+        kind: 'failed', job, parent, error: outcome.error, sourceError: outcome.sourceError,
+        failureClass: outcome.failureClass, finishedAt, stopped,
+      };
     this.keys.holdUntilRecorded(job.id);
+    this.settling.set(job.id, job);
     this.release(job);
-    this.track(Promise.resolve()
-      .then(finalize)
-      .catch((reason: unknown) => this.options.log.write({ level: 'error', source: 'jobs', message: 'Job settle hook failed', error: reason }))
-      .then(() => {
-        this.keys.recorded(job.id);
-        this.settle(job, state, result, error, finishedAt, detail);
-      }));
+    const context: JobSettlingContext = { emitEvent: (entry) => this.emitEvent(job, entry) };
+    const pending: Promise<void>[] = [];
+    for (const listener of [...this.beforeSettleListeners]) {
+      try {
+        const step = listener(settlement, context);
+        if (step) {
+          pending.push(Promise.resolve(step).catch((reason: unknown) => {
+            this.options.log.write({ level: 'error', source: 'jobs', message: 'Job settle listener failed', error: reason });
+          }));
+        }
+      } catch (reason: unknown) {
+        this.options.log.write({ level: 'error', source: 'jobs', message: 'Job settle listener failed', error: reason });
+      }
+    }
+    if (pending.length === 0) {
+      this.settling.delete(job.id);
+      this.keys.recorded(job.id);
+      this.settle(job, state, result, error, finishedAt, detail);
+      return;
+    }
+    this.track(Promise.all(pending).then(() => {
+      this.settling.delete(job.id);
+      this.keys.recorded(job.id);
+      this.settle(job, state, result, error, finishedAt, detail);
+    }));
   }
 
   private settle(job: CollectionJob, state: 'completed' | 'failed', result: JobResult, error: JobError | null, finishedAt: string, detail?: string): void {
@@ -760,7 +810,7 @@ export class JobRunner {
   private release(job: CollectionJob): void {
     this.waits.endRetry(job.id);
     this.jobs.delete(job.id);
-    this.stoppedRunning.delete(job.id);
+    if (!this.settling.has(job.id)) this.stoppedRunning.delete(job.id);
     this.queue.forget(job.id);
     this.keys.release(job.id);
   }

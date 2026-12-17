@@ -3,9 +3,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SubscriptionJobCoordinator } from '../../../../src/domain/subscriptions/subscription-job-coordinator.js';
 import { SubscriptionService } from '../../../../src/domain/subscriptions/subscription-service.js';
 import { SubscriptionServices } from '../../../../src/domain/subscriptions/subscription-services.js';
-import { forwardingPort } from '../../../../src/domain/jobs/subscription-port.js';
 import { JsonSubscriptionStore } from '../../../../src/domain/subscriptions/subscription-store.js';
 import { Collector } from '../../../../src/domain/vault/documents/collector.js';
 import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
@@ -38,21 +38,36 @@ async function world() {
   const collector = new Collector(documents, undefined, { log: recordingLog() });
   const channelStore = new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube');
   const store = memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog(), now }).jobs;
-  const plugins = [youtubePlugin(source)];
+  const plugin = youtubePlugin(source);
+  const plugins = [plugin];
+  const recordEvent = vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, store);
   const jobs: JobManager = createJobManager({
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
-    vaultPath: root, vaultId: 'vault-id', store, plugins, documents: collector, subscriptions: forwardingPort(() => new SubscriptionServices(PRODUCT_SOURCES, [channels])), now,
+    vaultPath: root, vaultId: 'vault-id', store, plugins, documents: collector, now,
     limits: { discovery: 1, capture: 4 },
     retry: { maxAttempts: 1 },
   });
-  const channels = new SubscriptionService('youtube', channelStore, jobs, {
+  const coordinator = new SubscriptionJobCoordinator({
+    type: 'youtube',
+    sources: PRODUCT_SOURCES,
+    store: channelStore,
+    jobs,
+    log: recordingLog(),
+    recordEvent,
+    resolveTarget: (url, context) => plugin.urlCollection.subscription.resolveTarget(url, context),
+    listSubscriptionItems: (target, context) => plugin.urlCollection.subscription.listSubscriptionItems(target, context),
+    isKnownDocument: (key) => collector.isKnown({ sourceType: 'youtube', sourceId: key }),
+    now,
+  });
+  coordinator.attach();
+  const channels = new SubscriptionService('youtube', channelStore, coordinator, {
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
-    recordEvent: vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, store),
+    recordEvent,
     autoCollection: async () => true, resolveTarget: (url) => source.resolveChannel(url), documents: collector, now,
   });
-  const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector, jobs, previewItem: itemPreviewer(plugins), subscriptions: [channels], agentAuthorize: acceptsBearer('agent-token') });
+  const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector, jobs, previewItem: itemPreviewer(plugins), subscriptions: new SubscriptionServices(PRODUCT_SOURCES, [channels]), agentAuthorize: acceptsBearer('agent-token') });
   const get = async (url: string) => {
     const response = await app.inject({ method: 'GET', url, headers: { authorization: 'Bearer agent-token' } });
     return { status: response.statusCode, body: response.json() };
@@ -62,7 +77,7 @@ async function world() {
     return jobs.whenSettled(added.result!.followUpJobId!);
   };
   const advance = (ms: number) => { clock.now = new Date(clock.now.getTime() + ms); };
-  return { root, clock, source, documents, jobs, channels, app, get, subscribe, advance };
+  return { root, clock, source, documents, jobs, coordinator, channels, app, get, subscribe, advance };
 }
 
 describe('source list (T-06, T-08)', () => {
@@ -130,9 +145,9 @@ describe('source list (T-06, T-08)', () => {
     await w.subscribe('alpha');
     w.source.discoveryFailure = new CollectorError('network_error', '無法連線到 YouTube。');
     const failed = await w.jobs.whenSettled((await w.channels.startRun({ trigger: 'manual' }))[0]!.job.id);
-    const history = w.jobs.checkJobs.bind(w.jobs);
-    vi.spyOn(w.jobs, 'checkJobs').mockImplementation((type) => {
-      const jobs = history(type);
+    const history = w.coordinator.checkJobs.bind(w.coordinator);
+    vi.spyOn(w.coordinator, 'checkJobs').mockImplementation(() => {
+      const jobs = history();
       const interrupted = { ...failed, id: 'interrupted-run', state: 'interrupted' as const, error: { code: 'interrupted', message: '服務停止時工作尚未完成。' } };
       jobs.set(id, [interrupted, ...(jobs.get(id) ?? [])]);
       return jobs;

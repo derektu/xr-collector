@@ -25,16 +25,22 @@ export interface CatalogSubscriptions {
   pendingSubscriptions?(): Promise<PendingSubscription[]>;
 }
 
+export interface CatalogSubscriptionRegistry {
+  of(type: string): CatalogSubscriptions | null;
+  all(): readonly CatalogSubscriptions[];
+}
+
 export class SourceCatalog {
   constructor(
     private readonly sources: SourceRegistry,
-    private readonly subscriptions: readonly CatalogSubscriptions[],
+    private readonly subscriptions: CatalogSubscriptionRegistry,
     private readonly documents: PublisherCounts,
     private readonly checkSummaries?: (type: string, id: string) => Promise<ActivityCheckSummary[]>,
   ) {}
 
   async list(type?: string): Promise<SubscriptionList> {
-    const collections = type === undefined ? this.subscriptions : this.subscriptions.filter((collection) => collection.type === type);
+    const all = this.subscriptions.all();
+    const collections = type === undefined ? all : all.filter((collection) => collection.type === type);
     const subscribing = this.sources.subscribing;
     const declarations = type === undefined ? subscribing : subscribing.filter((declaration) => declaration.id === type);
     const collected = new Set(this.sources.urlCollecting.map((declaration) => declaration.id));
@@ -67,7 +73,7 @@ export class SourceCatalog {
   }
 
   async detail(type: string, id: string): Promise<SubscriptionDetail> {
-    const collection = this.subscriptions.find((candidate) => candidate.type === type);
+    const collection = this.subscriptions.of(type);
     if (!collection) throw new CollectorError('subscription_not_found', '找不到這個訂閱。');
     const subscription = (await collection.listSubscriptions()).find((candidate) => candidate.id === id);
     if (!subscription) throw new CollectorError('subscription_not_found', '找不到這個訂閱。');

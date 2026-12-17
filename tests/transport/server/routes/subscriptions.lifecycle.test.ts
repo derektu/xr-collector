@@ -5,9 +5,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SubscriptionJobCoordinator } from '../../../../src/domain/subscriptions/subscription-job-coordinator.js';
 import { SubscriptionService } from '../../../../src/domain/subscriptions/subscription-service.js';
 import { SubscriptionServices } from '../../../../src/domain/subscriptions/subscription-services.js';
-import { forwardingPort } from '../../../../src/domain/jobs/subscription-port.js';
 import { JsonSubscriptionStore } from '../../../../src/domain/subscriptions/subscription-store.js';
 import { Collector } from '../../../../src/domain/vault/documents/collector.js';
 import type { JobManager } from '../../../../src/domain/jobs/job-manager.js';
@@ -38,13 +38,27 @@ async function world(options: { failDeleting?: (id: string) => boolean } = {}) {
   const recordEvent = vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, store);
   const collector: Collector = new Collector(memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES), { now }), search, { log: recordingLog(), recordEvent });
   const channelStore = new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube', { now });
+  const plugin = youtubePlugin(source);
   const jobs: JobManager = createJobManager({
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
-    vaultPath: root, vaultId: 'vault-id', store, plugins: [youtubePlugin(source)], documents: collector, subscriptions: forwardingPort(() => new SubscriptionServices(PRODUCT_SOURCES, [channels])), now,
+    vaultPath: root, vaultId: 'vault-id', store, plugins: [plugin], documents: collector, now,
     limits: { discovery: 1, capture: 4 }, retry: { maxAttempts: 1 },
   });
-  const channels = new SubscriptionService('youtube', channelStore, jobs, {
+  const coordinator = new SubscriptionJobCoordinator({
+    type: 'youtube',
+    sources: PRODUCT_SOURCES,
+    store: channelStore,
+    jobs,
+    log: recordingLog(),
+    recordEvent,
+    resolveTarget: (url, context) => plugin.urlCollection.subscription.resolveTarget(url, context),
+    listSubscriptionItems: (target, context) => plugin.urlCollection.subscription.listSubscriptionItems(target, context),
+    isKnownDocument: (key) => collector.isKnown({ sourceType: 'youtube', sourceId: key }),
+    now,
+  });
+  coordinator.attach();
+  const channels = new SubscriptionService('youtube', channelStore, coordinator, {
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
     recordEvent,
@@ -54,7 +68,7 @@ async function world(options: { failDeleting?: (id: string) => boolean } = {}) {
       return collector.delete(id);
     },
   });
-  const agent = await createHttpApp({ sources: PRODUCT_SOURCES, collector, jobs, subscriptions: [channels], agentAuthorize: acceptsBearer('agent-token') });
+  const agent = await createHttpApp({ sources: PRODUCT_SOURCES, collector, jobs, subscriptions: new SubscriptionServices(PRODUCT_SOURCES, [channels]), agentAuthorize: acceptsBearer('agent-token') });
   const send = async (method: 'GET' | 'DELETE', url: string) => {
     const response = await agent.inject({ method, url, headers: { authorization: 'Bearer agent-token' } });
     return { status: response.statusCode, body: response.json() };

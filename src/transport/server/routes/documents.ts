@@ -9,13 +9,13 @@ import type { SubscriptionRecord } from '../../../shared/subscriptions/subscript
 import { serve } from '../api-route.js';
 import { isTrashRetentionDays, TRASH_RETENTION_DAYS } from '../../../shared/documents/trash-retention.js';
 import { documentFilter, isCalendarDate, pagination, requestedContentEdit, requestedNote, requestedStatus, singleValues } from './query-params.js';
-import type { SubscriptionCollection } from './subscriptions.js';
+import type { SubscriptionRegistry } from './subscriptions.js';
 
 export interface DocumentRouteOptions {
   sources: SourceRegistry;
   collector?: Collector;
   search?: TranscriptSearch;
-  subscriptions: readonly SubscriptionCollection[];
+  subscriptions?: SubscriptionRegistry;
   openDocument?: (documentId: string) => void;
   uiUrl?: () => string | null;
 }
@@ -29,8 +29,8 @@ export function registerDocumentRoutes(app: FastifyInstance, options: DocumentRo
 
   serve(app, API_ROUTES.documentSources, async () => {
     const byType: Record<string, { subscriptions: SubscriptionRecord[]; removals: Array<{ id: string; title: string }> }> = {};
-    for (const collection of subscriptions) {
-      byType[collection.type] = { subscriptions: await collection.list(), removals: await collection.listRemovals?.() ?? [] };
+    for (const collection of subscriptions?.all() ?? []) {
+      byType[collection.type] = { subscriptions: await collection.list(), removals: await collection.listRemovals() };
     }
     return { sources: await options.collector!.sources(byType) };
   });

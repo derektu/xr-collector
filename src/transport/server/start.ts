@@ -3,7 +3,7 @@ import type { Pacing } from '../../domain/pacing/index.js';
 import type { ItemPreviewer, ProvidedFileCapturer, ProvidedHtmlCapturer } from '../../domain/sources/index.js';
 import type { FastifyInstance } from 'fastify';
 import type {
-  ActivityAccess, AgentCaller, ConnectivityAccess, ScheduleManagement, SubscriptionCollection, CollectionJobs, VaultSetup, NotificationAccess,
+  ActivityAccess, AgentCaller, ConnectivityAccess, ScheduleManagement, SubscriptionRegistry, CollectionJobs, VaultSetup, NotificationAccess,
 } from './app.js';
 import type { Collector, VaultOperations } from '../../domain/vault/index.js';
 import type { SourceRegistry } from '../../shared/sources/source-registry.js';
@@ -29,7 +29,7 @@ export interface StartServerOptions {
   uiUrl?: () => string | null;
   activity?: ActivityAccess;
   transfer?: VaultOperations;
-  subscriptions?: readonly SubscriptionCollection[];
+  subscriptions?: SubscriptionRegistry;
   schedule?: ScheduleManagement;
   search?: TranscriptSearch;
   pacing?: readonly Pacing[];

@@ -4,14 +4,13 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { PacingEvent, Pacing } from '../../../src/domain/pacing/pacing-gate.js';
+import { SubscriptionJobCoordinator } from '../../../src/domain/subscriptions/subscription-job-coordinator.js';
 import { SubscriptionService } from '../../../src/domain/subscriptions/subscription-service.js';
-import { SubscriptionServices } from '../../../src/domain/subscriptions/subscription-services.js';
-import { forwardingPort } from '../../../src/domain/jobs/subscription-port.js';
 import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
 import { Collector } from '../../../src/domain/vault/documents/collector.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import type { CollectionJob, PacingStatus } from '../../../src/shared/jobs/job-types.js';
-import { workStatus } from '../../../src/domain/jobs/job-board.js';
+import { workStatus } from '../../../src/shared/jobs/work-status.js';
 import type { JobManager } from '../../../src/domain/jobs/job-manager.js';
 import { createJobManager } from '../../support/job-manager.js';
 import { vaultEventRecorder } from '../../../src/domain/activity/vault-events.js';
@@ -57,19 +56,34 @@ async function world(options: { maxAttempts?: number; capture?: number } = {}) {
   const pacing = new ScriptedPacing();
   let autoCheck = true;
   const store = memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog(), now }).jobs;
+  const plugin = youtubePlugin(source);
+  const recordEvent = vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, store);
   const jobs: JobManager = createJobManager({
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
-    vaultPath: root, vaultId: 'vault-id', store, plugins: [youtubePlugin(source)], documents: collector,
-    subscriptions: forwardingPort(() => new SubscriptionServices(PRODUCT_SOURCES, [channels])), now, pacing: [pacing],
+    vaultPath: root, vaultId: 'vault-id', store, plugins: [plugin], documents: collector,
+    now, pacing: [pacing],
     limits: { discovery: 1, capture: options.capture ?? 4 },
     retry: { maxAttempts: options.maxAttempts ?? 1, delaysMs: [5 * MINUTE] },
     timers: stoppedTimers,
   });
-  const channels = new SubscriptionService('youtube', channelStore, jobs, {
+  const coordinator = new SubscriptionJobCoordinator({
+    type: 'youtube',
+    sources: PRODUCT_SOURCES,
+    store: channelStore,
+    jobs,
+    log: recordingLog(),
+    recordEvent,
+    resolveTarget: (url, context) => plugin.urlCollection.subscription.resolveTarget(url, context),
+    listSubscriptionItems: (target, context) => plugin.urlCollection.subscription.listSubscriptionItems(target, context),
+    isKnownDocument: (key) => collector.isKnown({ sourceType: 'youtube', sourceId: key }),
+    now,
+  });
+  coordinator.attach();
+  const channels = new SubscriptionService('youtube', channelStore, coordinator, {
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
-    recordEvent: vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, store),
+    recordEvent,
     autoCollection: async () => autoCheck, resolveTarget: (url) => source.resolveChannel(url), documents: collector, now,
   });
   const subscribe = async (name: string): Promise<{ id: string; first: CollectionJob }> => {

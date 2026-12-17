@@ -1,5 +1,5 @@
 export { Connectivity, internetProbe, type ConnectivityOptions } from './connectivity.js';
-export { type CheckActivity, type SubscriptionWork, type SubscriptionWorkReport } from './job-board.js';
+export type { JobEventEntry } from './job-activity.js';
 export {
   type ChildJobRequest,
   type JobExecutionContext,
@@ -13,24 +13,11 @@ export {
   DEFAULT_RETRY_POLICY,
   JobRunner,
   type EnqueueJobRequest,
-  type JobLifecycleHooks,
   type JobLimits,
   type JobRunnerOptions,
+  type JobSettlement,
+  type JobSettlingContext,
+  type JobSettlingListener,
   type RetryPolicy,
 } from './job-runner.js';
 export { JobStore } from './job-store.js';
-export {
-  createAddSubscriptionExecutor,
-  createCheckSubscriptionExecutor,
-  type AddSubscriptionExecutorOptions,
-  type CheckSubscriptionExecutorOptions,
-} from './subscription-executors.js';
-export {
-  forwardingPort,
-  type CandidateSelection,
-  type CheckEnd,
-  type CheckPlan,
-  type CheckReport,
-  type SubscribeResult,
-  type SubscriptionPort,
-} from './subscription-port.js';

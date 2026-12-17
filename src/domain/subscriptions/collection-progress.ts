@@ -1,4 +1,4 @@
-import type { CheckEnd, CheckReport } from '../jobs/index.js';
+import type { CheckEnd, CheckReport } from './subscription-work.js';
 import type { FailureClass } from '../../shared/sources/source-contract.js';
 import type { JobError } from '../../shared/jobs/job-types.js';
 import { AUTO_PAUSE_AFTER_MS, AUTO_PAUSE_FAILURES, MAX_CHECK_ATTEMPTS } from '../../shared/subscriptions/subscription-limits.js';
@@ -28,10 +28,9 @@ export function progressAfterCheckEnd(current: SubscriptionRecord, end: CheckEnd
   const patch: SubscriptionPatch = {};
   let autoPaused: CheckFailures | null = null;
   if (!current.lastCheckedAt || current.lastCheckedAt < end.at) patch.lastCheckedAt = end.at;
-  const countsTowardFailures = end.counted && end.failureClass !== 'login_required';
-  if (countsTowardFailures && !end.error) {
-    if (current.checkFailures) patch.checkFailures = null;
-  } else if (countsTowardFailures && end.error) {
+  if (end.ok) {
+    if (end.counted && current.checkFailures) patch.checkFailures = null;
+  } else if (end.counted && end.failureClass !== 'login_required') {
     const failures = {
       count: (current.checkFailures?.count ?? 0) + 1, since: current.checkFailures?.since ?? end.at, error: end.error,
     };

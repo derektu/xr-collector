@@ -1,9 +1,8 @@
 import type { CollectionJob, JobError, JobRecovery, JobResult, JobStopKind, SkipReason } from '../../shared/jobs/job-types.js';
+import { INTERRUPTED_REPEATEDLY } from '../../shared/jobs/job-role.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
 
 export const MAX_UNCLEAN_STOPS = 3;
-
-export const INTERRUPTED_REPEATEDLY = 'interrupted_repeatedly';
 
 export type InterruptedJob = CollectionJob & { state: 'interrupted'; recovery: JobRecovery };
 

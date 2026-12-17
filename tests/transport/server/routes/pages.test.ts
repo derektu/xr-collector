@@ -34,7 +34,7 @@ async function world(at: Machine, options: {
     collector: workspace.collector,
     jobs: workspace.jobs,
     providedHtml: providedHtmlCapturer(plugins),
-    subscriptions: workspace.subscriptions.all(),
+    subscriptions: workspace.subscriptions,
     schedule: workspace.schedule,
     connectivity: {
       status: () => ({ state: online() ? 'online' : 'offline', checkedAt: null }),

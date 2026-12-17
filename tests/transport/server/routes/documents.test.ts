@@ -16,7 +16,7 @@ import { fileSearchStateStore } from '../../../../src/domain/search/runtime.js';
 import { createHttpApp } from '../../../../src/transport/server/app.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
-import { subscriptionCollection } from '../../../support/subscription-collection.js';
+import { subscriptionCollection, subscriptionRegistry } from '../../../support/subscription-collection.js';
 import { recordingLog } from '../../../support/log.js';
 import { openSearchBackend } from '../../../support/search.js';
 import { documentHash } from '../../../../src/shared/documents/document-hash.js';
@@ -146,7 +146,7 @@ describe('documents HTTP contract', () => {
     const app = await createHttpApp({
       sources: PRODUCT_SOURCES,
       collector: new Collector(memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES)), undefined, { log: recordingLog() }),
-      subscriptions: [channels([channel('UC-a', '同名頻道'), channel('UC-b', '同名頻道'), channel('UC-empty', '沒有文件的頻道')])],
+      subscriptions: subscriptionRegistry([channels([channel('UC-a', '同名頻道'), channel('UC-b', '同名頻道'), channel('UC-empty', '沒有文件的頻道')])]),
     });
 
     const ids = async (query: string) => (await app.inject(`/api/documents?${query}`)).json().documents.map((document: SavedDocument) => document.id);

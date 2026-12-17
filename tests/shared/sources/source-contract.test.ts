@@ -13,12 +13,11 @@ import type { SubscriptionRecord } from '../../../src/shared/subscriptions/subsc
 import type { JobManager } from '../../../src/domain/jobs/job-manager.js';
 import { createJobManager } from '../../support/job-manager.js';
 import { vaultEventRecorder } from '../../../src/domain/activity/vault-events.js';
-import { forwardingPort } from '../../../src/domain/jobs/subscription-port.js';
 import { openJobRecords } from '../../../src/app/runtime/job-records.js';
 import { PacingGate } from '../../../src/domain/pacing/pacing-gate.js';
 import { CollectionScheduler, type ScheduleStore, type StoredSchedule } from '../../../src/domain/subscriptions/scheduler.js';
+import { SubscriptionJobCoordinator } from '../../../src/domain/subscriptions/subscription-job-coordinator.js';
 import { SubscriptionService } from '../../../src/domain/subscriptions/subscription-service.js';
-import { SubscriptionServices } from '../../../src/domain/subscriptions/subscription-services.js';
 import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
 import { importNewVault } from '../../../src/domain/vault/exchange/vault-import.js';
 import { itemStates } from '../../../src/domain/vault/exchange/vault-merge.js';
@@ -86,28 +85,43 @@ async function world(options: { retry?: { maxAttempts: number; delaysMs: number[
     const recordEvent = vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, store);
     const collector: Collector = new Collector(vault, search, { log: recordingLog(), recordEvent });
     const stores = { fake: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake', { now }), fake2: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake2', { now }) };
-    let services!: Record<'fake' | 'fake2', SubscriptionService>;
     const jobs: JobManager = createJobManager({
       log: recordingLog(),
       sources: SOURCES,
-      vaultPath: root, vaultId: 'vault-id', store, plugins, documents: collector, subscriptions: forwardingPort(() => new SubscriptionServices(SOURCES, Object.values(services))), now, timers: manualTimers,
+      vaultPath: root, vaultId: 'vault-id', store, plugins, documents: collector, now, timers: manualTimers,
       pacing: [gates.fake, gates.fake2],
       limits: { discovery: 1, capture: options.capture ?? 2 },
       retry: options.retry ?? { maxAttempts: 1, delaysMs: [MINUTE] },
     });
     let scheduler!: CollectionScheduler;
-    const service = (type: 'fake' | 'fake2') => new SubscriptionService(type, stores[type], jobs, {
-      log: recordingLog(),
-      sources: SOURCES,
-      recordEvent,
-      autoCollection: () => scheduler.isEnabled(),
-      resolveTarget: (url, signal) => plugins.find((plugin) => plugin.id === type)!.urlCollection.subscription.resolveTarget(url, { priority: 'interactive', signal }),
-      documents: collector,
-      deleteDocument: (id) => collector.delete(id),
-      loginRequired: () => !sources[type].signedIn,
-      now,
-    });
-    services = { fake: service('fake'), fake2: service('fake2') };
+    const service = (type: 'fake' | 'fake2') => {
+      const plugin = plugins.find((candidate) => candidate.id === type)!;
+      const coordinator = new SubscriptionJobCoordinator({
+        type,
+        sources: SOURCES,
+        store: stores[type],
+        jobs,
+        log: recordingLog(),
+        recordEvent,
+        resolveTarget: (url, context) => plugin.urlCollection.subscription.resolveTarget(url, context),
+        listSubscriptionItems: (target, context) => plugin.urlCollection.subscription.listSubscriptionItems(target, context),
+        isKnownDocument: (key) => collector.isKnown({ sourceType: type, sourceId: key }),
+        now,
+      });
+      coordinator.attach();
+      return new SubscriptionService(type, stores[type], coordinator, {
+        log: recordingLog(),
+        sources: SOURCES,
+        recordEvent,
+        autoCollection: () => scheduler.isEnabled(),
+        resolveTarget: (url, signal) => plugin.urlCollection.subscription.resolveTarget(url, { priority: 'interactive', signal }),
+        documents: collector,
+        deleteDocument: (id) => collector.delete(id),
+        loginRequired: () => !sources[type].signedIn,
+        now,
+      });
+    };
+    const services = { fake: service('fake'), fake2: service('fake2') };
     scheduler = new CollectionScheduler([services.fake, services.fake2], schedule, { log: recordingLog(), now, pollIntervalMs: 24 * 60 * MINUTE });
     return { records, store, vault, collector, stores, jobs, services, scheduler };
   };
@@ -167,7 +181,7 @@ describe('single items of a type the core does not name (P-T2)', () => {
     expect(repeated).toMatchObject({ deduplicated: true, job: { id: first.job.id } });
     expect(await w.jobs.whenSettled(first.job.id)).toMatchObject({ state: 'completed', result: { outcome: 'created', documentId: 'fake:alpha-1' } });
 
-    const again = await w.jobs.submit('fake', itemUrl('fake', 'alpha-1'));
+    const again = await w.jobs.submitItem('fake', itemUrl('fake', 'alpha-1'));
     expect(await w.jobs.whenSettled(again.job.id)).toMatchObject({ state: 'completed', result: { outcome: 'existing', documentId: 'fake:alpha-1' } });
     expect(w.sources.fake.captures).toEqual(['alpha-1']);
 
