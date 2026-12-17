@@ -104,7 +104,7 @@ function withoutLeadingTitle(markdown: string, title: string | null): string {
 // https://html.spec.whatwg.org/multipage/parsing.html#the-after-head-insertion-mode
 function parsedDocument(html: string): Document {
   const regular = toHtml(unified().use(rehypeParse).parse(html));
-  return parseHTML(regular).document as unknown as Document;
+  return parseHTML(regular).document;
 }
 
 function absolute(value: string | null | undefined, base: string): string | null {

@@ -95,6 +95,30 @@ describe('desktop login startup', () => {
     expect([...adapter.items.values()]).toEqual([ownEntry()]);
   });
 
+  it('keeps accepting later updates after a failed update', async () => {
+    let state: LoginItemSettings = { openAtLogin: false, status: 'not-registered' };
+    let failFirst = true;
+    const adapter: LoginItemAdapter = {
+      platform: 'darwin', isPackaged: true, executablePath: '/Applications/XR Collector.app',
+      get: () => state,
+      set: ({ openAtLogin }) => {
+        if (failFirst) {
+          failFirst = false;
+          throw new Error('transient os error');
+        }
+        state = { openAtLogin, status: openAtLogin ? 'enabled' : 'not-registered' };
+      },
+    };
+    const service = new DesktopLoginStartup(adapter, APP_ID);
+    const first = service.update(true);
+    const second = service.update(true);
+    const third = service.update(false);
+
+    await expect(first).rejects.toMatchObject({ code: 'login_startup_failed' });
+    await expect(second).resolves.toMatchObject({ enabled: true, state: 'enabled' });
+    await expect(third).resolves.toMatchObject({ enabled: false, state: 'disabled' });
+  });
+
   it.each<[NodeJS.Platform, string[], boolean, boolean]>([
     ['win32', ['app.exe', LOGIN_STARTUP_ARGUMENT], false, true],
     ['win32', ['app.exe'], false, false],

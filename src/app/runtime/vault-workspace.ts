@@ -76,17 +76,21 @@ export function forwarding<T extends object>(target: () => T): T {
 }
 
 export class VaultWorkspace {
-  private current!: Bundle;
+  private current: Bundle;
   readonly operations: VaultOperations;
   readonly collector = forwarding(() => this.current.collector);
   readonly subscriptions = forwarding(() => this.current.subscriptions);
   readonly jobs = forwarding(() => this.current.jobs);
   readonly schedule = forwarding(() => this.current.schedule);
   readonly search = forwarding<TranscriptSearch>(() => this.current.runtime.search);
-  private readonly jobStore: JobStore;
 
-  private constructor(private readonly options: WorkspaceOptions) {
-    this.jobStore = options.jobStore ?? JobStore.memory(options.sources, ActivityLog.memory({ log: options.log }), options.log);
+  private constructor(
+    private readonly options: WorkspaceOptions,
+    private readonly jobStore: JobStore,
+    private readonly noteChange: NoteChange,
+    initial: Bundle,
+  ) {
+    this.current = initial;
     this.operations = new VaultOperations({
       sources: options.sources, selection: options.selection,
       exportFolder: options.exportFolder, backupFolder: options.backupFolder, createdBy: options.createdBy,
@@ -104,8 +108,6 @@ export class VaultWorkspace {
     });
   }
 
-  private readonly noteChange: NoteChange = (change) => this.options.noteChange?.(change);
-
   async notificationSubscriptions(): Promise<Array<{ vaultId: string; sourceType: string; subscription: SubscriptionRecord }>> {
     const rows: Array<{ vaultId: string; sourceType: string; subscription: SubscriptionRecord }> = [];
     for (const service of this.current.subscriptions.all()) {
@@ -116,19 +118,21 @@ export class VaultWorkspace {
   activeVaultId(): string { return this.current.vault.vaultId; }
 
   static async open(options: WorkspaceOptions): Promise<VaultWorkspace> {
-    const workspace = new VaultWorkspace(options);
-    workspace.current = await workspace.makeBundle(options.root);
+    const jobStore = options.jobStore ?? JobStore.memory(options.sources, ActivityLog.memory({ log: options.log }), options.log);
+    const noteChange: NoteChange = (change) => options.noteChange?.(change);
+    const initial = await makeBundle(options.root, options, jobStore, noteChange);
     try {
-      await workspace.current.jobs.resume();
-      await workspace.current.schedule.start();
+      const workspace = new VaultWorkspace(options, jobStore, noteChange, initial);
+      await initial.jobs.resume();
+      await initial.schedule.start();
       workspace.startPurging();
+      return workspace;
     } catch (error) {
-      await workspace.current.jobs.close().catch(() => undefined);
-      await workspace.current.runtime.close().catch(() => undefined);
-      workspace.current.vault.close();
+      await initial.jobs.close().catch(() => undefined);
+      await initial.runtime.close().catch(() => undefined);
+      initial.vault.close();
       throw error;
     }
-    return workspace;
   }
 
   activityScope(): { vaultPath: string; vaultId: string } {
@@ -136,7 +140,7 @@ export class VaultWorkspace {
   }
 
   private async prepare(root: string) {
-    const candidate = await this.makeBundle(root);
+    const candidate = await makeBundle(root, this.options, this.jobStore, this.noteChange);
     const discard = async () => {
       await this.step('Candidate schedule shutdown failed', () => candidate.schedule.close());
       await this.step('Candidate jobs shutdown failed', () => candidate.jobs.close());
@@ -185,81 +189,6 @@ export class VaultWorkspace {
     await this.current.schedule.start();
   }
 
-  private async makeBundle(root: string): Promise<Bundle> {
-    const vault = await openVault(root, { sources: this.options.sources, log: this.options.log, catalogData: this.options.catalogData });
-    const searchChanged = () => this.noteChange({ kind: 'search' });
-    let runtime: SearchRuntime;
-    try {
-      runtime = this.options.createSearch ? await this.options.createSearch(root, searchChanged) : await startSearchRuntime({
-        vault: vault.documents, lexiconPath: this.options.searchLexicon, searchData: this.options.searchData, vaultRoot: root, log: this.options.log,
-        statusChanged: searchChanged,
-      });
-    } catch (error) {
-      vault.close();
-      throw error;
-    }
-    const recordEvent = vaultEventRecorder({ vaultPath: root, vaultId: vault.vaultId }, this.jobStore);
-    const collector = vault.collector(runtime.search, { recordEvent, noteChange: this.noteChange });
-    const plugins = this.options.plugins;
-    const recentTargets = new RecentTargets();
-    const jobs = assembleJobManager({
-      vaultPath: root,
-      vaultId: vault.vaultId,
-      store: this.jobStore,
-      sources: this.options.sources,
-      plugins,
-      documents: collector,
-      log: this.options.log,
-      ...(this.options.jobRetry ? { retry: this.options.jobRetry } : {}),
-      ...(this.options.jobTimers ? { timers: this.options.jobTimers } : {}),
-      ...(this.options.pacing ? { pacing: this.options.pacing } : {}),
-      ...(this.options.pause ? { pause: this.options.pause } : {}),
-      ...(this.options.connectivity ? { connectivity: this.options.connectivity } : {}),
-    });
-    const onAutoPaused = this.options.onAutoPaused;
-    const autoCollection = () => bundle.schedule.isEnabled();
-    const services = plugins.filter(subscribes).map((plugin) => {
-      const store = new JsonSubscriptionStore(vault.files, plugin.id, { noteChange: this.noteChange });
-      const { login, subscription } = plugin.urlCollection;
-      const coordinator = new SubscriptionJobCoordinator({
-        type: plugin.id,
-        sources: this.options.sources,
-        store,
-        jobs,
-        log: this.options.log,
-        recordEvent,
-        resolveTarget: (url, context) => subscription.resolveTarget(url, context),
-        listSubscriptionItems: (target, context) => subscription.listSubscriptionItems(target, context),
-        isKnownDocument: (key) => collector.isKnown({ sourceType: plugin.id, sourceId: key }),
-        recentTarget: (url) => recentTargets.get(plugin.id, url),
-        ...(onAutoPaused ? { onAutoPaused: (record) => onAutoPaused(vault.vaultId, plugin.id, record) } : {}),
-      });
-      coordinator.attach();
-      return new SubscriptionService(plugin.id, store, coordinator, {
-        sources: this.options.sources,
-        log: this.options.log,
-        recordEvent,
-        autoCollection,
-        resolveTarget: async (url, signal) => {
-          const target = await subscription.resolveTarget(url, { priority: 'interactive', signal });
-          recentTargets.remember(plugin.id, url, target);
-          try {
-            const targetInput = plugin.urlCollection.classify(target.url);
-            if (targetInput.kind === 'subscription') recentTargets.remember(plugin.id, targetInput.url, target);
-          } catch { }
-          return target;
-        },
-        documents: collector,
-        deleteDocument: (id) => collector.delete(id),
-        ...(login ? { loginRequired: () => login.status() === 'required' } : {}),
-      });
-    });
-    const subscriptions = new SubscriptionServices(this.options.sources, services);
-    const partial = { vault, runtime, collector, subscriptions, jobs, recordEvent };
-    const bundle: Bundle = { ...partial, schedule: makeScheduler(partial, this.options, this.noteChange) };
-    return bundle;
-  }
-
   private async step(label: string, work: () => Promise<unknown>): Promise<void> {
     try { await work(); } catch (error) { this.options.log.write({ level: 'error', source: 'runtime', message: label, error }); }
   }
@@ -277,6 +206,81 @@ export class VaultWorkspace {
     const failed = [...drained, ...search].find((result): result is PromiseRejectedResult => result.status === 'rejected');
     if (failed) throw failed.reason;
   }
+}
+
+async function makeBundle(root: string, options: WorkspaceOptions, jobStore: JobStore, noteChange: NoteChange): Promise<Bundle> {
+  const vault = await openVault(root, { sources: options.sources, log: options.log, catalogData: options.catalogData });
+  const searchChanged = () => noteChange({ kind: 'search' });
+  let runtime: SearchRuntime;
+  try {
+    runtime = options.createSearch ? await options.createSearch(root, searchChanged) : await startSearchRuntime({
+      vault: vault.documents, lexiconPath: options.searchLexicon, searchData: options.searchData, vaultRoot: root, log: options.log,
+      statusChanged: searchChanged,
+    });
+  } catch (error) {
+    vault.close();
+    throw error;
+  }
+  const recordEvent = vaultEventRecorder({ vaultPath: root, vaultId: vault.vaultId }, jobStore);
+  const collector = vault.collector(runtime.search, { recordEvent, noteChange });
+  const plugins = options.plugins;
+  const recentTargets = new RecentTargets();
+  const jobs = assembleJobManager({
+    vaultPath: root,
+    vaultId: vault.vaultId,
+    store: jobStore,
+    sources: options.sources,
+    plugins,
+    documents: collector,
+    log: options.log,
+    ...(options.jobRetry ? { retry: options.jobRetry } : {}),
+    ...(options.jobTimers ? { timers: options.jobTimers } : {}),
+    ...(options.pacing ? { pacing: options.pacing } : {}),
+    ...(options.pause ? { pause: options.pause } : {}),
+    ...(options.connectivity ? { connectivity: options.connectivity } : {}),
+  });
+  const onAutoPaused = options.onAutoPaused;
+  const autoCollection = () => bundle.schedule.isEnabled();
+  const services = plugins.filter(subscribes).map((plugin) => {
+    const store = new JsonSubscriptionStore(vault.files, plugin.id, { noteChange });
+    const { login, subscription } = plugin.urlCollection;
+    const coordinator = new SubscriptionJobCoordinator({
+      type: plugin.id,
+      sources: options.sources,
+      store,
+      jobs,
+      log: options.log,
+      recordEvent,
+      resolveTarget: (url, context) => subscription.resolveTarget(url, context),
+      listSubscriptionItems: (target, context) => subscription.listSubscriptionItems(target, context),
+      isKnownDocument: (key) => collector.isKnown({ sourceType: plugin.id, sourceId: key }),
+      recentTarget: (url) => recentTargets.get(plugin.id, url),
+      ...(onAutoPaused ? { onAutoPaused: (record) => onAutoPaused(vault.vaultId, plugin.id, record) } : {}),
+    });
+    coordinator.attach();
+    return new SubscriptionService(plugin.id, store, coordinator, {
+      sources: options.sources,
+      log: options.log,
+      recordEvent,
+      autoCollection,
+      resolveTarget: async (url, signal) => {
+        const target = await subscription.resolveTarget(url, { priority: 'interactive', signal });
+        recentTargets.remember(plugin.id, url, target);
+        try {
+          const targetInput = plugin.urlCollection.classify(target.url);
+          if (targetInput.kind === 'subscription') recentTargets.remember(plugin.id, targetInput.url, target);
+        } catch { }
+        return target;
+      },
+      documents: collector,
+      deleteDocument: (id) => collector.delete(id),
+      ...(login ? { loginRequired: () => login.status() === 'required' } : {}),
+    });
+  });
+  const subscriptions = new SubscriptionServices(options.sources, services);
+  const partial = { vault, runtime, collector, subscriptions, jobs, recordEvent };
+  const bundle: Bundle = { ...partial, schedule: makeScheduler(partial, options, noteChange) };
+  return bundle;
 }
 
 function makeScheduler(

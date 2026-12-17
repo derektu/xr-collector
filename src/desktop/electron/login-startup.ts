@@ -83,12 +83,10 @@ export class DesktopLoginStartup implements LoginStartupAccess {
     return { path: `"${this.adapter.executablePath}"`, args: WINDOWS_ARGS };
   }
 
-  private async serial<T>(operation: () => Promise<T>): Promise<T> {
-    const previous = this.tail;
-    let release!: () => void;
-    this.tail = new Promise<void>((resolve) => { release = resolve; });
-    await previous;
-    try { return await operation(); } finally { release(); }
+  private serial<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.tail.then(operation);
+    this.tail = result.then(() => undefined, () => undefined);
+    return result;
   }
 }
 
