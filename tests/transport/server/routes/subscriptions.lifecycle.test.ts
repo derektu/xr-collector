@@ -10,7 +10,8 @@ import { SubscriptionServices } from '../../../../src/domain/subscriptions/subsc
 import { forwardingPort } from '../../../../src/domain/jobs/subscription-port.js';
 import { JsonSubscriptionStore } from '../../../../src/domain/subscriptions/subscription-store.js';
 import { Collector } from '../../../../src/domain/vault/documents/collector.js';
-import { JobManager } from '../../../../src/domain/jobs/job-manager.js';
+import type { JobManager } from '../../../../src/domain/jobs/job-manager.js';
+import { createJobManager } from '../../../support/job-manager.js';
 import { vaultEventRecorder } from '../../../../src/domain/activity/vault-events.js';
 import { memoryJobRecords } from '../../../../src/app/runtime/job-records.js';
 import { createHttpApp } from '../../../../src/transport/server/app.js';
@@ -37,7 +38,7 @@ async function world(options: { failDeleting?: (id: string) => boolean } = {}) {
   const recordEvent = vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, store);
   const collector: Collector = new Collector(memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES), { now }), search, { log: recordingLog(), recordEvent });
   const channelStore = new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube', { now });
-  const jobs: JobManager = new JobManager({
+  const jobs: JobManager = createJobManager({
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
     vaultPath: root, vaultId: 'vault-id', store, plugins: [youtubePlugin(source)], documents: collector, subscriptions: forwardingPort(() => new SubscriptionServices(PRODUCT_SOURCES, [channels])), now,

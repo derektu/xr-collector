@@ -9,7 +9,8 @@ import { Collector, type CollectorOptions } from '../../../../src/domain/vault/d
 import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
 import type { SavedDocument } from '../../../../src/shared/documents/document-types.js';
 import type { SubscriptionRecord } from '../../../../src/shared/subscriptions/subscription-types.js';
-import { JobManager } from '../../../../src/domain/jobs/job-manager.js';
+import type { JobManager } from '../../../../src/domain/jobs/job-manager.js';
+import { createJobManager } from '../../../support/job-manager.js';
 import type { JobStore } from '../../../../src/domain/jobs/job-store.js';
 import { openJobRecords } from '../../../../src/app/runtime/job-records.js';
 import type { DiscoveredYouTubeVideo, ResolvedYouTubeChannel, YouTubeSource, CapturedTranscript } from '../../../../src/domain/sources/youtube/adapter.js';
@@ -116,7 +117,7 @@ async function world() {
   async function boot(): Promise<{ store: JobStore; manager: JobManager }> {
     const store = (await openJobRecords(jobsDirectory, PRODUCT_SOURCES, { log: recordingLog(), now: () => clock.now })).jobs;
     stores.push(store);
-    const manager = new JobManager({
+    const manager = createJobManager({
       log: recordingLog(),
       sources: PRODUCT_SOURCES,
       vaultPath: root, vaultId: 'vault-id', store, plugins: [youtubePlugin(source)], documents: collector, subscriptions: subs,

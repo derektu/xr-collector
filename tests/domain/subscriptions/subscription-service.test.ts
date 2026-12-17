@@ -9,7 +9,8 @@ import { Collector } from '../../../src/domain/vault/documents/collector.js';
 import type { DocumentVault } from '../../../src/shared/documents/document-vault.js';
 import { EMPTY_LISTING, withoutDocumentChanges } from '../../support/document-vault-stubs.js';
 import type { SubscriptionRecord } from '../../../src/shared/subscriptions/subscription-types.js';
-import { JobManager } from '../../../src/domain/jobs/job-manager.js';
+import type { JobManager } from '../../../src/domain/jobs/job-manager.js';
+import { createJobManager } from '../../support/job-manager.js';
 import { vaultEventRecorder } from '../../../src/domain/activity/vault-events.js';
 import { memoryJobRecords } from '../../../src/app/runtime/job-records.js';
 import type { YouTubeSource } from '../../../src/domain/sources/youtube/adapter.js';
@@ -71,7 +72,7 @@ const emptyVault: DocumentVault = {
 function setup(source: Partial<YouTubeSource> = {}, fixedNow?: Date) {
   const store = new MemoryChannelStore();
   const jobStore = memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog() }).jobs;
-  const jobs: JobManager = new JobManager({
+  const jobs: JobManager = createJobManager({
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
     vaultPath: '/vault', vaultId: 'vault-id',

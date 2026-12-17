@@ -9,7 +9,8 @@ import { EMPTY_TRASH, MemoryListing, unusedVaultWrite } from '../../support/docu
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import type { DocumentStatus, DocumentSummary, SavedDocument } from '../../../src/shared/documents/document-types.js';
 import type { CollectionJob } from '../../../src/shared/jobs/job-types.js';
-import { JobManager, type JobLimits, type RetryPolicy } from '../../../src/domain/jobs/job-manager.js';
+import type { JobManager, JobLimits, RetryPolicy } from '../../../src/domain/jobs/job-manager.js';
+import { createJobManager } from '../../support/job-manager.js';
 import { resumeInterrupted } from '../../../src/domain/jobs/job-recovery.js';
 import type { JobStore } from '../../../src/domain/jobs/job-store.js';
 import { openJobRecords, type JobRecords } from '../../../src/app/runtime/job-records.js';
@@ -168,7 +169,7 @@ async function world(options: { limits?: Partial<JobLimits>; retry?: Partial<Ret
     const hangIndex = indexHangs;
     const search = { index: async () => { if (hangIndex) await never(); } };
     const timers: Timer[] = [];
-    const manager = new JobManager({
+    const manager = createJobManager({
       log: recordingLog(),
       sources: PRODUCT_SOURCES,
       vaultPath: VAULT, vaultId: VAULT_ID, store, plugins: [youtubePlugin(source)], documents: new Collector(vault, search, { log: recordingLog() }), subscriptions: subs,
@@ -784,10 +785,9 @@ describe('the order interrupted jobs are restored in', () => {
     const restored: string[] = [];
     await resumeInterrupted({
       log: recordingLog(),
-      sources: PRODUCT_SOURCES,
       stored: () => ids.map((id) => jobs.get(id)!),
-      runs: () => true,
-      stopped: async () => null,
+      canRun: () => true,
+      skipOnResume: async () => null,
       settle: () => { throw new Error('nothing settles'); },
       restore: (job) => { restored.push(job.id); },
     });
@@ -798,10 +798,9 @@ describe('the order interrupted jobs are restored in', () => {
     const restored: string[] = [];
     await resumeInterrupted({
       log: recordingLog(),
-      sources: PRODUCT_SOURCES,
       stored: () => [interrupted('first', videoId(1), 0), interrupted('second', videoId(2), 0), interrupted('third', videoId(3), 0)],
-      runs: () => true,
-      stopped: async () => null,
+      canRun: () => true,
+      skipOnResume: async () => null,
       settle: () => { throw new Error('nothing settles'); },
       restore: (job) => { restored.push(job.id); },
     });

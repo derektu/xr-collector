@@ -9,7 +9,7 @@ import { EMPTY_LISTING, withoutDocumentChanges } from '../../../support/document
 import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
 import type { CollectionJob } from '../../../../src/shared/jobs/job-types.js';
 import type { SavedDocument } from '../../../../src/shared/documents/document-types.js';
-import { JobManager } from '../../../../src/domain/jobs/job-manager.js';
+import { createJobManager } from '../../../support/job-manager.js';
 import { memoryJobRecords } from '../../../../src/app/runtime/job-records.js';
 import { startCollectorServer } from '../../../../src/transport/server/collector-server.js';
 import { UnavailableTranscriptSearch } from '../../../../src/domain/search/managed-transcript-search.js';
@@ -52,7 +52,7 @@ function services(failures: CollectorError[] = []) {
   const records = memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog() });
   const store = records.jobs;
   const collector = new Collector(vault, { index: async () => undefined }, { log: recordingLog() });
-  const jobs = new JobManager({
+  const jobs = createJobManager({
     log: recordingLog(),
     vaultPath: VAULT, vaultId: VAULT_ID, store, sources: PRODUCT_SOURCES, documents: collector,
     plugins: [youtubePlugin({

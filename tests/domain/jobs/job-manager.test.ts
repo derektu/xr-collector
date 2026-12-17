@@ -10,7 +10,8 @@ import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import type { CollectionJob } from '../../../src/shared/jobs/job-types.js';
 import type { DocumentSummary, SavedDocument } from '../../../src/shared/documents/document-types.js';
 import { ActivityLog } from '../../../src/domain/activity/index.js';
-import { JobManager, type JobLimits } from '../../../src/domain/jobs/job-manager.js';
+import type { JobLimits } from '../../../src/domain/jobs/job-manager.js';
+import { createJobManager } from '../../support/job-manager.js';
 import { JobStore } from '../../../src/domain/jobs/job-store.js';
 import { memoryJobRecords, openJobRecords, type JobRecords } from '../../../src/app/runtime/job-records.js';
 import type { DiscoveredYouTubeVideo, ResolvedYouTubeChannel, YouTubeSource, CapturedTranscript } from '../../../src/domain/sources/youtube/adapter.js';
@@ -110,7 +111,7 @@ function setup(options: { limits?: Partial<JobLimits>; records?: JobRecords; sto
   const records = options.records ?? memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog() });
   const store = options.store ?? records.jobs;
   let sequence = 0;
-  const manager = new JobManager({
+  const manager = createJobManager({
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
     vaultPath: VAULT, vaultId: VAULT_ID, store, plugins: [youtubePlugin(source)], documents: new Collector(vault, search, { log: recordingLog() }), subscriptions: subs,
@@ -323,7 +324,7 @@ describe('JobManager', () => {
     expect(first.jobs.map((job) => job.source.id)).toEqual([videoId(2), videoId(1)]);
     expect(manager.list({ limit: 2, cursor: first.nextCursor! })).toMatchObject({ jobs: [{ source: { id: videoId(0) } }], nextCursor: null });
 
-    const other = new JobManager({
+    const other = createJobManager({
       log: recordingLog(),
       sources: PRODUCT_SOURCES,
       vaultPath: '/vaults/b', vaultId: VAULT_ID, store, plugins: [youtubePlugin(source)], documents: new Collector(new MemoryVault(), undefined, { log: recordingLog() }), subscriptions: new SubscriptionRecorder(),

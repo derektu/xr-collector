@@ -13,7 +13,8 @@ import type { CollectionJob } from '../../../src/shared/jobs/job-types.js';
 import type { SavedDocument } from '../../../src/shared/documents/document-types.js';
 import type { Subscription } from '../../../src/shared/subscriptions/subscription-types.js';
 import type { DocumentStatus } from '../../../src/shared/documents/document-types.js';
-import { JobManager } from '../../../src/domain/jobs/job-manager.js';
+import type { JobManager } from '../../../src/domain/jobs/job-manager.js';
+import { createJobManager } from '../../support/job-manager.js';
 import { JobStore } from '../../../src/domain/jobs/job-store.js';
 import { memoryJobRecords } from '../../../src/app/runtime/job-records.js';
 import { createHttpApp } from '../../../src/transport/server/app.js';
@@ -70,7 +71,7 @@ function makeServices(
     ...withoutDocumentChanges(),
   };
   const collector = new Collector(vault, { index: async () => undefined }, { log: recordingLog() });
-  const jobs = new JobManager({
+  const jobs = createJobManager({
     log: recordingLog(),
     vaultPath: '/vault', vaultId: 'vault-id',
     store,

@@ -11,7 +11,8 @@ import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/subscri
 import { Collector } from '../../../src/domain/vault/documents/collector.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import type { CollectionJob } from '../../../src/shared/jobs/job-types.js';
-import { JobManager } from '../../../src/domain/jobs/job-manager.js';
+import type { JobManager } from '../../../src/domain/jobs/job-manager.js';
+import { createJobManager } from '../../support/job-manager.js';
 import { vaultEventRecorder } from '../../../src/domain/activity/vault-events.js';
 import { memoryJobRecords, openJobRecords } from '../../../src/app/runtime/job-records.js';
 import { MemoryDocuments, SyntheticYouTube, syntheticChannelId } from '../../support/synthetic-youtube.js';
@@ -48,7 +49,7 @@ async function world(options: { capture?: number; discovery?: number; maxQueued?
   const build = () => {
     const channelStore = new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube');
     const collector = new Collector(documents, undefined, { log: recordingLog() });
-    const jobs: JobManager = new JobManager({
+    const jobs: JobManager = createJobManager({
       log: recordingLog(),
       sources: PRODUCT_SOURCES,
       vaultPath: root, vaultId: 'vault-id', store, plugins: [youtubePlugin(source)], documents: collector, subscriptions: forwardingPort(() => new SubscriptionServices(PRODUCT_SOURCES, [channels])), now,

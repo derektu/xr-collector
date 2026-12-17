@@ -9,7 +9,8 @@ import { forwardingPort } from '../../../src/domain/jobs/subscription-port.js';
 import { CollectionScheduler, type ScheduleStore, type StoredSchedule } from '../../../src/domain/subscriptions/scheduler.js';
 import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
 import { Collector } from '../../../src/domain/vault/documents/collector.js';
-import { JobManager } from '../../../src/domain/jobs/job-manager.js';
+import type { JobManager } from '../../../src/domain/jobs/job-manager.js';
+import { createJobManager } from '../../support/job-manager.js';
 import { CollectionPause } from '../../../src/shared/jobs/collection-pause.js';
 import { Connectivity } from '../../../src/domain/jobs/connectivity.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
@@ -51,7 +52,7 @@ async function world(schedule: StoredSchedule = { enabled: true }, pause?: Colle
   const documents = new MemoryDocuments(now);
   const channelStore = new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube');
   const collector = new Collector(documents, undefined, { log: recordingLog() });
-  const jobs: JobManager = new JobManager({
+  const jobs: JobManager = createJobManager({
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
     vaultPath: root, vaultId: 'vault-id', store: memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog(), now }).jobs, plugins: [youtubePlugin(source)], documents: collector, subscriptions: forwardingPort(() => new SubscriptionServices(PRODUCT_SOURCES, [channels])), now,

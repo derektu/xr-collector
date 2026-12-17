@@ -4,7 +4,7 @@ import { Collector } from '../../../src/domain/vault/documents/collector.js';
 import type { DocumentVault } from '../../../src/shared/documents/document-vault.js';
 import { EMPTY_LISTING, withoutDocumentChanges } from '../../support/document-vault-stubs.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
-import { JobManager } from '../../../src/domain/jobs/job-manager.js';
+import { createJobManager } from '../../support/job-manager.js';
 import { memoryJobRecords } from '../../../src/app/runtime/job-records.js';
 import { createFakePlugin, FAKE, FakeSource } from '../../support/fake-source-plugin.js';
 import { productSourcesWith } from '../../support/product-sources.js';
@@ -24,7 +24,7 @@ function setup() {
     ...withoutDocumentChanges(),
   };
   const subs = new SubscriptionRecorder(SOURCES);
-  const manager = new JobManager({
+  const manager = createJobManager({
     log: recordingLog(),
     sources: SOURCES, vaultPath: '/vaults/reports', vaultId: 'vault-id', store: memoryJobRecords(SOURCES, { log: recordingLog() }).jobs, subscriptions: subs,
     documents: new Collector(vault, undefined, { log: recordingLog() }), plugins: [createFakePlugin(FAKE, source)], retry: { maxAttempts: 1 },

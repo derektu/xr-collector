@@ -5,7 +5,7 @@ import type { ChangeBatch } from '../../../src/shared/api/changes.js';
 import { Collector } from '../../../src/domain/vault/documents/collector.js';
 import type { DocumentVault } from '../../../src/shared/documents/document-vault.js';
 import { EMPTY_LISTING, withoutDocumentChanges } from '../../support/document-vault-stubs.js';
-import { JobManager } from '../../../src/domain/jobs/job-manager.js';
+import { createJobManager } from '../../support/job-manager.js';
 import { memoryJobRecords } from '../../../src/app/runtime/job-records.js';
 import type { CheckEnd } from '../../../src/domain/jobs/subscription-port.js';
 import { youtubePlugin } from '../../../src/domain/sources/youtube/server.js';
@@ -55,7 +55,7 @@ describe('a check ending', () => {
     const records = memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog(), noteChange: changes.note });
     const store = records.jobs;
     const subs = new SlowEnd(changes);
-    const manager = new JobManager({
+    const manager = createJobManager({
       log: recordingLog(),
       sources: PRODUCT_SOURCES,
       vaultPath: VAULT, vaultId: VAULT_ID, store, subscriptions: subs, documents: new Collector(emptyVault, undefined, { log: recordingLog() }),

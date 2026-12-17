@@ -7,7 +7,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
 import { Collector } from '../../../../src/domain/vault/documents/collector.js';
-import { JobManager } from '../../../../src/domain/jobs/job-manager.js';
+import type { JobManager } from '../../../../src/domain/jobs/job-manager.js';
+import { createJobManager } from '../../../support/job-manager.js';
 import { vaultEventRecorder } from '../../../../src/domain/activity/vault-events.js';
 import { itemPreviewer } from '../../../../src/domain/sources/item-preview.js';
 import { memoryJobRecords } from '../../../../src/app/runtime/job-records.js';
@@ -71,7 +72,7 @@ async function world(connectivity?: ConnectivityAccess) {
   const collector = new Collector(memoryCatalogVault(new VaultFileWriter(root, SOURCES), { now }), undefined, { log: recordingLog() });
   const stores = { youtube: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'youtube', { now }), fake: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake', { now }) };
   const store = memoryJobRecords(SOURCES, { log: recordingLog(), now }).jobs;
-  const jobs: JobManager = new JobManager({
+  const jobs: JobManager = createJobManager({
     log: recordingLog(),
     sources: SOURCES,
     vaultPath: root, vaultId: 'vault-id', store, plugins, documents: collector, subscriptions: forwardingPort(() => new SubscriptionServices(SOURCES, services)), now,
