@@ -1,12 +1,27 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { API_ROUTES } from '../../../shared/api/api-routes.js';
-import { replacesEverything, staleAfter, type Change, type ChangeBatch, type Resource } from '../api/change-feed.js';
+import { isRecord } from '../../../shared/lib/records.js';
+import { replacesEverything, staleAfter, type Change, type Resource } from '../api/change-feed.js';
 import { createChangeRead, type ChangeRead, type ReadOutcome } from '../api/change-read.js';
 import type { ChangeListener, ChangeSource } from '../api/read-until.js';
 import { useDepsVersion } from './deps-version.js';
 
 const REOPEN_REFUSED_STREAM_MS = 2000;
 const READ_GAP_MS = 1000;
+
+function isChange(value: unknown): value is Change {
+  return isRecord(value) && typeof value.kind === 'string';
+}
+
+function parseChanges(data: string): Change[] | null {
+  try {
+    const parsed: unknown = JSON.parse(data);
+    if (!isRecord(parsed) || !Array.isArray(parsed.changes)) return null;
+    return parsed.changes.every(isChange) ? parsed.changes : null;
+  } catch {
+    return null;
+  }
+}
 
 class ChangeHub implements ChangeSource {
   private source: EventSource | null = null;
@@ -36,7 +51,8 @@ class ChangeHub implements ChangeSource {
       this.connectedBefore = true;
     });
     source.addEventListener('change', (event: MessageEvent<string>) => {
-      this.notify({ kind: 'changes', changes: (JSON.parse(event.data) as ChangeBatch).changes });
+      const changes = parseChanges(event.data);
+      if (changes) this.notify({ kind: 'changes', changes });
     });
     // External: EventSource reconnects by itself after a network error, but a refused response closes it for good.
     // https://html.spec.whatwg.org/multipage/server-sent-events.html#sse-processing-model

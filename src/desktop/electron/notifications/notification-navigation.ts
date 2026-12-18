@@ -1,8 +1,9 @@
+import type { DesktopNavigationTarget } from '../../../shared/api/desktop-types.js';
 import type { AutoPauseNotification } from '../../../shared/api/device-types.js';
 
 export type NotificationTarget = Pick<AutoPauseNotification, 'vaultId' | 'sourceType' | 'subscriptionId'>;
 
-export type NotificationNavigation = { kind: 'source'; type: string; id: string } | { kind: 'message'; message: string };
+export type NotificationNavigation = Extract<DesktopNavigationTarget, { kind: 'source' | 'message' }>;
 
 export function notificationNavigation(target: NotificationTarget, activeVaultId: string | null): NotificationNavigation {
   if (target.vaultId !== activeVaultId) return { kind: 'message', message: '這則通知屬於其他知識庫；目前知識庫沒有切換。' };

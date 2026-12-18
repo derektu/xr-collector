@@ -3,6 +3,7 @@ import path from 'node:path';
 import type {
   BrowserWindow, Dialog, FileFilter, IpcMain, IpcMainInvokeEvent, OpenDialogOptions, SaveDialogOptions, WebContents,
 } from 'electron';
+import type { ExportFileChoice } from '../../../shared/api/desktop-types.js';
 import type { TransferStatus } from '../../../shared/vault/vault-types.js';
 import { exportFileName } from '../../../domain/vault/index.js';
 
@@ -39,7 +40,7 @@ export function registerDesktopDialogs(options: DesktopDialogOptions): void {
   }, ['openDirectory']));
   const exports = options.exports;
   const exportFilters: FileFilter[] = [{ name: 'XR Collector 匯出檔', extensions: ['zip'] }];
-  ipc.handle('xrCollector:desktop:chooseExportFile', async (event) => {
+  ipc.handle('xrCollector:desktop:chooseExportFile', async (event): Promise<ExportFileChoice | null> => {
     const owner = options.windowOf(event.sender);
     await mkdir(exports, { recursive: true });
     const dialogOptions: SaveDialogOptions = {

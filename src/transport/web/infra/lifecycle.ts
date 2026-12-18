@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
-import type { DesktopNavigationTarget } from '../shell/desktop-navigation.js';
+import type { DesktopNavigationTarget } from '../../../shared/api/desktop-types.js';
 
 export function useWindowEvent<K extends keyof WindowEventMap>(type: K, listener: (event: WindowEventMap[K]) => void): void {
   const handle = useEffectEvent((event: WindowEventMap[K]) => listener(event));
@@ -10,8 +10,8 @@ export function useWindowEvent<K extends keyof WindowEventMap>(type: K, listener
   }, [type]);
 }
 
-export function useDesktopNavigation(listener: (target: DesktopNavigationTarget | 'settings' | 'update') => void): void {
-  const handle = useEffectEvent((target: DesktopNavigationTarget | 'settings' | 'update') => listener(target));
+export function useDesktopNavigation(listener: (target: DesktopNavigationTarget) => void): void {
+  const handle = useEffectEvent((target: DesktopNavigationTarget) => listener(target));
   const connected = useRef(false);
   useEffect(() => {
     const desktop = window.xrCollectorDesktop;

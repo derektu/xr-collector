@@ -79,10 +79,12 @@ async function apiError(response: Response): Promise<ApiError> {
   return new ApiError(body.error?.message ?? `HTTP ${response.status}`, body.error?.code ?? 'unknown_error');
 }
 
-type CallInput<Route extends { path: string }> = { signal?: AbortSignal }
+type NullableOptionals<T> = { [K in keyof T]: T[K] | (Record<string, never> extends Pick<T, K> ? undefined : never) };
+
+type CallInput<Route extends { path: string }> = { signal?: AbortSignal | undefined }
   & ([PathParams<Route['path']>] extends [never] ? unknown : { params: Record<PathParams<Route['path']>, string> })
   & (undefined extends BodyOf<Route> ? { body?: BodyOf<Route> } : { body: BodyOf<Route> })
-  & (undefined extends QueryOf<Route> ? { query?: QueryOf<Route> } : Record<string, never> extends QueryOf<Route> ? { query?: QueryOf<Route> } : { query: QueryOf<Route> });
+  & (undefined extends QueryOf<Route> ? { query?: NullableOptionals<QueryOf<Route>> } : Record<string, never> extends QueryOf<Route> ? { query?: NullableOptionals<QueryOf<Route>> } : { query: NullableOptionals<QueryOf<Route>> });
 
 function call<Route extends ApiRoute<unknown, unknown, unknown> & { path: string }>(
   route: Route, ...[input]: Record<string, never> extends CallInput<Route> ? [CallInput<Route>?] : [CallInput<Route>]
@@ -388,7 +390,7 @@ function filterParameters(filter: DocumentFilter): { sourceType: string | undefi
   return { sourceType: filter.sourceType || undefined, publisherId: filter.publisherId || undefined, status: filter.status || undefined };
 }
 
-function activityParameters(query: ActivityQuery): ActivityParameters {
+function activityParameters(query: ActivityQuery): NullableOptionals<ActivityParameters> {
   return {
     severity: query.severity?.join(','), eventType: query.eventType?.join(','),
     subscriptionId: query.subscriptionId || undefined, sourceType: query.sourceType || undefined, since: query.since || undefined,

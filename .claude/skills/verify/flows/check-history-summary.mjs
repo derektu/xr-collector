@@ -157,4 +157,56 @@ export async function run({ instance, page, openPage, record, waitFor }) {
     const cleared = { filter: await page.getByTestId('log-job-filter').count(), url: new URL(page.url()).searchParams.get('job') };
     expect(cleared.filter === 0 && cleared.url === null, '清除後回到全部記錄', { id: 'log.clear', expected: { filter: 0, url: null }, actual: cleared });
   });
+
+  await record.scenario('HISTORY-SPA', '訂閱詳情與群組細節 SPA 往返不重載且返回訂閱清單不循環', async ({ expect }) => {
+    const sourcePathname = `/sources/youtube/${encodeURIComponent(source.id)}`;
+    const navPage = await openPage('/');
+    try {
+      await navPage.getByTestId(`source-row-${source.id}`).getByRole('link').click();
+      await navPage.getByTestId('source-detail').waitFor();
+      const failedGroup = navPage.locator('[data-testid="collection-check-group"][data-result="network_error"]');
+      await failedGroup.waitFor();
+      const groupId = await failedGroup.getAttribute('data-group');
+
+      await navPage.evaluate(() => { window.__spaMarker = 'kept'; });
+      await failedGroup.getByRole('link').click();
+      await navPage.getByTestId('activity-group-context').waitFor();
+      const inGroup = await navPage.evaluate(() => ({ pathname: location.pathname, group: new URLSearchParams(location.search).get('group'), marker: window.__spaMarker }));
+      expect(inGroup.pathname === '/activity' && inGroup.group === groupId && inGroup.marker === 'kept',
+        '從訂閱詳情點查看細節走 SPA 進入群組細節', { id: 'spa.enter-group', expected: { pathname: '/activity', group: groupId, marker: 'kept' }, actual: inGroup });
+
+      await navPage.getByRole('button', { name: '返回' }).click();
+      await navPage.getByTestId('source-detail').waitFor();
+      const backToSource = await navPage.evaluate(() => ({ pathname: location.pathname, marker: window.__spaMarker }));
+      expect(backToSource.pathname === sourcePathname && backToSource.marker === 'kept',
+        '從群組細節返回訂閱詳情不觸發整頁重載', { id: 'spa.back-source', expected: { pathname: sourcePathname, marker: 'kept' }, actual: backToSource });
+
+      await navPage.getByTestId('source-detail').locator('.back-link').click();
+      await navPage.getByTestId('source-table').waitFor();
+      const backToList = await navPage.evaluate(() => ({ pathname: location.pathname, marker: window.__spaMarker }));
+      expect(backToList.pathname === '/' && backToList.marker === 'kept',
+        '訂閱詳情點返回回到訂閱清單而不是跳回群組細節', { id: 'spa.back-list', expected: { pathname: '/', marker: 'kept' }, actual: backToList });
+
+      const direct = await openPage(`/activity?${new URLSearchParams({ group: groupId, return: sourcePathname }).toString()}`);
+      try {
+        await direct.getByTestId('activity-group-context').waitFor();
+        await direct.evaluate(() => { window.__spaMarker = 'direct'; });
+        await direct.getByRole('button', { name: '返回' }).click();
+        await direct.getByTestId('source-detail').waitFor();
+        const directSource = await direct.evaluate(() => ({ pathname: location.pathname, marker: window.__spaMarker }));
+        expect(directSource.pathname === sourcePathname && directSource.marker === 'direct',
+          '直接以網址開啟群組細節後按返回走 SPA 到訂閱詳情', { id: 'spa.direct-source', expected: { pathname: sourcePathname, marker: 'direct' }, actual: directSource });
+
+        await direct.getByTestId('source-detail').locator('.back-link').click();
+        await direct.getByTestId('source-table').waitFor();
+        const directList = await direct.evaluate(() => ({ pathname: location.pathname, marker: window.__spaMarker }));
+        expect(directList.pathname === '/' && directList.marker === 'direct',
+          '直接開啟後回到訂閱詳情再返回可回到訂閱清單', { id: 'spa.direct-list', expected: { pathname: '/', marker: 'direct' }, actual: directList });
+      } finally {
+        await direct.close();
+      }
+    } finally {
+      await navPage.close();
+    }
+  });
 }

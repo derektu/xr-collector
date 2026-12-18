@@ -1,10 +1,12 @@
 import { useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react';
 import { flushSync } from 'react-dom';
+import type { ExportFileChoice } from '../../../shared/api/desktop-types.js';
 import type { ExportResult, ExportSuggestion, ImportMode, ImportPreview, ImportResult, TransferStatus } from '../../../shared/vault/vault-types.js';
 import { api } from '../api/api-client.js';
 import { ApiError } from '../api/api-error.js';
 import { readUntil } from '../api/read-until.js';
 import { showModalOnMount } from '../infra/dialog.js';
+import { useUnmountSignal } from '../infra/lifecycle.js';
 import { changeHub, useLiveRead } from '../infra/use-changes.js';
 import { useRead } from '../infra/use-read.js';
 import {
@@ -14,7 +16,7 @@ import {
 
 export const errorText = (error: unknown, fallback: string) => error instanceof Error && error.message ? error.message : fallback;
 
-type Open = { kind: 'export'; file?: { path: string; overwriteConfirmed: boolean } } | { kind: 'import'; file?: string };
+type Open = { kind: 'export'; file?: ExportFileChoice } | { kind: 'import'; file?: string };
 
 export interface ChosenPathWork { start(): void }
 
@@ -73,8 +75,8 @@ export function useTransferProgress(active: boolean): string {
   return active && status && transferRunning(status) ? progressText(status) : '';
 }
 
-export function followTransfer(): Promise<TransferStatus> {
-  return readUntil(changeHub, () => api.vaultTransferStatus(), (status) => !transferRunning(status), (change) => change.kind === 'vault');
+export function followTransfer(signal: AbortSignal): Promise<TransferStatus> {
+  return readUntil(changeHub, () => api.vaultTransferStatus(signal), (status) => !transferRunning(status), (change) => change.kind === 'vault', signal);
 }
 
 export function Progress({ progress, fallback }: { progress: string; fallback: string }) {
@@ -103,7 +105,7 @@ function useSuggestedPath(given: string | undefined, pick: (suggestion: ExportSu
   return [input, setTyped];
 }
 
-function ExportDialog({ file, onClose, ref }: { file: { path: string; overwriteConfirmed: boolean } | undefined; onClose: () => void; ref: Ref<ChosenPathWork> }) {
+function ExportDialog({ file, onClose, ref }: { file: ExportFileChoice | undefined; onClose: () => void; ref: Ref<ChosenPathWork> }) {
   const [target, setTarget] = useSuggestedPath(file?.path, (suggestion) => suggestion.path);
   const [phase, setPhase] = useState<'input' | 'running' | 'exists' | 'done' | 'failed'>(file ? 'running' : 'input');
   const [result, setResult] = useState<ExportResult | null>(null);
@@ -165,7 +167,7 @@ function ExportDialog({ file, onClose, ref }: { file: { path: string; overwriteC
 
 type FailedApply = Exclude<ImportApplyOutcome, { kind: 'imported' }> | { kind: 'unfollowed'; reason: string };
 
-async function applyAndFollow(id: string, how: ImportMode): Promise<ImportApplyOutcome | { kind: 'unfollowed'; reason: string }> {
+async function applyAndFollow(id: string, how: ImportMode, signal: AbortSignal): Promise<ImportApplyOutcome | { kind: 'unfollowed'; reason: string }> {
   try {
     await api.applyImport(id, how);
   } catch (error) {
@@ -173,7 +175,7 @@ async function applyAndFollow(id: string, how: ImportMode): Promise<ImportApplyO
   }
   let status: TransferStatus;
   try {
-    status = await followTransfer();
+    status = await followTransfer(signal);
   } catch (error) {
     return { kind: 'unfollowed', reason: errorText(error, '無法讀取匯入進度。') };
   }
@@ -191,6 +193,7 @@ function ImportDialog({ file, onClose, ref }: { file: string | undefined; onClos
   const [failure, setFailure] = useState<string | null>(null);
   const [backupPath, setBackupPath] = useState<string | null>(null);
   const progress = useTransferProgress(phase === 'comparing' || phase === 'applying');
+  const untilUnmount = useUnmountSignal();
   const desktop = window.xrCollectorDesktop;
 
   async function compare(path: string): Promise<void> {
@@ -222,9 +225,11 @@ function ImportDialog({ file, onClose, ref }: { file: string | undefined; onClos
 
   async function apply(how: ImportMode): Promise<void> {
     if (!preview) return;
+    const signal = untilUnmount();
     setPhase('applying');
     setFailure(null);
-    const applied = await applyAndFollow(preview.id, how);
+    const applied = await applyAndFollow(preview.id, how, signal);
+    if (signal.aborted) return;
     if (applied.kind !== 'imported') { showFailedApply(applied); return; }
     setResult(applied.result);
     setPhase('done');

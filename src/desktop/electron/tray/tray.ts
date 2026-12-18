@@ -6,7 +6,7 @@ import { API_ROUTES, type ApiRoute, type BodyOf, type ResponseOf } from '../../.
 import { systemTimers } from '../../../shared/lib/time.js';
 import { menuStaleAfter, trayMenuText, trayModel } from './tray-menu.js';
 import type { TrayAction, TrayIcon, TrayMenu, TrayModel, TrayState } from './tray-menu.js';
-import type { DesktopTarget } from '../window/main-window.js';
+import type { DesktopNavigationTarget } from '../../../shared/api/desktop-types.js';
 import type { NotificationTarget } from '../notifications/notification-navigation.js';
 import type { LogWriter } from '../../../shared/log/log-types.js';
 
@@ -17,7 +17,7 @@ export interface AppTrayOptions {
   serverUrl: string;
   iconFolder: string;
   changes: { subscribe(listener: (batch: ChangeBatch) => void): () => void };
-  show(page?: Extract<DesktopTarget, string> | { notification: NotificationTarget }): void;
+  show(page?: Extract<DesktopNavigationTarget, string> | { notification: NotificationTarget }): void;
   quit(): void;
   log: LogWriter;
 }

@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom';
 import type { RelocationResult, TransferStatus } from '../../../shared/vault/vault-types.js';
 import { api } from '../api/api-client.js';
 import { errorText, ExchangeActions, followTransfer, Modal, PathField, Progress, useTransferProgress, type ChosenPathWork } from './VaultExchange.js';
+import { useUnmountSignal } from '../infra/lifecycle.js';
 import { useLiveRead } from '../infra/use-changes.js';
 import { useRead } from '../infra/use-read.js';
 import { fileName, relocationOutcome, revealLabel, switchesVault, transferRunning } from './transfer-presentation.js';
@@ -82,13 +83,17 @@ function useRelocation() {
   const [outcome, setOutcome] = useState<CompletedRelocation | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const progress = useTransferProgress(phase === 'running');
+  const untilUnmount = useUnmountSignal();
 
   async function start(request: () => Promise<TransferStatus>): Promise<void> {
+    const signal = untilUnmount();
     setFailure(null);
     setPhase('running');
     try {
       await request();
-      const settled = relocationOutcome(await followTransfer());
+      if (signal.aborted) return;
+      const settled = relocationOutcome(await followTransfer(signal));
+      if (signal.aborted) return;
       if (settled.phase === 'done') {
         setOutcome({ vaultPath: settled.vaultPath, result: settled.result });
         setPhase('done');
@@ -97,6 +102,7 @@ function useRelocation() {
         setPhase('failed');
       }
     } catch (error) {
+      if (signal.aborted) return;
       setFailure(errorText(error, '操作失敗，請稍後再試。'));
       setPhase('input');
     }

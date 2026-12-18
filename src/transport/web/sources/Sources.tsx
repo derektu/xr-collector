@@ -12,7 +12,7 @@ import { useDismiss } from '../infra/dismiss.js';
 import { menuPlace, useFloatingPosition } from '../infra/floating-position.js';
 import { useLiveRead } from '../infra/use-changes.js';
 import { ConfirmRemove } from './ConfirmRemove.js';
-import { Icon, SourceTypeBadge } from '../shell/icons.js';
+import { Icon, SourceIcon, SourceTypeBadge } from '../shell/icons.js';
 import {
   checkTimesLine,
   displayUrl,
@@ -112,7 +112,7 @@ export function Sources({ state, onState, sourceTypes, schedule, offline, onAdd,
         <div className="chips" role="group" aria-label="類型">
           <button type="button" className={state.type === null ? 'chip active' : 'chip'} aria-pressed={state.type === null} onClick={() => onState({ ...state, type: null })}>全部 <span>{sources.length}</span></button>
           {declarations.subscribing.map((type) => <button key={type.id} type="button" className={state.type === type.id ? 'chip active' : 'chip'} aria-pressed={state.type === type.id}
-            onClick={() => onState({ ...state, type: type.id })}><Icon name={type.icon} size={14} />{type.label} <span>{list.types.find((entry) => entry.type === type.id)?.count ?? 0}</span></button>)}
+            onClick={() => onState({ ...state, type: type.id })}><SourceIcon name={type.icon} size={14} />{type.label} <span>{list.types.find((entry) => entry.type === type.id)?.count ?? 0}</span></button>)}
         </div>
         <label className="filter-input">
           <span className="visually-hidden">篩選訂閱</span>

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-const PATHS: Record<string, ReactNode> = {
+const BUILTIN_PATHS = {
   plus: <path d="M12 5v14M5 12h14" />,
   sources: <><path d="M12 3l9 5-9 5-9-5 9-5z" /><path d="M3 13l9 5 9-5" /></>,
   documents: <><path d="M6 3h9l5 5v13H6z" /><path d="M14 3v6h6" /></>,
@@ -28,24 +28,38 @@ const PATHS: Record<string, ReactNode> = {
   'task-list': <><rect x="3" y="4.5" width="5" height="5" rx="1" /><path d="M3.5 16.5l1.6 1.6 2.9-3.1" /><path d="M11 7h9M11 17h9" /></>,
   code: <path d="M8 8l-4 4 4 4M16 8l4 4-4 4" />,
   offline: <><path d="M2 8.8a15 15 0 0 1 20 0" /><path d="M5 12.5a10 10 0 0 1 14 0" /><path d="M8.5 16.4a5 5 0 0 1 7 0" /><path d="M12 20h.01" /><path d="M3 3l18 18" /></>,
-};
+} satisfies Record<string, ReactNode>;
+
+export type BuiltinIconName = keyof typeof BUILTIN_PATHS | 'more';
+
+const builtinLookup: Readonly<Record<string, ReactNode>> = BUILTIN_PATHS;
+const registeredIcons = new Map<string, ReactNode>();
 
 export function registerIcons(icons: Record<string, ReactNode>): void {
-  Object.assign(PATHS, icons);
+  for (const [name, node] of Object.entries(icons)) registeredIcons.set(name, node);
 }
 
-export function Icon({ name, size = 16, label }: { name: string; size?: number; label?: string }) {
+function strokeIcon(content: ReactNode, size: number, label?: string) {
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"
+    aria-hidden={label ? undefined : true} aria-label={label} role={label ? 'img' : undefined}>
+    {content}
+  </svg>;
+}
+
+export function Icon({ name, size = 16, label }: { name: BuiltinIconName; size?: number; label?: string }) {
   if (name === 'more') {
     return <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden={label ? undefined : true} aria-label={label} role={label ? 'img' : undefined}>
       <circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" />
     </svg>;
   }
-  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"
-    aria-hidden={label ? undefined : true} aria-label={label} role={label ? 'img' : undefined}>
-    {PATHS[name] ?? PATHS.file}
-  </svg>;
+  return strokeIcon(BUILTIN_PATHS[name], size, label);
+}
+
+export function SourceIcon({ name, size = 16, label }: { name: string; size?: number; label?: string }) {
+  const content = registeredIcons.get(name) ?? (Object.hasOwn(BUILTIN_PATHS, name) ? builtinLookup[name] : undefined) ?? BUILTIN_PATHS.file;
+  return strokeIcon(content, size, label);
 }
 
 export function SourceTypeBadge({ icon }: { icon: string }) {
-  return <span className={`type-badge type-${icon}`} aria-hidden="true"><Icon name={icon} size={17} /></span>;
+  return <span className={`type-badge type-${icon}`} aria-hidden="true"><SourceIcon name={icon} size={17} /></span>;
 }
