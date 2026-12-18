@@ -1,12 +1,8 @@
 import type { BrowserWindow, BrowserWindowConstructorOptions, WebContents } from 'electron';
 import { notificationNavigation, type NotificationTarget } from '../notifications/notification-navigation.js';
 import { WindowCreationGate } from './window-creation.js';
+import type { DesktopNavigationTarget } from '../../../shared/api/desktop-types.js';
 import type { LogWriter } from '../../../shared/log/log-types.js';
-
-export type DesktopTarget = 'jobs' | 'activity' | 'settings' | 'update'
-  | { kind: 'source'; type: string; id: string }
-  | { kind: 'document'; id: string }
-  | { kind: 'message'; message: string };
 
 export interface WindowRuntime {
   url: string;
@@ -34,7 +30,7 @@ export class MainWindow {
   private window: BrowserWindow | null = null;
   private readonly creation = new WindowCreationGate();
   private rendererReady = false;
-  private pendingNavigation: DesktopTarget | undefined;
+  private pendingNavigation: DesktopNavigationTarget | undefined;
   private pendingNotification: NotificationTarget | undefined;
   private manualShow = false;
   private shownValue = false;
@@ -119,7 +115,7 @@ export class MainWindow {
     }
   }
 
-  show(page?: DesktopTarget | { notification: NotificationTarget }): void {
+  show(page?: DesktopNavigationTarget | { notification: NotificationTarget }): void {
     this.manualShow = true;
     if (typeof page === 'object' && 'notification' in page) {
       const runtime = this.options.runtime();

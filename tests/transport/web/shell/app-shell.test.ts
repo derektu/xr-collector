@@ -1,5 +1,6 @@
 // Broken, a path opens the wrong page, the sidebar or theme is wrong, or arrow keys stop moving in radio groups.
 import { describe, expect, it } from 'vitest';
+import type { ThemePreference } from '../../../../src/shared/api/desktop-types.js';
 import {
   createBrowserThemeStore,
   navigation,
@@ -11,7 +12,6 @@ import {
   offlineCheckedLabel,
   serializeThemeWrites,
   themePreferenceFromValue,
-  type ThemePreference,
 } from '../../../../src/transport/web/shell/app-shell.js';
 
 describe('App Shell routes', () => {

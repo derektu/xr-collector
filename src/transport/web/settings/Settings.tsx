@@ -1,5 +1,6 @@
 import { api } from '../api/api-client.js';
-import { themePreferences, type ThemePreference } from '../shell/app-shell.js';
+import type { ThemePreference } from '../../../shared/api/desktop-types.js';
+import { themePreferences } from '../shell/app-shell.js';
 import { SegmentedChoice } from '../shell/SegmentedChoice.js';
 import { SearchIndexCard } from './SearchIndexCard.js';
 import { VaultLocationSection } from '../vault/VaultLocation.js';

@@ -8,7 +8,7 @@ import {
   NEW_NOTE_PATH, collectedLabel, createdLabel, deletedLabel, isNote, publishedLabel, sourceLabel, sourceUrlOfDocumentId, subtitleLabel,
 } from './document-presentation.js';
 import { leaveButtons, readerSaveButtons, type EditSituation, type SaveButton } from './save-actions.js';
-import { Icon } from '../shell/icons.js';
+import { Icon, SourceIcon } from '../shell/icons.js';
 import { MarkdownBody } from './MarkdownBody.js';
 import { ReaderLinks } from './ReaderLinks.js';
 import { DocumentEditor } from './DocumentEditor.js';
@@ -304,8 +304,8 @@ function ReaderDocument({ document, subscribed, onOpenSource, title, body }: {
           if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
           event.preventDefault();
           onOpenSource(sourceType, publisherId);
-        }} data-testid="reader-publisher"><Icon name={sourceType} size={14} />{publisherName}</a>
-        : <span className="reader-publisher" data-testid="reader-publisher"><Icon name={sourceType} size={14} />{publisherName}</span>}
+        }} data-testid="reader-publisher"><SourceIcon name={sourceType} size={14} />{publisherName}</a>
+        : <span className="reader-publisher" data-testid="reader-publisher"><SourceIcon name={sourceType} size={14} />{publisherName}</span>}
       <h1 className="reader-title" tabIndex={-1}>{title ?? document?.title}</h1>
       {document ? <ReaderMeta document={document} /> : null}
     </header>

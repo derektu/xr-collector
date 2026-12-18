@@ -10,7 +10,7 @@ import { CollectionSettingsFields } from '../sources/CollectionSettingsFields.js
 import { showModalOnMount } from '../infra/dialog.js';
 import { useDebouncedValue } from '../infra/timing.js';
 import { useRead } from '../infra/use-read.js';
-import { Icon, SourceTypeBadge } from '../shell/icons.js';
+import { Icon, SourceIcon, SourceTypeBadge } from '../shell/icons.js';
 import { SegmentedChoice } from '../shell/SegmentedChoice.js';
 import { currentRecognition, initials } from '../sources/source-presentation.js';
 import { resumeSummary, subscribeSummary, targetNoun } from '../sources/subscription-presentation.js';
@@ -165,7 +165,7 @@ function RecognitionCard({ recognition, fields, settings, collectStatus, disable
   return <div className="recognition-card" data-testid="recognition-card">
     <span className="avatar" aria-hidden="true">{initials(target.title ?? '')}</span>
     <div className="card-main">
-      <p className="card-kind"><Icon name={declaration?.icon ?? 'file'} size={14} />{recognition.kindLabel}</p>
+      <p className="card-kind"><SourceIcon name={declaration?.icon ?? 'file'} size={14} />{recognition.kindLabel}</p>
       <p className="card-title">{target.title}{subscription ? <span className={`status-chip ${subscription.enabled ? 'tracking' : 'paused'}`}>{subscription.enabled ? '已訂閱' : '已暫停'}</span> : null}</p>
       {!subscription && settings ? <>
         {settingsErrors(fields, settings).length === 0

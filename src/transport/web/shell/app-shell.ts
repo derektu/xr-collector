@@ -1,4 +1,6 @@
-export type ThemePreference = 'system' | 'dark' | 'light';
+import type { ElectronThemeBridge, ThemePreference } from '../../../shared/api/desktop-types.js';
+import type { BuiltinIconName } from './icons.js';
+
 export type Theme = 'dark' | 'light';
 export const themePreferences: readonly ThemePreference[] = ['system', 'dark', 'light'];
 export const defaultThemePreference: ThemePreference = 'system';
@@ -8,7 +10,7 @@ const pagePaths: Record<ShellPage, string> = {
   sources: '/', documents: '/documents', jobs: '/jobs', settings: '/settings', activity: '/activity', trash: '/trash',
 };
 
-export interface NavigationItem { page: ShellPage; label: string; icon: string }
+export interface NavigationItem { page: ShellPage; label: string; icon: BuiltinIconName }
 
 export const navigation: readonly NavigationItem[] = [
   { page: 'sources', label: '訂閱', icon: 'sources' },
@@ -63,7 +65,6 @@ export interface StorageLike { getItem(key: string): string | null; setItem(key:
 export function createBrowserThemeStore(storage: StorageLike, key = 'xr-collector.theme'): ThemeStore {
   return { read: async () => themePreferenceFromValue(storage.getItem(key)), write: async (preference) => storage.setItem(key, preference) };
 }
-export interface ElectronThemeBridge { read(): Promise<unknown>; write(preference: ThemePreference): Promise<void>; }
 export function createElectronThemeStore(bridge: ElectronThemeBridge): ThemeStore {
   return { read: async () => themePreferenceFromValue(await bridge.read()), write: (preference) => bridge.write(preference) };
 }

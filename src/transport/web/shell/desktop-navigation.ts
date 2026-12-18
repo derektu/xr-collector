@@ -1,7 +1,4 @@
-export type DesktopNavigationTarget = 'jobs' | 'activity'
-  | { kind: 'source'; type: string; id: string }
-  | { kind: 'document'; id: string }
-  | { kind: 'message'; message: string };
+import type { DesktopNavigationTarget } from '../../../shared/api/desktop-types.js';
 
 interface DesktopNavigationActions {
   navigate(page: 'jobs' | 'activity'): void;
@@ -10,7 +7,7 @@ interface DesktopNavigationActions {
   announce(message: string): void;
 }
 
-export function handleDesktopNavigation(target: DesktopNavigationTarget, actions: DesktopNavigationActions): void {
+export function handleDesktopNavigation(target: Exclude<DesktopNavigationTarget, 'settings' | 'update'>, actions: DesktopNavigationActions): void {
   if (typeof target === 'string') {
     actions.navigate(target);
     return;

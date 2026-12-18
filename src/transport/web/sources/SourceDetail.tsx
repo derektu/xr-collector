@@ -13,7 +13,7 @@ import { CollectionSettingsFields } from './CollectionSettingsFields.js';
 import { ConfirmApplySettings } from './ConfirmApplySettings.js';
 import { ConfirmRemove } from './ConfirmRemove.js';
 import { readerPath } from '../documents/document-presentation.js';
-import { Icon } from '../shell/icons.js';
+import { Icon, SourceIcon } from '../shell/icons.js';
 import {
   collectionEntryLabel,
   displayUrl,
@@ -21,6 +21,7 @@ import {
   nextCheckLabel,
   retryCauseLabel,
   shortTimeLabel,
+  sourcePath,
 } from './source-presentation.js';
 import { subscriptionStatusData, subscriptionStatusText, subscriptionStatusTone } from './subscription-presentation.js';
 import { useSourceDeclarations } from './source-declarations.js';
@@ -35,13 +36,14 @@ function readState({ value, error }: { value: Detail | null; error: unknown }): 
 }
 type Saving = { kind: 'idle' } | { kind: 'saving' } | { kind: 'saved' } | { kind: 'error'; message: string };
 
-export function SourceDetail({ type, id, sourceTypes, schedule, onBack, onOpenDocument, onNotice, onRemoved }: {
+export function SourceDetail({ type, id, sourceTypes, schedule, onBack, onOpenDocument, onOpenActivityGroup, onNotice, onRemoved }: {
   type: string;
   id: string;
   sourceTypes: SourceTypeInfo[];
   schedule: CollectionSchedule | null;
   onBack: () => void;
   onOpenDocument: (documentId: string) => void;
+  onOpenActivityGroup: (groupId: string, returnPath: string) => void;
   onNotice: (message: string, tone?: 'ok' | 'error') => void;
   onRemoved: (message: string) => void;
 }) {
@@ -116,10 +118,18 @@ export function SourceDetail({ type, id, sourceTypes, schedule, onBack, onOpenDo
     saveQueue.current = saveQueue.current.then(send);
   }
 
+  const returnPath = sourcePath(type, id);
+
   function openDocument(event: MouseEvent<HTMLAnchorElement>, documentId: string): void {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
     event.preventDefault();
     onOpenDocument(documentId);
+  }
+
+  function openActivityGroup(event: MouseEvent<HTMLAnchorElement>, groupId: string): void {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+    event.preventDefault();
+    onOpenActivityGroup(groupId, returnPath);
   }
 
   return <div className="source-detail" data-testid="source-detail">
@@ -131,7 +141,7 @@ export function SourceDetail({ type, id, sourceTypes, schedule, onBack, onOpenDo
           <h1 className="page-title" tabIndex={-1} data-page-heading>{source.title}</h1>
           <span className={`status-chip ${subscriptionStatusTone(source.checkStatus)}`} data-testid="detail-status" {...subscriptionStatusData(source.checkStatus)}>{subscriptionStatusText(source.checkStatus, today)}</span>
         </div>
-        <p className="detail-kind"><Icon name={typeInfo?.icon ?? 'file'} size={14} />{source.kindLabel} ·
+        <p className="detail-kind"><SourceIcon name={typeInfo?.icon ?? 'file'} size={14} />{source.kindLabel} ·
           <a href={source.url} target="_blank" rel="noopener noreferrer">{displayUrl(source.url)}</a></p>
       </div>
       <div className="header-actions">
@@ -192,10 +202,11 @@ export function SourceDetail({ type, id, sourceTypes, schedule, onBack, onOpenDo
             const failed = entry.result === 'network_error';
             return <li key={entry.groupId} className={`collection-row check${failed ? ' error' : ''}`} data-testid="collection-check-group"
               data-group={entry.groupId} data-result={entry.result} data-count={entry.count}>
-              <Icon name={failed ? 'error' : 'jobs'} size={16} />
+              <Icon name={failed ? 'failed' : 'jobs'} size={16} />
               <span className="collection-title">{label.title}</span>
               <span className="collection-detail collection-when">{label.detail}</span>
-              <a className="inline-link" href={`/activity?${new URLSearchParams({ group: entry.groupId, return: location.pathname }).toString()}`}>查看細節</a>
+              <a className="inline-link" href={`/activity?${new URLSearchParams({ group: entry.groupId, return: returnPath }).toString()}`}
+                onClick={(event) => openActivityGroup(event, entry.groupId)}>查看細節</a>
             </li>;
           }
           const key = entry.kind === 'check' ? `check:${entry.jobId}` : `${entry.kind}:${entry.key}`;

@@ -3,7 +3,7 @@ import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { FileThemePreference, isStoredTheme } from '../../../../src/desktop/electron/window/theme-preference.js';
+import { FileThemePreference, isThemePreference } from '../../../../src/desktop/electron/window/theme-preference.js';
 import { recordingLog } from '../../../support/log.js';
 
 describe('Electron device theme preference', () => {
@@ -40,7 +40,7 @@ describe('Electron device theme preference', () => {
   });
 
   it('accepts only the three theme preferences', () => {
-    for (const value of ['system', 'dark', 'light']) expect(isStoredTheme(value)).toBe(true);
-    for (const value of ['auto', '', null, 1]) expect(isStoredTheme(value)).toBe(false);
+    for (const value of ['system', 'dark', 'light']) expect(isThemePreference(value)).toBe(true);
+    for (const value of ['auto', '', null, 1]) expect(isThemePreference(value)).toBe(false);
   });
 });

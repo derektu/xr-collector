@@ -1,5 +1,5 @@
 import type { IpcMain, WebContents } from 'electron';
-import { isStoredTheme, type FileThemePreference } from './theme-preference.js';
+import { isThemePreference, type FileThemePreference } from './theme-preference.js';
 import type { LogWriter } from '../../../shared/log/log-types.js';
 
 export interface PageChannelOptions {
@@ -14,7 +14,7 @@ export function registerPageChannels(options: PageChannelOptions): void {
   ipc.handle('xrCollector:theme:read', () => theme.read());
   ipc.on('xrCollector:navigation:ready', (event) => options.navigationReady(event.sender));
   ipc.handle('xrCollector:theme:write', (_event, value: unknown) => {
-    if (!isStoredTheme(value)) throw new Error('Unsupported theme preference');
+    if (!isThemePreference(value)) throw new Error('Unsupported theme preference');
     return theme.write(value).catch((error: unknown) => { log.write({ level: 'warn', source: 'desktop', message: 'Unable to save theme preference', error }); });
   });
 }

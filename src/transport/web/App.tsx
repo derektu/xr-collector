@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
+import type { ThemePreference } from '../../shared/api/desktop-types.js';
 import type { DeviceUpdateStatus } from '../../shared/api/update-types.js';
 import type { SourceTypeInfo } from '../../shared/sources/source-info-types.js';
 import type { VaultSetupResult, VaultSetupStatus } from '../../shared/vault/vault-types.js';
@@ -13,7 +14,7 @@ import { api } from './api/api-client.js';
 import { logPageProblem } from './api/page-log.js';
 import {
   createBrowserThemeStore, createElectronThemeStore, defaultThemePreference, navigation, offlineCheckedLabel, pathForRoute, resolveTheme, routeForPath, serializeThemeWrites, settingsNavigation, trashNavigation, jobsBadge,
-  type NavigationItem, type ShellPage, type ThemePreference, type ThemeStore,
+  type NavigationItem, type ShellPage, type ThemeStore,
 } from './shell/app-shell.js';
 import { Documents } from './documents/Documents.js';
 import { handleDesktopNavigation } from './shell/desktop-navigation.js';
@@ -177,6 +178,9 @@ export default function App() {
     go(readerPath(id), '', { returnable: true, ...(from ? { from } : {}) });
   }
   function openSource(type: string, id: string): void { go(sourcePath(type, id), '', { returnable: true }); }
+  function openActivityGroup(groupId: string, returnPath: string): void {
+    go('/activity', `?${new URLSearchParams({ group: groupId, return: returnPath }).toString()}`, { returnable: true });
+  }
   function writeNote(): void { go(NEW_NOTE_PATH, '', { returnable: true }); }
   function noteCreated(document: SavedDocument): void {
     go(readerPath(document.id), '', readAppHistoryState(window.history.state), true);
@@ -232,7 +236,7 @@ export default function App() {
       onLeft={(message, toTrash) => { announce(message); leaveReader(toTrash, true); }} />;
   } else if (sourceRoute) {
     body = <SourceDetail key={`${sourceRoute.type}:${sourceRoute.id}`} type={sourceRoute.type} id={sourceRoute.id} sourceTypes={sourceTypes} schedule={status.schedule}
-      onBack={() => back('/')} onOpenDocument={(id) => openDocument(id, 'source')} onNotice={announce}
+      onBack={() => back('/')} onOpenDocument={(id) => openDocument(id, 'source')} onOpenActivityGroup={openActivityGroup} onNotice={announce}
       onRemoved={(message) => { announce(message); back('/', true); }} />;
   } else if (page === 'sources') {
     body = <Sources state={sourceListState} onState={onSourceListState} sourceTypes={sourceTypes} schedule={status.schedule}
@@ -246,7 +250,7 @@ export default function App() {
     body = <TrashPage onOpen={(id) => openDocument(id, 'trash')} onNotice={announce} />;
   } else if (page === 'activity') {
     body = <Activity search={location.search} onState={onActivityState}
-      onOpenDocument={(id) => openDocument(id)} onOpenSource={openSource} onNotice={announce} />;
+      onOpenDocument={(id) => openDocument(id)} onOpenSource={openSource} onReturn={(path) => back(path)} onNotice={announce} />;
   } else {
     body = <Settings vaultPath={vault.vaultPath}
       themePreference={themePreference} update={update} onUpdate={setUpdate} onThemePreference={persist} onNotice={announce} />;

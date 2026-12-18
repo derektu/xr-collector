@@ -31,7 +31,7 @@ import {
 } from './activity-presentation.js';
 import { api } from '../api/api-client.js';
 import type { SourceDeclarations } from '../../../shared/sources/source-registry.js';
-import { Icon } from '../shell/icons.js';
+import { Icon, SourceIcon } from '../shell/icons.js';
 import { useChangeRead, useChanges } from '../infra/use-changes.js';
 import { useRead } from '../infra/use-read.js';
 import { ActivityGroupPages, type GroupPagesState } from './activity-group-pages.js';
@@ -52,11 +52,12 @@ interface LogState {
   health: ActivityLogHealth;
 }
 
-export function Activity({ search, onState, onOpenDocument, onOpenSource, onNotice }: {
+export function Activity({ search, onState, onOpenDocument, onOpenSource, onReturn, onNotice }: {
   search: string;
   onState: (next: ActivityViewState) => void;
   onOpenDocument: (id: string) => void;
   onOpenSource: (type: string, id: string) => void;
+  onReturn: (path: string) => void;
   onNotice: (message: string, tone?: 'ok' | 'error') => void;
 }) {
   const declarations = useSourceDeclarations();
@@ -154,7 +155,7 @@ export function Activity({ search, onState, onOpenDocument, onOpenSource, onNoti
   const unlistedSubscriptionId = state.subscriptionId !== null && !subscriptions.some((subscription) => subscription.id === state.subscriptionId)
     ? state.subscriptionId : null;
 
-  if (state.group) return <ActivityGroup groupId={state.group} returnTo={state.returnTo} state={state} onState={onState} />;
+  if (state.group) return <ActivityGroup groupId={state.group} returnTo={state.returnTo} state={state} onState={onState} onReturn={onReturn} />;
 
   return <>
     <div className="page-header"><h1 className="page-title" tabIndex={-1} data-page-heading>記錄</h1></div>
@@ -205,7 +206,7 @@ export function Activity({ search, onState, onOpenDocument, onOpenSource, onNoti
             ? <SummaryEvent key={entry.event.eventId} event={entry.event} onOpenDocument={onOpenDocument} onOpenSource={onOpenSource} />
             : <li key={entry.groupId} className={`summary-row level-${eventLevel(entry)}`} data-testid="summary-check"
               data-group={entry.groupId} data-result={entry.result} data-count={entry.count} data-severity={entry.severity}>
-              <Icon name={entry.severity === 'error' ? 'error' : 'jobs'} size={16} />
+              <Icon name={entry.severity === 'error' ? 'failed' : 'jobs'} size={16} />
               <span><strong>{summaryCheckTitle(declarations, entry)}</strong><small>{summaryRange(entry.firstFinishedAt, entry.lastFinishedAt)}{entry.sourceTitle ? ` · ${entry.sourceTitle}` : ''}</small></span>
               <button type="button" className="inline-link" onClick={() => change({ group: entry.groupId, returnTo: '/activity' })}>查看細節</button>
             </li>)}</ol>
@@ -218,7 +219,7 @@ export function Activity({ search, onState, onOpenDocument, onOpenSource, onNoti
               <time dateTime={event.timestamp}>{logTime(event.timestamp)}</time>
               <span className="log-level">{level}</span>
               <span className={type ? `log-type type-${type.icon}` : 'log-type'}>
-                {type ? <Icon name={type.icon} size={14} label={type.label} /> : null}
+                {type ? <SourceIcon name={type.icon} size={14} label={type.label} /> : null}
               </span>
               <EventLink event={event} text={text} onOpenDocument={onOpenDocument} onOpenSource={onOpenSource} fallback={<span>{text}</span>} />
             </li>;
@@ -273,11 +274,17 @@ function summaryCheckTitle(declarations: SourceDeclarations, entry: Extract<Acti
   return `${base}${entry.count > 1 ? `・${entry.count} 次` : ''}`;
 }
 
-function ActivityGroup({ groupId, returnTo, state, onState }: { groupId: string; returnTo: string | null; state: ActivityViewState; onState: (next: ActivityViewState) => void }) {
+function ActivityGroup({ groupId, returnTo, state, onState, onReturn }: {
+  groupId: string;
+  returnTo: string | null;
+  state: ActivityViewState;
+  onState: (next: ActivityViewState) => void;
+  onReturn: (path: string) => void;
+}) {
   const declarations = useSourceDeclarations();
   const { page, error, loading, older } = useActivityGroupPages(groupId, state.minLevel);
   const back = () => {
-    if (returnTo && sourceRouteForPath(returnTo)) { location.href = returnTo; return; }
+    if (returnTo && sourceRouteForPath(returnTo)) { onReturn(returnTo); return; }
     onState({ ...state, group: null, returnTo: null });
   };
   return <>
@@ -303,7 +310,7 @@ function ActivityGroup({ groupId, returnTo, state, onState }: { groupId: string;
             return <li key={event.eventId} className={`log-row level-${level.toLowerCase()}`} data-testid="log-row"
               data-event-type={event.eventType} data-severity={event.severity}><time>{logTime(event.timestamp)}</time>
               <span className="log-level">{level}</span><span className={type ? `log-type type-${type.icon}` : 'log-type'}>
-                {type ? <Icon name={type.icon} size={14} label={type.label} /> : null}</span><span>{eventText(declarations, event)}</span></li>;
+                {type ? <SourceIcon name={type.icon} size={14} label={type.label} /> : null}</span><span>{eventText(declarations, event)}</span></li>;
           })}</ol>}
         </details>)}
         {page.nextCursor ? <div className="activity-more"><button className="button small" disabled={loading} onClick={() => void older()}>{loading ? '正在讀取…' : '載入更早的檢查'}</button></div> : null}
