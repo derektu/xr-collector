@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { CollectionJob } from '../../../../src/shared/jobs/job-types.js';
 import type { PendingSubscription, ScheduledCheck, SubscriptionEntry } from '../../../../src/shared/subscriptions/subscription-types.js';
-import type { UrlRecognition } from '../../../../src/shared/sources/source-info-types.js';
+import type { SingleUrlRecognition, UnsupportedUrlRecognition } from '../../../../src/shared/sources/source-info-types.js';
 import { rssDeclaration } from '../../../../src/domain/sources/rss/shared.js';
 import { youtubeDeclaration } from '../../../../src/domain/sources/youtube/shared.js';
 import {
@@ -199,15 +199,19 @@ describe('source presentation (T-09)', () => {
 
   it('applies a recognition answer only to the address it was given for', () => {
     const collect = { id: 'collect' as const, label: '收集影片', primary: true, request: { method: 'POST' as const, path: '/api/items', body: { url: 'https://www.youtube.com/watch?v=aaaaaaaaaaa' } } };
-    const recognition: UrlRecognition = {
-      status: 'ready', sourceType: 'youtube', kind: 'video', kindLabel: 'YouTube 影片', url: 'https://www.youtube.com/watch?v=aaaaaaaaaaa',
+    const recognition: SingleUrlRecognition = {
+      status: 'ready', capability: 'single', sourceType: 'youtube', kind: 'video', kindLabel: 'YouTube 影片', url: 'https://www.youtube.com/watch?v=aaaaaaaaaaa',
       target: { id: 'aaaaaaaaaaa', title: null, url: 'https://www.youtube.com/watch?v=aaaaaaaaaaa' },
-      subscription: null, settings: null, autoCollection: null, actions: [collect], login: null, message: null, alternative: null,
+      actions: [collect], alternative: null,
+    };
+    const unsupported: UnsupportedUrlRecognition = {
+      status: 'unsupported', url: 'x', sourceType: null, message: '目前還不支援這個網站的網址。',
     };
     const answer = { input: 'youtu.be/aaaaaaaaaaa', recognition };
     expect(currentRecognition(answer, '  youtu.be/aaaaaaaaaaa ')).toEqual({ recognition, primary: collect });
     expect(currentRecognition(answer, 'youtu.be/bbbbbbbbbbb')).toBeNull();
     expect(currentRecognition(null, 'youtu.be/aaaaaaaaaaa')).toBeNull();
     expect(currentRecognition({ input: 'x', recognition: { ...recognition, actions: [] } }, 'x')).toEqual({ recognition: { ...recognition, actions: [] }, primary: null });
+    expect(currentRecognition({ input: 'x', recognition: unsupported }, 'x')).toEqual({ recognition: unsupported, primary: null });
   });
 });

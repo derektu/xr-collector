@@ -295,8 +295,8 @@ describe('submitting pages via POST /api/pages and opening documents (#401)', ()
   it('reports Vault readiness from GET /api/extension/check', async () => {
     const readyCheck = await w.send('GET', '/api/extension/check');
     expect(readyCheck.status).toBe(200);
-    expect(readyCheck.body).toMatchObject({ vaultReady: true });
-    expect(readyCheck.body.vaultMessage).toBeUndefined();
+    expect(readyCheck.body).toEqual({ appVersion: expect.any(String), vaultReady: true });
+    expect('vaultMessage' in readyCheck.body).toBe(false);
 
     const notReadyHost = await machine('pages-not-ready', root);
     await seed(notReadyHost.vault);
@@ -304,7 +304,8 @@ describe('submitting pages via POST /api/pages and opening documents (#401)', ()
     try {
       const check = await notReadyApp.send('GET', '/api/extension/check');
       expect(check.status).toBe(200);
-      expect(check.body).toMatchObject({
+      expect(check.body).toEqual({
+        appVersion: expect.any(String),
         vaultReady: false,
         vaultMessage: '尚未設定知識庫。',
       });

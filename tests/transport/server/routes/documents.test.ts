@@ -227,9 +227,11 @@ describe('documents HTTP contract', () => {
     };
 
     const app = await start('2026-10-15T01:00:00.000Z');
-    expect((await app.inject('/api/search/status')).json().status).toEqual({
+    const readyStatus = (await app.inject('/api/search/status')).json().status;
+    expect(readyStatus).toEqual({
       state: 'ready', indexedDocuments: 2, vaultDocuments: 2, lastRebuiltAt: '2026-10-15T01:00:00.000Z',
     });
+    expect('message' in readyStatus).toBe(false);
     await app.close();
 
     const restarted = await start('2026-10-15T02:00:00.000Z');

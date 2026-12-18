@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { AgentConnectionStatus } from '../../../src/shared/api/device-types.js';
 import { maskSecrets } from '../../../src/shared/lib/redact.js';
 
 const writeHook = vi.hoisted(() => ({ current: null as ((filePath: string, value: unknown, options?: { mode?: number }) => Promise<void>) | null }));
@@ -29,14 +30,26 @@ async function setup(version = '1.0.0') {
   const packageFolder = path.join(root, 'package');
   await shipVersion(packageFolder, version);
   const events: string[] = [];
-  let activeUrl: string | null = 'http://127.0.0.1:7222';
+  let agentStatus: AgentConnectionStatus = {
+    state: 'available',
+    activeUrl: 'http://127.0.0.1:7222',
+    activePort: 7222,
+    configured: { mode: 'auto' },
+    restartRequired: false,
+    message: 'AI 助理可從本機連線。',
+  };
   const options = {
     settingsFile: path.join(root, 'profile', 'extension-settings.json'), packageFolder,
     folder: path.join(root, 'profile', 'extension'),
-    agent: { status: () => ({ activeUrl }) as never },
+    agent: { status: () => agentStatus },
     event: (_severity: string, type: string) => { events.push(type); },
   };
-  return { root, options, events, open: () => openExtensionConnection(options), stopListener: () => { activeUrl = null; } };
+  return {
+    root, options, events, open: () => openExtensionConnection(options),
+    stopListener: () => {
+      agentStatus = { state: 'unavailable', configured: { mode: 'auto' }, restartRequired: false, message: 'AI 助理連線尚未啟動。' };
+    },
+  };
 }
 
 async function shipVersion(folder: string, version: string): Promise<void> {

@@ -91,11 +91,26 @@ class AgentConnectionService implements AgentConnectionHandle, AgentListenerCont
     this.event?.('error', 'device.agent_connection_unavailable', this.unavailableMessage, code);
   }
 
-  status(): AgentConnectionStatus { return {
-    state: this.server ? 'available' : 'unavailable', activeUrl: this.server?.url ?? null, activePort: this.server?.port ?? null,
-    configured: clonePort(this.configured), restartRequired: !samePort(this.configured, this.activeConfigured),
-    message: this.server ? 'AI 助理可從本機連線。' : this.unavailableMessage,
-  }; }
+  status(): AgentConnectionStatus {
+    const configured = clonePort(this.configured);
+    const restartRequired = !samePort(this.configured, this.activeConfigured);
+    if (this.server) {
+      return {
+        state: 'available',
+        activeUrl: this.server.url,
+        activePort: this.server.port,
+        configured,
+        restartRequired,
+        message: 'AI 助理可從本機連線。',
+      };
+    }
+    return {
+      state: 'unavailable',
+      configured,
+      restartRequired,
+      message: this.unavailableMessage,
+    };
+  }
   connection(): AgentConnection {
     if (!this.server) throw new CollectorError('agent_connection_unavailable', this.unavailableMessage);
     return { url: this.server.url, token: this.token };

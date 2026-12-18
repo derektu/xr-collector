@@ -61,7 +61,7 @@ describe('Agent authenticated HTTP access', () => {
   it('requires credentials on every route and permits existing business writes', async () => {
     const { documents, capture, jobs } = await fixture();
     const search = {
-      status: () => ({ state: 'ready' as const, indexedDocuments: 3, lastRebuiltAt: null, message: '' }),
+      status: () => ({ state: 'ready' as const, indexedDocuments: 3, lastRebuiltAt: null }),
       search: vi.fn(async () => ({ hits: [], total: 0, statusCounts: { draft: 0, published: 0 }, offset: 0, limit: 50 })),
       index: vi.fn(async () => undefined),
       remove: vi.fn(async () => undefined),
@@ -328,7 +328,10 @@ describe('Agent authenticated HTTP access', () => {
     await writeFile(settingsFile, JSON.stringify({ schemaVersion: 1, token: 'persistent-test-key', port: { mode: 'fixed', port: fixed } }));
     const access = await startAgentAccess({ sources: PRODUCT_SOURCES, documents, settingsFile, preferredPort: await freePort(), skillPath: path.resolve('skills/xr-collector-agent') });
     cleanup.push(() => access.close());
-    expect(access.status()).toMatchObject({ state: 'unavailable', activeUrl: null, configured: { mode: 'fixed', port: fixed } });
+    const unavailable = access.status();
+    expect(unavailable).toMatchObject({ state: 'unavailable', configured: { mode: 'fixed', port: fixed } });
+    expect('activeUrl' in unavailable).toBe(false);
+    expect('activePort' in unavailable).toBe(false);
     expect(() => access.connection()).toThrow('無法使用');
     await expect(access.resetKey()).rejects.toThrow('無法使用');
     expect(JSON.parse(await readFile(settingsFile, 'utf8')).token).toBe('persistent-test-key');
@@ -362,7 +365,10 @@ describe('Agent authenticated HTTP access', () => {
     expect((await ui.inject('/api/health')).statusCode).toBe(200);
     const status = await ui.inject('/api/device/agent');
     expect(status.statusCode).toBe(200);
-    expect(status.json().agent).toMatchObject({ state: 'unavailable', activeUrl: null, message: expect.stringContaining('無法讀取或保存') });
+    const agentStatus = status.json().agent;
+    expect(agentStatus).toMatchObject({ state: 'unavailable', message: expect.stringContaining('無法讀取或保存') });
+    expect('activeUrl' in agentStatus).toBe(false);
+    expect('activePort' in agentStatus).toBe(false);
     expect((await ui.inject('/api/documents')).json().total).toBe(3);
     expect((await ui.inject('/api/device/agent/connection')).statusCode).toBe(409);
     expect(existsSync(missingParent)).toBe(false);

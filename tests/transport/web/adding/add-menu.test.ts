@@ -1,7 +1,12 @@
 // Broken, the add menus list the wrong items, offline blocks writing a note or lets an address through, keyboard movement
 // fails, or the add dialog misses the offer to switch.
 import { describe, expect, it } from 'vitest';
-import type { UrlRecognition } from '../../../../src/shared/sources/source-info-types.js';
+import type {
+  SingleUrlRecognition,
+  SubscriptionUrlRecognition,
+  UnavailableUrlRecognition,
+  UnsupportedUrlRecognition,
+} from '../../../../src/shared/sources/source-info-types.js';
 import { SourceDeclarations } from '../../../../src/shared/sources/source-registry.js';
 import { SOURCE_DECLARATIONS } from '../../../../src/app/plugins/declarations.js';
 import {
@@ -21,10 +26,34 @@ import {
 } from '../../../../src/transport/web/adding/add-menu.js';
 import { PRODUCT_DECLARATIONS } from '../../../support/product-sources.js';
 
-function recognition(overrides: Partial<UrlRecognition>): UrlRecognition {
+function singleRecognition(overrides: Partial<SingleUrlRecognition> = {}): SingleUrlRecognition {
   return {
-    status: 'ready', sourceType: 'youtube', kind: null, kindLabel: null, url: 'https://www.youtube.com/@a', target: null,
-    subscription: null, settings: null, autoCollection: null, actions: [], login: null, message: null, alternative: null, ...overrides,
+    status: 'ready', capability: 'single', sourceType: 'youtube', kind: 'video', kindLabel: 'YouTube 影片',
+    url: 'https://www.youtube.com/watch?v=aaaaaaaaaaa',
+    target: { id: 'aaaaaaaaaaa', title: null, url: 'https://www.youtube.com/watch?v=aaaaaaaaaaa' },
+    actions: [], alternative: null, ...overrides,
+  };
+}
+
+function subscriptionRecognition(overrides: Partial<SubscriptionUrlRecognition> = {}): SubscriptionUrlRecognition {
+  return {
+    status: 'ready', capability: 'subscription', sourceType: 'youtube', kind: 'channel', kindLabel: 'YouTube 頻道',
+    url: 'https://www.youtube.com/@a', target: { id: 'UC1', title: '頻道 A', url: 'https://www.youtube.com/@a' },
+    subscription: null, settings: { intervalMinutes: 30, backfillDays: 30, backfillMaxItems: 10, documentStatus: 'published' },
+    autoCollection: true, actions: [], ...overrides,
+  };
+}
+
+function unavailableRecognition(overrides: Partial<UnavailableUrlRecognition> = {}): UnavailableUrlRecognition {
+  return {
+    status: 'unavailable', sourceType: 'youtube', kind: 'channel', kindLabel: 'YouTube 頻道',
+    url: 'https://www.youtube.com/@a', message: 'YouTube 暫時限制連線。', ...overrides,
+  };
+}
+
+function unsupportedRecognition(overrides: Partial<UnsupportedUrlRecognition> = {}): UnsupportedUrlRecognition {
+  return {
+    status: 'unsupported', sourceType: null, url: 'https://example.com/post', message: '目前還不支援這個網站的網址。', ...overrides,
   };
 }
 
@@ -77,8 +106,8 @@ describe('add menus (N75-T2)', () => {
 });
 
 describe('add dialog mismatch (N75-T3)', () => {
-  const channel = recognition({ kind: 'channel', kindLabel: 'YouTube 頻道' });
-  const video = recognition({ kind: 'video', kindLabel: 'YouTube 影片' });
+  const channel = subscriptionRecognition();
+  const video = singleRecognition();
 
   it('offers the other dialog when the address is of the other kind', () => {
     expect(addMismatch(PRODUCT_DECLARATIONS, 'url', channel)).toEqual({ message: '這是 YouTube 頻道，要改為訂閱嗎？', action: '改為訂閱', switchTo: 'youtube-channel' });
@@ -86,12 +115,12 @@ describe('add dialog mismatch (N75-T3)', () => {
   });
 
   it('offers the switch for a channel whose preview a YouTube cooldown made unavailable', () => {
-    const cooling = recognition({ status: 'unavailable', kind: 'channel', kindLabel: 'YouTube 頻道', message: 'YouTube 暫時限制連線。' });
+    const cooling = unavailableRecognition();
     expect(addMismatch(PRODUCT_DECLARATIONS, 'url', cooling)?.switchTo).toBe('youtube-channel');
   });
 
   it('offers no switch for an address its type found is no subscription target', () => {
-    const notFeed = recognition({ status: 'unsupported', sourceType: 'rss', kind: 'feed', kindLabel: 'RSS', message: '這個網址沒有 RSS feed。' });
+    const notFeed = unsupportedRecognition({ sourceType: 'rss', message: '這個網址沒有 RSS feed。' });
     expect(addMismatch(PRODUCT_DECLARATIONS, 'url', notFeed)).toBeNull();
     expect(isUnsupportedUrl(notFeed)).toBe(false);
   });
@@ -102,18 +131,18 @@ describe('add dialog mismatch (N75-T3)', () => {
   });
 
   it('reports an address no source type owns as unsupported, but not one its source type recognizes and refuses', () => {
-    const page = recognition({ status: 'unsupported', sourceType: null, url: 'https://example.com/post', message: '目前還不支援這個網站的網址。' });
+    const page = unsupportedRecognition();
     expect(addMismatch(PRODUCT_DECLARATIONS, 'url', page)).toBeNull();
     expect(isUnsupportedUrl(page)).toBe(true);
     expect(UNSUPPORTED_URL).toBe('目前還不支援這個網址。');
     expect(isUnsupportedUrl(video)).toBe(false);
-    expect(isUnsupportedUrl(recognition({ status: 'unsupported', sourceType: 'youtube', message: '不是有效的 YouTube 網址。' }))).toBe(false);
+    expect(isUnsupportedUrl(unsupportedRecognition({ sourceType: 'youtube', message: '不是有效的 YouTube 網址。' }))).toBe(false);
   });
 });
 
 describe('the subscription a page offers in the URL dialog', () => {
-  const page = recognition({
-    sourceType: 'web', kind: 'page', url: 'https://news.example/a',
+  const page = singleRecognition({
+    sourceType: 'web', kind: 'page', kindLabel: '網頁', url: 'https://news.example/a',
     alternative: { intent: 'subscribe', sourceType: 'rss', kind: 'feed', kindLabel: 'RSS' },
   });
 
@@ -124,7 +153,8 @@ describe('the subscription a page offers in the URL dialog', () => {
 
   it('offers nothing in a subscribe dialog or for a page that announces no feed', () => {
     expect(addAlternative('rss-feed', page)).toBeNull();
-    expect(addAlternative('url', recognition({ sourceType: 'web', kind: 'page' }))).toBeNull();
+    expect(addAlternative('url', singleRecognition({ sourceType: 'web', kind: 'page', kindLabel: '網頁' }))).toBeNull();
+    expect(addAlternative('url', subscriptionRecognition())).toBeNull();
   });
 
   it('asks the server for single items in the URL dialog and for subscriptions in a subscribe dialog', () => {

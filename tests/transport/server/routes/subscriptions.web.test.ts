@@ -10,7 +10,7 @@ import { fetchFeed, rssPlugin, subscriptionId } from '../../../../src/domain/sou
 import { fetchPage, webDefinition, webPlugin } from '../../../../src/domain/sources/web/server.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
 import type { SourcePlugin } from '../../../../src/shared/sources/source-contract.js';
-import type { UrlRecognition } from '../../../../src/shared/sources/source-info-types.js';
+import type { SingleUrlRecognition } from '../../../../src/shared/sources/source-info-types.js';
 import { createHttpApp } from '../../../../src/transport/server/app.js';
 import { itemPreviewer } from '../../../../src/domain/sources/item-preview.js';
 import { addMismatch } from '../../../../src/transport/web/adding/add-menu.js';
@@ -75,7 +75,7 @@ describe('adding a web page (#86)', () => {
   let w: Awaited<ReturnType<typeof world>>;
   let canonical: string;
   let key: string;
-  let page: UrlRecognition;
+  let page: SingleUrlRecognition;
   const pageReads = () => feeds.requests.get('/news/1') ?? 0;
 
   beforeAll(async () => {
@@ -98,16 +98,18 @@ describe('adding a web page (#86)', () => {
   it('hands an address to the type of the intent: the page to the web type when adding once, its feed to RSS when subscribing', async () => {
     page = await w.recognize(feeds.url('/news/1?utm_source=newsletter#top'), 'collect');
     expect(page).toMatchObject({
-      status: 'ready', sourceType: 'web', kind: 'page', url: canonical,
+      status: 'ready', capability: 'single', sourceType: 'web', kind: 'page', url: canonical,
       target: { id: key, title: '【合成】颱風過境', url: canonical },
       actions: [{ id: 'collect', primary: true, request: { method: 'POST', path: '/api/items', body: { url: canonical } } }],
       alternative: { intent: 'subscribe', sourceType: 'rss', kind: 'feed' },
     });
+    expect('settings' in page).toBe(false);
     expect(addMismatch(PRODUCT_DECLARATIONS, 'url', page)).toBeNull();
     expect(await w.recognize(feeds.url('/news/1'))).toMatchObject({ sourceType: 'web', target: { id: key } });
 
     const feed = await w.recognize(feeds.url('/feed.xml'), 'collect');
-    expect(feed).toMatchObject({ status: 'ready', sourceType: 'rss', kind: 'feed', target: { id: subscriptionId(feeds.url('/feed.xml')) } });
+    expect(feed).toMatchObject({ status: 'ready', capability: 'subscription', sourceType: 'rss', kind: 'feed', target: { id: subscriptionId(feeds.url('/feed.xml')) } });
+    expect('alternative' in feed).toBe(false);
     expect(addMismatch(PRODUCT_DECLARATIONS, 'url', feed)).toMatchObject({ switchTo: 'rss-feed' });
 
     expect(await w.recognize('https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'collect'))

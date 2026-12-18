@@ -2,8 +2,10 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_PENDING_REMOVALS } from '../../../src/domain/search/managed-transcript-search.js';
 import type { SavedDocument } from '../../../src/shared/documents/document-types.js';
+import type { TranscriptSearch } from '../../../src/shared/api/search-types.js';
 import {
   ManagedTranscriptSearch,
+  UnavailableTranscriptSearch,
   type SearchBackend,
   type SearchStateStore,
 } from '../../../src/domain/search/managed-transcript-search.js';
@@ -75,15 +77,21 @@ describe('ManagedTranscriptSearch', () => {
       { stateStore: store, now: () => new Date('2026-10-15T01:02:03.000Z') },
     );
 
+    const initial = search.status();
+    expect(initial).toEqual({ state: 'starting', indexedDocuments: 0, lastRebuiltAt: null });
+    expect('message' in initial).toBe(false);
+
     await search.start();
 
     expect(calls).toEqual({ clears: 1, upserts: [documents.map(({ id }) => id)] });
     expect(store.saved).toEqual(['2026-10-15T01:02:03.000Z']);
-    expect(search.status()).toEqual({
+    const ready = search.status();
+    expect(ready).toEqual({
       state: 'ready',
       indexedDocuments: 2,
       lastRebuiltAt: '2026-10-15T01:02:03.000Z',
     });
+    expect('message' in ready).toBe(false);
   });
 
   it('keeps a current index and reports the stored rebuild time after a restart', async () => {
@@ -115,7 +123,19 @@ describe('ManagedTranscriptSearch', () => {
       lastRebuiltAt: '2026-10-01T00:00:00.000Z',
       message: '無法重建搜尋索引。',
     });
-    await expect(search.search({ query: '字幕' })).rejects.toMatchObject({ code: 'search_unavailable' });
+    await expect(search.search({ query: '字幕' })).rejects.toMatchObject({ code: 'search_unavailable', message: '無法重建搜尋索引。' });
+  });
+
+  it('reports unavailable search with its reason and rejects operations with it', async () => {
+    const search: TranscriptSearch = new UnavailableTranscriptSearch('無法啟動搜尋引擎。');
+    expect(search.status()).toEqual({
+      state: 'unavailable',
+      indexedDocuments: 0,
+      lastRebuiltAt: null,
+      message: '無法啟動搜尋引擎。',
+    });
+    await expect(search.search({ query: '字幕' })).rejects.toMatchObject({ code: 'search_unavailable', message: '無法啟動搜尋引擎。' });
+    await expect(search.rebuild()).rejects.toMatchObject({ code: 'search_unavailable', message: '無法啟動搜尋引擎。' });
   });
 
   it('reads and sends a full rebuild in batches, so memory does not grow with the number of documents', async () => {
@@ -228,5 +248,42 @@ describe('removing deleted documents from search (A3)', () => {
     await search.start();
     expect(engine.calls.rebuilds).toBe(0);
     expect([...engine.held.keys()]).toEqual([documents[1]!.id]);
+  });
+
+  it('drops the error message when transitioning from error back to rebuilding, updating, and ready', async () => {
+    const engine = recordingBackend(documents);
+    let failSearch = true;
+    const backend: SearchBackend = {
+      ...engine.backend,
+      async search(query, excludeIds) {
+        if (failSearch) throw new Error('sqlite corrupt');
+        return engine.backend.search(query, excludeIds);
+      },
+    };
+    const transitions: ReturnType<ManagedTranscriptSearch['status']>[] = [];
+    const search = new ManagedTranscriptSearch(backend, documentSource(() => documents), recordingLog(), {
+      statusChanged: () => { transitions.push(search.status()); },
+    });
+    await search.start();
+
+    await expect(search.search({ query: '測試' })).rejects.toMatchObject({ code: 'search_unavailable' });
+    failSearch = false;
+    await search.rebuild();
+
+    failSearch = true;
+    await expect(search.search({ query: '測試' })).rejects.toMatchObject({ code: 'search_unavailable' });
+    failSearch = false;
+    await search.index(documents[0]!);
+
+    expect(transitions.some((status) => status.state === 'error')).toBe(true);
+    expect(transitions.some((status) => status.state === 'rebuilding')).toBe(true);
+    expect(transitions.some((status) => status.state === 'updating')).toBe(true);
+    for (const status of transitions) {
+      if (status.state === 'error' || status.state === 'unavailable') {
+        expect(typeof status.message).toBe('string');
+      } else {
+        expect('message' in status).toBe(false);
+      }
+    }
   });
 });

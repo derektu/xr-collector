@@ -42,8 +42,6 @@ export interface SourceTypeInfo {
 /** What the person means to do with an address: collect it once, or subscribe to it. */
 export type RecognitionIntent = 'collect' | 'subscribe';
 
-export type RecognitionStatus = 'ready' | 'login_required' | 'unsupported' | 'unavailable';
-
 export interface RecognitionAction {
   id: 'collect' | 'subscribe' | 'resume';
   label: string;
@@ -51,21 +49,84 @@ export interface RecognitionAction {
   request: { method: 'POST' | 'PATCH'; path: string; body: Record<string, unknown> };
 }
 
-export interface UrlRecognition {
-  status: RecognitionStatus;
-  sourceType: DocumentSourceType | null;
-  kind: string | null;
-  kindLabel: string | null;
-  /** The address the actions use; the input as given when nothing recognized it. */
+export interface RecognitionTarget {
+  id: string;
+  title: string | null;
   url: string;
-  target: { id: string; title: string | null; url: string } | null;
-  subscription: { id: string; enabled: boolean; settings: SubscriptionSettings } | null;
-  settings: SubscriptionSettings | null;
-  /** Whether automatic collection is on; null when the address is not a subscription. */
-  autoCollection: boolean | null;
-  actions: RecognitionAction[];
-  login: { sourceType: DocumentSourceType; label: string; message: string } | null;
-  message: string | null;
-  /** The kind that handles the same address with the other intent, when the address offers one; a page that announces a feed offers its site's subscription. */
-  alternative: { intent: RecognitionIntent; sourceType: DocumentSourceType; kind: string; kindLabel: string } | null;
 }
+
+export interface RecognitionAlternative {
+  intent: RecognitionIntent;
+  sourceType: DocumentSourceType;
+  kind: string;
+  kindLabel: string;
+}
+
+export interface RecognitionLogin {
+  sourceType: DocumentSourceType;
+  label: string;
+  message: string;
+}
+
+export interface RecognizedSubscription {
+  id: string;
+  enabled: boolean;
+  settings: SubscriptionSettings;
+}
+
+interface UrlRecognitionBase {
+  url: string;
+}
+
+export interface SingleUrlRecognition extends UrlRecognitionBase {
+  status: 'ready';
+  capability: 'single';
+  sourceType: DocumentSourceType;
+  kind: string;
+  kindLabel: string;
+  target: RecognitionTarget;
+  actions: RecognitionAction[];
+  /** The kind that handles the same address with the other intent, when the address offers one; a page that announces a feed offers its site's subscription. */
+  alternative: RecognitionAlternative | null;
+}
+
+export interface SubscriptionUrlRecognition extends UrlRecognitionBase {
+  status: 'ready';
+  capability: 'subscription';
+  sourceType: DocumentSourceType;
+  kind: string;
+  kindLabel: string;
+  target: RecognitionTarget;
+  subscription: RecognizedSubscription | null;
+  settings: SubscriptionSettings;
+  autoCollection: boolean;
+  actions: RecognitionAction[];
+}
+
+export interface LoginRequiredUrlRecognition extends UrlRecognitionBase {
+  status: 'login_required';
+  sourceType: DocumentSourceType;
+  login: RecognitionLogin;
+}
+
+export interface UnsupportedUrlRecognition extends UrlRecognitionBase {
+  status: 'unsupported';
+  sourceType: DocumentSourceType | null;
+  message: string;
+}
+
+export interface UnavailableUrlRecognition extends UrlRecognitionBase {
+  status: 'unavailable';
+  sourceType: DocumentSourceType;
+  kind: string;
+  kindLabel: string;
+  message: string;
+}
+
+/** What recognizing an address produced; `url` is the address the actions use, or the input as given when nothing recognized it. */
+export type UrlRecognition =
+  | SingleUrlRecognition
+  | SubscriptionUrlRecognition
+  | LoginRequiredUrlRecognition
+  | UnsupportedUrlRecognition
+  | UnavailableUrlRecognition;

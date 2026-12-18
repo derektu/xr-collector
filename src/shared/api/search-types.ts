@@ -20,18 +20,30 @@ export interface SearchResponse {
   limit: number;
 }
 
-export type SearchState = 'starting' | 'updating' | 'rebuilding' | 'ready' | 'error' | 'unavailable';
+export type SearchWorkingState = 'starting' | 'updating' | 'rebuilding' | 'ready';
 
-export interface SearchStatus {
-  state: SearchState;
+interface SearchStatusBase {
   indexedDocuments: number;
   lastRebuiltAt: string | null;
-  message?: string;
 }
 
-export interface SearchStatusReport extends SearchStatus {
-  vaultDocuments: number;
+export interface WorkingSearchStatus extends SearchStatusBase {
+  state: SearchWorkingState;
 }
+
+export interface ErrorSearchStatus extends SearchStatusBase {
+  state: 'error';
+  message: string;
+}
+
+export interface UnavailableSearchStatus extends SearchStatusBase {
+  state: 'unavailable';
+  message: string;
+}
+
+export type SearchStatus = WorkingSearchStatus | ErrorSearchStatus | UnavailableSearchStatus;
+
+export type SearchStatusReport = SearchStatus & { vaultDocuments: number };
 
 export interface TranscriptSearch {
   status(): SearchStatus;
