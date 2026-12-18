@@ -55,7 +55,12 @@ function harness() {
     now = target;
     await settle();
   };
-  return { options, advance, clock: () => now };
+  return {
+    options,
+    advance,
+    clock: () => now,
+    activeTimers: () => timers.filter((timer) => !timer.cancelled).length,
+  };
 }
 
 async function settle(): Promise<void> {
@@ -272,7 +277,7 @@ describe('cooldown after YouTube limits requests (P-T4)', () => {
     const h = harness();
     const first = await PacingGate.open(YOUTUBE_PACING, { ...h.options, statePath });
     const error = await first.run('background', async () => { throw limited(); }).catch((caught: unknown) => caught as CollectorError);
-    await first.flush();
+    await first.close();
     expect(JSON.parse(await readFile(statePath, 'utf8'))).toMatchObject({ cooldownUntil: error.retryAt, level: 1 });
 
     const reopened = await PacingGate.open(YOUTUBE_PACING, { ...h.options, statePath });
@@ -280,14 +285,85 @@ describe('cooldown after YouTube limits requests (P-T4)', () => {
     await h.advance(5 * MINUTE);
     expect(reopened.status().state).toBe('idle');
 
-    await Promise.all([first.flush(), reopened.flush()]);
+    await reopened.close();
     await writeFile(statePath, JSON.stringify({ cooldownUntil: new Date(h.clock() - 1).toISOString(), level: 3, lastLimitedAt: null }));
     const later = await PacingGate.open(YOUTUBE_PACING, { ...h.options, statePath });
     expect(later.status()).toEqual({ state: 'idle', level: 3, waitRangeMs: { min: 4_000, max: 12_000 } });
 
-    await Promise.all([reopened.flush(), later.flush()]);
+    await later.close();
     await writeFile(statePath, '{');
-    expect((await PacingGate.open(YOUTUBE_PACING, { ...h.options, statePath })).status()).toMatchObject({ state: 'idle', level: 0 });
+    const broken = await PacingGate.open(YOUTUBE_PACING, { ...h.options, statePath });
+    expect(broken.status()).toMatchObject({ state: 'idle', level: 0 });
+    await broken.close();
+  });
+
+  it('rejects non-finite level, non-object JSON and invalid lastLimitedAt when opening state', async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), 'xr-youtube-gate-invalid-'));
+    directories.push(directory);
+    const statePath = path.join(directory, 'youtube-pacing.json');
+    const h = harness();
+
+    await writeFile(statePath, '{"cooldownUntil":null,"level":1e309,"lastLimitedAt":"not-a-date"}');
+    const invalidFields = await PacingGate.open(YOUTUBE_PACING, { ...h.options, statePath });
+    expect(invalidFields.status()).toMatchObject({ state: 'idle', level: 0 });
+    const nextError = await invalidFields.run('background', async () => { throw limited(); }).catch((caught: unknown) => caught as CollectorError);
+    expect(invalidFields.status().level).toBe(1);
+    expect(Date.parse(nextError.retryAt!) - h.clock()).toBe(5 * MINUTE);
+    await invalidFields.close();
+
+    await writeFile(statePath, '[]');
+    const arrayJson = await PacingGate.open(YOUTUBE_PACING, { ...h.options, statePath });
+    expect(arrayJson.status()).toMatchObject({ state: 'idle', level: 0 });
+    await arrayJson.close();
+  });
+
+  it('does not deadlock when request throws synchronously, whether started immediately or after waiting', async () => {
+    const h = harness();
+    const gate = await PacingGate.open(YOUTUBE_PACING, h.options);
+    const syncError = new Error('sync boom');
+
+    await expect(gate.run('background', () => { throw syncError; })).rejects.toBe(syncError);
+    expect(gate.status().state).toBe('idle');
+
+    const queuedSync = gate.run('background', () => { throw new Error('queued sync boom'); });
+    const afterQueued = gate.run('background', async () => 'recovered');
+    await h.advance(30_000);
+    await expect(queuedSync).rejects.toThrow('queued sync boom');
+    await expect(afterQueued).resolves.toBe('recovered');
+    expect(gate.status().state).toBe('idle');
+    await gate.close();
+  });
+
+  it('cancels wait and cooldown timers on close, awaits pending writes, and cancels a wait timer when the last waiter aborts', async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), 'xr-youtube-gate-close-'));
+    directories.push(directory);
+    const statePath = path.join(directory, 'youtube-pacing.json');
+    const h = harness();
+    const gate = await PacingGate.open(YOUTUBE_PACING, { ...h.options, statePath });
+
+    await gate.run('background', async () => 'first');
+    const abort = new AbortController();
+    const aborted = gate.run('background', async () => 'aborted', abort.signal);
+    expect(h.activeTimers()).toBe(1);
+    abort.abort(new Error('cancelled'));
+    await expect(aborted).rejects.toThrow('cancelled');
+    expect(h.activeTimers()).toBe(0);
+
+    await h.advance(12_000);
+    await gate.run('background', async () => { throw limited(); }).catch(() => undefined);
+    expect(h.activeTimers()).toBe(1);
+    await gate.close();
+    expect(h.activeTimers()).toBe(0);
+    expect(JSON.parse(await readFile(statePath, 'utf8'))).toMatchObject({ level: 1 });
+
+    const waitingGate = await PacingGate.open(YOUTUBE_PACING, h.options);
+    await waitingGate.run('background', async () => 'done');
+    const queued = waitingGate.run('background', async () => 'queued');
+    expect(h.activeTimers()).toBe(1);
+    await waitingGate.close();
+    expect(h.activeTimers()).toBe(0);
+    await expect(queued).rejects.toMatchObject({ code: 'vault_busy' });
+    await expect(waitingGate.run('background', async () => 'after-close')).rejects.toMatchObject({ code: 'vault_busy' });
   });
 
   it('reads the acceptance override of the wait range', () => {
@@ -321,7 +397,7 @@ describe('a group without cooldowns (RSS)', () => {
     await h.advance(8_000);
     await expect(waiting).resolves.toBe('other feed');
     expect(events).toEqual([]);
-    await gate.flush();
+    await gate.close();
     expect(existsSync(statePath)).toBe(false);
   });
 });

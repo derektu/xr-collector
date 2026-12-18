@@ -1,6 +1,5 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import path from 'node:path';
-import { replaceFile } from '../../../shared/lib/json-file.js';
+import { readFile } from 'node:fs/promises';
+import { writeJsonFile } from '../../../shared/lib/json-file.js';
 import type { LogWriter } from '../../../shared/log/log-types.js';
 
 export type StoredTheme = 'system' | 'dark' | 'light';
@@ -29,10 +28,7 @@ export class FileThemePreference {
     this.pending = next;
     return next;
   }
-  private async writeNow(theme: StoredTheme): Promise<void> {
-    await mkdir(path.dirname(this.file), { recursive: true });
-    const temporary = `${this.file}.${process.pid}.tmp`;
-    await writeFile(temporary, `${JSON.stringify({ theme }, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-    await replaceFile(temporary, this.file);
+  private writeNow(theme: StoredTheme): Promise<void> {
+    return writeJsonFile(this.file, { theme }, { mode: 0o600 });
   }
 }

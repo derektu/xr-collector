@@ -1,4 +1,4 @@
-import { systemTimers } from '../../../shared/lib/time.js';
+import { systemTimers, type Timers } from '../../../shared/lib/time.js';
 
 const STARTUP_DELAY_MS = 30_000;
 const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1_000;
@@ -7,10 +7,14 @@ export interface UpdateCheckSchedulerOptions {
   check(): Promise<unknown>;
   lastAttemptAt(): string | null;
   available(): boolean;
+  timers?: Timers;
+  now?: () => number;
 }
 
 export function startUpdateCheckScheduler(options: UpdateCheckSchedulerOptions): { wake(): Promise<boolean>; stop(): void } {
-  const startedAt = Date.now();
+  const timers = options.timers ?? systemTimers;
+  const now = options.now ?? Date.now;
+  const startedAt = now();
   let stopped = false;
   let running: Promise<unknown> | null = null;
   let cancelTimer: (() => void) | null = null;
@@ -23,7 +27,7 @@ export function startUpdateCheckScheduler(options: UpdateCheckSchedulerOptions):
   };
   const arm = (delay: number, startup = false) => {
     cancelTimer?.();
-    cancelTimer = systemTimers.after(delay, () => {
+    cancelTimer = timers.after(delay, () => {
       cancelTimer = null;
       const lastAttempt = attemptTime();
       if (startup && (lastAttempt === null || lastAttempt < startedAt)) {
@@ -44,7 +48,7 @@ export function startUpdateCheckScheduler(options: UpdateCheckSchedulerOptions):
   const dueIn = () => {
     const value = attemptTime();
     if (value === null) return 0;
-    return Math.max(0, CHECK_INTERVAL_MS - (Date.now() - value));
+    return Math.max(0, CHECK_INTERVAL_MS - (now() - value));
   };
 
   arm(STARTUP_DELAY_MS, true);

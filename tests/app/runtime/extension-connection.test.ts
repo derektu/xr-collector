@@ -2,12 +2,26 @@
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { openExtensionConnection } from '../../../src/app/runtime/extension-connection.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { maskSecrets } from '../../../src/shared/lib/redact.js';
 
+const writeHook = vi.hoisted(() => ({ current: null as ((filePath: string, value: unknown, options?: { mode?: number }) => Promise<void>) | null }));
+vi.mock('../../../src/shared/lib/json-file.js', async (original) => {
+  const actual = await original<typeof import('../../../src/shared/lib/json-file.js')>();
+  return {
+    ...actual,
+    writeJsonFile: (filePath: string, value: unknown, options?: { mode?: number }) =>
+      writeHook.current ? writeHook.current(filePath, value, options) : actual.writeJsonFile(filePath, value, options),
+  };
+});
+
+const { openExtensionConnection } = await import('../../../src/app/runtime/extension-connection.js');
+
 const roots: string[] = [];
-afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
+afterEach(async () => {
+  writeHook.current = null;
+  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
+});
 
 async function setup(version = '1.0.0') {
   const root = await mkdtemp(path.join(tmpdir(), 'xr-extension-connection-'));
@@ -45,6 +59,33 @@ describe('the Extension connection', () => {
     const { open } = await setup();
     const after = (await (await open()).resetKey()).token;
     expect((await open()).connection().token).toBe(after);
+  });
+
+  it('persists the new key before authorizing it, so an in-flight or failed write never exposes an unsaved key', async () => {
+    const { open, events } = await setup();
+    const access = await open();
+    const original = access.connection().token;
+    let enteredWrite!: (candidateToken: string) => void;
+    const writeStarted = new Promise<string>((resolve) => { enteredWrite = resolve; });
+    let failWrite!: (error: Error) => void;
+    writeHook.current = (_filePath, value) => {
+      enteredWrite((value as { token: string }).token);
+      return new Promise<void>((_resolve, reject) => { failWrite = reject; });
+    };
+
+    const resetting = access.resetKey();
+    const candidate = await writeStarted;
+    expect(candidate).not.toBe(original);
+    expect(access.connection().token).toBe(original);
+    expect(access.authorize(`Bearer ${original}`)).toBe(true);
+    expect(access.authorize(`Bearer ${candidate}`)).toBe(false);
+
+    failWrite(new Error('disk full'));
+    await expect(resetting).rejects.toThrow('disk full');
+    expect(access.connection().token).toBe(original);
+    expect(access.authorize(`Bearer ${original}`)).toBe(true);
+    expect(access.authorize(`Bearer ${candidate}`)).toBe(false);
+    expect(events).toEqual([]);
   });
 
   it('replaces a settings file it cannot parse with a new key, as no earlier format is carried over', async () => {

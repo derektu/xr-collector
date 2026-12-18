@@ -120,7 +120,7 @@ afterEach(async () => {
   for (const running of processes.splice(0)) {
     await running.manager.close().catch(() => undefined);
     await running.records.close().catch(() => undefined);
-    await running.gate.flush();
+    await running.gate.close();
   }
   await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })));
 });
@@ -339,7 +339,7 @@ describe('cooldown across restarts (P-T6)', () => {
     first.source.failures.set('info:hhhhhhhhhhh', [limited()]);
     const job = await first.manager.submitItem('youtube', watchUrl('hhhhhhhhhhh'));
     await eventually(() => expect(first.manager.get(job.job.id).wait).toBeDefined());
-    await first.gate.flush();
+    await first.gate.close();
     await first.manager.close();
     await first.records.close();
 
@@ -361,7 +361,7 @@ describe('cooldown across restarts (P-T6)', () => {
     first.source.failures.set('info:iiiiiiiiiii', [limited()]);
     const job = await first.manager.submitItem('youtube', watchUrl('iiiiiiiiiii'));
     await eventually(() => expect(first.manager.get(job.job.id).wait).toBeDefined());
-    await first.gate.flush();
+    await first.gate.close();
     await first.manager.close();
     await first.records.close();
 

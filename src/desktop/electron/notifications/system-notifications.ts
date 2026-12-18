@@ -35,16 +35,40 @@ export class ElectronSystemNotifications implements SystemNotificationAdapter {
         ...(process.platform === 'win32' ? { toastXml: `<toast launch="${xml(LAUNCH_PREFIX + encodeURIComponent(JSON.stringify(target)))}"><visual><binding template="ToastGeneric"><text>${xml(title)}</text><text>${xml(body)}</text></binding></visual></toast>` } : {}),
       });
       if (process.platform !== 'win32') notification.on('click', () => this.activate(target));
-      this.live.set(event.id, notification);
-      this.observed?.({ id: event.id, title, content: body });
-      attemptDelivery(notification,
-        () => { this.state = { state: 'available', message: null }; },
-        (message) => { this.state = { state: 'failed', message }; });
+      const release = retainNotification(this.live, event.id, notification);
+      try {
+        this.observed?.({ id: event.id, title, content: body });
+        attemptDelivery(notification,
+          () => { this.state = { state: 'available', message: null }; },
+          (message) => { this.state = { state: 'failed', message }; });
+      } catch (error) {
+        release();
+        throw error;
+      }
     } catch (error) {
       this.state = { state: 'failed', message: error instanceof Error ? safeFailure(error.message) : '系統通知發送失敗。' };
       throw error;
     }
   }
+}
+
+interface LiveNotification {
+  once(event: 'close', listener: () => void): unknown;
+  once(event: 'failed', listener: () => void): unknown;
+  removeListener(event: 'close', listener: () => void): unknown;
+  removeListener(event: 'failed', listener: () => void): unknown;
+}
+
+function retainNotification<T extends LiveNotification>(live: Map<string, T>, id: string, notification: T): () => void {
+  live.set(id, notification);
+  const release = () => {
+    notification.removeListener('close', release);
+    notification.removeListener('failed', release);
+    if (live.get(id) === notification) live.delete(id);
+  };
+  notification.once('close', release);
+  notification.once('failed', release);
+  return release;
 }
 
 interface DeliveryNotification {

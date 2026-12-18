@@ -78,11 +78,9 @@ class ExtensionConnectionService implements ExtensionConnectionAccess {
   resetKey(): Promise<ExtensionConnection> {
     return this.serial(async () => {
       this.connection();
-      const previous = this.token;
       const token = newKey();
+      await this.save(token);
       this.useToken(token);
-      try { await this.save(token); }
-      catch (error) { this.token = previous; throw error; }
       this.options.event?.('warning', 'device.extension_key_reset', 'Extension 金鑰已重設，既有連線資料已失效。');
       return this.connection();
     });

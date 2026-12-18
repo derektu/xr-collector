@@ -66,6 +66,7 @@ export class MainWindow {
     const runtime = this.options.runtime();
     if (!runtime) throw new Error('Runtime must start before the window');
     const serverUrl = runtime.url;
+    const serverOrigin = new URL(serverUrl).origin;
     const window = this.options.createWindow({
       width: this.options.size.width,
       height: this.options.size.height,
@@ -95,7 +96,7 @@ export class MainWindow {
       return { action: 'deny' };
     });
     window.webContents.on('will-navigate', (event, url) => {
-      if (!url.startsWith(serverUrl)) event.preventDefault();
+      if (!isSameOrigin(url, serverOrigin)) event.preventDefault();
     });
     window.on('close', (event) => {
       if (this.options.quitting()) return;
@@ -156,5 +157,13 @@ export class MainWindow {
   destroy(): void {
     this.window?.destroy();
     this.window = null;
+  }
+}
+
+function isSameOrigin(url: string, expectedOrigin: string): boolean {
+  try {
+    return new URL(url).origin === expectedOrigin;
+  } catch {
+    return false;
   }
 }

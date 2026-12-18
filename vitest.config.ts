@@ -2,6 +2,7 @@ import { defineConfig } from 'vitest/config';
 
 export const ISOLATED_TESTS = [
   'tests/app/runtime/agent-connection.test.ts',
+  'tests/app/runtime/extension-connection.test.ts',
   'tests/desktop/electron/notifications/system-notifications.test.ts',
   'tests/desktop/electron/tray/tray.test.ts',
   'tests/domain/content/article.test.ts',

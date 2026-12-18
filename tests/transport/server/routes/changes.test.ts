@@ -90,6 +90,7 @@ class FakePacing implements Pacing {
   private readonly listeners = new Set<(event: PacingEvent) => void>();
   status() { return { state: 'idle' as const, level: 0, waitRangeMs: { min: 0, max: 0 } }; }
   subscribe(listener: (event: PacingEvent) => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
+  async close() {}
   emit(event: PacingEvent) { for (const listener of this.listeners) listener(event); }
 }
 

@@ -14,10 +14,11 @@ import { CloseHintRecord, hintStillRunning } from './tray/close-hint.js';
 import { FileThemePreference } from './window/theme-preference.js';
 import { AppTray } from './tray/tray.js';
 import { DesktopLoginStartup, type LoginItemAdapter } from './login-startup.js';
-import { desktopUpdater, type DesktopUpdater } from './updates/app-updater.js';
+import { desktopUpdater } from './updates/app-updater.js';
 import { startUpdateCheckScheduler } from './updates/update-check-scheduler.js';
 import { ElectronSystemNotifications } from './notifications/system-notifications.js';
 import { claimLaunch } from './desktop-launch.js';
+import { DesktopLifecycle } from './desktop-lifecycle.js';
 import { registerDesktopDialogs } from './window/desktop-dialogs.js';
 import { appIdOf, windowSize } from './desktop-environment.js';
 import { MainWindow } from './window/main-window.js';
@@ -26,16 +27,9 @@ import { exposeValidationControl } from './validation-control.js';
 import { watchSleep } from './sleep-watch.js';
 import { electronWorkerSpawner } from './file-worker-spawner.js';
 
-let runtime: CollectorServer | null = null;
-let tray: AppTray | null = null;
 let closeHint: CloseHintRecord | null = null;
 let updateService: UpdateService | null = null;
-let updateCheckScheduler: ReturnType<typeof startUpdateCheckScheduler> | null = null;
-let updater: DesktopUpdater | null = null;
-let installAfterQuit = false;
-let isQuitting = false;
 const collectionPause = new CollectionPause();
-let stopSleepWatch: (() => void) | null = null;
 
 const explicitProfile = process.env.XR_COLLECTOR_PROFILE;
 if (explicitProfile) app.setPath('userData', path.resolve(explicitProfile));
@@ -64,12 +58,12 @@ const mainWindow = new MainWindow({
   createWindow: (options) => new BrowserWindow(options),
   focusApp: () => app.focus({ steal: true }),
   openExternal: (url) => { void shell.openExternal(url); },
-  runtime: () => runtime && {
-    url: runtime.listeners.ui.url,
-    activeVaultId: () => runtime?.activeVaultId() ?? null,
+  runtime: () => lifecycle.runtime && {
+    url: lifecycle.runtime.listeners.ui.url,
+    activeVaultId: () => lifecycle.runtime?.activeVaultId() ?? null,
   },
-  quitting: () => isQuitting,
-  sessionEnded: () => { isQuitting = true; },
+  quitting: () => lifecycle.quitting,
+  sessionEnded: () => lifecycle.markQuitting(),
   closedByPerson: () => {
     if (!closeHint) return;
     void hintStillRunning({
@@ -84,6 +78,13 @@ const mainWindow = new MainWindow({
   },
 });
 
+const lifecycle: DesktopLifecycle<CollectorServer> = new DesktopLifecycle<CollectorServer>({
+  log,
+  mainWindow,
+  quit: () => app.quit(),
+  reopenAfterFailedInstall,
+});
+
 app.whenReady().then(async () => {
   const launch = claimLaunch({
     platform: process.platform,
@@ -93,7 +94,7 @@ app.whenReady().then(async () => {
     onSecondInstance: (listener) => app.on('second-instance', (_event, commandLine, _workingDirectory, data) => listener(commandLine, data)),
     onActivate: (listener) => app.on('activate', listener),
     quit: () => app.quit(),
-  }, () => mainWindow.show(), () => isQuitting);
+  }, () => mainWindow.show(), () => lifecycle.quitting);
   if (!launch) return;
   const { startedAtLogin } = launch;
   const loginItemAdapter: LoginItemAdapter = {
@@ -118,11 +119,11 @@ app.whenReady().then(async () => {
     showItemInFolder: (file) => shell.showItemInFolder(file),
     documents: app.getPath('documents'),
     exports,
-    vaultStatus: () => runtime?.transferStatus() ?? undefined,
+    vaultStatus: () => lifecycle.runtime?.transferStatus() ?? undefined,
   });
   // External: Electron's powerMonitor suspend and resume follow macOS's sleep and wake notifications, which
   // macOS does not post for dark wakes (Power Nap, maintenance wakes).
-  stopSleepWatch = watchSleep(powerMonitor, { asleep: pauseForSleep, awake: continueAfterSleep });
+  lifecycle.setSleepWatch(watchSleep(powerMonitor, { asleep: pauseForSleep, awake: continueAfterSleep }));
   const sources = await createSourcePlugins({
     profilePath: app.getPath('userData'),
     env: process.env,
@@ -131,12 +132,13 @@ app.whenReady().then(async () => {
     spawnWorker: electronWorkerSpawner,
   });
   const buildInfo = await loadBuildInfo({ packaged: app.isPackaged });
-  updater = desktopUpdater({
+  const updater = desktopUpdater({
     packaged: app.isPackaged,
     platform: process.platform,
     feedUrl: process.env.XR_COLLECTOR_UPDATE_BASE_URL,
     installFailed: (error) => { void reopenAfterFailedInstall(error); },
   });
+  lifecycle.setUpdater(updater);
   const startupUpdateEvents: Array<{ severity: 'info' | 'warning' | 'error'; type: EventType; message: string; code?: string }> = [];
   updateService = await UpdateService.open({
     updater,
@@ -144,15 +146,13 @@ app.whenReady().then(async () => {
     target: buildInfo.target,
     directory: path.join(app.getPath('userData'), 'updates'),
     event: (severity, type, message, code) => {
-      if (runtime) runtime.recordDeviceEvent(severity, type, message, code);
+      if (lifecycle.runtime) lifecycle.runtime.recordDeviceEvent(severity, type, message, code);
       else startupUpdateEvents.push({ severity, type, message, ...(code ? { code } : {}) });
     },
-    restartToInstall: () => {
-      installAfterQuit = true;
-      app.quit();
-    },
+    restartToInstall: () => lifecycle.requestInstallAfterQuit(),
   });
-  runtime = await startCollectorServer({
+  lifecycle.setUpdateService(updateService);
+  const startedRuntime = await startCollectorServer({
     buildInfo,
     log,
     profilePath: app.getPath('userData'),
@@ -185,19 +185,21 @@ app.whenReady().then(async () => {
     systemNotifications: new ElectronSystemNotifications((notification) => mainWindow.show({ notification }),
       validationControl ? (notification) => validationNotifications.push(notification) : undefined),
   });
-  for (const event of startupUpdateEvents) runtime.recordDeviceEvent(event.severity, event.type, event.message, event.code);
+  lifecycle.setRuntime(startedRuntime);
+  for (const event of startupUpdateEvents) startedRuntime.recordDeviceEvent(event.severity, event.type, event.message, event.code);
   mainWindow.runtimeStarted();
   await mainWindow.open(startedAtLogin);
   closeHint = new CloseHintRecord(path.join(app.getPath('userData'), 'tray.json'), log);
-  tray = new AppTray({
-    serverUrl: runtime.listeners.ui.url,
-    changes: runtime.changes,
+  const tray = new AppTray({
+    serverUrl: startedRuntime.listeners.ui.url,
+    changes: startedRuntime.changes,
     iconFolder: resources.trayIcons,
     show: (page) => mainWindow.show(page),
     quit: () => app.quit(),
     platform: process.platform,
     log,
   });
+  lifecycle.setTray(tray);
   if (validationControl) {
     exposeValidationControl({
       tray, window: mainWindow,
@@ -207,24 +209,13 @@ app.whenReady().then(async () => {
   }
   launch.startupFinished();
   if (updater.available) {
-    updateCheckScheduler = startUpdateCheckScheduler({
+    lifecycle.setUpdateCheckScheduler(startUpdateCheckScheduler({
       check: () => updateService?.check() ?? Promise.resolve(),
       lastAttemptAt: () => updateService?.status().lastCheckAttemptAt ?? null,
       available: () => updateService?.status().installerAvailable === true,
-    });
+    }));
   }
-}).catch(async (error: unknown) => {
-  log.write({ level: 'error', source: 'desktop', message: 'XR Collector failed to start', error });
-  try {
-    await updateService?.close();
-    await runtime?.close();
-    runtime = null;
-  } catch (cleanupError) {
-    log.write({ level: 'error', source: 'desktop', message: 'Unable to stop the failed startup', error: cleanupError });
-  }
-  await log.flushed();
-  app.quit();
-});
+}).catch((error: unknown) => lifecycle.failStartup(error));
 
 // External: Electron quits the app once every window has closed unless something listens for window-all-closed.
 // https://www.electronjs.org/docs/latest/api/app#event-window-all-closed
@@ -236,7 +227,7 @@ function pauseForSleep(): void {
 
 function continueAfterSleep(): void {
   collectionPause.set('sleep', false);
-  void updateCheckScheduler?.wake().catch((error: unknown) => log.write({ level: 'error', source: 'desktop', message: 'Unable to check for updates after wake', error }));
+  void lifecycle.updateCheckScheduler?.wake().catch((error: unknown) => log.write({ level: 'error', source: 'desktop', message: 'Unable to check for updates after wake', error }));
 }
 
 async function reopenAfterFailedInstall(error: unknown): Promise<void> {
@@ -246,34 +237,4 @@ async function reopenAfterFailedInstall(error: unknown): Promise<void> {
   app.exit(0);
 }
 
-app.on('before-quit', (event) => {
-  const activeRuntime = runtime;
-  if (!activeRuntime) return;
-  event.preventDefault();
-  isQuitting = true;
-  stopSleepWatch?.();
-  stopSleepWatch = null;
-  updateCheckScheduler?.stop();
-  updateCheckScheduler = null;
-  tray?.destroy();
-  tray = null;
-  mainWindow.destroy();
-  runtime = null;
-  void (async () => {
-    try {
-      await updateService?.close();
-      await activeRuntime.close();
-    } catch (error) {
-      log.write({ level: 'error', source: 'desktop', message: 'Unable to safely close before quitting', error });
-      if (installAfterQuit) {
-        await reopenAfterFailedInstall(error);
-        return;
-      }
-    }
-    await log.flushed();
-    // External: The NSIS installer that quitAndInstall starts ends every process running from the install folder, forcibly after about two seconds.
-    // https://github.com/electron-userland/electron-builder/blob/electron-builder%4026.15.3/packages/app-builder-lib/templates/nsis/include/allowOnlyOneInstallerInstance.nsh
-    if (installAfterQuit && updater) updater.quitAndInstall();
-    else app.quit();
-  })();
-});
+app.on('before-quit', (event) => lifecycle.beforeQuit(event));

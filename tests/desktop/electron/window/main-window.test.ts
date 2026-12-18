@@ -37,11 +37,14 @@ function windows() {
   const created: FakeWindow[] = [];
   class FakeWindow {
     readonly handlers = new Map<string, ((...args: unknown[]) => void)[]>();
+    readonly webContentsHandlers = new Map<string, ((...args: unknown[]) => void)[]>();
     readonly sent: unknown[] = [];
     shows = 0;
     readonly webContents = {
       setWindowOpenHandler: () => undefined,
-      on: () => undefined,
+      on: (event: string, listener: (...args: unknown[]) => void) => {
+        this.webContentsHandlers.set(event, [...(this.webContentsHandlers.get(event) ?? []), listener]);
+      },
       send: (_channel: string, value: unknown) => { this.sent.push(value); },
     };
     constructor(readonly options: BrowserWindowConstructorOptions) { created.push(this); }
@@ -197,5 +200,35 @@ describe('Electron main login-startup wiring', () => {
     await opening;
     expect(fakes.shows()).toBe(1);
     expect(window.shown).toBe(true);
+  });
+
+  it('allows same-origin navigation and prevents prefix-matching ports, foreign hosts and invalid URLs', async () => {
+    const fakes = windows();
+    const window = mainWindow(fakes, () => ({ url: 'http://127.0.0.1:7175', activeVaultId: () => 'vault-a' }));
+    const opening = window.open(false);
+    fakes.finishLoading();
+    await opening;
+    const [page] = fakes.created;
+    const navigate = (url: string) => {
+      let prevented = false;
+      const event = { preventDefault: () => { prevented = true; } };
+      for (const listener of page!.webContentsHandlers.get('will-navigate') ?? []) listener(event, url);
+      return prevented;
+    };
+
+    expect(navigate('http://127.0.0.1:7175/')).toBe(false);
+    expect(navigate('http://127.0.0.1:7175/documents?q=test')).toBe(false);
+
+    for (const url of [
+      'http://127.0.0.1:71750/',
+      'http://127.0.0.1:7175.evil.test/',
+      'http://127.0.0.1:7175@evil.test/',
+      'https://127.0.0.1:7175/',
+      'https://example.test/',
+      'javascript:alert(1)',
+      'not a url',
+    ]) {
+      expect(navigate(url), url).toBe(true);
+    }
   });
 });

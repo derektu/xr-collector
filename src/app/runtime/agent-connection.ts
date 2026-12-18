@@ -1,12 +1,12 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { buffer } from 'node:stream/consumers';
 import yazl from 'yazl';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import type { AgentConnection, AgentConnectionStatus, AgentPortSetting } from '../../shared/api/device-types.js';
 import type { EventType } from '../../shared/activity/event-catalog.js';
-import { replaceFile } from '../../shared/lib/json-file.js';
+import { writeJsonFile } from '../../shared/lib/json-file.js';
 import { protectSecret } from '../../shared/lib/redact.js';
 import { AGENT_PORT_RANGE } from './agent-connection-defaults.js';
 
@@ -103,6 +103,7 @@ class AgentConnectionService implements AgentConnectionHandle, AgentListenerCont
   configure(setting: AgentPortSetting): Promise<AgentConnectionStatus> {
     const validated = validatePortSetting(setting);
     return this.serial(async () => {
+      if (!this.token) throw new CollectorError('agent_connection_unavailable', this.unavailableMessage);
       await this.save({ schemaVersion: 1, token: this.token, port: validated });
       this.configured = clonePort(validated);
       this.event?.('info', 'device.agent_connection_configured', validated.mode === 'auto'
@@ -127,10 +128,8 @@ class AgentConnectionService implements AgentConnectionHandle, AgentListenerCont
   async close(): Promise<void> { await this.server?.close(); this.server = null; }
   fail(message: string): void { this.unavailableMessage = message; this.token = ''; }
   private serial<T>(work: () => Promise<T>): Promise<T> { const result = this.writes.then(work, work); this.writes = result.then(() => undefined, () => undefined); return result; }
-  private async save(settings: SavedAgentSettings): Promise<void> {
-    const temporary = `${this.settingsFile}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
-    try { await mkdir(path.dirname(this.settingsFile), { recursive: true }); await writeFile(temporary, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600, flag: 'wx' }); await replaceFile(temporary, this.settingsFile); }
-    catch (error) { await rm(temporary, { force: true }); throw error; }
+  private save(settings: SavedAgentSettings): Promise<void> {
+    return writeJsonFile(this.settingsFile, settings, { mode: 0o600 });
   }
 }
 

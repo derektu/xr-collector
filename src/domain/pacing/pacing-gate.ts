@@ -1,4 +1,5 @@
 import { readJsonFile, writeJsonFile } from '../../shared/lib/json-file.js';
+import { isRecord } from '../../shared/lib/records.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import type { PacingStatus } from '../../shared/jobs/job-types.js';
 import type { PacingDeclaration } from '../../shared/sources/source-contract.js';
@@ -15,6 +16,7 @@ export interface Pacing {
   readonly group: string;
   status(): PacingStatus;
   subscribe(listener: (event: PacingEvent) => void): () => void;
+  close(): Promise<void>;
 }
 
 interface WaitRange {
@@ -88,6 +90,7 @@ export class PacingGate implements Pacing {
   private readonly queue: Waiter[] = [];
   private readonly listeners = new Set<(event: PacingEvent) => void>();
   private active = false;
+  private closed = false;
   private lastEndedAt: number | null = null;
   private nextGapMs = 0;
   private cancelWaitTimer: (() => void) | null = null;
@@ -111,12 +114,12 @@ export class PacingGate implements Pacing {
     const gate = new PacingGate(declaration, options);
     if (gate.statePath) {
       try {
-        const value = await readJsonFile(gate.statePath) as Partial<StoredPacing> | undefined;
-        if (value && typeof value === 'object') {
+        const value = await readJsonFile(gate.statePath);
+        if (isRecord(value)) {
           gate.stored = {
             cooldownUntil: typeof value.cooldownUntil === 'string' && !Number.isNaN(Date.parse(value.cooldownUntil)) ? value.cooldownUntil : null,
-            level: typeof value.level === 'number' && value.level >= 0 ? Math.floor(value.level) : 0,
-            lastLimitedAt: typeof value.lastLimitedAt === 'string' ? value.lastLimitedAt : null,
+            level: typeof value.level === 'number' && Number.isFinite(value.level) && value.level >= 0 ? Math.floor(value.level) : 0,
+            lastLimitedAt: typeof value.lastLimitedAt === 'string' && !Number.isNaN(Date.parse(value.lastLimitedAt)) ? value.lastLimitedAt : null,
           };
         }
       } catch (error) {
@@ -141,6 +144,7 @@ export class PacingGate implements Pacing {
   }
 
   run<T>(priority: GatePriority, request: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (this.closed) return Promise.reject(this.closedError());
     if (signal?.aborted) return Promise.reject(signal.reason);
     const until = this.coolingUntil();
     if (until) return Promise.reject(this.limitedError(until));
@@ -152,7 +156,13 @@ export class PacingGate implements Pacing {
         onAbort: undefined,
         start: () => {
           this.active = true;
-          void request().then((value) => {
+          let result: Promise<T>;
+          try {
+            result = Promise.resolve(request());
+          } catch (error: unknown) {
+            result = Promise.reject(error);
+          }
+          void result.then((value) => {
             this.succeeded();
             this.ended();
             resolve(value);
@@ -184,7 +194,13 @@ export class PacingGate implements Pacing {
   }
 
   private pump(): void {
-    if (this.active || this.queue.length === 0) return;
+    if (this.closed) return;
+    if (this.queue.length === 0) {
+      this.cancelWaitTimer?.();
+      this.cancelWaitTimer = null;
+      return;
+    }
+    if (this.active) return;
     const until = this.coolingUntil();
     if (until) {
       for (const waiter of this.queue.splice(0)) this.drop(waiter, this.limitedError(until));
@@ -202,7 +218,8 @@ export class PacingGate implements Pacing {
     }
     this.cancelWaitTimer?.();
     this.cancelWaitTimer = null;
-    const waiter = this.queue.shift()!;
+    const waiter = this.queue.shift();
+    if (!waiter) return;
     if (waiter.onAbort) waiter.signal?.removeEventListener('abort', waiter.onAbort);
     waiter.start();
   }
@@ -255,6 +272,7 @@ export class PacingGate implements Pacing {
   private scheduleCooldownEnd(): void {
     this.cancelCooldownTimer?.();
     this.cancelCooldownTimer = null;
+    if (this.closed) return;
     const until = this.stored.cooldownUntil;
     if (!until) return;
     const remaining = Date.parse(until) - this.now().getTime();
@@ -289,7 +307,17 @@ export class PacingGate implements Pacing {
     });
   }
 
-  flush(): Promise<void> {
-    return this.writing;
+  private closedError(): CollectorError {
+    return new CollectorError('vault_busy', '服務正在停止。');
+  }
+
+  async close(): Promise<void> {
+    this.closed = true;
+    this.cancelWaitTimer?.();
+    this.cancelWaitTimer = null;
+    this.cancelCooldownTimer?.();
+    this.cancelCooldownTimer = null;
+    for (const waiter of this.queue.splice(0)) this.drop(waiter, this.closedError());
+    await this.writing;
   }
 }

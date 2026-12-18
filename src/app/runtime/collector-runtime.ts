@@ -25,7 +25,7 @@ import { openAgentConnection, type AgentConnectionHandle, type OpenedAgentConnec
 import { DEVELOPMENT_AGENT_PORT } from './agent-connection-defaults.js';
 import { openExtensionConnection, type ExtensionConnectionAccess } from './extension-connection.js';
 import { DeviceVaults, type DocumentService, type VaultOperations } from '../../domain/vault/index.js';
-import { forwarding, VaultWorkspace, type WorkspaceOptions } from './vault-workspace.js';
+import { VaultWorkspace, type WorkspaceOptions } from './vault-workspace.js';
 import type { Pacing } from '../../domain/pacing/index.js';
 import {
   itemPreviewer, providedFileCapturer, providedHtmlCapturer,
@@ -111,19 +111,10 @@ export class CollectorRuntime<L extends RuntimeListeners = RuntimeListeners> {
   readonly connectivity: Connectivity;
   readonly notifications: NotificationCenter;
   readonly changes: ChangeFeed;
-  private workspaceValue: VaultWorkspace | null;
-  private failure: { path: string; reason: string } | null;
-  private stateValue: CollectorRuntimeState;
-  private message: string;
-  private settingUp = false;
   private closing: Promise<void> | null = null;
 
   private constructor(
-    private readonly options: CollectorRuntimeOptions,
-    private readonly services: WorkspaceServices | null,
-    private readonly vaults: DeviceVaults,
-    instanceId: string,
-    initial: Opening,
+    private readonly state: RuntimeState,
     agentConnection: AgentConnectionHandle,
     listeners: L,
     private readonly records: JobRecords | null,
@@ -133,25 +124,22 @@ export class CollectorRuntime<L extends RuntimeListeners = RuntimeListeners> {
     changes: ChangeFeed,
     private readonly stopFollowing: () => void,
     private readonly providedFile: ProvidedFileCapturer | null,
+    private readonly pacing: readonly Pacing[],
   ) {
     this.changes = changes;
     this.pause = pause;
     this.connectivity = connectivity;
     this.notifications = notifications;
-    this.instanceId = instanceId;
-    this.profilePath = path.resolve(options.profilePath);
-    this.workspaceValue = initial.workspace;
-    this.failure = initial.failure;
+    this.instanceId = state.instanceId;
+    this.profilePath = state.profilePath;
     this.agentConnection = agentConnection;
     this.listeners = listeners;
-    this.stateValue = initial.workspace ? 'ready' : 'not_ready';
-    this.message = initial.workspace ? '服務已就緒。' : initial.message;
   }
 
-  activeVaultId(): string | null { return this.workspaceValue?.activeVaultId() ?? null; }
+  activeVaultId(): string | null { return this.state.activeVaultId(); }
 
   /** Null while no Vault is in use. */
-  transferStatus(): TransferStatus | null { return this.workspaceValue?.operations.status() ?? null; }
+  transferStatus(): TransferStatus | null { return this.state.transferStatus(); }
 
   recordDeviceEvent(severity: 'info' | 'warning' | 'error', eventType: EventType, message: string, errorCode?: string): void {
     recordDeviceEvent(this.records, severity, eventType, message, errorCode);
@@ -161,22 +149,11 @@ export class CollectorRuntime<L extends RuntimeListeners = RuntimeListeners> {
     if (options.workspace) options.sources.checkPlugins(options.workspace.plugins);
     const sources = options.sources;
     const instanceId = randomUUID();
+    const profilePath = path.resolve(options.profilePath);
+    const createdBy = options.createdBy ?? 'XR Collector';
     const vaults = new DeviceVaults({
-      profilePath: options.profilePath, sources, createdBy: options.createdBy ?? 'XR Collector', log: options.log,
+      profilePath: options.profilePath, sources, createdBy, log: options.log,
     });
-    let initial: Opening = { workspace: null, failure: null, message: NOT_SET_MESSAGE };
-    let agentConnection: OpenedAgentConnection | null = null;
-    let runtime: CollectorRuntime<L> | null = null;
-    const currentWorkspace = (): VaultWorkspace | null => runtime ? runtime.workspaceValue : initial.workspace;
-    const current = (): VaultWorkspace => {
-      const workspace = currentWorkspace();
-      if (!workspace) throw new CollectorError('vault_not_ready', runtime?.message ?? initial.message);
-      return workspace;
-    };
-    const runtimeStatus = (): CollectorRuntimeStatus => runtime?.status() ?? {
-      state: 'starting', instanceId, profilePath: path.resolve(options.profilePath),
-      vaultPath: initial.workspace?.operations.status().vaultPath ?? null, message: '服務啟動中。',
-    };
     const log = options.log;
     const changes = new ChangeFeed({ log });
     const records = options.workspace ? await openJobRecords(path.join(options.profilePath, 'jobs'), sources, { log, noteChange: changes.note }) : null;
@@ -186,9 +163,10 @@ export class CollectorRuntime<L extends RuntimeListeners = RuntimeListeners> {
     const pause = options.pause ?? new CollectionPause();
     const connectivity = new Connectivity({ ...options.connectivity, pause });
     const notifications = await NotificationCenter.open(options.profilePath, log, options.systemNotifications);
+    const pacing = options.workspace?.pacing ?? [];
     const following = [
       pause.subscribe(() => changes.note({ kind: 'connectivity' })),
-      ...(options.workspace?.pacing ?? []).map((gate) => gate.subscribe(() => changes.note({ kind: 'pacing', group: gate.group }))),
+      ...pacing.map((gate) => gate.subscribe(() => changes.note({ kind: 'pacing', group: gate.group }))),
       options.updates?.subscribe?.(() => changes.note({ kind: 'update' })) ?? (() => undefined),
     ];
     const stopFollowing = () => { for (const stop of following) stop(); };
@@ -199,25 +177,7 @@ export class CollectorRuntime<L extends RuntimeListeners = RuntimeListeners> {
         changes.note({ kind: 'notifications' });
       },
     } : null;
-    const activity: ActivityAccess | undefined = records ? {
-      query: (query) => records.views.query(query, currentWorkspace()?.activityScope() ?? { vaultPath: null }),
-      summary: (query) => records.views.summary(query, currentWorkspace()?.activityScope() ?? { vaultPath: null }),
-      group: (groupId, limit, cursor, severity) => records.views.group(groupId, currentWorkspace()?.activityScope() ?? { vaultPath: null }, limit, cursor, severity),
-      health: () => records.views.health(),
-    } : undefined;
     const providedFile = options.workspace ? providedFileCapturer(options.workspace.plugins) : null;
-    const services = options.workspace ? {
-      documents: forwarding(() => current().documents),
-      jobs: forwarding(() => current().jobs),
-      previewItem: itemPreviewer(options.workspace.plugins),
-      ...(providedFile ? { providedFile } : {}),
-      providedHtml: providedHtmlCapturer(options.workspace.plugins),
-      transfer: forwarding(() => current().operations),
-      subscriptions: forwarding(() => current().subscriptions),
-      schedule: forwarding(() => current().schedule),
-      search: forwarding<TranscriptSearch>(() => current().search),
-      ...(options.workspace.pacing ? { pacing: options.workspace.pacing } : {}),
-    } : {};
     const startupService = options.loginStartup;
     const loginStartup: LoginStartupAccess | undefined = startupService ? {
       status: () => startupService.status(),
@@ -235,43 +195,73 @@ export class CollectorRuntime<L extends RuntimeListeners = RuntimeListeners> {
         }
       },
     } : undefined;
-    const notificationState = async () => notifications.view(await currentWorkspace()?.notificationSubscriptions() ?? []);
-    const notificationAccess: NotificationAccess = {
-      read: notificationState,
-      update: async (enabled: boolean) => { await notifications.update(enabled); changes.note({ kind: 'notifications' }); return notificationState(); },
-    };
-    const shared = { ...services, sources, log, changes, notifications: notificationAccess, buildInfo: options.buildInfo ?? await loadBuildInfo(), connectivity,
-      ...(loginStartup ? { loginStartup } : {}), ...(options.updates ? { updates: options.updates } : {}) };
-    const vaultSetup: VaultSetup = {
-      status: () => runtime!.vaultStatus(),
-      inspect: (vaultPath) => vaults.inspect(vaultPath),
-      checkNew: (location, name) => runtime!.checkNew(location, name),
-      describePackage: (file) => vaults.describePackage(file),
-      setup: (request) => runtime!.setup(request),
-    };
-    const notReady = () => runtime ? (runtime.workspaceValue ? null : runtime.message) : initial.message;
     const agentSettings = {
       preferredPort: options.agentPort ?? DEVELOPMENT_AGENT_PORT, settingsFile: options.agentSettingsFile, skillPath: options.skillPath, event: deviceEvent,
     };
+    let agentConnection: OpenedAgentConnection | null = null;
+    let state: RuntimeState | null = null;
     try {
+      const buildInfo = options.buildInfo ?? await loadBuildInfo();
       agentConnection = await openAgentConnection(agentSettings);
       const extensionConnection = await openExtensionConnection({
         settingsFile: path.join(options.profilePath, 'extension-settings.json'), packageFolder: options.extensionPackage,
         folder: path.join(options.profilePath, 'extension'), agent: agentConnection.access, event: deviceEvent,
       });
-      if (workspaceServices) initial = await CollectorRuntime.openInitial(options, workspaceServices, vaults);
-      const listeners = await listen({
-        ...shared,
-        ...(activity ? { activity } : {}),
-        runtimeStatus, notReady, vaultSetup, agentConnection, extensionConnection,
+      const initial: Opening = workspaceServices
+        ? await CollectorRuntime.openInitial(options, workspaceServices, vaults)
+        : { workspace: null, failure: null, message: NOT_SET_MESSAGE };
+      state = new RuntimeState({
+        instanceId, profilePath, createdBy, vaults, services: workspaceServices, changes, initial,
+        ...(options.newVaultLocation ? { newVaultLocation: options.newVaultLocation } : {}),
       });
-      runtime = new CollectorRuntime(options, workspaceServices, vaults, instanceId, initial, agentConnection.access, listeners, records, pause, connectivity,
-        notifications, changes, stopFollowing, providedFile);
-      return runtime;
+      const activeState = state;
+      const current = () => activeState.requireWorkspace();
+      const activity: ActivityAccess | undefined = records ? {
+        query: (query) => records.views.query(query, activeState.workspace?.activityScope() ?? { vaultPath: null }),
+        summary: (query) => records.views.summary(query, activeState.workspace?.activityScope() ?? { vaultPath: null }),
+        group: (groupId, limit, cursor, severity) => records.views.group(groupId, activeState.workspace?.activityScope() ?? { vaultPath: null }, limit, cursor, severity),
+        health: () => records.views.health(),
+      } : undefined;
+      const services = options.workspace ? {
+        documents: forwarding(() => current().documents),
+        jobs: forwarding(() => current().jobs),
+        previewItem: itemPreviewer(options.workspace.plugins),
+        ...(providedFile ? { providedFile } : {}),
+        providedHtml: providedHtmlCapturer(options.workspace.plugins),
+        transfer: forwarding(() => current().operations),
+        subscriptions: forwarding(() => current().subscriptions),
+        schedule: forwarding(() => current().schedule),
+        search: forwarding<TranscriptSearch>(() => current().search),
+        ...(options.workspace.pacing ? { pacing: options.workspace.pacing } : {}),
+      } : {};
+      const notificationState = async () => notifications.view(await activeState.workspace?.notificationSubscriptions() ?? []);
+      const notificationAccess: NotificationAccess = {
+        read: notificationState,
+        update: async (enabled: boolean) => { await notifications.update(enabled); changes.note({ kind: 'notifications' }); return notificationState(); },
+      };
+      const vaultSetup: VaultSetup = {
+        status: () => activeState.vaultStatus(),
+        inspect: (vaultPath) => vaults.inspect(vaultPath),
+        checkNew: (location, name) => activeState.checkNew(location, name),
+        describePackage: (file) => vaults.describePackage(file),
+        setup: (request) => activeState.setup(request),
+      };
+      const listeners = await listen({
+        ...services, sources, log, changes, notifications: notificationAccess, buildInfo, connectivity,
+        ...(loginStartup ? { loginStartup } : {}), ...(options.updates ? { updates: options.updates } : {}),
+        ...(activity ? { activity } : {}),
+        runtimeStatus: () => activeState.status(),
+        notReady: () => activeState.notReady(),
+        vaultSetup, agentConnection, extensionConnection,
+      });
+      return new CollectorRuntime(activeState, agentConnection.access, listeners, records, pause, connectivity,
+        notifications, changes, stopFollowing, providedFile, pacing);
     } catch (error) {
+      state?.beginClose();
       await agentConnection?.access.close().catch(() => undefined);
-      await initial.workspace?.close().catch(() => undefined);
+      await state?.workspace?.close().catch(() => undefined);
       await providedFile?.close().catch(() => undefined);
+      await Promise.allSettled(pacing.map((gate) => gate.close()));
       await records?.close().catch(() => undefined);
       connectivity.close();
       stopFollowing();
@@ -300,8 +290,111 @@ export class CollectorRuntime<L extends RuntimeListeners = RuntimeListeners> {
     };
   }
 
+  checkNew(location: unknown, name: unknown): Promise<NewVaultCheck> { return this.state.checkNew(location, name); }
+
+  vaultStatus(): VaultSetupStatus { return this.state.vaultStatus(); }
+
+  setup(request: VaultSetupRequest): Promise<VaultSetupResult> { return this.state.setup(request); }
+
+  status(): CollectorRuntimeStatus { return this.state.status(); }
+
+  close(): Promise<void> {
+    if (this.closing) return this.closing;
+    this.state.beginClose();
+    this.closing = this.closeOnce();
+    return this.closing;
+  }
+
+  private async closeOnce(): Promise<void> {
+    this.connectivity.close();
+    this.stopFollowing();
+    const listeners = await Promise.allSettled([this.listeners.close()]);
+    const fileCloser = this.providedFile ? await Promise.allSettled([this.providedFile.close()]) : [];
+    const workspace = this.state.workspace ? await Promise.allSettled([this.state.workspace.close()]) : [];
+    const pacing = await Promise.allSettled(this.pacing.map((gate) => gate.close()));
+    const store = this.records ? await Promise.allSettled([this.records.close()]) : [];
+    const failed = [...listeners, ...fileCloser, ...workspace, ...pacing, ...store]
+      .find((result): result is PromiseRejectedResult => result.status === 'rejected');
+    if (!failed) {
+      this.state.finishClose();
+      return;
+    }
+    this.state.failClose(failed.reason);
+    throw failed.reason;
+  }
+}
+
+interface RuntimeStateOptions {
+  instanceId: string;
+  profilePath: string;
+  newVaultLocation?: string;
+  createdBy: string;
+  vaults: DeviceVaults;
+  services: WorkspaceServices | null;
+  changes: ChangeFeed;
+  initial: Opening;
+}
+
+class RuntimeState {
+  readonly instanceId: string;
+  readonly profilePath: string;
+  private readonly newVaultLocation: string | undefined;
+  private readonly createdBy: string;
+  private readonly vaults: DeviceVaults;
+  private readonly services: WorkspaceServices | null;
+  private readonly changes: ChangeFeed;
+  private workspaceValue: VaultWorkspace | null;
+  private failure: { path: string; reason: string } | null;
+  private stateValue: CollectorRuntimeState;
+  private message: string;
+  private settingUp = false;
+  private closingValue = false;
+
+  constructor(options: RuntimeStateOptions) {
+    this.instanceId = options.instanceId;
+    this.profilePath = options.profilePath;
+    this.newVaultLocation = options.newVaultLocation;
+    this.createdBy = options.createdBy;
+    this.vaults = options.vaults;
+    this.services = options.services;
+    this.changes = options.changes;
+    this.workspaceValue = options.initial.workspace;
+    this.failure = options.initial.failure;
+    this.stateValue = options.initial.workspace ? 'ready' : 'not_ready';
+    this.message = options.initial.workspace ? '服務已就緒。' : options.initial.message;
+  }
+
+  get workspace(): VaultWorkspace | null { return this.workspaceValue; }
+
+  beginClose(): void {
+    this.closingValue = true;
+    this.stateValue = 'stopping';
+    this.message = '服務停止中，正在完成已接受的操作。';
+  }
+
+  finishClose(): void {
+    this.stateValue = 'stopped';
+    this.message = '服務已停止。';
+  }
+
+  failClose(reason: unknown): void {
+    this.stateValue = 'unavailable';
+    this.message = reason instanceof Error ? reason.message : '服務停止失敗。';
+  }
+
+  requireWorkspace(): VaultWorkspace {
+    if (!this.workspaceValue) throw new CollectorError('vault_not_ready', this.message);
+    return this.workspaceValue;
+  }
+
+  notReady(): string | null { return this.workspaceValue ? null : this.message; }
+
+  activeVaultId(): string | null { return this.workspaceValue?.activeVaultId() ?? null; }
+
+  transferStatus(): TransferStatus | null { return this.workspaceValue?.operations.status() ?? null; }
+
   checkNew(location: unknown, name: unknown): Promise<NewVaultCheck> {
-    return this.vaults.checkNew(location, name, this.workspaceValue?.operations.status().vaultPath ?? null);
+    return this.vaults.checkNew(location, name, this.workspaceValue?.activeVaultPath() ?? null);
   }
 
   vaultStatus(): VaultSetupStatus {
@@ -309,7 +402,7 @@ export class CollectorRuntime<L extends RuntimeListeners = RuntimeListeners> {
     return {
       state: 'not_ready',
       newVault: {
-        location: this.options.newVaultLocation ?? path.join(homedir(), 'Documents'),
+        location: this.newVaultLocation ?? path.join(homedir(), 'Documents'),
         name: this.vaults.defaultName,
       },
       failure: this.failure,
@@ -317,7 +410,7 @@ export class CollectorRuntime<L extends RuntimeListeners = RuntimeListeners> {
   }
 
   private readyVaultStatus(workspace: VaultWorkspace): ReadyVaultSetupStatus {
-    const vaultPath = workspace.operations.status().vaultPath;
+    const vaultPath = workspace.activeVaultPath();
     return {
       state: 'ready',
       vaultPath,
@@ -330,7 +423,7 @@ export class CollectorRuntime<L extends RuntimeListeners = RuntimeListeners> {
 
   async setup(request: VaultSetupRequest): Promise<VaultSetupResult> {
     if (!this.services) throw new CollectorError('vault_not_ready', '此執行環境沒有提供 Vault 服務。');
-    if (this.closing) throw new CollectorError('vault_busy', '服務正在停止。');
+    if (this.closingValue) throw new CollectorError('vault_busy', '服務正在停止。');
     if (this.workspaceValue) {
       throw new CollectorError('vault_already_set', '已經有使用中的知識庫。要建立或開啟其他知識庫，請使用 POST /api/vault/create 或 POST /api/vault/open。');
     }
@@ -339,8 +432,12 @@ export class CollectorRuntime<L extends RuntimeListeners = RuntimeListeners> {
     try {
       const services = this.services;
       const { workspace, documentCount } = await this.vaults.setUp(request, (root) => VaultWorkspace.open({
-        ...services, root, selection: this.vaults.selection, createdBy: this.options.createdBy ?? 'XR Collector',
+        ...services, root, selection: this.vaults.selection, createdBy: this.createdBy,
       }));
+      if (this.closingValue) {
+        await workspace.close().catch(() => undefined);
+        throw new CollectorError('vault_busy', '服務正在停止。');
+      }
       this.workspaceValue = workspace;
       this.failure = null;
       this.stateValue = 'ready';
@@ -357,37 +454,20 @@ export class CollectorRuntime<L extends RuntimeListeners = RuntimeListeners> {
       state: this.stateValue,
       instanceId: this.instanceId,
       profilePath: this.profilePath,
-      vaultPath: this.workspaceValue?.operations.status().vaultPath ?? null,
+      vaultPath: this.workspaceValue?.activeVaultPath() ?? null,
       message: this.message,
     };
   }
+}
 
-  close(): Promise<void> {
-    if (this.closing) return this.closing;
-    this.stateValue = 'stopping';
-    this.message = '服務停止中，正在完成已接受的操作。';
-    this.closing = this.closeOnce();
-    return this.closing;
-  }
-
-  private async closeOnce(): Promise<void> {
-    this.connectivity.close();
-    this.stopFollowing();
-    const listeners = await Promise.allSettled([this.listeners.close()]);
-    const fileCloser = this.providedFile ? await Promise.allSettled([this.providedFile.close()]) : [];
-    const workspace = this.workspaceValue ? await Promise.allSettled([this.workspaceValue.close()]) : [];
-    const store = this.records ? await Promise.allSettled([this.records.close()]) : [];
-    const failed = [...listeners, ...fileCloser, ...workspace, ...store]
-      .find((result): result is PromiseRejectedResult => result.status === 'rejected');
-    if (!failed) {
-      this.stateValue = 'stopped';
-      this.message = '服務已停止。';
-      return;
-    }
-    this.stateValue = 'unavailable';
-    this.message = failed.reason instanceof Error ? failed.reason.message : '服務停止失敗。';
-    throw failed.reason;
-  }
+function forwarding<T extends object>(target: () => T): T {
+  return new Proxy({} as T, {
+    get(_object, key) {
+      const object = target();
+      const value: unknown = Reflect.get(object, key);
+      return typeof value === 'function' ? value.bind(object) : value;
+    },
+  });
 }
 
 type WorkspaceServices = VaultServiceOptions & Required<Pick<WorkspaceOptions, 'sources' | 'log' | 'jobStore' | 'pause' | 'connectivity' | 'noteChange' | 'onAutoPaused'>>;
