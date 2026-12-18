@@ -35,8 +35,9 @@ function records(jobs: JobStore, activity: ActivityLog): JobRecords {
     jobs, activity,
     views: new ActivityViews(activity, { sourceTitle: (id) => jobs.sourceTitle(id) }),
     close: async () => {
-      await activity.close();
-      await jobs.close();
+      const closed = await Promise.allSettled([activity.close(), jobs.close()]);
+      const failed = closed.find((result): result is PromiseRejectedResult => result.status === 'rejected');
+      if (failed) throw failed.reason;
     },
   };
 }

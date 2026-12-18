@@ -1,5 +1,6 @@
 // Broken, an Agent connection whose key cannot be saved still accepts requests, or a saved key that masking cannot find keeps the Agent from connecting.
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
@@ -40,8 +41,25 @@ describe('an Agent connection without settings', () => {
   });
 
   it('offers the listener once the settings are saved', async () => {
-    const opened = await open(path.join(await temp(), 'agent-settings.json'));
+    const settingsFile = path.join(await temp(), 'agent-settings.json');
+    const opened = await open(settingsFile);
     expect(opened.listener?.candidatePorts()).toContain(1);
     expect(opened.access.authorize(`Bearer ${KEY}`)).toBe(true);
+    await opened.access.configure({ mode: 'fixed', port: 7225 });
+    expect(JSON.parse(await readFile(settingsFile, 'utf8'))).toEqual({
+      schemaVersion: 1, token: KEY, port: { mode: 'fixed', port: 7225 },
+    });
+    if (process.platform !== 'win32') expect((await stat(settingsFile)).mode & 0o777).toBe(0o600);
+  });
+
+  it('refuses configure when settings failed to open, without writing an empty token file', async () => {
+    const root = await temp();
+    const settingsFile = path.join(root, 'agent-settings.json');
+    await mkdir(settingsFile);
+    const opened = await open(settingsFile);
+    await rm(settingsFile, { recursive: true });
+
+    await expect(opened.access.configure({ mode: 'fixed', port: 7225 })).rejects.toMatchObject({ code: 'agent_connection_unavailable' });
+    expect(existsSync(settingsFile)).toBe(false);
   });
 });

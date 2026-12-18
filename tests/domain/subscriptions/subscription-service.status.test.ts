@@ -40,6 +40,7 @@ class ScriptedPacing implements Pacing {
     this.listener = listener;
     return () => { this.listener = null; };
   }
+  async close(): Promise<void> {}
   limit(until: string): void {
     this.until = until;
     this.listener?.({ type: 'rate_limited', until, level: 1 });

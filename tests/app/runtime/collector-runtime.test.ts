@@ -559,6 +559,44 @@ describe('CollectorRuntime start and stop order', () => {
       'vault search closes',
     ]);
   });
+
+  it('serves vaultSetup and runtimeStatus during listen before CollectorRuntime.start resolves, and closes pacing gates on close', async () => {
+    const setup = await options({ capture: vi.fn() });
+    const { uiPort: _port, explicitVaultPath: _explicit, ...runtimeOptions } = setup.value;
+    const pacingClosed = vi.fn(async () => undefined);
+    runtimeOptions.workspace = {
+      ...runtimeOptions.workspace,
+      pacing: [{
+        group: 'youtube',
+        status: () => ({ state: 'idle', level: 0, waitRangeMs: { min: 0, max: 0 } }),
+        subscribe: () => () => undefined,
+        close: pacingClosed,
+      }],
+    };
+    let duringListenStatus: ReturnType<RuntimeServices['vaultSetup']['status']> | null = null;
+    let duringListenCheck: Awaited<ReturnType<RuntimeServices['vaultSetup']['checkNew']>> | null = null;
+    let duringListenSetup: Awaited<ReturnType<RuntimeServices['vaultSetup']['setup']>> | null = null;
+
+    const runtime = await CollectorRuntime.start(runtimeOptions, async (services: RuntimeServices) => {
+      duringListenStatus = services.vaultSetup.status();
+      duringListenCheck = await services.vaultSetup.checkNew(setup.root, 'early-vault');
+      expect(services.notReady()).not.toBeNull();
+      expect(services.runtimeStatus()).toMatchObject({ state: 'not_ready', vaultPath: null });
+      duringListenSetup = await services.vaultSetup.setup({ action: 'create', location: setup.root, name: 'early-vault' });
+      expect(services.notReady()).toBeNull();
+      expect(services.runtimeStatus()).toMatchObject({ state: 'ready', vaultPath: path.join(setup.root, 'early-vault') });
+      return { close: async () => undefined };
+    });
+
+    expect(duringListenStatus).toMatchObject({ state: 'not_ready', failure: null });
+    expect(duringListenCheck).toEqual({ path: path.join(setup.root, 'early-vault'), problem: null });
+    expect(duringListenSetup).toMatchObject({ vault: { state: 'ready', vaultPath: path.join(setup.root, 'early-vault') }, documentCount: 0 });
+    expect(runtime.status()).toMatchObject({ state: 'ready', vaultPath: path.join(setup.root, 'early-vault') });
+    expect(runtime.vaultStatus()).toMatchObject({ state: 'ready', vaultPath: path.join(setup.root, 'early-vault') });
+
+    await runtime.close();
+    expect(pacingClosed).toHaveBeenCalledOnce();
+  });
 });
 
 describe('CollectorRuntime Vault setup', () => {

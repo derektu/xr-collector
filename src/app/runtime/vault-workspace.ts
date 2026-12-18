@@ -65,24 +65,15 @@ export interface WorkspaceOptions {
   onAutoPaused?: (vaultId: string, sourceType: string, subscription: SubscriptionRecord) => void | Promise<void>;
 }
 
-export function forwarding<T extends object>(target: () => T): T {
-  return new Proxy({} as T, {
-    get(_object, key) {
-      const object = target();
-      const value: unknown = Reflect.get(object, key);
-      return typeof value === 'function' ? value.bind(object) : value;
-    },
-  });
-}
-
 export class VaultWorkspace {
   private current: Bundle;
   readonly operations: VaultOperations;
-  readonly documents = forwarding(() => this.current.documents);
-  readonly subscriptions = forwarding(() => this.current.subscriptions);
-  readonly jobs = forwarding(() => this.current.jobs);
-  readonly schedule = forwarding(() => this.current.schedule);
-  readonly search = forwarding<TranscriptSearch>(() => this.current.runtime.search);
+
+  get documents(): DocumentService { return this.current.documents; }
+  get subscriptions(): SubscriptionServices { return this.current.subscriptions; }
+  get jobs(): JobManager { return this.current.jobs; }
+  get schedule(): CollectionScheduler { return this.current.schedule; }
+  get search(): TranscriptSearch { return this.current.runtime.search; }
 
   private constructor(
     private readonly options: WorkspaceOptions,
@@ -116,6 +107,7 @@ export class VaultWorkspace {
     return rows;
   }
   activeVaultId(): string { return this.current.vault.vaultId; }
+  activeVaultPath(): string { return this.current.vault.root; }
 
   static async open(options: WorkspaceOptions): Promise<VaultWorkspace> {
     const jobStore = options.jobStore ?? JobStore.memory(options.sources, ActivityLog.memory({ log: options.log }), options.log);

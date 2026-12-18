@@ -10,7 +10,7 @@ lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](buildin
 
 | 規則 | 強制 |
 | --- | --- |
-| 領域模組維持單向依賴，不形成雙向循環；啟動組裝由底層到高層線性完成，不先建立轉接物件再回填實作，也不用延後賦值（`let x!: T`、`private x!: T`）或跨模組 `Proxy` 硬解循環。線性組裝範例見 `src/app/runtime/job-executors.ts` 的 `assembleJobManager` 與 `src/app/runtime/vault-workspace.ts` 的 `makeBundle`（同檔 `VaultWorkspace` 的 `forwarding()` 用於熱切換 Vault，非解除模組循環） | `tests/tooling/import-layers.test.ts`；lint（`xr-collector/no-definite-assignment`，`src/**`）；review |
+| 領域模組維持單向依賴，不形成雙向循環；啟動組裝由底層到高層線性完成，不先建立轉接物件再回填實作，也不用延後賦值（`let x!: T`、`private x!: T`）或跨模組 `Proxy` 硬解循環。線性組裝範例見 `src/app/runtime/job-executors.ts` 的 `assembleJobManager` 與 `src/app/runtime/vault-workspace.ts` 的 `makeBundle`（`src/app/runtime/collector-runtime.ts` 的 `forwarding()` 用於熱切換 Vault，非解除模組循環） | `tests/tooling/import-layers.test.ts`；lint（`xr-collector/no-definite-assignment`，`src/**`）；review |
 | 基礎設施與排程引擎只定義具體的執行器契約與單向事件，不持有來源 plugin 或儲存實作；核心邊界以個別模組的結構測試鎖死。範例：`JobRunner`／`JobExecutor`（`src/domain/jobs/`）、`ItemCapturer`（`src/domain/sources/item-capture.ts`） | `tests/tooling/jobs-boundary.test.ts`、`tests/tooling/vault-boundary.test.ts`（高風險模組各自設立）；review |
 | 依使用角色拆分服務並最小化公開介面，不把面向使用者／HTTP route 的操作與面向背景工作／事件記帳的協調混在同一類別。需要拆分或收斂的訊號：options 裡某群依賴只被少數方法使用、跨生命週期欄位混放，或同一類別同時承接同步互動與背景結案。範例：`SubscriptionService` 與 `SubscriptionJobCoordinator`（`src/domain/subscriptions/`） | review |
 | 路由與上層不手抄重複介面，直接以 `Omit`／`Pick` 從實作型別窄出視圖；公開方法必須有正式呼叫端。範例：`src/transport/server/routes/subscriptions.ts` 的 `SubscriptionServiceView` | review |
