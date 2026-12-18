@@ -97,7 +97,7 @@ describe('JobRunner', () => {
         const id = job.source.id!;
         captureOrder.push(id);
         await holds.hold(id);
-        return { kind: 'completed', result: { outcome: 'created', documentId: `doc:${id}`, saved: true, indexed: true } };
+        return { kind: 'completed', result: { outcome: 'created', documentId: `doc:${id}`, indexed: true } };
       },
     };
 
@@ -731,6 +731,40 @@ describe('JobRunner', () => {
       .filter((event) => event.jobId === submitted.job.id)
       .map((event) => event.eventType);
     expect(types.filter((type) => type === 'job.failed' || type === 'job.completed')).toEqual(['job.failed']);
+    await runner.close();
+  });
+
+  it('completes a parent check as skipped with its children\'s skipReason when every child is skipped', async () => {
+    const { runner } = makeRunner({
+      executors: new Map<string, JobExecutor>([
+        ['fake.parent', {
+          lane: 'discovery',
+          classifyFailure: () => 'skip',
+          async execute(_job, context) {
+            const items = context.enqueueChildren([
+              { kind: 'fake.item', source: { type: 'fake', id: 's1', url: 'https://example.test/s1', title: 'S1' } },
+              { kind: 'fake.item', source: { type: 'fake', id: 's2', url: 'https://example.test/s2', title: 'S2' } },
+            ], 'capture');
+            return { kind: 'waiting_children', items };
+          },
+        }],
+        ['fake.item', {
+          lane: 'capture',
+          classifyFailure: () => 'skip',
+          async execute() {
+            return { kind: 'skipped', reason: 'deleted' };
+          },
+        }],
+      ]),
+    });
+
+    const submitted = await runner.submit({
+      kind: 'fake.parent', type: 'fake',
+      source: { id: 'p-skip', url: 'https://example.test/p-skip', title: 'Parent' }, parentId: null,
+    });
+    const settled = await runner.whenSettled(submitted.job.id);
+    expect(settled.state).toBe('completed');
+    expect(settled.result).toStrictEqual({ outcome: 'skipped', skipReason: 'deleted' });
     await runner.close();
   });
 });

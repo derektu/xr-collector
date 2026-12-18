@@ -11,7 +11,7 @@ import { SubscriptionServices } from '../../../../src/domain/subscriptions/subsc
 import { JsonSubscriptionStore } from '../../../../src/domain/subscriptions/subscription-store.js';
 import { DocumentService } from '../../../../src/domain/vault/documents/document-service.js';
 import type { JobManager } from '../../../../src/domain/jobs/job-manager.js';
-import { createJobManager } from '../../../support/job-manager.js';
+import { createdSubscription, createJobManager } from '../../../support/job-manager.js';
 import { vaultEventRecorder } from '../../../../src/domain/activity/vault-events.js';
 import { memoryJobRecords } from '../../../../src/app/runtime/job-records.js';
 import { createHttpApp } from '../../../../src/transport/server/app.js';
@@ -75,7 +75,7 @@ async function world(options: { failDeleting?: (id: string) => boolean } = {}) {
   };
   const subscribe = async (name: string) => {
     const added = await jobs.whenSettled((await channels.add(`@${name}`)).job.id);
-    return jobs.whenSettled(added.result!.followUpJobId!);
+    return jobs.whenSettled(createdSubscription(added).followUpJobId);
   };
   const events = async () => (await records.views.query({ limit: 200 }, { vaultPath: root })).events;
   const close = async () => { await eventually(() => expect(jobs.isBusy()).toBe(false)); await agent.close(); };
@@ -99,7 +99,7 @@ describe('subscription requests in the list (N75-T6)', () => {
 
     release();
     const added = await w.jobs.whenSettled(accepted.job.id);
-    await w.jobs.whenSettled(added.result!.followUpJobId!);
+    await w.jobs.whenSettled(createdSubscription(added).followUpJobId);
     const listed = (await w.send('GET', '/api/subscriptions')).body;
     expect(listed.pending).toEqual([]);
     expect(listed.subscriptions.map((entry: { id: string }) => entry.id)).toEqual([alpha]);

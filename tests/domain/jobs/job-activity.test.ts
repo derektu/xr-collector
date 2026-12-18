@@ -33,11 +33,11 @@ describe('settledEvent severity', () => {
     ['a partial check is a warning', completed('check', { outcome: 'partial' }, { counts: { failed: 1 } }), 'warning'],
     ['a check with a failed item is a warning whatever its outcome', completed('check', { outcome: 'created' }, { counts: { created: 1, failed: 1 } }), 'warning'],
     ['a skipped check is debug, the pause or removal says it', completed('check', { outcome: 'skipped', skipReason: 'subscription_paused' }), 'debug'],
-    ['a subscription request is debug, the subscription event says it', completed('add', { outcome: 'created' }), 'debug'],
-    ['an item of a check is debug, the check sums it up', completed('item', { outcome: 'existing' }, { parentId: 'check' }), 'debug'],
-    ['a created item is debug, document.saved says it', completed('item', { outcome: 'created' }), 'debug'],
+    ['a subscription request is debug, the subscription event says it', completed('add', { outcome: 'created', subscriptionId: 'sub-1', followUpJobId: 'check-1' }), 'debug'],
+    ['an item of a check is debug, the check sums it up', completed('item', { outcome: 'existing', documentId: 'doc-1', indexed: true }, { parentId: 'check' }), 'debug'],
+    ['a created item is debug, document.saved says it', completed('item', { outcome: 'created', documentId: 'doc-1', indexed: true }), 'debug'],
     ['a skipped item is debug', completed('item', { outcome: 'skipped', skipReason: 'deleted' }), 'debug'],
-    ['an item that already existed is info, nothing else says it', completed('item', { outcome: 'existing' }), 'info'],
+    ['an item that already existed is info, nothing else says it', completed('item', { outcome: 'existing', documentId: 'doc-1', indexed: true }), 'info'],
   ])('%s', (_name, settled, severity) => {
     expect(settledEvent(settled)).toMatchObject({ eventType: 'job.completed', severity });
   });
@@ -51,12 +51,12 @@ describe('settledEvent severity', () => {
 describe('settledEvent message', () => {
   it.each<[string, SettledJob, string]>([
     ['a skipped job names why', completed('item', { outcome: 'skipped', skipReason: 'subscription_removed' }), '略過：訂閱已移除。'],
-    ['a skip without a reason is out of range', completed('check', { outcome: 'skipped' }), '略過：超出收集範圍。'],
-    ['a collected item', completed('item', { outcome: 'created' }), '收集完成。'],
-    ['an item that already existed', completed('item', { outcome: 'existing' }), '文件已存在。'],
-    ['an item whose index update failed', completed('item', { outcome: 'created', indexed: false }), '收集完成，搜尋更新失敗。'],
-    ['a new subscription', completed('add', { outcome: 'created' }), '已新增訂閱。'],
-    ['a subscription that already existed names the target', completed('add', { outcome: 'existing' }), '這個頻道已在訂閱清單中。'],
+    ['an out of range skip names its reason', completed('check', { outcome: 'skipped', skipReason: 'out_of_range' }), '略過：超出收集範圍。'],
+    ['a collected item', completed('item', { outcome: 'created', documentId: 'doc-1', indexed: true }), '收集完成。'],
+    ['an item that already existed', completed('item', { outcome: 'existing', documentId: 'doc-1', indexed: true }), '文件已存在。'],
+    ['an item whose index update failed', completed('item', { outcome: 'created', documentId: 'doc-1', indexed: false, indexMessage: '搜尋索引更新失敗。' }), '收集完成，搜尋更新失敗。'],
+    ['a new subscription', completed('add', { outcome: 'created', subscriptionId: 'sub-1', followUpJobId: 'check-1' }), '已新增訂閱。'],
+    ['a subscription that already existed names the target', completed('add', { outcome: 'existing', subscriptionId: 'sub-1' }), '這個頻道已在訂閱清單中。'],
     ['a check with nothing new names the item', completed('check', { outcome: 'empty' }), '收集完成，沒有新影片。'],
     ['a check counts each outcome in order', completed('check', { outcome: 'partial' }, { counts: { created: 2, existing: 1, skipped: 1, failed: 3 } }),
       '收集完成：新增 2 部影片・已存在 1 部影片・略過 1 部影片・失敗 3 部影片。'],
@@ -64,7 +64,7 @@ describe('settledEvent message', () => {
     ['a check without progress', completed('check', { outcome: 'created' }), '收集完成。'],
     ['a source type that is not assembled counts bare numbers', completed('check', { outcome: 'created' }, { counts: { created: 2 }, words: undefined }),
       '收集完成：新增 2。'],
-    ['a source type that is not assembled falls back to generic nouns', completed('add', { outcome: 'existing' }, { words: undefined }),
+    ['a source type that is not assembled falls back to generic nouns', completed('add', { outcome: 'existing', subscriptionId: 'sub-1' }, { words: undefined }),
       '這個訂閱已在訂閱清單中。'],
   ])('%s', (_name, settled, message) => {
     expect(settledEvent(settled).message).toBe(message);
@@ -83,7 +83,7 @@ describe('settledEvent check summary', () => {
   });
 
   it('sums up only checks', () => {
-    expect(settledEvent(completed('item', { outcome: 'created' })).check).toBeUndefined();
+    expect(settledEvent(completed('item', { outcome: 'created', documentId: 'doc-1', indexed: true })).check).toBeUndefined();
   });
 });
 

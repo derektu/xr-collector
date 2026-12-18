@@ -3,7 +3,7 @@ import { workStatus } from '../../shared/jobs/work-status.js';
 import type { SourceDeclarations } from '../../shared/sources/source-registry.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import type {
-  CollectionJob, JobOverview, JobOverviewEntry, JobPage, JobSummary, JobView, WorkStatus,
+  ActiveJobOverviewEntry, CollectionJob, FailedJobOverviewEntry, JobError, JobOverview, JobPage, JobSummary, JobView, WorkStatus,
 } from '../../shared/jobs/job-types.js';
 import type { JobListQuery } from '../../shared/api/api-routes.js';
 import { ACTIVE } from './check-items.js';
@@ -46,13 +46,13 @@ export function jobSummary(stored: readonly CollectionJob[], since: string): Job
 }
 
 export async function jobOverview(jobs: readonly JobView[], context: JobBoardContext): Promise<JobOverview> {
-  const running: JobOverviewEntry[] = [];
-  const queued: Array<{ entry: JobOverviewEntry; position: number }> = [];
+  const running: ActiveJobOverviewEntry[] = [];
+  const queued: Array<{ entry: ActiveJobOverviewEntry; position: number }> = [];
   for (const job of jobs) {
     const view = roleView(context.sources, job);
     if (!view || job.parentId !== null || (job.state !== 'queued' && job.state !== 'running')) continue;
     const status = workStatus(context.sources, job);
-    const entry = entryOf(job, view, status);
+    const entry = activeEntryOf(job, view, status);
     if (status.state === 'queued') queued.push({ entry, position: context.queueJoinOrder(job) ?? Number.MAX_SAFE_INTEGER });
     else running.push(entry);
   }
@@ -60,32 +60,40 @@ export async function jobOverview(jobs: readonly JobView[], context: JobBoardCon
   return {
     running,
     queued: queued.map(({ entry }) => entry),
-    failed: (await failedJobs(jobs, context)).map((job) => entryOf(job, roleView(context.sources, job)!, null)),
+    failed: await failedJobs(jobs, context),
   };
 }
 
-export async function failedJobs(jobs: readonly JobView[], context: Pick<JobBoardContext, 'sources' | 'now' | 'hasDocument'>): Promise<JobView[]> {
-  const newest = new Map<string, JobView>();
-  for (const job of jobs) {
-    const role = roleView(context.sources, job)?.role;
-    if (job.parentId !== null || (role !== 'item' && role !== 'add')) continue;
-    const key = jobKey(context.sources, job);
-    const current = newest.get(key);
-    if (!current || job.createdAt > current.createdAt) newest.set(key, job);
-  }
-  const bound = context.now.getTime() - FAILED_RETENTION_MS;
-  const failed: JobView[] = [];
-  for (const job of newest.values()) {
-    if (job.state !== 'failed' || job.retriedBy || job.dismissedAt) continue;
-    if (!job.finishedAt || new Date(job.finishedAt).getTime() < bound) continue;
-    const view = roleView(context.sources, job);
-    if (view?.role === 'item' && view.key && await context.hasDocument(view.type, view.key)) continue;
-    failed.push(job);
-  }
-  return failed.sort((left, right) => (right.finishedAt ?? '').localeCompare(left.finishedAt ?? ''));
+type FailedJob = JobView & { error: JobError; finishedAt: string };
+
+function isFailedJob(job: JobView): job is FailedJob {
+  return job.state === 'failed' && !job.retriedBy && !job.dismissedAt && job.error !== null && job.finishedAt !== null;
 }
 
-function entryOf(job: JobView, view: RoleView, status: WorkStatus | null): JobOverviewEntry {
+export async function failedJobs(
+  jobs: readonly JobView[],
+  context: Pick<JobBoardContext, 'sources' | 'now' | 'hasDocument'>,
+): Promise<FailedJobOverviewEntry[]> {
+  const newest = new Map<string, { job: JobView; view: RoleView }>();
+  for (const job of jobs) {
+    const view = roleView(context.sources, job);
+    if (job.parentId !== null || !view || (view.role !== 'item' && view.role !== 'add')) continue;
+    const key = jobKey(context.sources, job);
+    const current = newest.get(key);
+    if (!current || job.createdAt > current.job.createdAt) newest.set(key, { job, view });
+  }
+  const bound = context.now.getTime() - FAILED_RETENTION_MS;
+  const failed: FailedJobOverviewEntry[] = [];
+  for (const { job, view } of newest.values()) {
+    if (!isFailedJob(job)) continue;
+    if (new Date(job.finishedAt).getTime() < bound) continue;
+    if (view.role === 'item' && view.key && await context.hasDocument(view.type, view.key)) continue;
+    failed.push(failedEntryOf(job, view));
+  }
+  return failed.sort((left, right) => right.failedAt.localeCompare(left.failedAt));
+}
+
+function overviewBase(job: JobView, view: RoleView) {
   return {
     jobId: job.id,
     type: view.type,
@@ -93,9 +101,21 @@ function entryOf(job: JobView, view: RoleView, status: WorkStatus | null): JobOv
     title: job.source.title || null,
     url: job.source.url,
     publisher: view.role === 'item' ? view.publisher : null,
+  };
+}
+
+function activeEntryOf(job: JobView, view: RoleView, status: WorkStatus): ActiveJobOverviewEntry {
+  return {
+    ...overviewBase(job, view),
     progress: view.role === 'check' && view.progress ? { done: view.progress.done, total: view.progress.total } : null,
     status,
-    error: job.state === 'failed' ? job.error : null,
-    failedAt: job.state === 'failed' ? job.finishedAt : null,
+  };
+}
+
+function failedEntryOf(job: FailedJob, view: RoleView): FailedJobOverviewEntry {
+  return {
+    ...overviewBase(job, view),
+    error: job.error,
+    failedAt: job.finishedAt,
   };
 }

@@ -11,7 +11,7 @@ import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import type { CollectionJob } from '../../../src/shared/jobs/job-types.js';
 import type { SubscriptionRecord } from '../../../src/shared/subscriptions/subscription-types.js';
 import type { JobManager } from '../../../src/domain/jobs/job-manager.js';
-import { createJobManager } from '../../support/job-manager.js';
+import { createdSubscription, createJobManager } from '../../support/job-manager.js';
 import { vaultEventRecorder } from '../../../src/domain/activity/vault-events.js';
 import { openJobRecords } from '../../../src/app/runtime/job-records.js';
 import { PacingGate } from '../../../src/domain/pacing/pacing-gate.js';
@@ -142,7 +142,7 @@ async function world(options: { retry?: { maxAttempts: number; delaysMs: number[
     async subscribe(type: 'fake' | 'fake2', id: string, settings: Partial<FakeSettings> = {}): Promise<CollectionJob> {
       const added = await current.jobs.whenSettled((await current.services[type].add(feedUrl(type, id), settings)).job.id);
       expect(added.result).toMatchObject({ outcome: 'created' });
-      return current.jobs.whenSettled(added.result!.followUpJobId!);
+      return current.jobs.whenSettled(createdSubscription(added).followUpJobId);
     },
     async subscription(type: 'fake' | 'fake2', id: string): Promise<SubscriptionRecord | undefined> {
       return (await current.stores[type].list()).find((record) => record.id === id);
@@ -540,23 +540,24 @@ describe('failed items of a type the core does not name (N69-T5–T7)', () => {
     w.sources.fake.addFeed('busy', w.clock.now, [1, 2, 3]);
     w.sources.fake.held.add('busy-00');
     const subscribed = await w.service('fake').add(feedUrl('fake', 'busy'));
-    const check = (await w.jobs.whenSettled(subscribed.job.id)).result!.followUpJobId!;
+    const check = createdSubscription(await w.jobs.whenSettled(subscribed.job.id)).followUpJobId;
     await w.sources.fake.holds.reach(['busy-00']);
     const named = await w.jobs.submitItem('fake', itemUrl('fake', 'single-1'));
     w.sources.fake.fail('gone-1', failure('video_unavailable'));
     const failedOne = await w.jobs.submitItem('fake', itemUrl('fake', 'gone-1'));
 
     let overview = await w.jobs.overview();
-    expect(overview.running.map((entry) => [entry.jobId, entry.role, entry.status?.state])).toEqual(expect.arrayContaining([
+    expect(overview.running.map((entry) => [entry.jobId, entry.role, entry.status.state])).toEqual(expect.arrayContaining([
       [check, 'check', 'downloading'], [retrying.job.id, 'item', 'retrying'],
     ]));
     expect(overview.running).toHaveLength(2);
     expect(overview.running.find((entry) => entry.jobId === check)).toMatchObject({ title: 'fake 動態 busy', progress: { done: 0, total: 3 } });
-    expect(overview.queued.map((entry) => [entry.jobId, entry.role, entry.title, entry.status?.state])).toEqual([
+    expect(overview.queued.map((entry) => [entry.jobId, entry.role, entry.title, entry.status.state])).toEqual([
       [named.job.id, 'item', null, 'queued'], [failedOne.job.id, 'item', null, 'queued'],
     ]);
-    expect(overview.running.find((entry) => entry.jobId === retrying.job.id)).toMatchObject({
-      url: itemUrl('fake2', 'retry-1'), status: { cause: { reason: 'failed', error: { code: 'network_error' }, attempt: 2, maxAttempts: 3 } }, error: null,
+    const retryingEntry = overview.running.find((entry) => entry.jobId === retrying.job.id);
+    expect(retryingEntry).toMatchObject({
+      url: itemUrl('fake2', 'retry-1'), status: { cause: { reason: 'failed', error: { code: 'network_error' }, attempt: 2, maxAttempts: 3 } },
     });
     expect(overview.failed).toEqual([]);
 

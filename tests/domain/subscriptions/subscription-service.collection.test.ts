@@ -11,7 +11,7 @@ import { DocumentService } from '../../../src/domain/vault/documents/document-se
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import type { CollectionJob } from '../../../src/shared/jobs/job-types.js';
 import type { JobManager } from '../../../src/domain/jobs/job-manager.js';
-import { createJobManager } from '../../support/job-manager.js';
+import { createdSubscription, createJobManager } from '../../support/job-manager.js';
 import { vaultEventRecorder } from '../../../src/domain/activity/vault-events.js';
 import { memoryJobRecords, openJobRecords } from '../../../src/app/runtime/job-records.js';
 import { MemoryDocuments, SyntheticYouTube, syntheticChannelId } from '../../support/synthetic-youtube.js';
@@ -97,7 +97,7 @@ type World = Awaited<ReturnType<typeof world>>;
 async function subscribe(w: World, name: string): Promise<CollectionJob> {
   const added = await w.jobs.whenSettled((await w.channels.add(`@${name}`, { ...w.policy })).job.id);
   expect(added.result).toMatchObject({ outcome: 'created' });
-  return w.jobs.whenSettled(added.result!.followUpJobId!);
+  return w.jobs.whenSettled(createdSubscription(added).followUpJobId);
 }
 
 async function settleAll(w: World, submissions: { job: CollectionJob }[]): Promise<CollectionJob[]> {
@@ -236,7 +236,7 @@ describe('full queue', () => {
     const id = w.source.addChannel('crowded');
     const ids = w.source.publish(id, 'q', w.clock.now, [1, 2, 3, 4, 5]);
     w.source.holdCaptures = true;
-    const first = w.jobs.whenSettled((await w.jobs.whenSettled((await w.channels.add('@crowded')).job.id)).result!.followUpJobId!);
+    const first = w.jobs.whenSettled(createdSubscription(await w.jobs.whenSettled((await w.channels.add('@crowded')).job.id)).followUpJobId);
     await w.source.holds.reach([ids[0]!]);
     w.source.holdCaptures = false;
     for (const video of w.source.holds.running()) w.source.release(video);
@@ -329,7 +329,7 @@ describe('settings when discovery starts (S-T7, A3)', () => {
     const id = w.source.addChannel('chosen');
     w.source.publish(id, 'c', w.clock.now, Array.from({ length: 8 }, (_, index) => 1 + 3 * index));
     const added = await w.jobs.whenSettled((await w.channels.add('@chosen', { intervalMinutes: 60, backfillDays: 14, backfillMaxItems: 5, documentStatus: 'published' })).job.id);
-    const first = await w.jobs.whenSettled(added.result!.followUpJobId!);
+    const first = await w.jobs.whenSettled(createdSubscription(added).followUpJobId);
     expect(first.scope).toEqual({ trigger: 'subscribe' });
     expect(first.progress).toMatchObject({ total: 5 });
     expect(w.jobs.get(first.items![0]!.jobId!).publishedNotBefore).toBe('2026-10-01T04:00:00.000Z');
@@ -371,7 +371,7 @@ describe('pause, resume and remove (S-T8, S-T9)', () => {
     const ids = w.source.publish(id, 'p', w.clock.now, [1, 2, 3]);
     w.source.holdCaptures = true;
     const added = await w.jobs.whenSettled((await w.channels.add('@pausing')).job.id);
-    const jobId = added.result!.followUpJobId!;
+    const jobId = createdSubscription(added).followUpJobId;
     await w.source.holds.reach([ids[0]!]);
 
     await w.channels.setEnabled(id, false);
@@ -409,7 +409,7 @@ describe('pause, resume and remove (S-T8, S-T9)', () => {
     const ids = w.source.publish(id, 'u', w.clock.now, [1, 2, 3, 4]);
     w.source.holdCaptures = true;
     const added = await w.jobs.whenSettled((await w.channels.add('@quick')).job.id);
-    const oldJobId = added.result!.followUpJobId!;
+    const oldJobId = createdSubscription(added).followUpJobId;
     await w.source.holds.reach([ids[0]!]);
 
     await w.channels.setEnabled(id, false);
@@ -432,17 +432,18 @@ describe('pause, resume and remove (S-T8, S-T9)', () => {
     const ids = w.source.publish(id, 'y', w.clock.now, [1, 2, 3]);
     w.source.holdCaptures = true;
     const added = await w.jobs.whenSettled((await w.channels.add('@again2')).job.id);
-    const oldJobId = added.result!.followUpJobId!;
+    const oldJobId = createdSubscription(added).followUpJobId;
     await w.source.holds.reach([ids[0]!]);
 
     await w.channels.remove(id);
     const again = await w.jobs.whenSettled((await w.channels.add('@again2')).job.id);
     expect(again.result).toMatchObject({ outcome: 'created' });
-    expect(again.result!.followUpJobId).not.toBe(oldJobId);
+    const againFollowUp = createdSubscription(again).followUpJobId;
+    expect(againFollowUp).not.toBe(oldJobId);
 
     w.source.holdCaptures = false;
     w.source.release(ids[0]!);
-    const first = await w.jobs.whenSettled(again.result!.followUpJobId!);
+    const first = await w.jobs.whenSettled(againFollowUp);
     expect(first).toMatchObject({ scope: { trigger: 'subscribe' } });
     await eventually(() => expect(w.jobs.isBusy()).toBe(false));
     expect(collectedIds(w)).toEqual([...ids].sort());
@@ -482,7 +483,7 @@ describe('pause, resume and remove (S-T8, S-T9)', () => {
 
     expect(await w.channels.remove(id)).toEqual({ documentsKept: 1, documentsDeleted: 0, documentsFailed: 0 });
     w.source.release(ids[1]!);
-    const removed = await w.jobs.whenSettled(added.result!.followUpJobId!);
+    const removed = await w.jobs.whenSettled(createdSubscription(added).followUpJobId);
     expect(removed.items!.map((item) => item.skipReason ?? item.outcome)).toEqual(['created', 'subscription_removed', 'subscription_removed']);
     expect(collectedIds(w)).toEqual([ids[0]]);
     expect(await w.channelStore.list()).toEqual([]);

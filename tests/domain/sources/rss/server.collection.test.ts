@@ -1,5 +1,6 @@
 // Broken, RSS subscriptions do not check, remove or exchange as they do in the product.
 import { everyDocument, memoryCatalogVault } from '../../../support/document-vault-stubs.js';
+import { createdSubscription } from '../../../support/job-manager.js';
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -61,7 +62,7 @@ async function subscribe(workspace: VaultWorkspace, url: string) {
   const service = workspace.subscriptions.of('rss')!;
   const added = await workspace.jobs.whenSettled((await service.add(url)).job.id);
   expect(added).toMatchObject({ state: 'completed', result: { outcome: 'created' } });
-  return workspace.jobs.whenSettled(added.result!.followUpJobId!);
+  return workspace.jobs.whenSettled(createdSubscription(added).followUpJobId);
 }
 
 describe('subscribing to a feed through the core (R11-T5)', () => {

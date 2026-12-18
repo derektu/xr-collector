@@ -30,8 +30,14 @@ export type ItemCaptureOutcome =
     kind: 'captured';
     outcome: 'created' | 'existing';
     document: SavedDocument;
-    indexed: boolean;
-    indexMessage?: string;
+    indexed: true;
+  }
+  | {
+    kind: 'captured';
+    outcome: 'created' | 'existing';
+    document: SavedDocument;
+    indexed: false;
+    indexMessage: string;
   }
   | {
     kind: 'skipped';
@@ -75,15 +81,18 @@ export class ItemCapturer {
       }
       await options.beforeIndex?.(document);
       const index = await this.documents.index(document);
-      if (index.deleted) {
+      if (index.indexed) {
+        return { kind: 'captured', outcome, document, indexed: true };
+      }
+      if ('deleted' in index) {
         return { kind: 'skipped', reason: 'deleted' };
       }
       return {
         kind: 'captured',
         outcome,
         document,
-        indexed: index.indexed,
-        ...(index.message ? { indexMessage: index.message } : {}),
+        indexed: false,
+        indexMessage: index.message,
       };
     } catch (error) {
       if (error instanceof CollectorError && error.code === 'out_of_range') {

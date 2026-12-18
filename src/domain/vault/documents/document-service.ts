@@ -109,7 +109,8 @@ export class DocumentService implements DocumentCollector {
     status: DocumentStatus = 'published',
     options: { detail?: string } = {},
   ): Promise<
-    | { outcome: 'created'; document: SavedDocument; indexed: boolean; indexMessage?: string }
+    | { outcome: 'created'; document: SavedDocument; indexed: true }
+    | { outcome: 'created'; document: SavedDocument; indexed: false; indexMessage: string }
     | { outcome: 'existing'; document: SavedDocument; indexed: true }
   > {
     const id = documentId({ sourceType: captured.sourceType, sourceId: captured.key });
@@ -128,22 +129,27 @@ export class DocumentService implements DocumentCollector {
         message: '文件已保存。',
       });
       const index = await this.indexDocument(document);
-      if (!index.indexed) {
-        this.options.recordEvent?.({
-          eventType: 'document.index_failed',
-          sourceType: document.sourceType,
-          sourceId: document.sourceId,
-          sourceTitle: document.title,
-          documentId: document.id,
-          phase: 'index',
-          message: '文件已保存，搜尋更新失敗。',
-        });
+      if (index.indexed) {
+        return {
+          outcome: 'created' as const,
+          document,
+          indexed: true as const,
+        };
       }
+      this.options.recordEvent?.({
+        eventType: 'document.index_failed',
+        sourceType: document.sourceType,
+        sourceId: document.sourceId,
+        sourceTitle: document.title,
+        documentId: document.id,
+        phase: 'index',
+        message: '文件已保存，搜尋更新失敗。',
+      });
       return {
         outcome: 'created' as const,
         document,
-        indexed: index.indexed,
-        ...(index.message ? { indexMessage: index.message } : {}),
+        indexed: false as const,
+        indexMessage: index.message,
       };
     });
   }
@@ -171,7 +177,7 @@ export class DocumentService implements DocumentCollector {
     return document;
   }
 
-  private async indexDocument(document: SavedDocument): Promise<IndexOutcome> {
+  private async indexDocument(document: SavedDocument): Promise<Exclude<IndexOutcome, { deleted: true }>> {
     if (!this.search) return { indexed: false, message: '搜尋服務尚未啟用。' };
     try {
       await this.search.index(document);

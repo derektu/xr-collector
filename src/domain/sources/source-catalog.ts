@@ -136,7 +136,7 @@ export function collectionRecord(
   }
   for (const job of summaries === undefined ? checks : []) {
     if (!job.finishedAt || (job.state !== 'completed' && job.state !== 'failed')) continue;
-    if (job.result?.skipReason && UNLISTED_SKIPS.has(job.result.skipReason)) continue;
+    if (job.result?.outcome === 'skipped' && UNLISTED_SKIPS.has(job.result.skipReason)) continue;
     entries.push({
       kind: 'check', at: job.finishedAt, jobId: job.id, trigger: job.scope?.trigger ?? null,
       created: job.progress?.created ?? 0, failed: job.progress?.failed ?? 0,

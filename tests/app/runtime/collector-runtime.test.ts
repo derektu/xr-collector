@@ -253,7 +253,8 @@ describe('CollectorRuntime', () => {
     }
     await eventually(async () => {
       const response = await fetch(`${connection.url}/api/jobs/${jobId}`, { headers: { authorization: `Bearer ${connection.token}` } });
-      expect((await response.json()).job).toMatchObject({ state: 'completed', result: { outcome: 'created', saved: true } });
+      const { job } = await response.json();
+      expect(job).toMatchObject({ state: 'completed', result: { outcome: 'created', documentId: 'youtube:runtime0001' } });
     });
     expect(capture).toHaveBeenCalledOnce();
     const documents = await fetch(`${connection.url}/api/documents`, { headers: { authorization: `Bearer ${connection.token}` } });

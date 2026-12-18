@@ -9,7 +9,7 @@ import { CollectionScheduler, type ScheduleStore, type StoredSchedule } from '..
 import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
 import { DocumentService } from '../../../src/domain/vault/documents/document-service.js';
 import type { JobManager } from '../../../src/domain/jobs/job-manager.js';
-import { createJobManager } from '../../support/job-manager.js';
+import { createdSubscription, createJobManager } from '../../support/job-manager.js';
 import { CollectionPause } from '../../../src/shared/jobs/collection-pause.js';
 import { Connectivity } from '../../../src/domain/jobs/connectivity.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
@@ -105,7 +105,7 @@ async function world(schedule: StoredSchedule = { enabled: true }, pause?: Colle
       const id = source.addChannel(name);
       source.publish(id, name.slice(0, 1), clock.now, [1]);
       const added = await jobs.whenSettled((await channels.add(`@${name}`, settings)).job.id);
-      await jobs.whenSettled(added.result!.followUpJobId!);
+      await jobs.whenSettled(createdSubscription(added).followUpJobId);
       return id;
     },
     scheduledChecks(id: string): number {

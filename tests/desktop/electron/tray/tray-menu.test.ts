@@ -2,15 +2,19 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { CollectionScheduleView } from '../../../../src/shared/subscriptions/subscription-types.js';
 import type { DeviceUpdateStatus, DeviceUpdateStatusBase, UpdateOffer } from '../../../../src/shared/api/update-types.js';
-import type { JobOverview, JobOverviewEntry } from '../../../../src/shared/jobs/job-types.js';
+import type { ActiveJobOverviewEntry, FailedJobOverviewEntry, JobOverview } from '../../../../src/shared/jobs/job-types.js';
 import { menuStaleAfter, trayModel } from '../../../../src/desktop/electron/tray/tray-menu.js';
 import type { TrayModel } from '../../../../src/desktop/electron/tray/tray-menu.js';
 import type { AutoPauseNotification } from '../../../../src/shared/api/device-types.js';
 
 const now = new Date('2026-10-24T10:24:00+08:00');
-const entry = (overrides: Partial<JobOverviewEntry>): JobOverviewEntry => ({
+const entry = (overrides: Partial<ActiveJobOverviewEntry>): ActiveJobOverviewEntry => ({
   jobId: 'j', type: 'youtube', role: 'check', title: 'Acquired', url: 'https://www.youtube.com/@acquired', publisher: null,
-  progress: null, status: { state: 'queued' }, error: null, failedAt: null, ...overrides,
+  progress: null, status: { state: 'queued' }, ...overrides,
+});
+const failedEntry = (overrides: Partial<FailedJobOverviewEntry> = {}): FailedJobOverviewEntry => ({
+  jobId: 'j', type: 'youtube', role: 'item', title: 'Acquired', url: 'https://www.youtube.com/watch?v=dQ8vR2kLm4E', publisher: null,
+  error: { code: 'not_found', message: 'gone' }, failedAt: '2026-10-24T09:00:00+08:00', ...overrides,
 });
 const overview = (overrides: Partial<JobOverview> = {}): JobOverview => ({ running: [], queued: [], failed: [], ...overrides });
 type ScheduleOverrides = {
@@ -103,7 +107,7 @@ describe('tray menu (#32 T1)', () => {
   });
 
   it('describes a check that is listing, work waiting for a retry, untitled work, and work that only waits', () => {
-    const line = (running: JobOverviewEntry[], queued: JobOverviewEntry[] = []) => status(trayModel({ overview: overview({ running, queued }), schedule: schedule() }, now));
+    const line = (running: ActiveJobOverviewEntry[], queued: ActiveJobOverviewEntry[] = []) => status(trayModel({ overview: overview({ running, queued }), schedule: schedule() }, now));
     expect(line([entry({ status: { state: 'checking' } })])).toEqual([{ text: 'running', activity: 'checking', name: 'Acquired', progress: null }]);
     expect(line([entry({ status: { state: 'checking' }, progress: { done: 1, total: 2 } })])).toEqual([{ text: 'running', activity: 'collecting', name: 'Acquired', progress: { done: 1, total: 2 } }]);
     expect(line([entry({ status: { state: 'retrying', at: '2026-10-24T10:30:00+08:00', cause: { reason: 'rate_limited' } }, progress: { done: 1, total: 2 } })]))
@@ -145,7 +149,7 @@ describe('tray menu (#32 T1)', () => {
   });
 
   it('counts failed work on the jobs item', () => {
-    const failed = entry({ status: null, error: { code: 'not_found', message: 'gone' }, failedAt: '2026-10-24T09:00:00+08:00' });
+    const failed = failedEntry();
     const menu = trayModel({ overview: overview({ failed: [failed, failed] }), schedule: schedule() }, now);
     expect(action(menu, 'jobs')).toMatchObject({ label: { text: 'jobs', failed: 2 } });
     expect(action(trayModel({ overview: overview(), schedule: schedule() }, now), 'jobs')).toMatchObject({ label: { text: 'jobs', failed: 0 } });

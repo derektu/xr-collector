@@ -11,7 +11,7 @@ import type { CollectionJob } from '../../../src/shared/jobs/job-types.js';
 import type { DocumentSummary, SavedDocument } from '../../../src/shared/documents/document-types.js';
 import { ActivityLog } from '../../../src/domain/activity/index.js';
 import type { JobLimits } from '../../../src/domain/jobs/job-manager.js';
-import { createJobManager } from '../../support/job-manager.js';
+import { createdSubscription, createJobManager } from '../../support/job-manager.js';
 import { JobStore } from '../../../src/domain/jobs/job-store.js';
 import { memoryJobRecords, openJobRecords, type JobRecords } from '../../../src/app/runtime/job-records.js';
 import type { DiscoveredYouTubeVideo, ResolvedYouTubeChannel, YouTubeSource, CapturedTranscript } from '../../../src/domain/sources/youtube/adapter.js';
@@ -157,8 +157,10 @@ describe('JobManager', () => {
     const job = await manager.whenSettled(submission.job.id);
     expect(job).toMatchObject({
       state: 'completed', phase: 'index', source: { title: `影片 ${id}` },
-      result: { outcome: 'created', documentId: `youtube:${id}`, saved: true, indexed: true },
+      result: { outcome: 'created', documentId: `youtube:${id}`, indexed: true },
     });
+    expect(job.result).not.toHaveProperty('saved');
+    expect(job.result).not.toHaveProperty('indexMessage');
   });
 
   it('keeps the saved document and marks the job when the index update fails', async () => {
@@ -166,8 +168,16 @@ describe('JobManager', () => {
     source.holdCaptures = false;
     const id = videoId(2);
     const job = await manager.whenSettled((await manager.submitItem('youtube', watchUrl(id))).job.id);
-    expect(job).toMatchObject({ state: 'completed', result: { outcome: 'created', saved: true, indexed: false } });
-    expect(job.result?.indexMessage).toBeTruthy();
+    expect(job).toMatchObject({
+      state: 'completed',
+      result: { outcome: 'created', documentId: `youtube:${id}`, indexed: false, indexMessage: expect.any(String) },
+    });
+    expect(job.result).not.toHaveProperty('saved');
+    if (job.result && 'indexed' in job.result && !job.result.indexed) {
+      expect(job.result.indexMessage.length).toBeGreaterThan(0);
+    } else {
+      throw new Error(`Expected unindexed item result, got ${JSON.stringify(job.result)}`);
+    }
     expect(vault.documents.has(id)).toBe(true);
     const { events } = await records.views.query({ jobId: job.id, eventType: ['job.completed'] }, { vaultPath: job.vaultPath });
     expect(events[0]).toMatchObject({ jobRole: 'item', outcome: 'created', indexed: false });
@@ -255,11 +265,13 @@ describe('JobManager', () => {
     source.failures.set(videoId(0, 'p'), new CollectorError('no_subtitles', '這支影片沒有字幕。'));
     const partial = await manager.whenSettled((await collect(channel('UC-PART'))).job.id);
     expect(partial).toMatchObject({ state: 'completed', result: { outcome: 'partial' }, progress: { created: 1, failed: 1 } });
+    expect(partial.result).not.toHaveProperty('skipReason');
     expect(partial.items?.find((item) => item.state === 'failed')?.error).toMatchObject({ code: 'no_subtitles' });
 
     source.channelVideos.set('UC-NONE', []);
-    expect(await manager.whenSettled((await collect(channel('UC-NONE'))).job.id))
-      .toMatchObject({ state: 'completed', result: { outcome: 'empty' } });
+    const empty = await manager.whenSettled((await collect(channel('UC-NONE'))).job.id);
+    expect(empty).toMatchObject({ state: 'completed', result: { outcome: 'empty' } });
+    expect(empty.result).not.toHaveProperty('skipReason');
   });
 
   it('adds a resolved channel and starts its collection as a follow-up job', async () => {
@@ -269,13 +281,17 @@ describe('JobManager', () => {
     expect(added.job).toMatchObject({ kind: 'youtube.channel-add', source: { id: null, url: 'https://www.youtube.com/@sample' } });
     const job = await manager.whenSettled(added.job.id);
     expect(job).toMatchObject({ state: 'completed', result: { outcome: 'created' } });
-    const subscriptionId = job.result!.subscriptionId!;
+    const { subscriptionId, followUpJobId } = createdSubscription(job);
     expect(subscriptionId).toBe('UCsamplexxxxxxxxxxxxxxxx');
     expect(subs.events).toContainEqual(expect.objectContaining({ eventType: 'subscription.added', subscriptionId }));
     expect(subs.get('youtube', subscriptionId)?.settings).toEqual({ intervalMinutes: 30, backfillDays: 30, backfillMaxItems: 10, documentStatus: 'published' });
-    const followUp = await manager.whenSettled(job.result!.followUpJobId!);
+    const followUp = await manager.whenSettled(followUpJobId);
     expect(followUp).toMatchObject({ kind: 'youtube.channel', source: { id: subscriptionId }, result: { outcome: 'empty' } });
     expect(subs.get('youtube', subscriptionId)?.lastCheckedAt).toBe(followUp.finishedAt);
+
+    const existing = await manager.whenSettled((await subs.submitAdd('youtube', '@sample')).job.id);
+    expect(existing.result).toEqual({ outcome: 'existing', subscriptionId });
+    expect(existing.result).not.toHaveProperty('followUpJobId');
   });
 
   it('names a previewed subscription request from acceptance and subscribes to that target after the preview expires', async () => {
@@ -416,6 +432,8 @@ describe('JobManager', () => {
       scope: { trigger: 'scheduled' },
     })).job.id);
     expect(failed.state).toBe('failed');
+    expect(failed.result).toEqual({ outcome: 'failed' });
+    expect(failed.result).not.toHaveProperty('skipReason');
 
     const retried = await manager.retry(failed.id);
     expect(retriedJobId).toBe(failed.id);

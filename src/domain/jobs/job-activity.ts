@@ -100,17 +100,17 @@ export function settledEvent({ job, role, words, state, result, error, detail }:
   return {
     severity, eventType: 'job.completed', message: completionMessage(job, role, words, result), outcome: result.outcome,
     ...(check ? { check } : {}),
-    ...(result.skipReason ? { skipReason: result.skipReason } : {}),
-    ...(result.documentId ? { documentId: result.documentId } : {}),
-    ...(role === 'item' && result.indexed === false ? { indexed: false as const } : {}),
+    ...(result.outcome === 'skipped' ? { skipReason: result.skipReason } : {}),
+    ...('documentId' in result ? { documentId: result.documentId } : {}),
+    ...(role === 'item' && 'indexed' in result && !result.indexed ? { indexed: false as const } : {}),
   };
 }
 
 function completionMessage(job: Pick<CollectionJob, 'progress'>, role: JobRole | null, words: SourceWords | undefined, result: JobResult): string {
-  if (result.outcome === 'skipped') return `略過：${SKIP_MESSAGES[result.skipReason ?? 'out_of_range']}。`;
+  if (result.outcome === 'skipped') return `略過：${SKIP_MESSAGES[result.skipReason]}。`;
   if (role === 'item') {
     const stored = result.outcome === 'created' ? '收集完成' : '文件已存在';
-    return result.indexed === false ? `${stored}，搜尋更新失敗。` : `${stored}。`;
+    return 'indexed' in result && !result.indexed ? `${stored}，搜尋更新失敗。` : `${stored}。`;
   }
   if (role === 'add') {
     return result.outcome === 'created' ? '已新增訂閱。' : `這個${words?.targetNoun ?? '訂閱'}已在訂閱清單中。`;

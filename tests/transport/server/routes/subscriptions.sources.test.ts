@@ -11,7 +11,7 @@ import { DocumentService } from '../../../../src/domain/vault/documents/document
 import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
 import type { SavedDocument } from '../../../../src/shared/documents/document-types.js';
 import type { JobManager } from '../../../../src/domain/jobs/job-manager.js';
-import { createJobManager } from '../../../support/job-manager.js';
+import { createdSubscription, createJobManager } from '../../../support/job-manager.js';
 import { vaultEventRecorder } from '../../../../src/domain/activity/vault-events.js';
 import { itemPreviewer } from '../../../../src/domain/sources/item-preview.js';
 import { memoryJobRecords } from '../../../../src/app/runtime/job-records.js';
@@ -74,7 +74,7 @@ async function world() {
   };
   const subscribe = async (name: string) => {
     const added = await jobs.whenSettled((await channels.add(`@${name}`)).job.id);
-    return jobs.whenSettled(added.result!.followUpJobId!);
+    return jobs.whenSettled(createdSubscription(added).followUpJobId);
   };
   const advance = (ms: number) => { clock.now = new Date(clock.now.getTime() + ms); };
   return { root, clock, source, documents, jobs, coordinator, channels, app, get, subscribe, advance };
@@ -301,7 +301,7 @@ describe('per-subscription settings over HTTP (A5)', () => {
 
     const added = await send('POST', '/api/subscriptions', { url: '@alpha', settings: { intervalMinutes: 60, backfillDays: 14, backfillMaxItems: 5, documentStatus: 'draft' } });
     expect(added.status).toBe(202);
-    const first = await w.jobs.whenSettled((await w.jobs.whenSettled(added.body.job.id)).result!.followUpJobId!);
+    const first = await w.jobs.whenSettled(createdSubscription(await w.jobs.whenSettled(added.body.job.id)).followUpJobId);
     expect(first.progress).toMatchObject({ total: 5 });
     await send('POST', '/api/subscriptions', { url: '@beta' });
     await send('POST', '/api/subscriptions', { url: '@gamma', settings: { backfillMaxItems: 20 } });
@@ -346,7 +346,7 @@ describe('per-subscription settings over HTTP (A5)', () => {
     w.source.publish(delta, 'd', w.clock.now, [1]);
     const defaults = await send('POST', '/api/subscriptions', { url: '@delta', settings: {} });
     expect(defaults.status).toBe(202);
-    await w.jobs.whenSettled((await w.jobs.whenSettled(defaults.body.job.id)).result!.followUpJobId!);
+    await w.jobs.whenSettled(createdSubscription(await w.jobs.whenSettled(defaults.body.job.id)).followUpJobId);
     expect((await w.get(`/api/subscriptions/youtube/${delta}`)).body.subscription.settings).toEqual({ intervalMinutes: 30, backfillDays: 30, backfillMaxItems: 10, documentStatus: 'published' });
 
     const resumed = await send('PATCH', `/api/subscriptions/youtube/${gamma}`, { enabled: true, settings: { backfillMaxItems: 20 } });
