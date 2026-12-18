@@ -47,6 +47,7 @@ describe('the connection check', () => {
   it.each([
     ['the App answers with a ready Vault', answering(200, { appVersion: '0.1.0', vaultReady: true }), { state: 'connected' }],
     ['the Vault is not ready', answering(200, { appVersion: '0.1.0', vaultReady: false, vaultMessage: '尚未設定知識庫。' }), { state: 'vault_unavailable', message: '尚未設定知識庫。' }],
+    ['the Vault is not ready without a message', answering(200, { appVersion: '0.1.0', vaultReady: false, vaultMessage: '   ' }), { state: 'vault_unavailable', message: '知識庫目前無法使用。' }],
     ['the key was reset', answering(401), { state: 'invalid' }],
     ['something else holds the port', answering(404), { state: 'not_running' }],
     ['something else returns unrelated JSON', answering(200, { hello: 'world' }), { state: 'not_running' }],

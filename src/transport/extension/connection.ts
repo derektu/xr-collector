@@ -63,12 +63,9 @@ export async function checkConnection(connection: ExtensionConnection, send: typ
   }
   if (response.status === 401) return { state: 'invalid' };
   if (!response.ok) return { state: 'not_running' };
-  const body = await readJson(response) as Partial<ExtensionCheck> | null;
-  if (!body || typeof body.vaultReady !== 'boolean') return { state: 'not_running' };
-  if (!body.vaultReady) {
-    const message = typeof body.vaultMessage === 'string' && body.vaultMessage.trim() ? body.vaultMessage : DEFAULT_VAULT_UNAVAILABLE;
-    return { state: 'vault_unavailable', message };
-  }
+  const check = parseExtensionCheck(await readJson(response));
+  if (!check) return { state: 'not_running' };
+  if (!check.vaultReady) return { state: 'vault_unavailable', message: check.vaultMessage };
   return { state: 'connected' };
 }
 
@@ -132,6 +129,16 @@ async function readJson(response: Response): Promise<unknown> {
   } catch {
     return null;
   }
+}
+
+function parseExtensionCheck(value: unknown): ExtensionCheck | null {
+  if (!value || typeof value !== 'object') return null;
+  const { appVersion, vaultReady, vaultMessage } = value as Record<string, unknown>;
+  if (typeof vaultReady !== 'boolean') return null;
+  const version = typeof appVersion === 'string' ? appVersion : '';
+  if (vaultReady) return { appVersion: version, vaultReady: true };
+  const message = typeof vaultMessage === 'string' && vaultMessage.trim() ? vaultMessage : DEFAULT_VAULT_UNAVAILABLE;
+  return { appVersion: version, vaultReady: false, vaultMessage: message };
 }
 
 function extractError(body: unknown): { code?: string; message?: string } {

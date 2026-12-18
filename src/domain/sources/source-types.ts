@@ -1,7 +1,15 @@
 import { collectsByUrl, type SourceRegistry } from '../../shared/sources/source-registry.js';
 import { API_ROUTES, routePath } from '../../shared/api/api-routes.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
-import type { RecognitionIntent, SourceCapability, SourceTypeInfo, UrlRecognition } from '../../shared/sources/source-info-types.js';
+import type { DocumentSourceType } from '../../shared/documents/document-types.js';
+import type {
+  RecognitionAction,
+  RecognitionIntent,
+  SourceCapability,
+  SourceTypeInfo,
+  UnsupportedUrlRecognition,
+  UrlRecognition,
+} from '../../shared/sources/source-info-types.js';
 import type { SubscriptionPreview, SubscriptionSettings } from '../../shared/subscriptions/subscription-types.js';
 import type { ItemPreview, ItemRef, SourceDefinition, SourcePluginDeclaration, UrlCollectionDefinition } from '../../shared/sources/source-contract.js';
 
@@ -45,13 +53,14 @@ export function recognizingSourceType(declaration: UrlCollectingDefinition): Sou
         throw error;
       }
       if (classified.kind === 'item') {
-        const kind = single?.id ?? null;
-        const kindLabel = single?.label ?? null;
+        if (!single) return unsupported(input, collection.prompts.subscriptionInputHint, type);
         let preview: ItemPreview | null;
         try {
           preview = await context.previewItem(type, classified.ref);
         } catch (error) {
-          if (error instanceof CollectorError) return { ...base('unavailable', classified.ref.url), sourceType: type, kind, kindLabel, message: error.message };
+          if (error instanceof CollectorError) {
+            return { status: 'unavailable', url: classified.ref.url, sourceType: type, kind: single.id, kindLabel: single.label, message: error.message };
+          }
           throw error;
         }
         if (preview?.kind === 'subscription') {
@@ -60,8 +69,12 @@ export function recognizingSourceType(declaration: UrlCollectingDefinition): Sou
         const ref = preview?.ref ?? classified.ref;
         const offered = preview?.subscribable ? subscriber?.info.kinds.find((candidate) => candidate.capability === 'subscription') : undefined;
         return {
-          ...base('ready', ref.url),
-          sourceType: type, kind, kindLabel,
+          status: 'ready',
+          capability: 'single',
+          sourceType: type,
+          kind: single.id,
+          kindLabel: single.label,
+          url: ref.url,
           target: { id: ref.key, title: ref.title, url: ref.url },
           actions: [{
             id: 'collect', label: `收集${declaration.item.noun}`, primary: true,
@@ -71,31 +84,41 @@ export function recognizingSourceType(declaration: UrlCollectingDefinition): Sou
             ? { intent: 'subscribe', sourceType: subscriber.info.id, kind: offered.id, kindLabel: offered.label } : null,
         };
       }
-      const kind = subscribing?.id ?? null;
-      const kindLabel = subscribing?.label ?? null;
+      const subscriptionSpec = collection.subscription;
+      if (!subscribing || !subscriptionSpec) return unsupported(classified.url, collection.prompts.itemInputHint, type);
       let preview: SubscriptionPreview;
       try {
         preview = await context.previewSubscription(type, classified.url);
       } catch (error) {
         if (error instanceof CollectorError) {
-          const status = error.code === 'invalid_subscription' ? 'unsupported' : 'unavailable';
-          return { ...base(status, classified.url), sourceType: type, kind, kindLabel, message: error.message };
+          if (error.code === 'invalid_subscription') return unsupported(classified.url, error.message, type);
+          return {
+            status: 'unavailable',
+            url: classified.url,
+            sourceType: type,
+            kind: subscribing.id,
+            kindLabel: subscribing.label,
+            message: error.message,
+          };
         }
         throw error;
       }
       const { target, subscription } = preview;
-      const targetNoun = collection.subscription?.targetNoun ?? '';
-      const actions: UrlRecognition['actions'] = !subscription
-        ? [{ id: 'subscribe', label: `訂閱${targetNoun}`, primary: true, request: { method: API_ROUTES.subscribe.method, path: API_ROUTES.subscribe.path, body: { url: target.url } } }]
+      const actions: RecognitionAction[] = !subscription
+        ? [{ id: 'subscribe', label: `訂閱${subscriptionSpec.targetNoun}`, primary: true, request: { method: API_ROUTES.subscribe.method, path: API_ROUTES.subscribe.path, body: { url: target.url } } }]
         : !subscription.enabled
           ? [{ id: 'resume', label: '恢復訂閱', primary: true, request: { method: API_ROUTES.updateSubscription.method, path: routePath(API_ROUTES.updateSubscription, { type, id: target.id }), body: { enabled: true } } }]
           : [];
       return {
-        ...base('ready', target.url),
-        sourceType: type, kind, kindLabel,
+        status: 'ready',
+        capability: 'subscription',
+        sourceType: type,
+        kind: subscribing.id,
+        kindLabel: subscribing.label,
+        url: target.url,
         target: { id: target.id, title: target.title, url: target.url },
         subscription: subscription ? { id: target.id, enabled: subscription.enabled, settings: subscription.settings } : null,
-        settings: collection.subscription?.defaults ?? null,
+        settings: subscriptionSpec.defaults,
         autoCollection: preview.autoCollection,
         actions,
       };
@@ -135,7 +158,8 @@ export async function recognizeUrl(
   }
   if (owner.requiresLogin) {
     return {
-      ...base('login_required', trimmed),
+      status: 'login_required',
+      url: trimmed,
       sourceType: owner.id,
       login: { sourceType: owner.id, label: owner.label, message: `需要先登入 ${owner.label} 才能收集這個網址的內容。` },
     };
@@ -177,13 +201,6 @@ function absoluteUrl(input: string): URL | null {
   }
 }
 
-function base(status: UrlRecognition['status'], url: string): UrlRecognition {
-  return {
-    status, sourceType: null, kind: null, kindLabel: null, url, target: null,
-    subscription: null, settings: null, autoCollection: null, actions: [], login: null, message: null, alternative: null,
-  };
-}
-
-function unsupported(url: string, message: string, sourceType: UrlRecognition['sourceType']): UrlRecognition {
-  return { ...base('unsupported', url), sourceType, message };
+function unsupported(url: string, message: string, sourceType: DocumentSourceType | null): UnsupportedUrlRecognition {
+  return { status: 'unsupported', url, sourceType, message };
 }

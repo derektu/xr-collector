@@ -24,7 +24,9 @@ export function AgentConnection() {
   function resetDraft(current = status): void {
     if (!current) return;
     setMode(current.configured.mode);
-    setPort(String(current.configured.mode === 'fixed' ? current.configured.port : current.activePort ?? 7222));
+    setPort(String(current.configured.mode === 'fixed'
+      ? current.configured.port
+      : current.state === 'available' ? current.activePort : 7222));
     setConfirmReset(false);
     setDialogMessage(undefined);
   }
@@ -52,7 +54,7 @@ export function AgentConnection() {
   return <section className="settings-section agent-connection" data-testid="settings-agent-connection">
     <div className="agent-summary"><div className="agent-info">
       <div className="agent-heading"><h2>AI 助理連線</h2><AgentConnectionHelp /><span className={`agent-state ${available ? 'ready' : status ? 'error' : ''}`}>{stateLabel}</span></div>
-      {status?.activeUrl ? <code className="setting-path" data-testid="agent-active-url">{status.activeUrl}</code> : null}
+      {status?.state === 'available' ? <code className="setting-path" data-testid="agent-active-url">{status.activeUrl}</code> : null}
     </div>
     <div className="settings-line agent-actions">
       <button className="button primary" type="button" disabled={!available} onClick={() => void download()}>下載 Skill</button>

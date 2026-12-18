@@ -86,8 +86,8 @@ export interface AddMismatch {
   switchTo: AddMode;
 }
 
-export function addMismatch(declarations: SourceDeclarations, mode: AddMode, recognition: Pick<UrlRecognition, 'kind'> & Partial<Pick<UrlRecognition, 'sourceType' | 'status'>>): AddMismatch | null {
-  if (!recognition.kind || recognition.status === 'unsupported') return null;
+export function addMismatch(declarations: SourceDeclarations, mode: AddMode, recognition: UrlRecognition): AddMismatch | null {
+  if (recognition.status === 'unsupported' || recognition.status === 'login_required') return null;
   const owner = declarations.urlCollecting.find((declaration) => declaration.id === recognition.sourceType);
   const candidates = owner ? [owner] : declarations.urlCollecting;
   const found = candidates.flatMap((declaration) => declaration.urlCollection.kinds
@@ -109,9 +109,10 @@ export interface AddAlternative {
   switchTo: AddMode;
 }
 
-export function addAlternative(mode: AddMode, recognition: Pick<UrlRecognition, 'alternative'>): AddAlternative | null {
+export function addAlternative(mode: AddMode, recognition: UrlRecognition): AddAlternative | null {
+  if (mode !== 'url' || recognition.status !== 'ready' || recognition.capability !== 'single') return null;
   const alternative = recognition.alternative;
-  if (mode !== 'url' || alternative?.intent !== 'subscribe') return null;
+  if (alternative?.intent !== 'subscribe') return null;
   return { message: `這個網站有 ${alternative.kindLabel}`, action: '改為訂閱', switchTo: `${alternative.sourceType}-${alternative.kind}` };
 }
 
@@ -121,7 +122,7 @@ export function recognitionIntent(mode: AddMode): RecognitionIntent {
 
 export const UNSUPPORTED_URL = '目前還不支援這個網址。';
 
-export function isUnsupportedUrl(recognition: Pick<UrlRecognition, 'status' | 'sourceType'>): boolean {
+export function isUnsupportedUrl(recognition: UrlRecognition): boolean {
   return recognition.status === 'unsupported' && recognition.sourceType === null;
 }
 

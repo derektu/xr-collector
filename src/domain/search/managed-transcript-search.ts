@@ -1,6 +1,8 @@
 import type { SavedDocument } from '../../shared/documents/document-types.js';
 import type { DocumentVersion } from '../../shared/documents/document-vault.js';
-import type { SearchQuery, SearchResponse, SearchState, SearchStatus, TranscriptSearch } from '../../shared/api/search-types.js';
+import type {
+  SearchQuery, SearchResponse, SearchStatus, SearchWorkingState, TranscriptSearch, UnavailableSearchStatus,
+} from '../../shared/api/search-types.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
 
@@ -72,18 +74,14 @@ export class ManagedTranscriptSearch implements TranscriptSearch {
     return this.enqueue(async () => {
       this.setState('starting');
       const stored = await this.stateStore?.load().catch(() => null);
-      this.currentStatus = { ...this.currentStatus, lastRebuiltAt: stored?.lastRebuiltAt ?? null };
+      this.setState('starting', { lastRebuiltAt: stored?.lastRebuiltAt ?? null });
       const removed = [...this.pendingRemovals];
       const wanted = await this.source.versions();
       const held = await this.backend.versions();
       if (held.length === 0 && wanted.length > 0) await this.rebuildFrom(wanted);
       else await this.catchUp(wanted, held);
       for (const id of removed) this.pendingRemovals.delete(id);
-      this.currentStatus = {
-        state: 'ready',
-        indexedDocuments: await this.backend.count(),
-        lastRebuiltAt: this.currentStatus.lastRebuiltAt,
-      };
+      this.setState('ready', { indexedDocuments: await this.backend.count() });
     }, '無法啟動搜尋索引。');
   }
 
@@ -92,11 +90,7 @@ export class ManagedTranscriptSearch implements TranscriptSearch {
       const removed = [...this.pendingRemovals];
       await this.rebuildFrom(await this.source.versions());
       for (const id of removed) this.pendingRemovals.delete(id);
-      this.currentStatus = {
-        state: 'ready',
-        indexedDocuments: await this.backend.count(),
-        lastRebuiltAt: this.currentStatus.lastRebuiltAt,
-      };
+      this.setState('ready', { indexedDocuments: await this.backend.count() });
     }, '無法重建搜尋索引。');
   }
 
@@ -106,11 +100,7 @@ export class ManagedTranscriptSearch implements TranscriptSearch {
       await this.backend.upsert([document]);
       this.pendingRemovals.delete(document.id);
       await this.flushRemovals().catch(() => undefined);
-      this.currentStatus = {
-        state: 'ready',
-        indexedDocuments: await this.backend.count(),
-        lastRebuiltAt: this.currentStatus.lastRebuiltAt,
-      };
+      this.setState('ready', { indexedDocuments: await this.backend.count() });
     }, '無法更新搜尋索引。');
   }
 
@@ -131,19 +121,15 @@ export class ManagedTranscriptSearch implements TranscriptSearch {
 
   async search(query: SearchQuery): Promise<SearchResponse> {
     if (this.currentStatus.state !== 'ready' || this.pendingRemovals.size > MAX_PENDING_REMOVALS) {
-      throw new CollectorError(
-        'search_unavailable',
-        this.currentStatus.message ?? '搜尋索引尚未就緒。',
-      );
+      const message = this.currentStatus.state === 'error' || this.currentStatus.state === 'unavailable'
+        ? this.currentStatus.message
+        : '搜尋索引尚未就緒。';
+      throw new CollectorError('search_unavailable', message);
     }
     try {
       return await this.backend.search(query, [...this.pendingRemovals]);
     } catch (error) {
-      this.currentStatus = {
-        ...this.currentStatus,
-        state: 'error',
-        message: '無法查詢搜尋索引。',
-      };
+      this.fail('無法查詢搜尋索引。');
       throw new CollectorError(
         'search_unavailable',
         '無法查詢搜尋索引。',
@@ -178,7 +164,7 @@ export class ManagedTranscriptSearch implements TranscriptSearch {
     await this.backend.clear();
     await this.send(versions.map(({ id }) => id));
     const lastRebuiltAt = this.now().toISOString();
-    this.currentStatus = { ...this.currentStatus, lastRebuiltAt };
+    this.setState('rebuilding', { lastRebuiltAt });
     await this.stateStore?.save({ lastRebuiltAt }).catch((error: unknown) => {
       this.log.write({ level: 'warn', source: 'search', message: 'Unable to record the search rebuild time', error });
     });
@@ -186,25 +172,33 @@ export class ManagedTranscriptSearch implements TranscriptSearch {
 
   private enqueue(work: () => Promise<void>, errorMessage: string): Promise<void> {
     const run = this.operationTail.then(work, work).catch((error: unknown) => {
-      this.currentStatus = {
-        ...this.currentStatus,
-        state: 'error',
-        message: errorMessage,
-      };
+      this.fail(errorMessage);
       throw error;
     });
     this.operationTail = run.catch(() => undefined);
     return run;
   }
 
-  private setState(state: SearchState): void {
-    const { message: _message, ...status } = this.currentStatus;
-    this.currentStatus = { ...status, state };
+  private setState(state: SearchWorkingState, updates: { indexedDocuments?: number; lastRebuiltAt?: string | null } = {}): void {
+    this.currentStatus = {
+      state,
+      indexedDocuments: updates.indexedDocuments ?? this.currentStatus.indexedDocuments,
+      lastRebuiltAt: updates.lastRebuiltAt !== undefined ? updates.lastRebuiltAt : this.currentStatus.lastRebuiltAt,
+    };
+  }
+
+  private fail(message: string): void {
+    this.currentStatus = {
+      state: 'error',
+      indexedDocuments: this.currentStatus.indexedDocuments,
+      lastRebuiltAt: this.currentStatus.lastRebuiltAt,
+      message,
+    };
   }
 }
 
 export class UnavailableTranscriptSearch implements TranscriptSearch {
-  private readonly currentStatus: SearchStatus;
+  private readonly currentStatus: UnavailableSearchStatus;
 
   constructor(message: string) {
     this.currentStatus = {
@@ -220,18 +214,18 @@ export class UnavailableTranscriptSearch implements TranscriptSearch {
   }
 
   async index(): Promise<void> {
-    throw new CollectorError('search_unavailable', this.currentStatus.message ?? '搜尋服務無法使用。');
+    throw new CollectorError('search_unavailable', this.currentStatus.message);
   }
 
   async remove(): Promise<void> {
-    throw new CollectorError('search_unavailable', this.currentStatus.message ?? '搜尋服務無法使用。');
+    throw new CollectorError('search_unavailable', this.currentStatus.message);
   }
 
   async search(): Promise<SearchResponse> {
-    throw new CollectorError('search_unavailable', this.currentStatus.message ?? '搜尋服務無法使用。');
+    throw new CollectorError('search_unavailable', this.currentStatus.message);
   }
 
   async rebuild(): Promise<void> {
-    throw new CollectorError('search_unavailable', this.currentStatus.message ?? '搜尋服務無法使用。');
+    throw new CollectorError('search_unavailable', this.currentStatus.message);
   }
 }

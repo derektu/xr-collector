@@ -76,16 +76,20 @@ describe('URL recognition (T-02 to T-05)', () => {
     const response = await recognize(url, channels);
 
     expect(response.statusCode).toBe(200);
-    expect(response.json().recognition).toEqual({
-      status: 'ready', sourceType: 'youtube', kind: 'video', kindLabel: 'YouTube 影片',
+    const recognition = response.json().recognition;
+    expect(recognition).toEqual({
+      status: 'ready', capability: 'single', sourceType: 'youtube', kind: 'video', kindLabel: 'YouTube 影片',
       url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
       target: { id: 'dQw4w9WgXcQ', title: null, url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' },
-      subscription: null, settings: null, autoCollection: null, login: null, message: null, alternative: null,
       actions: [{
         id: 'collect', label: '收集影片', primary: true,
         request: { method: 'POST', path: '/api/items', body: { url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' } },
       }],
+      alternative: null,
     });
+    for (const key of ['subscription', 'settings', 'autoCollection', 'login', 'message']) {
+      expect(key in recognition).toBe(false);
+    }
     expect(preview).not.toHaveBeenCalled();
   });
 
@@ -97,14 +101,19 @@ describe('URL recognition (T-02 to T-05)', () => {
     const recognition = (await recognize(input, channels)).json().recognition;
 
     expect(preview).toHaveBeenCalledWith(resolved, expect.any(AbortSignal));
-    expect(recognition).toMatchObject({
-      status: 'ready', sourceType: 'youtube', kind: 'channel', kindLabel: 'YouTube 頻道',
-      target: { id: CHANNEL_ID, title: '頻道一' }, subscription: null, settings: DEFAULT_POLICY, autoCollection: true,
+    expect(recognition).toEqual({
+      status: 'ready', capability: 'subscription', sourceType: 'youtube', kind: 'channel', kindLabel: 'YouTube 頻道',
+      url: `https://www.youtube.com/channel/${CHANNEL_ID}/videos`,
+      target: { id: CHANNEL_ID, title: '頻道一', url: `https://www.youtube.com/channel/${CHANNEL_ID}/videos` },
+      subscription: null, settings: { ...DEFAULT_POLICY, documentStatus: 'published' }, autoCollection: true,
       actions: [{
         id: 'subscribe', label: '訂閱頻道', primary: true,
         request: { method: 'POST', path: '/api/subscriptions', body: { url: `https://www.youtube.com/channel/${CHANNEL_ID}/videos` } },
       }],
     });
+    for (const key of ['login', 'message', 'alternative']) {
+      expect(key in recognition).toBe(false);
+    }
   });
 
   it('offers to resume a paused channel and offers nothing for an active one', async () => {
@@ -122,8 +131,19 @@ describe('URL recognition (T-02 to T-05)', () => {
     const missing = (await recognize('@nobody', channelsWith({}).channels)).json().recognition;
     const offline = (await recognize('@channel-one', channelsWith({}, new CollectorError('network_error', '連線逾時，請稍後再試。')).channels)).json().recognition;
 
-    expect(missing).toMatchObject({ status: 'unsupported', sourceType: 'youtube', kind: 'channel', actions: [], message: '無法辨認這個 YouTube 頻道。' });
-    expect(offline).toMatchObject({ status: 'unavailable', message: '連線逾時，請稍後再試。' });
+    expect(missing).toEqual({
+      status: 'unsupported', url: 'https://www.youtube.com/@nobody', sourceType: 'youtube', message: '無法辨認這個 YouTube 頻道。',
+    });
+    for (const key of ['capability', 'kind', 'kindLabel', 'target', 'subscription', 'settings', 'autoCollection', 'actions', 'login', 'alternative']) {
+      expect(key in missing).toBe(false);
+    }
+    expect(offline).toEqual({
+      status: 'unavailable', url: 'https://www.youtube.com/@channel-one', sourceType: 'youtube',
+      kind: 'channel', kindLabel: 'YouTube 頻道', message: '連線逾時，請稍後再試。',
+    });
+    for (const key of ['capability', 'target', 'subscription', 'settings', 'autoCollection', 'actions', 'login', 'alternative']) {
+      expect(key in offline).toBe(false);
+    }
   });
 
   it.each([
@@ -136,7 +156,11 @@ describe('URL recognition (T-02 to T-05)', () => {
     const response = await recognize(url, channelsWith({}).channels);
 
     expect(response.statusCode).toBe(200);
-    expect(response.json().recognition).toMatchObject({ status: 'unsupported', sourceType, actions: [], message: expect.stringContaining(reason) });
+    const recognition = response.json().recognition;
+    expect(recognition).toMatchObject({ status: 'unsupported', sourceType, message: expect.stringContaining(reason) });
+    for (const key of ['capability', 'kind', 'kindLabel', 'actions', 'target', 'settings', 'login', 'alternative']) {
+      expect(key in recognition).toBe(false);
+    }
   });
 
   it.each([undefined, '', '   ', 42])('rejects a missing or empty address (%s) as a malformed request', async (url) => {
@@ -154,10 +178,12 @@ describe('URL recognition (T-02 to T-05)', () => {
     const recognition = (await recognize('https://fixture.example/page', channels, productSourcesWith(fixture))).json().recognition;
 
     expect(recognition).toEqual({
-      status: 'login_required', sourceType: 'fixture', kind: null, kindLabel: null, url: 'https://fixture.example/page',
-      target: null, subscription: null, settings: null, autoCollection: null, actions: [], message: null, alternative: null,
+      status: 'login_required', sourceType: 'fixture', url: 'https://fixture.example/page',
       login: { sourceType: 'fixture', label: '登入測試', message: '需要先登入 登入測試 才能收集這個網址的內容。' },
     });
+    for (const key of ['capability', 'kind', 'kindLabel', 'target', 'subscription', 'settings', 'autoCollection', 'actions', 'message', 'alternative']) {
+      expect(key in recognition).toBe(false);
+    }
     expect(classifyFixture).not.toHaveBeenCalled();
     expect(preview).not.toHaveBeenCalled();
   });
@@ -174,7 +200,11 @@ describe('URL recognition (T-02 to T-05)', () => {
     const recognition = (await recognize(input, feeds, PRODUCT_SOURCES, 'subscribe')).json().recognition;
 
     expect(preview).toHaveBeenCalledWith(resolved, expect.any(AbortSignal));
-    expect(recognition).toMatchObject({ status: 'unsupported', sourceType: 'rss', kind: 'feed', actions: [], message: '這個網址沒有 RSS feed。' });
+    expect(recognition).toEqual({
+      status: 'unsupported', url: resolved, sourceType: 'rss', message: '這個網址沒有 RSS feed。',
+    });
+    expect('kind' in recognition).toBe(false);
+    expect('actions' in recognition).toBe(false);
   });
 
   it('offers to subscribe to the feed a web address leads to', async () => {
@@ -186,7 +216,7 @@ describe('URL recognition (T-02 to T-05)', () => {
     const recognition = (await recognize('https://example.com/', feeds, PRODUCT_SOURCES, 'subscribe')).json().recognition;
 
     expect(recognition).toMatchObject({
-      status: 'ready', sourceType: 'rss', kind: 'feed', kindLabel: 'RSS', target,
+      status: 'ready', capability: 'subscription', sourceType: 'rss', kind: 'feed', kindLabel: 'RSS', target,
       actions: [{ id: 'subscribe', label: '訂閱網站', request: { method: 'POST', path: '/api/subscriptions', body: { url: target.url } } }],
     });
   });

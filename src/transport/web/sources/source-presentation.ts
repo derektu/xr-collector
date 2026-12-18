@@ -285,7 +285,10 @@ function pad(value: number): string {
 
 export function currentRecognition(answer: { input: string; recognition: UrlRecognition } | null, input: string): { recognition: UrlRecognition; primary: RecognitionAction | null } | null {
   if (!answer || answer.input !== input.trim()) return null;
-  return { recognition: answer.recognition, primary: answer.recognition.actions.find((action) => action.primary) ?? null };
+  const primary = answer.recognition.status === 'ready'
+    ? answer.recognition.actions.find((action) => action.primary) ?? null
+    : null;
+  return { recognition: answer.recognition, primary };
 }
 
 export function typedNumber(text: string): string | number {

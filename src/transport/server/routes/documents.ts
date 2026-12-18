@@ -74,15 +74,18 @@ export function registerDocumentRoutes(app: FastifyInstance, options: DocumentRo
     });
   });
 
-  const searchStatus = async (): Promise<SearchStatusReport> => ({
-    ...(options.search?.status() ?? {
-      state: 'error',
+  const searchStatus = async (): Promise<SearchStatusReport> => {
+    const status = options.search?.status() ?? {
+      state: 'error' as const,
       indexedDocuments: 0,
       lastRebuiltAt: null,
       message: '搜尋服務尚未啟用。',
-    }),
-    vaultDocuments: await options.documents?.count() ?? 0,
-  });
+    };
+    return {
+      ...status,
+      vaultDocuments: await options.documents?.count() ?? 0,
+    };
+  };
 
   serve(app, API_ROUTES.searchStatus, async () => ({ status: await searchStatus() }));
 

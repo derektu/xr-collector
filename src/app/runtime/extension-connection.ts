@@ -63,16 +63,21 @@ class ExtensionConnectionService implements ExtensionConnectionAccess {
   }
 
   status(): ExtensionStatus {
-    const url = this.options.agent.status().activeUrl;
+    const url = this.activeAgentUrl();
     const message = !this.token ? SETTINGS_FAILED : url ? '' : LISTENER_DOWN;
     return { state: this.token && url ? 'available' : 'unavailable', message, folder: this.placed ? this.options.folder : null };
   }
 
   connection(): ExtensionConnection {
-    const url = this.options.agent.status().activeUrl;
+    const url = this.activeAgentUrl();
     if (!this.token) throw new CollectorError('extension_unavailable', SETTINGS_FAILED);
     if (!url) throw new CollectorError('extension_unavailable', LISTENER_DOWN);
     return { url, token: this.token };
+  }
+
+  private activeAgentUrl(): string | null {
+    const agent = this.options.agent.status();
+    return agent.state === 'available' ? agent.activeUrl : null;
   }
 
   resetKey(): Promise<ExtensionConnection> {

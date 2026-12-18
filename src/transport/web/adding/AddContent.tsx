@@ -1,8 +1,8 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { DOCUMENT_STATUS_OPTIONS, settingsErrors } from '../../../shared/sources/collection-settings.js';
 import type { DocumentStatus } from '../../../shared/documents/document-types.js';
-import { lastDocumentStatus, rememberDocumentStatus, settingsFor, subscribeWaitsForSettings, type ChosenSettings } from './add-content.js';
-import type { RecognitionAction, SourceSettingField, SourceTypeInfo, UrlRecognition } from '../../../shared/sources/source-info-types.js';
+import { lastDocumentStatus, rememberDocumentStatus, settingsFor, subscriptionSettingsFor, subscribeWaitsForSettings, type ChosenSettings } from './add-content.js';
+import type { RecognitionAction, SourceSettingField, SourceTypeInfo, SubscriptionUrlRecognition, UrlRecognition } from '../../../shared/sources/source-info-types.js';
 import type { SubscriptionSettings } from '../../../shared/subscriptions/subscription-types.js';
 import { addAlternative, addDialogTitles, addMismatch, addPlaceholder, isUnsupportedUrl, recognitionIntent, UNSUPPORTED_URL, type AddAlternative, type AddMode } from './add-menu.js';
 import { api } from '../api/api-client.js';
@@ -95,9 +95,9 @@ export function AddContent({ mode: initialMode, sourceTypes, onClose, onDone, on
         <button type="button" className="button small" onClick={() => switchMode(mismatch.switchTo)} data-testid="add-switch">{mismatch.action}</button>
       </div> : null}
       {unsupported ? <p className="add-problem" role="alert" data-testid="add-unsupported">{UNSUPPORTED_URL}</p> : null}
-      {found && !mismatch && !unsupported ? <RecognitionCard recognition={found} fields={fields} settings={settings} collectStatus={collectStatus} disabled={busy}
+      {found && !mismatch && !unsupported ? <RecognitionCard recognition={found} fields={fields} chosen={chosen} collectStatus={collectStatus} disabled={busy}
         alternative={alternative} onSwitch={switchMode}
-        onSettings={(patch) => setChosen({ recognition: found, settings: { ...settings!, ...patch } as SubscriptionSettings })}
+        onSettings={(recognition, patch) => setChosen({ recognition, settings: { ...subscriptionSettingsFor(chosen, recognition), ...patch } as SubscriptionSettings })}
         onCollectStatus={setCollectStatus} onOpenSource={onOpenSource} /> : null}
       {failure ? <p className="add-problem" role="alert">{failure}</p> : null}
 
@@ -109,37 +109,41 @@ export function AddContent({ mode: initialMode, sourceTypes, onClose, onDone, on
   </dialog>;
 }
 
-function RecognitionCard({ recognition, fields, settings, collectStatus, disabled, alternative, onSwitch, onSettings, onCollectStatus, onOpenSource }: {
+function RecognitionCard({ recognition, fields, chosen, collectStatus, disabled, alternative, onSwitch, onSettings, onCollectStatus, onOpenSource }: {
   recognition: UrlRecognition;
   alternative: AddAlternative | null;
   onSwitch: (mode: AddMode) => void;
   fields: SourceSettingField[];
-  settings: SubscriptionSettings | null;
+  chosen: ChosenSettings | null;
   collectStatus: DocumentStatus;
   disabled: boolean;
-  onSettings: (patch: Partial<SubscriptionSettings>) => void;
+  onSettings: (recognition: SubscriptionUrlRecognition, patch: Partial<SubscriptionSettings>) => void;
   onCollectStatus: (status: DocumentStatus) => void;
   onOpenSource: (type: string, id: string) => void;
 }) {
   const declarations = useSourceDeclarations();
-  if (recognition.status === 'unsupported' || recognition.status === 'unavailable') {
+  if (recognition.status === 'unsupported') {
     return <div className="recognition-card problem" role="alert" data-testid="recognition-card">
-      <p className="card-kind">{recognition.status === 'unsupported' ? '無法加入這個網址' : recognition.kindLabel ? `無法讀取 ${recognition.kindLabel}` : '無法讀取這個網址'}</p>
+      <p className="card-kind">無法加入這個網址</p>
       <p>{recognition.message}</p>
     </div>;
   }
-  if (recognition.status === 'login_required' && recognition.login) {
+  if (recognition.status === 'unavailable') {
+    return <div className="recognition-card problem" role="alert" data-testid="recognition-card">
+      <p className="card-kind">無法讀取 {recognition.kindLabel}</p>
+      <p>{recognition.message}</p>
+    </div>;
+  }
+  if (recognition.status === 'login_required') {
     return <div className="recognition-card" data-testid="recognition-card">
       <p className="card-kind">需要先登入 {recognition.login.label}</p>
       <p>{recognition.login.message}</p>
     </div>;
   }
   const target = recognition.target;
-  if (!target) return null;
-  const declaration = recognition.sourceType ? declarations.get(recognition.sourceType) : undefined;
-  const collection = recognition.sourceType ? declarations.urlCollection(recognition.sourceType) : undefined;
-  const kind = collection?.kinds.find((candidate) => candidate.id === recognition.kind);
-  if (kind?.capability === 'single') {
+  const declaration = declarations.get(recognition.sourceType);
+  const collection = declarations.urlCollection(recognition.sourceType);
+  if (recognition.capability === 'single') {
     return <div className="recognition-card" data-testid="recognition-card">
       <SourceTypeBadge icon={declaration?.icon ?? 'file'} />
       <div className="card-main">
@@ -162,20 +166,21 @@ function RecognitionCard({ recognition, fields, settings, collectStatus, disable
     </div>;
   }
   const subscription = recognition.subscription;
+  const settings = subscriptionSettingsFor(chosen, recognition);
   return <div className="recognition-card" data-testid="recognition-card">
     <span className="avatar" aria-hidden="true">{initials(target.title ?? '')}</span>
     <div className="card-main">
       <p className="card-kind"><SourceIcon name={declaration?.icon ?? 'file'} size={14} />{recognition.kindLabel}</p>
       <p className="card-title">{target.title}{subscription ? <span className={`status-chip ${subscription.enabled ? 'tracking' : 'paused'}`}>{subscription.enabled ? '已訂閱' : '已暫停'}</span> : null}</p>
-      {!subscription && settings ? <>
+      {!subscription ? <>
         {settingsErrors(fields, settings).length === 0
-          ? <p data-testid="subscribe-summary">{subscribeSummary(declarations, settings, recognition.autoCollection !== false, recognition.sourceType)}</p> : null}
+          ? <p data-testid="subscribe-summary">{subscribeSummary(declarations, settings, recognition.autoCollection, recognition.sourceType)}</p> : null}
         <div className="card-settings">
-          <CollectionSettingsFields idPrefix="add-settings" type={recognition.sourceType} fields={fields} value={settings} onChange={onSettings}
-            disabled={disabled} />
+          <CollectionSettingsFields idPrefix="add-settings" type={recognition.sourceType} fields={fields} value={settings}
+            onChange={(patch) => onSettings(recognition, patch)} disabled={disabled} />
         </div>
       </> : null}
-      {subscription?.enabled ? <p>已訂閱這個{targetNoun(declarations, recognition.sourceType)}。<button type="button" className="inline-link" onClick={() => onOpenSource(recognition.sourceType!, subscription.id)}>查看訂閱</button></p> : null}
+      {subscription?.enabled ? <p>已訂閱這個{targetNoun(declarations, recognition.sourceType)}。<button type="button" className="inline-link" onClick={() => onOpenSource(recognition.sourceType, subscription.id)}>查看訂閱</button></p> : null}
       {subscription && !subscription.enabled ? <p data-testid="resume-summary">{resumeSummary(declarations, subscription.settings, recognition.sourceType)}</p> : null}
     </div>
   </div>;

@@ -19,7 +19,7 @@ export interface ConnectivityStatus {
   checkedAt: string | null;
 }
 
-export type CollectorRuntimeState = 'starting' | 'ready' | 'not_ready' | 'stopping' | 'stopped' | 'unavailable';
+export type CollectorRuntimeState = 'ready' | 'not_ready' | 'stopping' | 'stopped' | 'unavailable';
 
 export interface CollectorRuntimeStatus {
   state: CollectorRuntimeState;
@@ -46,10 +46,15 @@ export type AgentPortSetting = { mode: 'auto' } | { mode: 'fixed'; port: number 
 
 export interface AgentConnection { url: string; token: string }
 
-export interface AgentConnectionStatus {
-  state: 'available' | 'unavailable'; activeUrl: string | null; activePort: number | null;
-  configured: AgentPortSetting; restartRequired: boolean; message: string;
+interface AgentConnectionStatusBase {
+  configured: AgentPortSetting;
+  restartRequired: boolean;
+  message: string;
 }
+
+export type AgentConnectionStatus =
+  | (AgentConnectionStatusBase & { state: 'available'; activeUrl: string; activePort: number })
+  | (AgentConnectionStatusBase & { state: 'unavailable' });
 
 /** The start of every Extension key, so the extension can tell it from an Agent key. */
 export type ExtensionKeyPrefix = 'xr-extension-';
@@ -66,11 +71,9 @@ export interface ExtensionStatus {
 }
 
 /** The answer the extension reads to learn that its connection works and whether a Vault is ready. */
-export interface ExtensionCheck {
-  appVersion: string;
-  vaultReady: boolean;
-  vaultMessage?: string;
-}
+export type ExtensionCheck =
+  | { appVersion: string; vaultReady: true }
+  | { appVersion: string; vaultReady: false; vaultMessage: string };
 
 export interface NotificationAccess {
   read(): Promise<NotificationState>;
