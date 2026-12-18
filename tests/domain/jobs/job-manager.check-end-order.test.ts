@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { ChangeFeed } from '../../../src/app/runtime/change-feed.js';
 import type { ChangeBatch } from '../../../src/shared/api/changes.js';
-import { Collector } from '../../../src/domain/vault/documents/collector.js';
+import { DocumentService } from '../../../src/domain/vault/documents/document-service.js';
 import type { DocumentVault } from '../../../src/shared/documents/document-vault.js';
 import { EMPTY_LISTING, withoutDocumentChanges } from '../../support/document-vault-stubs.js';
 import { createJobManager } from '../../support/job-manager.js';
@@ -37,7 +37,7 @@ describe('a check ending', () => {
     const entered = new Promise<void>((resolve) => { enter = resolve; });
     let held = false;
     const subs = new SubscriptionRecorder();
-    const documents = new Collector(emptyVault, undefined, { log: recordingLog() });
+    const documents = new DocumentService(emptyVault, undefined, { log: recordingLog() });
     const plugins = [youtubePlugin({
       resolveChannel: async () => CHANNEL, discover: async () => [], capture: async () => { throw new Error('no capture'); },
     })];

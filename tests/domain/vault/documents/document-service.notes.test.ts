@@ -5,7 +5,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
-import { Collector } from '../../../../src/domain/vault/documents/collector.js';
+import { DocumentService } from '../../../../src/domain/vault/documents/document-service.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
 import type { NewNote, SavedDocument } from '../../../../src/shared/documents/document-types.js';
 import type { NewJobEvent } from '../../../../src/shared/activity/activity-types.js';
@@ -17,12 +17,12 @@ afterEach(cleanUp);
 
 const files = (root: string) => new VaultFileWriter(root, PRODUCT_SOURCES);
 
-function collectorAt(root: string, events: Array<Omit<NewJobEvent, 'vaultPath' | 'jobId'>> = []) {
+function documentsAt(root: string, events: Array<Omit<NewJobEvent, 'vaultPath' | 'jobId'>> = []) {
   const indexed: SavedDocument[] = [];
-  const collector = new Collector(memoryCatalogVault(files(root)), { index: async (document) => { indexed.push(document); } }, {
+  const documents = new DocumentService(memoryCatalogVault(files(root)), { index: async (document) => { indexed.push(document); } }, {
     log: recordingLog(), recordEvent: (entry) => events.push(entry),
   });
-  return { collector, indexed };
+  return { documents, indexed };
 }
 
 async function noteFiles(root: string): Promise<string[]> {
@@ -52,10 +52,10 @@ describe('notes', () => {
     const at = await machine('A');
     await seed(at.vault);
     const events: Array<Omit<NewJobEvent, 'vaultPath' | 'jobId'>> = [];
-    const { collector, indexed } = collectorAt(at.vault, events);
+    const { documents, indexed } = documentsAt(at.vault, events);
     const note: NewNote = { title: '我的筆記', bodyMarkdown: '第一段。\n\n- 一\n- 二\n', status: 'draft' };
 
-    const created = await collector.createNote(note);
+    const created = await documents.createNote(note);
 
     expect(created.id).toMatch(/^note:[0-9a-f]{16}$/u);
     expect(await noteFiles(at.vault)).toEqual([`${created.sourceId}.md`]);
@@ -65,15 +65,15 @@ describe('notes', () => {
     expect(frontmatter).not.toHaveProperty('resource');
     expect(frontmatter.collector).not.toHaveProperty('publisher');
 
-    expect(await collector.read(created.id)).toMatchObject({
+    expect(await documents.read(created.id)).toMatchObject({
       title: '我的筆記', bodyMarkdown: '第一段。\n\n- 一\n- 二', status: 'draft', sourceType: 'note', sourceUrl: null, publisher: null,
     });
-    expect((await everyDocument(collector)).map((document) => document.id)).toContain(created.id);
-    const page = await collector.listDocuments({ sourceType: 'note' }, { offset: 0, limit: 20 });
+    expect((await everyDocument(documents)).map((document) => document.id)).toContain(created.id);
+    const page = await documents.listDocuments({ sourceType: 'note' }, { offset: 0, limit: 20 });
     expect([page.total, page.statusCounts]).toEqual([1, { draft: 1, published: 0 }]);
-    const sources = await collector.sources({});
-    expect(sources.groups.find((group) => group.sourceType === 'note')).toEqual({ sourceType: 'note', label: '筆記', count: 1, publishers: [] });
-    expect(sources.total).toBe(2);
+    const publishers = await documents.publishers();
+    expect(publishers.find((row) => row.sourceType === 'note')).toMatchObject({ sourceType: 'note', publisher: null, count: 1 });
+    expect(publishers.reduce((sum, row) => sum + row.count, 0)).toBe(2);
     expect(indexed.map((document) => document.id)).toEqual([created.id]);
     expect(events.map(({ eventType, documentId, detail }) => [eventType, documentId, detail])).toEqual([['document.created', created.id, 'draft']]);
   });
@@ -83,8 +83,8 @@ describe('notes', () => {
     const b = await machine('B', a.root);
     await seed(a.vault);
     await seed(b.vault);
-    const fromA = await collectorAt(a.vault).collector.createNote({ title: 'A 的筆記', bodyMarkdown: 'A 寫的。', status: 'published' });
-    const fromB = await collectorAt(b.vault).collector.createNote({ title: 'B 的筆記', bodyMarkdown: 'B 寫的。', status: 'draft' });
+    const fromA = await documentsAt(a.vault).documents.createNote({ title: 'A 的筆記', bodyMarkdown: 'A 寫的。', status: 'published' });
+    const fromB = await documentsAt(b.vault).documents.createNote({ title: 'B 的筆記', bodyMarkdown: 'B 寫的。', status: 'draft' });
     const textOf = (root: string, note: SavedDocument) => readFile(path.join(root, 'documents', 'note', `${note.sourceId}.md`), 'utf8');
     const written = { a: await textOf(a.vault, fromA), b: await textOf(b.vault, fromB) };
 

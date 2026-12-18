@@ -7,7 +7,7 @@ import { SubscriptionJobCoordinator } from '../../../../src/domain/subscriptions
 import { SubscriptionService } from '../../../../src/domain/subscriptions/subscription-service.js';
 import { SubscriptionServices } from '../../../../src/domain/subscriptions/subscription-services.js';
 import { JsonSubscriptionStore } from '../../../../src/domain/subscriptions/subscription-store.js';
-import { Collector } from '../../../../src/domain/vault/documents/collector.js';
+import { DocumentService } from '../../../../src/domain/vault/documents/document-service.js';
 import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
 import type { SavedDocument } from '../../../../src/shared/documents/document-types.js';
 import type { JobManager } from '../../../../src/domain/jobs/job-manager.js';
@@ -35,7 +35,7 @@ async function world() {
   const now = () => clock.now;
   const source = new SyntheticYouTube();
   const documents = new MemoryDocuments(now);
-  const collector = new Collector(documents, undefined, { log: recordingLog() });
+  const documentService = new DocumentService(documents, undefined, { log: recordingLog() });
   const channelStore = new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube');
   const store = memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog(), now }).jobs;
   const plugin = youtubePlugin(source);
@@ -44,7 +44,7 @@ async function world() {
   const jobs: JobManager = createJobManager({
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
-    vaultPath: root, vaultId: 'vault-id', store, plugins, documents: collector, now,
+    vaultPath: root, vaultId: 'vault-id', store, plugins, documents: documentService, now,
     limits: { discovery: 1, capture: 4 },
     retry: { maxAttempts: 1 },
   });
@@ -57,7 +57,7 @@ async function world() {
     recordEvent,
     resolveTarget: (url, context) => plugin.urlCollection.subscription.resolveTarget(url, context),
     listSubscriptionItems: (target, context) => plugin.urlCollection.subscription.listSubscriptionItems(target, context),
-    isKnownDocument: (key) => collector.isKnown({ sourceType: 'youtube', sourceId: key }),
+    isKnownDocument: (key) => documentService.isKnown({ sourceType: 'youtube', sourceId: key }),
     now,
   });
   coordinator.attach();
@@ -65,9 +65,9 @@ async function world() {
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
     recordEvent,
-    autoCollection: async () => true, resolveTarget: (url) => source.resolveChannel(url), documents: collector, now,
+    autoCollection: async () => true, resolveTarget: (url) => source.resolveChannel(url), documents: documentService, now,
   });
-  const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector, jobs, previewItem: itemPreviewer(plugins), subscriptions: new SubscriptionServices(PRODUCT_SOURCES, [channels]), agentAuthorize: acceptsBearer('agent-token') });
+  const app = await createHttpApp({ sources: PRODUCT_SOURCES, documents: documentService, jobs, previewItem: itemPreviewer(plugins), subscriptions: new SubscriptionServices(PRODUCT_SOURCES, [channels]), agentAuthorize: acceptsBearer('agent-token') });
   const get = async (url: string) => {
     const response = await app.inject({ method: 'GET', url, headers: { authorization: 'Bearer agent-token' } });
     return { status: response.statusCode, body: response.json() };

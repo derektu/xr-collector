@@ -7,13 +7,13 @@ import type { DocumentStatus } from '../../../shared/documents/document-types.js
 import { fileExtensionOf, isSupportedFileExtension, MAX_FILE_BYTES } from '../../../shared/files/file-limits.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
 import type { ProvidedFileCapturer } from '../../../domain/sources/index.js';
-import type { Collector } from '../../../domain/vault/index.js';
+import type { ProvidedDocumentSaver } from '../../../domain/vault/index.js';
 import { serve } from '../api-route.js';
 import { requestErrorStatus } from '../error-status.js';
 import { requestedStatus } from './query-params.js';
 
 export interface FileRouteOptions {
-  collector: Collector;
+  documents: ProvidedDocumentSaver;
   providedFile: ProvidedFileCapturer;
   closing: AbortSignal;
 }
@@ -38,7 +38,7 @@ function assertSupportedExtension(fileName: string): void {
 }
 
 export async function registerFileRoutes(app: FastifyInstance, options: FileRouteOptions): Promise<void> {
-  const { collector, providedFile, closing } = options;
+  const { documents, providedFile, closing } = options;
 
   await app.register(async (scope) => {
     scope.removeAllContentTypeParsers();
@@ -91,7 +91,7 @@ export async function registerFileRoutes(app: FastifyInstance, options: FileRout
         try {
           await writeFile(tempPath, request.body);
           const captured = await providedFile.capture({ fileName, filePath: tempPath, sizeBytes: request.body.byteLength }, signal);
-          return await saveCaptured(collector, captured, status);
+          return await saveCaptured(documents, captured, status);
         } finally {
           await rm(scratch, { recursive: true, force: true }).catch(() => undefined);
         }
@@ -103,12 +103,12 @@ export async function registerFileRoutes(app: FastifyInstance, options: FileRout
 }
 
 async function saveCaptured(
-  collector: Collector,
+  documents: ProvidedDocumentSaver,
   captured: Awaited<ReturnType<ProvidedFileCapturer['capture']>>,
   status: DocumentStatus,
 ): Promise<FileSubmissionResponse> {
   const detail = captured.warnings.length > 0 ? captured.warnings.join(', ') : undefined;
-  const saved = await collector.saveProvided(captured.document, status, detail ? { detail } : {});
+  const saved = await documents.saveProvided(captured.document, status, detail ? { detail } : {});
   if (saved.outcome === 'created' && captured.warnings.length > 0) {
     return { ...saved, warnings: captured.warnings };
   }

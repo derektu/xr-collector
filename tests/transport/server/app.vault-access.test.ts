@@ -28,7 +28,7 @@ describe('Vault access declared by routes', () => {
         status: async () => ({ supported: true, enabled: false, state: 'disabled', message: 'off' }),
         update: async (enabled) => ({ supported: true, enabled, state: enabled ? 'enabled' : 'disabled', message: 'ok' }),
       },
-      collector: {
+      documents: {
         listDocuments: async () => ({ documents: [], total: 0, nextOffset: null }),
         count: async () => 0,
         rescan: async () => undefined,

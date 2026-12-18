@@ -30,7 +30,7 @@ async function world() {
   ];
   const workspace = await open(at, { plugins });
   const options = {
-    collector: workspace.collector, jobs: workspace.jobs, previewItem: itemPreviewer(plugins), subscriptions: workspace.subscriptions, schedule: workspace.schedule,
+    documents: workspace.documents, jobs: workspace.jobs, previewItem: itemPreviewer(plugins), subscriptions: workspace.subscriptions, schedule: workspace.schedule,
   };
   const agent = await createHttpApp({ sources: PRODUCT_SOURCES, ...options, agentAuthorize: acceptsBearer(TOKEN) });
   const send = async (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, payload?: unknown) => {

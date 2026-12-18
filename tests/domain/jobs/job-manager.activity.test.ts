@@ -7,7 +7,7 @@ import { SubscriptionJobCoordinator } from '../../../src/domain/subscriptions/su
 import { SubscriptionService } from '../../../src/domain/subscriptions/subscription-service.js';
 import { DEFAULT_POLICY } from '../../../src/domain/sources/youtube/settings.js';
 import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
-import { Collector } from '../../../src/domain/vault/documents/collector.js';
+import { DocumentService } from '../../../src/domain/vault/documents/document-service.js';
 import type { DocumentVault } from '../../../src/shared/documents/document-vault.js';
 import { EMPTY_TRASH, MemoryListing, unusedVaultWrite, EMPTY_LISTING } from '../../support/document-vault-stubs.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
@@ -117,7 +117,7 @@ function build(records: JobRecords, limits: { capture?: number } = {}) {
   const vault = new MemoryVault();
   const source = new ScriptedSource();
   const plugin = youtubePlugin(source);
-  const documents = new Collector(vault, { index: async () => undefined }, { log: recordingLog() });
+  const documents = new DocumentService(vault, { index: async () => undefined }, { log: recordingLog() });
   const timers: Array<() => void> = [];
   let sequence = 0;
   const manager = createJobManager({

@@ -7,7 +7,7 @@ import type { PacingEvent, Pacing } from '../../../src/domain/pacing/pacing-gate
 import { SubscriptionJobCoordinator } from '../../../src/domain/subscriptions/subscription-job-coordinator.js';
 import { SubscriptionService } from '../../../src/domain/subscriptions/subscription-service.js';
 import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
-import { Collector } from '../../../src/domain/vault/documents/collector.js';
+import { DocumentService } from '../../../src/domain/vault/documents/document-service.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import type { CollectionJob, PacingStatus } from '../../../src/shared/jobs/job-types.js';
 import { workStatus } from '../../../src/shared/jobs/work-status.js';
@@ -53,7 +53,7 @@ async function world(options: { maxAttempts?: number; capture?: number } = {}) {
   const now = () => clock.now;
   const source = new SyntheticYouTube();
   const documents = new MemoryDocuments(now);
-  const collector = new Collector(documents, undefined, { log: recordingLog() });
+  const documentService = new DocumentService(documents, undefined, { log: recordingLog() });
   const channelStore = new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube');
   const pacing = new ScriptedPacing();
   let autoCheck = true;
@@ -63,7 +63,7 @@ async function world(options: { maxAttempts?: number; capture?: number } = {}) {
   const jobs: JobManager = createJobManager({
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
-    vaultPath: root, vaultId: 'vault-id', store, plugins: [plugin], documents: collector,
+    vaultPath: root, vaultId: 'vault-id', store, plugins: [plugin], documents: documentService,
     now, pacing: [pacing],
     limits: { discovery: 1, capture: options.capture ?? 4 },
     retry: { maxAttempts: options.maxAttempts ?? 1, delaysMs: [5 * MINUTE] },
@@ -78,7 +78,7 @@ async function world(options: { maxAttempts?: number; capture?: number } = {}) {
     recordEvent,
     resolveTarget: (url, context) => plugin.urlCollection.subscription.resolveTarget(url, context),
     listSubscriptionItems: (target, context) => plugin.urlCollection.subscription.listSubscriptionItems(target, context),
-    isKnownDocument: (key) => collector.isKnown({ sourceType: 'youtube', sourceId: key }),
+    isKnownDocument: (key) => documentService.isKnown({ sourceType: 'youtube', sourceId: key }),
     now,
   });
   coordinator.attach();
@@ -86,7 +86,7 @@ async function world(options: { maxAttempts?: number; capture?: number } = {}) {
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
     recordEvent,
-    autoCollection: async () => autoCheck, resolveTarget: (url) => source.resolveChannel(url), documents: collector, now,
+    autoCollection: async () => autoCheck, resolveTarget: (url) => source.resolveChannel(url), documents: documentService, now,
   });
   const subscribe = async (name: string): Promise<{ id: string; first: CollectionJob }> => {
     const added = await jobs.whenSettled((await channels.add(`@${name}`)).job.id);

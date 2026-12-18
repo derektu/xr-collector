@@ -2,7 +2,7 @@ import type { NoteChange } from '../../shared/api/changes.js';
 import {
   openVault,
   VaultOperations,
-  type Collector,
+  type DocumentService,
   type OpenedVault,
   type VaultSelection,
 } from '../../domain/vault/index.js';
@@ -33,7 +33,7 @@ import type { VaultEventRecorder } from '../../shared/activity/activity-types.js
 interface Bundle {
   vault: OpenedVault;
   recordEvent: VaultEventRecorder;
-  collector: Collector;
+  documents: DocumentService;
   subscriptions: SubscriptionServices;
   jobs: JobManager;
   schedule: CollectionScheduler;
@@ -78,7 +78,7 @@ export function forwarding<T extends object>(target: () => T): T {
 export class VaultWorkspace {
   private current: Bundle;
   readonly operations: VaultOperations;
-  readonly collector = forwarding(() => this.current.collector);
+  readonly documents = forwarding(() => this.current.documents);
   readonly subscriptions = forwarding(() => this.current.subscriptions);
   readonly jobs = forwarding(() => this.current.jobs);
   readonly schedule = forwarding(() => this.current.schedule);
@@ -165,7 +165,7 @@ export class VaultWorkspace {
   }
 
   private startPurging(): void {
-    this.current.stopPurging = this.current.collector.purgeEveryDay(backgroundTimers);
+    this.current.stopPurging = this.current.documents.trash.purgeEveryDay(backgroundTimers);
   }
 
   private async switchFrom(previous: Bundle, reason: string): Promise<{ interruptedJobs: number; resumedJobs: number }> {
@@ -222,7 +222,7 @@ async function makeBundle(root: string, options: WorkspaceOptions, jobStore: Job
     throw error;
   }
   const recordEvent = vaultEventRecorder({ vaultPath: root, vaultId: vault.vaultId }, jobStore);
-  const collector = vault.collector(runtime.search, { recordEvent, noteChange });
+  const documents = vault.documentService(runtime.search, { recordEvent, noteChange });
   const plugins = options.plugins;
   const recentTargets = new RecentTargets();
   const jobs = assembleJobManager({
@@ -231,7 +231,7 @@ async function makeBundle(root: string, options: WorkspaceOptions, jobStore: Job
     store: jobStore,
     sources: options.sources,
     plugins,
-    documents: collector,
+    documents,
     log: options.log,
     ...(options.jobRetry ? { retry: options.jobRetry } : {}),
     ...(options.jobTimers ? { timers: options.jobTimers } : {}),
@@ -253,7 +253,7 @@ async function makeBundle(root: string, options: WorkspaceOptions, jobStore: Job
       recordEvent,
       resolveTarget: (url, context) => subscription.resolveTarget(url, context),
       listSubscriptionItems: (target, context) => subscription.listSubscriptionItems(target, context),
-      isKnownDocument: (key) => collector.isKnown({ sourceType: plugin.id, sourceId: key }),
+      isKnownDocument: (key) => documents.isKnown({ sourceType: plugin.id, sourceId: key }),
       recentTarget: (url) => recentTargets.get(plugin.id, url),
       ...(onAutoPaused ? { onAutoPaused: (record) => onAutoPaused(vault.vaultId, plugin.id, record) } : {}),
     });
@@ -272,13 +272,13 @@ async function makeBundle(root: string, options: WorkspaceOptions, jobStore: Job
         } catch { }
         return target;
       },
-      documents: collector,
-      deleteDocument: (id) => collector.delete(id),
+      documents,
+      deleteDocument: (id) => documents.delete(id),
       ...(login ? { loginRequired: () => login.status() === 'required' } : {}),
     });
   });
   const subscriptions = new SubscriptionServices(options.sources, services);
-  const partial = { vault, runtime, collector, subscriptions, jobs, recordEvent };
+  const partial = { vault, runtime, documents, subscriptions, jobs, recordEvent };
   const bundle: Bundle = { ...partial, schedule: makeScheduler(partial, options, noteChange) };
   return bundle;
 }

@@ -3,7 +3,7 @@ import { appendFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'no
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Collector } from '../../../src/domain/vault/documents/collector.js';
+import { DocumentService } from '../../../src/domain/vault/documents/document-service.js';
 import type { DocumentVault } from '../../../src/shared/documents/document-vault.js';
 import { EMPTY_TRASH, MemoryListing, unusedVaultWrite } from '../../support/document-vault-stubs.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
@@ -112,7 +112,7 @@ function setup(options: { limits?: Partial<JobLimits>; records?: JobRecords; sto
   const store = options.store ?? records.jobs;
   let sequence = 0;
   const plugins = [youtubePlugin(source)];
-  const documents = new Collector(vault, search, { log: recordingLog() });
+  const documents = new DocumentService(vault, search, { log: recordingLog() });
   const manager = createJobManager({
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
@@ -333,7 +333,7 @@ describe('JobManager', () => {
     const other = createJobManager({
       log: recordingLog(),
       sources: PRODUCT_SOURCES,
-      vaultPath: '/vaults/b', vaultId: VAULT_ID, store, plugins: [youtubePlugin(source)], documents: new Collector(new MemoryVault(), undefined, { log: recordingLog() }),
+      vaultPath: '/vaults/b', vaultId: VAULT_ID, store, plugins: [youtubePlugin(source)], documents: new DocumentService(new MemoryVault(), undefined, { log: recordingLog() }),
     });
     expect(other.list().jobs).toEqual([]);
     expect(() => other.get(first.jobs[0]!.id)).toThrowError(expect.objectContaining({ code: 'job_not_found' }));

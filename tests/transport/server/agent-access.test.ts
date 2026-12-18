@@ -9,7 +9,7 @@ import { createServer, type Server } from 'node:net';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Collector } from '../../../src/domain/vault/documents/collector.js';
+import { DocumentService } from '../../../src/domain/vault/documents/document-service.js';
 import { createJobManager } from '../../support/job-manager.js';
 import { windowsPowerShellEnvironment } from '../../../scripts/lib/windows-powershell.mjs';
 import { memoryJobRecords } from '../../../src/app/runtime/job-records.js';
@@ -47,19 +47,19 @@ async function fixture() {
     await vault.add(transcriptDocument(capture));
   }
   const capture = vi.fn();
-  const collector = new Collector(vault, undefined, { log: recordingLog() });
+  const documents = new DocumentService(vault, undefined, { log: recordingLog() });
   const jobs = createJobManager({
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
-    vaultPath: path.join(root, 'vault'), vaultId: 'vault-id', store: memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog() }).jobs, documents: collector,
+    vaultPath: path.join(root, 'vault'), vaultId: 'vault-id', store: memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog() }).jobs, documents,
     plugins: [youtubePlugin({ capture, resolveChannel: vi.fn(), discover: vi.fn() })],
   });
-  return { root, vault, collector, capture, jobs };
+  return { root, vault, documents, capture, jobs };
 }
 
 describe('Agent authenticated HTTP access', () => {
   it('requires credentials on every route and permits existing business writes', async () => {
-    const { collector, capture, jobs } = await fixture();
+    const { documents, capture, jobs } = await fixture();
     const search = {
       status: () => ({ state: 'ready' as const, indexedDocuments: 3, lastRebuiltAt: null, message: '' }),
       search: vi.fn(async () => ({ hits: [], total: 0, statusCounts: { draft: 0, published: 0 }, offset: 0, limit: 50 })),
@@ -76,7 +76,7 @@ describe('Agent authenticated HTTP access', () => {
     const channels = subscriptionCollection('youtube', {
       list: vi.fn(async () => []), add: vi.fn(), setEnabled: vi.fn(), remove: vi.fn(), startRun: vi.fn(),
     });
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector, jobs, search, schedule, subscriptions: subscriptionRegistry([channels]), agentAuthorize: acceptsBearer('test-secret') });
+    const app = await createHttpApp({ sources: PRODUCT_SOURCES, documents, jobs, search, schedule, subscriptions: subscriptionRegistry([channels]), agentAuthorize: acceptsBearer('test-secret') });
     cleanup.push(() => app.close());
     for (const url of ['/api/health', '/api/documents', '/api/search', '/api/search/status', '/api/documents/youtube:aaaaaaaaaaa', '/api/jobs', '/']) {
       for (const authorization of ['', 'Bearer wrong', 'Bearer test-secreX']) {
@@ -104,8 +104,8 @@ describe('Agent authenticated HTTP access', () => {
   });
 
   it('paginates without omissions, validates bounds, and reads the full document', async () => {
-    const { collector } = await fixture();
-    const agent = await createHttpApp({ sources: PRODUCT_SOURCES, collector, agentAuthorize: acceptsBearer('secret') });
+    const { documents } = await fixture();
+    const agent = await createHttpApp({ sources: PRODUCT_SOURCES, documents, agentAuthorize: acceptsBearer('secret') });
     cleanup.push(() => agent.close());
     const headers = { authorization: 'Bearer secret' };
     const ids: string[] = [];
@@ -129,8 +129,8 @@ describe('Agent authenticated HTTP access', () => {
   });
 
   it('deletes a document for an authorized Agent (A7)', async () => {
-    const { collector } = await fixture();
-    const agent = await createHttpApp({ sources: PRODUCT_SOURCES, collector, agentAuthorize: acceptsBearer('secret') });
+    const { documents } = await fixture();
+    const agent = await createHttpApp({ sources: PRODUCT_SOURCES, documents, agentAuthorize: acceptsBearer('secret') });
     cleanup.push(() => agent.close());
     const headers = { authorization: 'Bearer secret' };
     const url = `/api/documents/${encodeURIComponent('youtube:aaaaaaaaaaa')}`;
@@ -152,10 +152,10 @@ describe('Agent authenticated HTTP access', () => {
   });
 
   it('reports incomplete indexing while browse/read remain available', async () => {
-    const { collector } = await fixture();
+    const { documents } = await fixture();
     const backend = { count: vi.fn(), versions: vi.fn(), clear: vi.fn(), upsert: vi.fn(), remove: vi.fn(), search: vi.fn() };
     const search = new ManagedTranscriptSearch(backend, documentSource(() => []), recordingLog());
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector, search, agentAuthorize: acceptsBearer('secret') });
+    const app = await createHttpApp({ sources: PRODUCT_SOURCES, documents, search, agentAuthorize: acceptsBearer('secret') });
     cleanup.push(() => app.close());
     const headers = { authorization: 'Bearer secret' };
     expect((await app.inject({ url: '/api/search/status', headers })).json().status.state).toBe('starting');
@@ -168,7 +168,7 @@ describe('Agent authenticated HTTP access', () => {
   });
 
   it('serves the platform-neutral HTTP contract and keeps credentials across restart', async () => {
-    const { root, vault, collector } = await fixture();
+    const { root, vault, documents } = await fixture();
     const backend = await openSearchBackend(path.join(root, 'search.sqlite'));
     cleanup.push(() => backend.close());
     const search = new ManagedTranscriptSearch(
@@ -180,7 +180,7 @@ describe('Agent authenticated HTTP access', () => {
     const settingsFile = path.join(root, 'agent-settings.json');
     const options = {
       sources: PRODUCT_SOURCES,
-      collector, search, settingsFile, preferredPort: await freePort(),
+      documents, search, settingsFile, preferredPort: await freePort(),
       skillPath: path.resolve('skills/xr-collector-agent'),
     };
     const access = await startAgentAccess(options);
@@ -207,7 +207,7 @@ describe('Agent authenticated HTTP access', () => {
     expect(first.hits).toHaveLength(1);
     expect(second.hits).toHaveLength(1);
     expect(first.hits[0].id).not.toBe(second.hits[0].id);
-    const ui = await createHttpApp({ sources: PRODUCT_SOURCES, collector, search });
+    const ui = await createHttpApp({ sources: PRODUCT_SOURCES, documents, search });
     cleanup.push(() => ui.close());
     for (const query of ['limit=101', 'offset=-1', 'q=first&q=second', 'publishedFrom=2026-02-30']) {
       expect((await ui.inject(`/api/search?${query}`)).statusCode).toBe(400);
@@ -227,9 +227,9 @@ describe('Agent authenticated HTTP access', () => {
   });
 
   it('listens on the preferred port, or the next free one when it is taken, and records the port it uses', async () => {
-    const { root, collector } = await fixture();
+    const { root, documents } = await fixture();
     const settingsFile = path.join(root, 'agent-settings.json');
-    const options = { sources: PRODUCT_SOURCES, collector, settingsFile, preferredPort: await freePort(), skillPath: path.resolve('skills/xr-collector-agent') };
+    const options = { sources: PRODUCT_SOURCES, documents, settingsFile, preferredPort: await freePort(), skillPath: path.resolve('skills/xr-collector-agent') };
     const taken = await portBelowEphemeralRange();
     const blocker = await listenOn(taken);
     cleanup.push(() => new Promise((resolve) => blocker.close(resolve)));
@@ -283,13 +283,13 @@ describe('Agent authenticated HTTP access', () => {
   });
 
   it('keeps the key file no more open than its owner needs, on creation, after a reset and on reopen', async () => {
-    const { root, collector } = await fixture();
+    const { root, documents } = await fixture();
     const settingsFile = path.join(root, 'agent-settings.json');
     // External: on Windows a new file inherits its access rules from its folder.
     const ordinary = path.join(root, 'ordinary.txt');
     await writeFile(ordinary, 'x');
     const ownerOnly = process.platform === 'win32' ? await fileReaders(ordinary) : ['mode 600'];
-    const options = { sources: PRODUCT_SOURCES, collector, settingsFile, preferredPort: await freePort(), skillPath: path.resolve('skills/xr-collector-agent') };
+    const options = { sources: PRODUCT_SOURCES, documents, settingsFile, preferredPort: await freePort(), skillPath: path.resolve('skills/xr-collector-agent') };
     const first = await startAgentAccess(options);
     expect(await fileReaders(settingsFile)).toEqual(ownerOnly);
     await first.resetKey();
@@ -302,9 +302,9 @@ describe('Agent authenticated HTTP access', () => {
   });
 
   it('serializes a port update and key reset without losing either saved field', async () => {
-    const { root, collector } = await fixture();
+    const { root, documents } = await fixture();
     const settingsFile = path.join(root, 'agent-settings.json');
-    const access = await startAgentAccess({ sources: PRODUCT_SOURCES, collector, settingsFile, preferredPort: await freePort(), skillPath: path.resolve('skills/xr-collector-agent') });
+    const access = await startAgentAccess({ sources: PRODUCT_SOURCES, documents, settingsFile, preferredPort: await freePort(), skillPath: path.resolve('skills/xr-collector-agent') });
     cleanup.push(() => access.close());
     const before = access.connection();
 
@@ -320,13 +320,13 @@ describe('Agent authenticated HTTP access', () => {
   });
 
   it('keeps the app usable when its configured fixed port cannot bind', async () => {
-    const { root, collector } = await fixture();
+    const { root, documents } = await fixture();
     const blocker = await listenOn(0);
     cleanup.push(() => new Promise((resolve) => blocker.close(resolve)));
     const fixed = (blocker.address() as { port: number }).port;
     const settingsFile = path.join(root, 'agent-settings.json');
     await writeFile(settingsFile, JSON.stringify({ schemaVersion: 1, token: 'persistent-test-key', port: { mode: 'fixed', port: fixed } }));
-    const access = await startAgentAccess({ sources: PRODUCT_SOURCES, collector, settingsFile, preferredPort: await freePort(), skillPath: path.resolve('skills/xr-collector-agent') });
+    const access = await startAgentAccess({ sources: PRODUCT_SOURCES, documents, settingsFile, preferredPort: await freePort(), skillPath: path.resolve('skills/xr-collector-agent') });
     cleanup.push(() => access.close());
     expect(access.status()).toMatchObject({ state: 'unavailable', activeUrl: null, configured: { mode: 'fixed', port: fixed } });
     expect(() => access.connection()).toThrow('無法使用');
@@ -334,13 +334,13 @@ describe('Agent authenticated HTTP access', () => {
     expect(JSON.parse(await readFile(settingsFile, 'utf8')).token).toBe('persistent-test-key');
     await access.configure({ mode: 'auto' });
     expect(access.status()).toMatchObject({ state: 'unavailable', configured: { mode: 'auto' }, restartRequired: true });
-    expect((await collector.listDocuments({}, { offset: 0, limit: 1 })).total).toBe(3);
+    expect((await documents.listDocuments({}, { offset: 0, limit: 1 })).total).toBe(3);
   });
 
   it('keeps the current key when saving a reset fails', async () => {
-    const { root, collector } = await fixture();
+    const { root, documents } = await fixture();
     const settingsFile = path.join(root, 'agent-settings.json');
-    const access = await startAgentAccess({ sources: PRODUCT_SOURCES, collector, settingsFile, preferredPort: await freePort(), skillPath: path.resolve('skills/xr-collector-agent') });
+    const access = await startAgentAccess({ sources: PRODUCT_SOURCES, documents, settingsFile, preferredPort: await freePort(), skillPath: path.resolve('skills/xr-collector-agent') });
     cleanup.push(() => access.close());
     const current = access.connection();
     await rm(settingsFile);
@@ -351,12 +351,12 @@ describe('Agent authenticated HTTP access', () => {
   });
 
   it('keeps the UI API usable when the first private key cannot be saved', async () => {
-    const { root, collector } = await fixture();
+    const { root, documents } = await fixture();
     const missingParent = path.join(root, 'missing-settings-parent');
     const settingsPathInsideMissingFolder = `${missingParent}${path.sep}`;
-    const access = await startAgentAccess({ sources: PRODUCT_SOURCES, collector, settingsFile: settingsPathInsideMissingFolder, preferredPort: await freePort(), skillPath: path.resolve('skills/xr-collector-agent') });
+    const access = await startAgentAccess({ sources: PRODUCT_SOURCES, documents, settingsFile: settingsPathInsideMissingFolder, preferredPort: await freePort(), skillPath: path.resolve('skills/xr-collector-agent') });
     cleanup.push(() => access.close());
-    const ui = await createHttpApp({ sources: PRODUCT_SOURCES, collector, agentConnection: access });
+    const ui = await createHttpApp({ sources: PRODUCT_SOURCES, documents, agentConnection: access });
     cleanup.push(() => ui.close());
 
     expect((await ui.inject('/api/health')).statusCode).toBe(200);

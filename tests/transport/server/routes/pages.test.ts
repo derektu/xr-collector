@@ -31,7 +31,7 @@ async function world(at: Machine, options: {
   const online = options.online ?? (() => true);
   const app = await createHttpApp({
     sources: PRODUCT_SOURCES,
-    collector: workspace.collector,
+    documents: workspace.documents,
     jobs: workspace.jobs,
     providedHtml: providedHtmlCapturer(plugins),
     subscriptions: workspace.subscriptions,

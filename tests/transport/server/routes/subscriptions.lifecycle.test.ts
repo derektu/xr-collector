@@ -9,7 +9,7 @@ import { SubscriptionJobCoordinator } from '../../../../src/domain/subscriptions
 import { SubscriptionService } from '../../../../src/domain/subscriptions/subscription-service.js';
 import { SubscriptionServices } from '../../../../src/domain/subscriptions/subscription-services.js';
 import { JsonSubscriptionStore } from '../../../../src/domain/subscriptions/subscription-store.js';
-import { Collector } from '../../../../src/domain/vault/documents/collector.js';
+import { DocumentService } from '../../../../src/domain/vault/documents/document-service.js';
 import type { JobManager } from '../../../../src/domain/jobs/job-manager.js';
 import { createJobManager } from '../../../support/job-manager.js';
 import { vaultEventRecorder } from '../../../../src/domain/activity/vault-events.js';
@@ -36,13 +36,13 @@ async function world(options: { failDeleting?: (id: string) => boolean } = {}) {
   const store = records.jobs;
   const search = { index: async () => undefined, remove: async () => undefined };
   const recordEvent = vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, store);
-  const collector: Collector = new Collector(memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES), { now }), search, { log: recordingLog(), recordEvent });
+  const documents: DocumentService = new DocumentService(memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES), { now }), search, { log: recordingLog(), recordEvent });
   const channelStore = new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube', { now });
   const plugin = youtubePlugin(source);
   const jobs: JobManager = createJobManager({
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
-    vaultPath: root, vaultId: 'vault-id', store, plugins: [plugin], documents: collector, now,
+    vaultPath: root, vaultId: 'vault-id', store, plugins: [plugin], documents, now,
     limits: { discovery: 1, capture: 4 }, retry: { maxAttempts: 1 },
   });
   const coordinator = new SubscriptionJobCoordinator({
@@ -54,7 +54,7 @@ async function world(options: { failDeleting?: (id: string) => boolean } = {}) {
     recordEvent,
     resolveTarget: (url, context) => plugin.urlCollection.subscription.resolveTarget(url, context),
     listSubscriptionItems: (target, context) => plugin.urlCollection.subscription.listSubscriptionItems(target, context),
-    isKnownDocument: (key) => collector.isKnown({ sourceType: 'youtube', sourceId: key }),
+    isKnownDocument: (key) => documents.isKnown({ sourceType: 'youtube', sourceId: key }),
     now,
   });
   coordinator.attach();
@@ -62,13 +62,13 @@ async function world(options: { failDeleting?: (id: string) => boolean } = {}) {
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
     recordEvent,
-    autoCollection: async () => true, resolveTarget: (url) => source.resolveChannel(url), documents: collector, now,
+    autoCollection: async () => true, resolveTarget: (url) => source.resolveChannel(url), documents, now,
     deleteDocument: async (id) => {
       if (options.failDeleting?.(id)) throw new Error('disk error');
-      return collector.delete(id);
+      return documents.delete(id);
     },
   });
-  const agent = await createHttpApp({ sources: PRODUCT_SOURCES, collector, jobs, subscriptions: new SubscriptionServices(PRODUCT_SOURCES, [channels]), agentAuthorize: acceptsBearer('agent-token') });
+  const agent = await createHttpApp({ sources: PRODUCT_SOURCES, documents, jobs, subscriptions: new SubscriptionServices(PRODUCT_SOURCES, [channels]), agentAuthorize: acceptsBearer('agent-token') });
   const send = async (method: 'GET' | 'DELETE', url: string) => {
     const response = await agent.inject({ method, url, headers: { authorization: 'Bearer agent-token' } });
     return { status: response.statusCode, body: response.json() };
@@ -79,7 +79,7 @@ async function world(options: { failDeleting?: (id: string) => boolean } = {}) {
   };
   const events = async () => (await records.views.query({ limit: 200 }, { vaultPath: root })).events;
   const close = async () => { await eventually(() => expect(jobs.isBusy()).toBe(false)); await agent.close(); };
-  return { root, clock, source, collector, jobs, channels, agent, send, subscribe, events, close };
+  return { root, clock, source, documents, jobs, channels, agent, send, subscribe, events, close };
 }
 
 describe('subscription requests in the list (N75-T6)', () => {
@@ -153,7 +153,7 @@ describe('removing a subscription with its documents (N75-T8)', () => {
 
     const removed = await w.send('DELETE', `/api/subscriptions/youtube/${leaving}?documents=delete`);
     expect(removed).toEqual({ status: 200, body: { removed: true, documentsKept: 1, documentsDeleted: 2, documentsFailed: 1 } });
-    expect((await everyDocument(w.collector)).map((document) => document.sourceId)).toEqual(failing);
+    expect((await everyDocument(w.documents)).map((document) => document.sourceId)).toEqual(failing);
     const event = (await w.events()).find((entry) => entry.eventType === 'subscription.removed');
     expect(event).toMatchObject({ severity: 'warning', message: '已移除「【合成】要移除」，刪除 2 份文件，1 份無法刪除。' });
     expect((await w.send('GET', '/api/subscriptions?type=youtube')).body.subscriptions).toEqual([]);

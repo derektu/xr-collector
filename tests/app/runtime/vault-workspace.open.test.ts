@@ -260,6 +260,6 @@ it('opens a Vault whose document folder cannot be read, answers lists with vault
 
   const workspace = await open(context, { searchLexicon: bundledLexicon, appSearch: true });
 
-  await expect(workspace.collector.listDocuments({}, { offset: 0, limit: 10 })).rejects.toMatchObject({ code: 'vault_invalid' });
+  await expect(workspace.documents.listDocuments({}, { offset: 0, limit: 10 })).rejects.toMatchObject({ code: 'vault_invalid' });
   await eventually(() => expect(workspace.search.status()).toMatchObject({ state: 'error', message: '無法啟動搜尋索引。' }));
 });

@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { NewJobEvent } from '../../../../src/shared/activity/activity-types.js';
 import type { Change } from '../../../../src/shared/api/changes.js';
 import type { SavedDocument } from '../../../../src/shared/documents/document-types.js';
-import { Collector } from '../../../../src/domain/vault/documents/collector.js';
+import { DocumentService } from '../../../../src/domain/vault/documents/document-service.js';
 import { transcriptDocument } from '../../../../src/domain/sources/youtube/server.js';
 import { createHttpApp } from '../../../../src/transport/server/app.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
@@ -38,13 +38,13 @@ async function setup() {
   const events: Array<Omit<NewJobEvent, 'vaultPath' | 'jobId'>> = [];
   const changes: Change[] = [];
   const indexed: SavedDocument[] = [];
-  const collector = new Collector(vault, { index: async (document) => { indexed.push(document); } }, {
+  const documents = new DocumentService(vault, { index: async (document) => { indexed.push(document); } }, {
     log: recordingLog(), recordEvent: (entry) => events.push(entry), noteChange: (change) => changes.push(change),
   });
-  const http = await createHttpApp({ sources: PRODUCT_SOURCES, collector, agentAuthorize: acceptsBearer(TOKEN) });
+  const http = await createHttpApp({ sources: PRODUCT_SOURCES, documents, agentAuthorize: acceptsBearer(TOKEN) });
   cleanup.push(() => http.close());
   const file = path.join(root, 'documents', 'youtube', 'edit0000001.md');
-  return { http, clock, collector, events, changes, indexed, file };
+  return { http, clock, documents, events, changes, indexed, file };
 }
 
 describe('editing a document over HTTP', () => {
@@ -94,10 +94,10 @@ describe('editing a document over HTTP', () => {
   });
 
   it('refuses an edit started from an older version with document_changed and leaves the file as the newer change wrote it', async () => {
-    const { http, clock, collector, file } = await setup();
-    const loaded = await collector.read(ID);
+    const { http, clock, documents, file } = await setup();
+    const loaded = await documents.read(ID);
     clock.now = new Date('2026-11-02T00:00:00.000Z');
-    await collector.updateContent(ID, { bodyMarkdown: '別處的修改。', updatedAt: loaded.updatedAt });
+    await documents.updateContent(ID, { bodyMarkdown: '別處的修改。', updatedAt: loaded.updatedAt });
     const newer = await readFile(file, 'utf8');
 
     const stale = await http.inject({ method: 'PATCH', url: documentUrl(ID), headers: agent, payload: { bodyMarkdown: '舊版本的修改。', updatedAt: loaded.updatedAt } });
@@ -106,11 +106,11 @@ describe('editing a document over HTTP', () => {
   });
 
   it('writes content and status in one write when an edit publishes, recording the edit and the status change', async () => {
-    const { http, clock, collector, events, indexed, file } = await setup();
-    await collector.setStatus(ID, 'draft');
+    const { http, clock, documents, events, indexed, file } = await setup();
+    await documents.setStatus(ID, 'draft');
     events.length = 0;
     indexed.length = 0;
-    const draft = await collector.read(ID);
+    const draft = await documents.read(ID);
     clock.now = new Date('2026-11-03T00:00:00.000Z');
 
     const published = await http.inject({
@@ -143,11 +143,11 @@ describe('editing a document over HTTP', () => {
   });
 
   it('leaves content and status alone when an edit that publishes started from an older version', async () => {
-    const { http, clock, collector, file } = await setup();
-    await collector.setStatus(ID, 'draft');
-    const loaded = await collector.read(ID);
+    const { http, clock, documents, file } = await setup();
+    await documents.setStatus(ID, 'draft');
+    const loaded = await documents.read(ID);
     clock.now = new Date('2026-11-04T00:00:00.000Z');
-    await collector.updateContent(ID, { bodyMarkdown: '別處的修改。', updatedAt: loaded.updatedAt });
+    await documents.updateContent(ID, { bodyMarkdown: '別處的修改。', updatedAt: loaded.updatedAt });
     const newer = await readFile(file, 'utf8');
 
     const stale = await http.inject({
@@ -156,19 +156,19 @@ describe('editing a document over HTTP', () => {
 
     expect([stale.statusCode, stale.json().error.code]).toEqual([409, 'document_changed']);
     expect(await readFile(file, 'utf8')).toBe(newer);
-    expect((await collector.read(ID)).status).toBe('draft');
+    expect((await documents.read(ID)).status).toBe('draft');
   });
 
   it('names a trashed or missing document and refuses an edit without a version or content', async () => {
-    const { http, collector } = await setup();
-    const trashed = await collector.read('youtube:edit0000002');
-    await collector.delete(trashed.id);
+    const { http, documents } = await setup();
+    const trashed = await documents.read('youtube:edit0000002');
+    await documents.delete(trashed.id);
     const deleted = await http.inject({ method: 'PATCH', url: documentUrl(trashed.id), headers: agent, payload: { title: '改', updatedAt: trashed.updatedAt } });
     expect([deleted.statusCode, deleted.json().error.code]).toEqual([404, 'document_deleted']);
     const missing = await http.inject({ method: 'PATCH', url: documentUrl('youtube:zzzzzzzzzzz'), headers: agent, payload: { title: '改', updatedAt: trashed.updatedAt } });
     expect([missing.statusCode, missing.json().error.code]).toEqual([404, 'document_not_found']);
 
-    const { updatedAt } = await collector.read(ID);
+    const { updatedAt } = await documents.read(ID);
     for (const payload of [{ title: '改' }, { updatedAt }, { title: ' ', updatedAt }, { title: '兩\n行', updatedAt }, { title: 1, updatedAt }, { bodyMarkdown: null, updatedAt }, { status: 'final', updatedAt }]) {
       const response = await http.inject({ method: 'PATCH', url: documentUrl(ID), headers: agent, payload });
       expect([response.statusCode, response.json().error.code], JSON.stringify(payload)).toEqual([400, 'invalid_request']);

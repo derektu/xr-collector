@@ -1,5 +1,5 @@
 import type { ChangeFeed, AgentConnectionAccess, ExtensionConnectionAccess } from '../../app/runtime/index.js';
-import type { Collector, VaultOperations } from '../../domain/vault/index.js';
+import type { DocumentService, VaultOperations } from '../../domain/vault/index.js';
 import type { Pacing } from '../../domain/pacing/index.js';
 import { existsSync } from 'node:fs';
 import type { Socket } from 'node:net';
@@ -49,7 +49,7 @@ export interface HttpAppOptions {
   pageLog?: LogWriter;
   buildInfo?: BuildInfo;
   changes?: ChangeFeed;
-  collector?: Collector;
+  documents?: DocumentService;
   jobs?: CollectionJobs;
   previewItem?: ItemPreviewer;
   providedFile?: ProvidedFileCapturer;
@@ -198,7 +198,7 @@ export async function createHttpApp(options: HttpAppOptions): Promise<FastifyIns
   registerDocumentRoutes(app, {
     sources: options.sources,
     ...(options.subscriptions ? { subscriptions: options.subscriptions } : {}),
-    ...(options.collector ? { collector: options.collector } : {}),
+    ...(options.documents ? { documents: options.documents } : {}),
     ...(options.search ? { search: options.search } : {}),
     ...(options.openDocument ? { openDocument: options.openDocument } : {}),
     ...(options.uiUrl ? { uiUrl: options.uiUrl } : {}),
@@ -213,16 +213,16 @@ export async function createHttpApp(options: HttpAppOptions): Promise<FastifyIns
       ...(options.subscriptions ? { subscriptions: options.subscriptions } : {}),
     });
   }
-  if (options.jobs || options.collector) {
+  if (options.jobs || options.documents) {
     registerPageRoutes(app, {
       recognizers, network,
-      ...(options.collector ? { collector: options.collector } : {}),
+      ...(options.documents ? { documents: options.documents } : {}),
       ...(options.jobs ? { jobs: options.jobs } : {}),
       ...(options.providedHtml ? { providedHtml: options.providedHtml } : {}),
     });
   }
-  if (options.collector && options.providedFile) {
-    await registerFileRoutes(app, { collector: options.collector, providedFile: options.providedFile, closing });
+  if (options.documents && options.providedFile) {
+    await registerFileRoutes(app, { documents: options.documents, providedFile: options.providedFile, closing });
   }
   if (activity) registerActivityRoutes(app, activity);
   if (options.schedule) registerScheduleRoutes(app, options.schedule, network);
@@ -233,7 +233,7 @@ export async function createHttpApp(options: HttpAppOptions): Promise<FastifyIns
     recognizers,
     ...(options.previewItem ? { previewItem: options.previewItem } : {}),
     ...(options.schedule ? { schedule: options.schedule } : {}),
-    ...(options.collector ? { collector: options.collector } : {}),
+    ...(options.documents ? { documents: options.documents } : {}),
     ...(activity ? { activity } : {}),
   });
 

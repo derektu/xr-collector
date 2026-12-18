@@ -7,7 +7,7 @@ import { SubscriptionJobCoordinator } from '../../../src/domain/subscriptions/su
 import { SubscriptionService } from '../../../src/domain/subscriptions/subscription-service.js';
 import { CollectionScheduler, type ScheduleStore, type StoredSchedule } from '../../../src/domain/subscriptions/scheduler.js';
 import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
-import { Collector } from '../../../src/domain/vault/documents/collector.js';
+import { DocumentService } from '../../../src/domain/vault/documents/document-service.js';
 import type { JobManager } from '../../../src/domain/jobs/job-manager.js';
 import { createJobManager } from '../../support/job-manager.js';
 import { CollectionPause } from '../../../src/shared/jobs/collection-pause.js';
@@ -50,12 +50,12 @@ async function world(schedule: StoredSchedule = { enabled: true }, pause?: Colle
   const source = new SyntheticYouTube();
   const documents = new MemoryDocuments(now);
   const channelStore = new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube');
-  const collector = new Collector(documents, undefined, { log: recordingLog() });
+  const documentService = new DocumentService(documents, undefined, { log: recordingLog() });
   const plugin = youtubePlugin(source);
   const jobs: JobManager = createJobManager({
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
-    vaultPath: root, vaultId: 'vault-id', store: memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog(), now }).jobs, plugins: [plugin], documents: collector, now,
+    vaultPath: root, vaultId: 'vault-id', store: memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog(), now }).jobs, plugins: [plugin], documents: documentService, now,
     limits: { discovery: 2, capture: 4 }, retry: { maxAttempts: 1 }, ...(pause ? { pause } : {}), ...(connectivity ? { connectivity } : {}),
   });
   const scheduleStore = new MemoryScheduleStore(schedule);
@@ -73,7 +73,7 @@ async function world(schedule: StoredSchedule = { enabled: true }, pause?: Colle
     recordEvent,
     resolveTarget: (url, context) => plugin.urlCollection.subscription.resolveTarget(url, context),
     listSubscriptionItems: (target, context) => plugin.urlCollection.subscription.listSubscriptionItems(target, context),
-    isKnownDocument: (key) => collector.isKnown({ sourceType: 'youtube', sourceId: key }),
+    isKnownDocument: (key) => documentService.isKnown({ sourceType: 'youtube', sourceId: key }),
     now,
   });
   coordinator.attach();
@@ -81,7 +81,7 @@ async function world(schedule: StoredSchedule = { enabled: true }, pause?: Colle
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
     recordEvent,
-    autoCollection: () => scheduler.isEnabled(), resolveTarget: (url) => source.resolveChannel(url), documents: collector, now,
+    autoCollection: () => scheduler.isEnabled(), resolveTarget: (url) => source.resolveChannel(url), documents: documentService, now,
   });
   scheduler = new CollectionScheduler([channels], scheduleStore, {
     log: recordingLog(),

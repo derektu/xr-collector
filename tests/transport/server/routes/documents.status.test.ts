@@ -7,7 +7,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { NewJobEvent } from '../../../../src/shared/activity/activity-types.js';
 import type { Change } from '../../../../src/shared/api/changes.js';
-import { Collector } from '../../../../src/domain/vault/documents/collector.js';
+import { DocumentService } from '../../../../src/domain/vault/documents/document-service.js';
 import type { SearchResponse, TranscriptSearch } from '../../../../src/shared/api/search-types.js';
 import { transcriptDocument } from '../../../../src/domain/sources/youtube/server.js';
 import { ManagedTranscriptSearch } from '../../../../src/domain/search/managed-transcript-search.js';
@@ -54,7 +54,7 @@ collector:
 interface Setup {
   root: string;
   vault: MarkdownVault;
-  collector: Collector;
+  documents: DocumentService;
   events: Array<Omit<NewJobEvent, 'vaultPath' | 'jobId'>>;
   changes: Change[];
 }
@@ -71,12 +71,12 @@ async function setup(search?: Pick<TranscriptSearch, 'index'>, clock: { now: Dat
   await vault.rescan();
   const events: Array<Omit<NewJobEvent, 'vaultPath' | 'jobId'>> = [];
   const changes: Change[] = [];
-  const collector = new Collector(vault, search, { log: recordingLog(), recordEvent: (entry) => events.push(entry), noteChange: (change) => changes.push(change) });
-  return { root, vault, collector, events, changes };
+  const documents = new DocumentService(vault, search, { log: recordingLog(), recordEvent: (entry) => events.push(entry), noteChange: (change) => changes.push(change) });
+  return { root, vault, documents, events, changes };
 }
 
-async function app(collector: Collector, search?: TranscriptSearch) {
-  const created = await createHttpApp({ sources: PRODUCT_SOURCES, collector, ...(search ? { search } : {}), agentAuthorize: acceptsBearer(TOKEN) });
+async function app(documents: DocumentService, search?: TranscriptSearch) {
+  const created = await createHttpApp({ sources: PRODUCT_SOURCES, documents, ...(search ? { search } : {}), agentAuthorize: acceptsBearer(TOKEN) });
   cleanup.push(() => created.close());
   return created;
 }
@@ -85,8 +85,8 @@ const ids = (list: Array<{ id: string }>) => list.map(({ id }) => id).sort();
 
 describe('document status over HTTP', () => {
   it('reads a collected document and a file without status as published, in reads and in filters', async () => {
-    const { root, collector } = await setup();
-    const http = await app(collector);
+    const { root, documents } = await setup();
+    const http = await app(documents);
     expect(await readFile(filePath(root, 'ch1aaaaaaa1'), 'utf8')).toMatch(/\ntags: \[\]\nstatus: published\ncollector:\n/u);
 
     const all = (await http.inject({ url: '/api/documents', headers: agent })).json();
@@ -99,8 +99,8 @@ describe('document status over HTTP', () => {
   });
 
   it('lets an authorized Agent publish and take back to draft, refuses an unauthorized request, and filters with the source', async () => {
-    const { root, collector, events, changes } = await setup();
-    const http = await app(collector);
+    const { root, documents, events, changes } = await setup();
+    const http = await app(documents);
     const before = await readFile(filePath(root, 'ch1aaaaaaa2'), 'utf8');
 
     const refused = await http.inject({ method: 'PUT', url: statusPath('youtube:ch1aaaaaaa2'), payload: { status: 'draft' } });
@@ -135,8 +135,8 @@ describe('document status over HTTP', () => {
 
   it('writes, notes and records nothing when the document already has the status', async () => {
     const indexed: string[] = [];
-    const { root, collector, events, changes } = await setup({ index: async (document) => { indexed.push(document.id); } });
-    const http = await app(collector);
+    const { root, documents, events, changes } = await setup({ index: async (document) => { indexed.push(document.id); } });
+    const http = await app(documents);
     const file = filePath(root, 'ch1aaaaaaa1');
     const old = new Date('2020-01-01T00:00:00Z');
     await utimes(file, old, old);
@@ -150,11 +150,11 @@ describe('document status over HTTP', () => {
   });
 
   it('answers invalid_request for any other status and names a missing or deleted document', async () => {
-    const { collector } = await setup();
+    const { documents } = await setup();
     const search = { status: () => ({ state: 'ready' as const, indexedDocuments: 6, lastRebuiltAt: null }), index: async () => undefined,
       remove: async () => undefined, rebuild: async () => undefined,
       search: async (): Promise<SearchResponse> => ({ hits: [], total: 0, statusCounts: { draft: 0, published: 0 }, offset: 0, limit: 50 }) };
-    const http = await app(collector, search);
+    const http = await app(documents, search);
     for (const payload of [{ status: 'trash' }, { status: 'Draft' }, {}, { status: null }]) {
       const response = await http.inject({ method: 'PUT', url: statusPath('youtube:ch1aaaaaaa1'), headers: agent, payload });
       expect([response.statusCode, response.json().error.code]).toEqual([400, 'invalid_request']);
@@ -166,7 +166,7 @@ describe('document status over HTTP', () => {
 
     const missing = await http.inject({ method: 'PUT', url: statusPath('youtube:zzzzzzzzzzz'), headers: agent, payload: { status: 'draft' } });
     expect([missing.statusCode, missing.json().error.code]).toEqual([404, 'document_not_found']);
-    await collector.delete('youtube:ch2aaaaaaa2');
+    await documents.delete('youtube:ch2aaaaaaa2');
     const deleted = await http.inject({ method: 'PUT', url: statusPath('youtube:ch2aaaaaaa2'), headers: agent, payload: { status: 'draft' } });
     expect([deleted.statusCode, deleted.json().error.code]).toEqual([404, 'document_deleted']);
   });
@@ -189,13 +189,13 @@ describe('document status in search', () => {
 
   it('filters search by status with the source filter and query, follows status changes, and keeps them after a rebuild and a restart', async () => {
     const searchRef: { current: TranscriptSearch | null } = { current: null };
-    const { root, vault, collector } = await setup({ index: (document) => searchRef.current!.index(document) });
+    const { root, vault, documents } = await setup({ index: (document) => searchRef.current!.index(document) });
     const searchRoot = await mkdtemp(path.join(tmpdir(), 'xr-document-status-search-'));
     cleanup.push(() => rm(searchRoot, { recursive: true, force: true }));
     const databasePath = path.join(searchRoot, 'search.sqlite');
     const first = await startSearch(databasePath, vault);
     searchRef.current = first.search;
-    const http = await app(collector, first.search);
+    const http = await app(documents, first.search);
     const get = async (url: string) => {
       const response = await http.inject({ url, headers: agent });
       expect(response.statusCode, url).toBe(200);
@@ -237,7 +237,7 @@ describe('document status in search', () => {
     const second = await startSearch(databasePath, vault);
     searchRef.current = second.search;
     expect(second.rebuilds()).toBe(0);
-    const restarted = await app(collector, second.search);
+    const restarted = await app(documents, second.search);
     const draftsAfterRestart = (await restarted.inject({ url: '/api/search?q=orchard&status=draft', headers: agent })).json() as SearchResponse;
     expect(ids(draftsAfterRestart.hits)).toEqual(followed.draft);
     expect(draftsAfterRestart.statusCounts).toEqual({ draft: 2, published: 4 });

@@ -94,7 +94,7 @@ describe('subscribing to a feed through the core (R11-T5)', () => {
     expect(byTitle.get('【合成】只有摘要')!.front.collector.content_extent).toBe('summary');
     expect(byTitle.get('【合成】缺 guid')!.front.resource).toBe(feeds.url('/posts/1'));
 
-    const read = await workspace.collector.read(byTitle.get('【合成】只有摘要')!.front.collector.id);
+    const read = await workspace.documents.read(byTitle.get('【合成】只有摘要')!.front.collector.id);
     expect(read).toMatchObject({ sourceType: 'rss', type: 'Article', contentExtent: 'summary', publisher: { id, name: '【合成】部落格' } });
     const detail = await workspace.subscriptions.of('rss')!.listSubscriptions();
     expect(detail).toMatchObject([{ id, title: '【合成】部落格', url: feeds.url('/blog/feed.xml') }]);
@@ -120,9 +120,9 @@ describe('subscribing to a feed through the core (R11-T5)', () => {
       .toEqual(['【合成】全文文章', '【合成】只有摘要', '【合成】定時新文', '【合成】立即新文']);
 
     await service.remove(id, { documents: 'delete' });
-    await eventually(async () => expect(await (await everyDocument(workspace.collector)).filter((document) => document.sourceType === 'rss').length).toBe(0));
+    await eventually(async () => expect(await (await everyDocument(workspace.documents)).filter((document) => document.sourceType === 'rss').length).toBe(0));
     expect(await service.listSubscriptions()).toEqual([]);
-    expect((await everyDocument(workspace.collector)).map((document) => document.id)).toEqual(['youtube:dQw4w9WgXcQ']);
+    expect((await everyDocument(workspace.documents)).map((document) => document.id)).toEqual(['youtube:dQw4w9WgXcQ']);
   });
 
   it('records a check of an unreachable feed as failed and recovers at the next check', async () => {

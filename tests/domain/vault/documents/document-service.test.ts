@@ -1,9 +1,9 @@
 // Broken, a document is lost when indexing fails, or a video is captured twice.
 import { describe, expect, it } from 'vitest';
-import { Collector } from '../../../../src/domain/vault/documents/collector.js';
+import { DocumentService } from '../../../../src/domain/vault/documents/document-service.js';
 import type { DocumentVault } from '../../../../src/shared/documents/document-vault.js';
 import { EMPTY_TRASH, MemoryListing, unusedVaultWrite } from '../../../support/document-vault-stubs.js';
-import type { DocumentMetadata, SavedDocument } from '../../../../src/shared/documents/document-types.js';
+import type { SavedDocument } from '../../../../src/shared/documents/document-types.js';
 import type { CapturedDocument } from '../../../../src/shared/sources/source-contract.js';
 import type { CapturedTranscript } from '../../../../src/domain/sources/youtube/adapter.js';
 import { transcriptDocument } from '../../../../src/domain/sources/youtube/server.js';
@@ -63,35 +63,35 @@ class MemoryVault extends MemoryListing implements DocumentVault {
   readonly now = () => new Date();
 }
 
-describe('Collector', () => {
+describe('DocumentService', () => {
   it('keeps a newly saved document when its search-index update fails', async () => {
     const vault = new MemoryVault();
     let indexAttempted = false;
-    const collector = new Collector(
-  vault,
-  {
-      index: async () => {
-        indexAttempted = true;
-        throw new Error('index unavailable');
+    const documents = new DocumentService(
+      vault,
+      {
+        index: async () => {
+          indexAttempted = true;
+          throw new Error('index unavailable');
+        },
       },
-    },
-  { log: recordingLog() },
-);
+      { log: recordingLog() },
+    );
 
-    const { document } = await collector.save(transcriptDocument(captureResult));
-    const outcome = await collector.index(document);
+    const { document } = await documents.save(transcriptDocument(captureResult));
+    const outcome = await documents.index(document);
 
     expect(indexAttempted).toBe(true);
     expect(outcome).toEqual({ indexed: false, message: expect.any(String) });
-    expect(await collector.read('youtube:dQw4w9WgXcQ')).toMatchObject({ title: '測試影片' });
+    expect(await documents.read('youtube:dQw4w9WgXcQ')).toMatchObject({ title: '測試影片' });
   });
 
   it('finds an existing document by its YouTube ID', async () => {
     const vault = new MemoryVault();
-    const collector = new Collector(vault, { index: async () => undefined }, { log: recordingLog() });
-    expect(await collector.findExisting({ sourceType: 'youtube', sourceId: 'dQw4w9WgXcQ' })).toBeNull();
-    const { document } = await collector.save(transcriptDocument(captureResult));
-    expect(await collector.findExisting({ sourceType: 'youtube', sourceId: 'dQw4w9WgXcQ' })).toEqual(document);
-    expect(await collector.index(document)).toEqual({ indexed: true });
+    const documents = new DocumentService(vault, { index: async () => undefined }, { log: recordingLog() });
+    expect(await documents.findExisting({ sourceType: 'youtube', sourceId: 'dQw4w9WgXcQ' })).toBeNull();
+    const { document } = await documents.save(transcriptDocument(captureResult));
+    expect(await documents.findExisting({ sourceType: 'youtube', sourceId: 'dQw4w9WgXcQ' })).toEqual(document);
+    expect(await documents.index(document)).toEqual({ indexed: true });
   });
 });

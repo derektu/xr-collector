@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { stringify } from 'yaml';
-import { Collector } from '../../../../src/domain/vault/documents/collector.js';
+import { DocumentService } from '../../../../src/domain/vault/documents/document-service.js';
 import type { SavedDocument } from '../../../../src/shared/documents/document-types.js';
 import type { SubscriptionRecord } from '../../../../src/shared/subscriptions/subscription-types.js';
 import { ManagedTranscriptSearch, type SearchBackend } from '../../../../src/domain/search/managed-transcript-search.js';
@@ -88,7 +88,7 @@ describe('documents HTTP contract', () => {
       videoId: 'current0001', publisherId: 'UC-a', collectedAt: '2026-10-01T00:00:00.000Z', publishedAt: '2026-09-30T00:00:00.000Z',
       unknownFrontmatter: { aliases: ['未知欄位'], collector_extension: { note: 'kept' } },
     });
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector: new Collector(memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES)), undefined, { log: recordingLog() }) });
+    const app = await createHttpApp({ sources: PRODUCT_SOURCES, documents: new DocumentService(memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES)), undefined, { log: recordingLog() }) });
 
     const page = (await app.inject('/api/documents?limit=20')).json();
     expect(page).toMatchObject({ total: 2, offset: 0, limit: 20, nextOffset: null });
@@ -128,7 +128,7 @@ describe('documents HTTP contract', () => {
     await Promise.all(ids.map((videoId, index) => writeDocument(root, {
       videoId, publisherId: 'UC-a', collectedAt: new Date(Date.UTC(2026, 9, 1, 0, Math.floor(index / 2))).toISOString(),
     })));
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector: new Collector(memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES)), undefined, { log: recordingLog() }) });
+    const app = await createHttpApp({ sources: PRODUCT_SOURCES, documents: new DocumentService(memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES)), undefined, { log: recordingLog() }) });
 
     const pages = await Promise.all([0, 20, 40].map(async (offset) => (await app.inject(`/api/documents?offset=${offset}&limit=20`)).json()));
     expect(pages.map((page) => [page.total, page.documents.length, page.nextOffset])).toEqual([[45, 20, 20], [45, 20, 40], [45, 5, null]]);
@@ -148,7 +148,7 @@ describe('documents HTTP contract', () => {
     await writeDocument(root, { videoId: 'nopubid0001', publisher: '未記錄 ID 的頻道', collectedAt: '2026-10-05T00:00:00.000Z' });
     const app = await createHttpApp({
       sources: PRODUCT_SOURCES,
-      collector: new Collector(memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES)), undefined, { log: recordingLog() }),
+      documents: new DocumentService(memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES)), undefined, { log: recordingLog() }),
       subscriptions: subscriptionRegistry([channels([channel('UC-a', '同名頻道'), channel('UC-b', '同名頻道'), channel('UC-empty', '沒有文件的頻道')])]),
     });
 
@@ -192,7 +192,7 @@ describe('documents HTTP contract', () => {
     };
     const search = new ManagedTranscriptSearch(backend, vault, recordingLog());
     await search.start().catch(() => undefined);
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector: new Collector(vault, undefined, { log: recordingLog() }), search });
+    const app = await createHttpApp({ sources: PRODUCT_SOURCES, documents: new DocumentService(vault, undefined, { log: recordingLog() }), search });
 
     const searched = await app.inject('/api/search?q=%E5%AD%97%E5%B9%95');
     expect([searched.statusCode, searched.json().error.code]).toEqual([503, 'search_unavailable']);
@@ -223,7 +223,7 @@ describe('documents HTTP contract', () => {
     const start = async (now: string) => {
       const search = new ManagedTranscriptSearch(backend, vault, recordingLog(), { stateStore: fileSearchStateStore(stateFile), now: () => new Date(now) });
       await search.start();
-      return createHttpApp({ sources: PRODUCT_SOURCES, collector: new Collector(vault, undefined, { log: recordingLog() }), search });
+      return createHttpApp({ sources: PRODUCT_SOURCES, documents: new DocumentService(vault, undefined, { log: recordingLog() }), search });
     };
 
     const app = await start('2026-10-15T01:00:00.000Z');
@@ -246,7 +246,7 @@ describe('documents HTTP contract', () => {
     const backend = await openSearchBackend(path.join(root, 'search.sqlite'));
     const search = new ManagedTranscriptSearch(backend, vault, recordingLog());
     await search.start();
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector: new Collector(vault, undefined, { log: recordingLog() }), search });
+    const app = await createHttpApp({ sources: PRODUCT_SOURCES, documents: new DocumentService(vault, undefined, { log: recordingLog() }), search });
     try {
       await writeDocument(root, { videoId: 'outside0001', collectedAt: '2026-10-01T00:00:00.000Z', body: '外部改寫的冰河字幕', publisher: '改名的頻道' });
       await writeDocument(root, { videoId: 'outside0002', collectedAt: '2026-10-02T00:00:00.000Z', body: '外部新增的火山字幕' });
@@ -280,7 +280,7 @@ describe('documents HTTP contract', () => {
       readText: async (file) => { await gate; return readFile(file, 'utf8'); },
     });
     void vault.rescan();
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector: new Collector(vault, undefined, { log: recordingLog() }) });
+    const app = await createHttpApp({ sources: PRODUCT_SOURCES, documents: new DocumentService(vault, undefined, { log: recordingLog() }) });
     try {
       let listed = false;
       const documents = app.inject('/api/documents').then((response) => { listed = true; return response.json(); });
