@@ -411,14 +411,45 @@ describe('the jobs page routes (N69-T9)', () => {
     expect(failed).toMatchObject({ state: 'failed' });
     const fromAgent = await w.send('GET', '/api/jobs/overview');
     expect(fromAgent).toMatchObject({ status: 200, body: { overview: { running: [], queued: [], failed: [{
-      jobId: failed.id, type: 'fake', role: 'item', title: null, url: 'https://fake.example/item/broken-1', publisher: null, progress: null,
-      status: null, error: { code: 'video_unavailable' }, failedAt: failed.finishedAt,
+      jobId: failed.id, type: 'fake', role: 'item', title: null, url: 'https://fake.example/item/broken-1', publisher: null,
+      error: { code: 'video_unavailable' }, failedAt: failed.finishedAt,
     }] } } });
     expect(Object.keys(fromAgent.body.overview.failed[0]).sort()).toEqual(
-      ['error', 'failedAt', 'jobId', 'progress', 'publisher', 'role', 'status', 'title', 'type', 'url'],
+      ['error', 'failedAt', 'jobId', 'publisher', 'role', 'title', 'type', 'url'],
     );
     const skill = await readFile(path.resolve('skills/xr-collector-agent/SKILL.md'), 'utf8');
     for (const field of Object.keys(fromAgent.body.overview.failed[0])) expect(skill, field).toContain(`\`${field}\``);
+
+    w.fake.held.add('held-1');
+    const runningFirst = await w.send('POST', '/api/items', { url: 'https://fake.example/item/held-1' });
+    const runningSecond = await w.send('POST', '/api/items', { url: 'https://fake.example/item/held-2' });
+    await w.fake.holds.reach(['held-1']);
+    await eventually(async () => expect((await w.send('GET', `/api/jobs/${runningSecond.body.job.id}`)).body.job.state).toBe('running'));
+    const queuedItem = await w.send('POST', '/api/items', { url: 'https://fake.example/item/queued-1' });
+    const activeOverview = (await w.send('GET', '/api/jobs/overview')).body.overview;
+    expect(activeOverview.running).toEqual(expect.arrayContaining([
+      {
+        jobId: runningFirst.body.job.id, type: 'fake', role: 'item', title: null, url: 'https://fake.example/item/held-1', publisher: null,
+        progress: null, status: { state: 'downloading' },
+      },
+      {
+        jobId: runningSecond.body.job.id, type: 'fake', role: 'item', title: null, url: 'https://fake.example/item/held-2', publisher: null,
+        progress: null, status: { state: 'downloading' },
+      },
+    ]));
+    expect(activeOverview.running).toHaveLength(2);
+    expect(activeOverview.queued).toEqual([{
+      jobId: queuedItem.body.job.id, type: 'fake', role: 'item', title: null, url: 'https://fake.example/item/queued-1', publisher: null,
+      progress: null, status: { state: 'queued' },
+    }]);
+    for (const entry of [...activeOverview.running, ...activeOverview.queued]) {
+      expect(Object.keys(entry).sort()).toEqual(['jobId', 'progress', 'publisher', 'role', 'status', 'title', 'type', 'url']);
+      for (const field of Object.keys(entry)) expect(skill, field).toContain(`\`${field}\``);
+    }
+    w.fake.release('held-1');
+    await w.settled(runningFirst.body.job.id);
+    await w.settled(runningSecond.body.job.id);
+    await w.settled(queuedItem.body.job.id);
 
     const dismissed = await w.send('POST', `/api/jobs/${failed.id}/dismiss`);
     expect(dismissed).toMatchObject({ status: 200, body: { job: { id: failed.id, dismissedAt: expect.any(String) } } });

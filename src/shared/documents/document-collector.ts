@@ -10,11 +10,10 @@ export interface SaveIntent {
   status: DocumentStatus;
 }
 
-export interface IndexOutcome {
-  indexed: boolean;
-  message?: string;
-  deleted?: boolean;
-}
+export type IndexOutcome =
+  | { indexed: true }
+  | { indexed: false; deleted: true }
+  | { indexed: false; message: string };
 
 export interface DocumentCollector {
   findExisting(key: DocumentKey): Promise<SavedDocument | null>;

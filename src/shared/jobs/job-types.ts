@@ -85,16 +85,33 @@ export interface JobProgress {
   skipped: number;
 }
 
-export interface JobResult {
-  outcome: JobOutcome;
-  skipReason?: SkipReason;
-  documentId?: string;
-  saved?: boolean;
-  indexed?: boolean;
-  indexMessage?: string;
-  subscriptionId?: string;
-  followUpJobId?: string;
+export type ItemJobResult =
+  | { outcome: 'created' | 'existing'; documentId: string; indexed: true }
+  | { outcome: 'created' | 'existing'; documentId: string; indexed: false; indexMessage: string };
+
+export type SubscriptionJobResult =
+  | { outcome: 'created'; subscriptionId: string; followUpJobId: string }
+  | { outcome: 'existing'; subscriptionId: string };
+
+export interface CheckJobResult {
+  outcome: 'created' | 'existing' | 'partial' | 'empty';
 }
+
+export interface SkippedJobResult {
+  outcome: 'skipped';
+  skipReason: SkipReason;
+}
+
+export interface FailedJobResult {
+  outcome: 'failed';
+}
+
+export type JobResult =
+  | ItemJobResult
+  | SubscriptionJobResult
+  | CheckJobResult
+  | SkippedJobResult
+  | FailedJobResult;
 
 export interface CollectionJob {
   id: string;
@@ -146,25 +163,32 @@ export interface JobPage {
   nextCursor: string | null;
 }
 
-export interface JobOverviewEntry {
+interface JobOverviewEntryBase {
   jobId: string;
   type: DocumentSourceType;
   role: JobRole;
   title: string | null;
   url: string;
-  /** Null for subscription work, and for an item until its publisher is known. */
   publisher: string | null;
+}
+
+/** A running or queued job on the jobs board. `publisher` is null for subscription work and until known. */
+export interface ActiveJobOverviewEntry extends JobOverviewEntryBase {
   /** Null for work other than a check, and before the check knows its items. */
   progress: { done: number; total: number } | null;
-  status: WorkStatus | null;
-  error: JobError | null;
-  failedAt: string | null;
+  status: WorkStatus;
+}
+
+/** A failed top-level item or subscription request on the jobs board. `publisher` is null for subscription work and until known. */
+export interface FailedJobOverviewEntry extends JobOverviewEntryBase {
+  error: JobError;
+  failedAt: string;
 }
 
 export interface JobOverview {
-  running: JobOverviewEntry[];
-  queued: JobOverviewEntry[];
-  failed: JobOverviewEntry[];
+  running: ActiveJobOverviewEntry[];
+  queued: ActiveJobOverviewEntry[];
+  failed: FailedJobOverviewEntry[];
 }
 
 export interface JobSummary {

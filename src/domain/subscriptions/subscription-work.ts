@@ -121,7 +121,7 @@ export function checkEndFromSettlement(
   const { job } = settlement;
   if (job.source.type !== type || roleOf(sources, job) !== 'check' || !job.source.id) return null;
   if (settlement.kind === 'completed') {
-    if (settlement.result.skipReason && STOP_REASONS.has(settlement.result.skipReason)) return null;
+    if (settlement.result.outcome === 'skipped' && STOP_REASONS.has(settlement.result.skipReason)) return null;
     return {
       id: job.source.id,
       end: { at: settlement.finishedAt, ok: true, counted: !settlement.stopped },

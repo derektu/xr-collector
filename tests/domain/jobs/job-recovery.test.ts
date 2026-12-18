@@ -10,7 +10,7 @@ import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import type { DocumentStatus, DocumentSummary, SavedDocument } from '../../../src/shared/documents/document-types.js';
 import type { CollectionJob } from '../../../src/shared/jobs/job-types.js';
 import type { JobManager, JobLimits, RetryPolicy } from '../../../src/domain/jobs/job-manager.js';
-import { createJobManager } from '../../support/job-manager.js';
+import { createdSubscription, createJobManager } from '../../support/job-manager.js';
 import { resumeInterrupted } from '../../../src/domain/jobs/job-recovery.js';
 import type { JobStore } from '../../../src/domain/jobs/job-store.js';
 import { openJobRecords, type JobRecords } from '../../../src/app/runtime/job-records.js';
@@ -287,7 +287,9 @@ describe('video jobs across restarts (R-T2)', () => {
     const g2 = await w.crash(g1);
     const done = await g2.manager.whenSettled(accepted.job.id);
 
-    expect(done).toMatchObject({ state: 'completed', result: { outcome: 'created', saved: true, indexed: true } });
+    expect(done).toMatchObject({ state: 'completed', result: { outcome: 'created', documentId: `youtube:${videoId(3)}`, indexed: true } });
+    expect(done.result).not.toHaveProperty('saved');
+    expect(done.result).not.toHaveProperty('indexMessage');
     expect(w.script.captures).toEqual([videoId(3)]);
     expect(w.vault.saves).toBe(1);
   });
@@ -322,7 +324,7 @@ describe('subscription requests across restarts start over (R-T3)', () => {
 
     const g2 = await w.crash(g1);
     const done = await g2.manager.whenSettled(adding.job.id);
-    const followUp = await g2.manager.whenSettled(done.result!.followUpJobId!);
+    const followUp = await g2.manager.whenSettled(createdSubscription(done).followUpJobId);
 
     expect(onlySubscription(w.subs).settings).toEqual(chosen);
     expect(followUp.scope).toEqual({ trigger: 'subscribe' });

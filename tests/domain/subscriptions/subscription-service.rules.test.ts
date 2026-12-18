@@ -9,7 +9,7 @@ import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import type { CollectionJob } from '../../../src/shared/jobs/job-types.js';
 import type { SubscriptionRecord } from '../../../src/shared/subscriptions/subscription-types.js';
 import type { JobManager } from '../../../src/domain/jobs/job-manager.js';
-import { createJobManager } from '../../support/job-manager.js';
+import { createdSubscription, createJobManager } from '../../support/job-manager.js';
 import { vaultEventRecorder } from '../../../src/domain/activity/vault-events.js';
 import { openJobRecords } from '../../../src/app/runtime/job-records.js';
 import { CollectionScheduler, type ScheduleStore, type StoredSchedule } from '../../../src/domain/subscriptions/scheduler.js';
@@ -115,7 +115,7 @@ async function world(onAutoPaused?: (type: FakeType, subscription: SubscriptionR
     async subscribe(type: FakeType, id: string, settings?: Record<string, number>): Promise<CollectionJob> {
       const added = await current.jobs.whenSettled((await current.services.of(type)!.add(`https://${type}.example/feed/${id}`, settings)).job.id);
       expect(added.result).toMatchObject({ outcome: 'created' });
-      return current.jobs.whenSettled(added.result!.followUpJobId!);
+      return current.jobs.whenSettled(createdSubscription(added).followUpJobId);
     },
     async checkNow(type: FakeType, id: string): Promise<CollectionJob> {
       const [submission] = await current.services.of(type)!.startRun({ trigger: 'manual', subscriptionIds: [id] });
@@ -260,7 +260,7 @@ describe('dispatch times', () => {
     const [held, queued] = w.sources.fake.addFeed('f', w.clock.now, [1, 2]);
     w.sources.fake.held.add(held!);
     const added = await w.jobs.whenSettled((await w.services.of('fake')!.add('https://fake.example/feed/f')).job.id);
-    const check = added.result!.followUpJobId!;
+    const check = createdSubscription(added).followUpJobId;
     await w.sources.fake.holds.reach([held!]);
     const before = dispatchTimes(await w.record('fake', 'f'));
     expect(before.lastCheckedAt).toBeNull();

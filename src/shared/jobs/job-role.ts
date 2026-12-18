@@ -53,7 +53,9 @@ export function roleView(sources: SourceDeclarations, job: RoleJob): RoleView | 
       return { role, type, subscriptionId: job.source.id, trigger: job.scope?.trigger ?? null, progress: job.progress };
     case 'add':
       return {
-        role, type, address: job.source.url, subscriptionId: job.result?.subscriptionId ?? job.source.id, title: job.source.title,
+        role, type, address: job.source.url,
+        subscriptionId: job.result && 'subscriptionId' in job.result ? job.result.subscriptionId : job.source.id,
+        title: job.source.title,
       };
     default:
       return assertNever(role);

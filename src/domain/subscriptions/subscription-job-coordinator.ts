@@ -232,15 +232,12 @@ export class SubscriptionJobCoordinator implements SubscriptionCoordinator {
         context.shutdownSignal.throwIfAborted();
         const settings = job.checkpoint?.settings ?? { ...this.subscription.defaults };
         const result = await this.subscribe(target, settings);
-        const { subscription, check } = result;
-        context.updateSource({ id: subscription.id, title: subscription.title });
+        context.updateSource({ id: result.subscription.id, title: result.subscription.title });
         return {
           kind: 'completed',
-          result: {
-            outcome: result.outcome,
-            subscriptionId: subscription.id,
-            ...(check ? { followUpJobId: check.job.id } : {}),
-          },
+          result: result.outcome === 'created'
+            ? { outcome: 'created', subscriptionId: result.subscription.id, followUpJobId: result.check.job.id }
+            : { outcome: 'existing', subscriptionId: result.subscription.id },
         };
       },
       retry: (job, enqueue) => {

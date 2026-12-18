@@ -423,9 +423,10 @@ describe('HTTP app', () => {
     expect(response.statusCode).toBe(202);
     const { job } = response.json() as { job: CollectionJob };
     expect(job).toMatchObject({ kind: 'youtube.video', state: 'queued', source: { id: 'dQw4w9WgXcQ' } });
-    expect(await settledJob(app, job.id)).toMatchObject({
+    const settled = await settledJob(app, job.id);
+    expect(settled).toMatchObject({
       state: 'completed',
-      result: { outcome: 'created', documentId: 'youtube:dQw4w9WgXcQ', saved: true, indexed: true },
+      result: { outcome: 'created', documentId: 'youtube:dQw4w9WgXcQ', indexed: true },
     });
     expect((await app.inject({ method: 'GET', url: '/api/jobs?state=all&limit=5' })).json()).toMatchObject({
       jobs: [{ id: job.id }], nextCursor: null,

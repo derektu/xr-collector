@@ -1,9 +1,9 @@
 import { useState, type ReactElement } from 'react';
-import type { JobOverview, JobOverviewEntry } from '../../../shared/jobs/job-types.js';
+import type { ActiveJobOverviewEntry, FailedJobOverviewEntry, JobOverview } from '../../../shared/jobs/job-types.js';
 import { api } from '../api/api-client.js';
 import { OFFLINE_UNAVAILABLE } from '../shell/app-shell.js';
 import { Icon, SourceTypeBadge } from '../shell/icons.js';
-import { jobEntryLabel } from './jobs-presentation.js';
+import { activeJobEntryLabel, failedJobEntryLabel } from './jobs-presentation.js';
 import { useLiveRead } from '../infra/use-changes.js';
 import { useSourceDeclarations } from '../sources/source-declarations.js';
 
@@ -19,12 +19,13 @@ export function Jobs({ offline, onNotice }: {
 
   const unfinished = overview ? overview.running.length + overview.queued.length : 0;
 
-  async function act(entry: JobOverviewEntry, action: 'retry' | 'dismiss'): Promise<void> {
+  async function act(entry: FailedJobOverviewEntry, action: 'retry' | 'dismiss'): Promise<void> {
     setActing(entry.jobId);
     try {
       if (action === 'retry') await api.retryJob(entry.jobId);
       else await api.dismissJob(entry.jobId);
-      onNotice(action === 'retry' ? `已重新排入「${jobEntryLabel(declarations, entry).title}」。` : `已移除「${jobEntryLabel(declarations, entry).title}」。`);
+      const { title } = failedJobEntryLabel(declarations, entry);
+      onNotice(action === 'retry' ? `已重新排入「${title}」。` : `已移除「${title}」。`);
     } catch (reason) {
       onNotice(reason instanceof Error ? reason.message : '操作失敗，請稍後再試。', 'error');
     } finally {
@@ -39,30 +40,43 @@ export function Jobs({ offline, onNotice }: {
     return <>{header}<section className="empty-state jobs-empty" data-testid="jobs-empty"><h2>沒有進行中的工作</h2></section></>;
   }
 
-  const row = (entry: JobOverviewEntry, extra: { order?: number; failed?: boolean }) => {
-    const label = jobEntryLabel(declarations, entry);
+  const activeRow = (entry: ActiveJobOverviewEntry, order?: number) => {
+    const label = activeJobEntryLabel(declarations, entry);
     return <li key={entry.jobId} className="job-row" data-testid={`job-${entry.jobId}`}>
-      {extra.order !== undefined ? <span className="job-order">{extra.order}</span> : null}
+      {order !== undefined ? <span className="job-order">{order}</span> : null}
       <SourceTypeBadge icon={label.icon} />
       <span className="job-text">
         <span className="job-title-line">
           <span className={label.named ? 'job-name' : 'job-name address'} title={entry.url}>{label.title}</span>
         </span>
-        {extra.failed && label.reason ? <span className="job-sub failed">{label.reason}</span>
-          : label.subtitle ? <span className="job-sub">{label.subtitle}</span> : null}
-        {label.retryReason ? <span className="job-sub retrying" data-testid="job-retry-reason" data-cause={entry.status?.state === 'retrying' ? entry.status.cause.reason : undefined}>{label.retryReason}</span> : null}
+        {label.subtitle ? <span className="job-sub">{label.subtitle}</span> : null}
+        {label.retryReason ? <span className="job-sub retrying" data-testid="job-retry-reason" data-cause={label.retryReason.cause}>{label.retryReason.text}</span> : null}
         {label.progress ? <progress value={label.progress.done} max={label.progress.total} aria-label={`${label.title}進度`} /> : null}
       </span>
       {label.status ? <span className={`status-chip ${label.status.tone}`} data-testid="job-status">{label.status.text}</span> : null}
-      {extra.failed ? <span className="job-actions">
-        <button type="button" className="button small" disabled={acting === entry.jobId || offline} title={offline ? OFFLINE_UNAVAILABLE : undefined} onClick={() => void act(entry, 'retry')} data-testid="job-retry">
-          <Icon name="refresh" size={14} />重試</button>
-        <button type="button" className="button small" disabled={acting === entry.jobId} onClick={() => void act(entry, 'dismiss')} data-testid="job-dismiss">移除</button>
-      </span> : null}
     </li>;
   };
 
-  const section = (id: string, title: string, entries: JobOverviewEntry[], render: (entry: JobOverviewEntry, index: number) => ReactElement, ordered = false) => entries.length === 0 ? null
+  const failedRow = (entry: FailedJobOverviewEntry) => {
+    const label = failedJobEntryLabel(declarations, entry);
+    return <li key={entry.jobId} className="job-row" data-testid={`job-${entry.jobId}`}>
+      <SourceTypeBadge icon={label.icon} />
+      <span className="job-text">
+        <span className="job-title-line">
+          <span className={label.named ? 'job-name' : 'job-name address'} title={entry.url}>{label.title}</span>
+        </span>
+        {label.reason ? <span className="job-sub failed">{label.reason}</span>
+          : label.subtitle ? <span className="job-sub">{label.subtitle}</span> : null}
+      </span>
+      <span className="job-actions">
+        <button type="button" className="button small" disabled={acting === entry.jobId || offline} title={offline ? OFFLINE_UNAVAILABLE : undefined} onClick={() => void act(entry, 'retry')} data-testid="job-retry">
+          <Icon name="refresh" size={14} />重試</button>
+        <button type="button" className="button small" disabled={acting === entry.jobId} onClick={() => void act(entry, 'dismiss')} data-testid="job-dismiss">移除</button>
+      </span>
+    </li>;
+  };
+
+  const section = <T,>(id: string, title: string, entries: T[], render: (entry: T, index: number) => ReactElement, ordered = false) => entries.length === 0 ? null
     : <section className="jobs-card" aria-labelledby={`jobs-${id}`} data-testid={`jobs-${id}`}>
       <div className="jobs-card-heading"><h2 id={`jobs-${id}`}>{title}</h2><span className="muted">{entries.length}</span></div>
       {ordered ? <ol className="job-rows">{entries.map(render)}</ol> : <ul className="job-rows">{entries.map(render)}</ul>}
@@ -72,9 +86,9 @@ export function Jobs({ offline, onNotice }: {
     {header}
     {error ? <p className="load-error" role="alert">{error}</p> : null}
     <div className="jobs-sections">
-      {section('running', '進行中', overview.running, (entry) => row(entry, {}))}
-      {section('queued', '排隊中', overview.queued, (entry, index) => row(entry, { order: index + 1 }), true)}
-      {section('failed', '失敗', overview.failed, (entry) => row(entry, { failed: true }))}
+      {section('running', '進行中', overview.running, (entry) => activeRow(entry))}
+      {section('queued', '排隊中', overview.queued, (entry, index) => activeRow(entry, index + 1), true)}
+      {section('failed', '失敗', overview.failed, (entry) => failedRow(entry))}
     </div>
   </>;
 }

@@ -14,7 +14,7 @@ import { AUTO_PAUSE_AFTER_MS, AUTO_PAUSE_FAILURES } from '../../../src/shared/su
 import type { SubscriptionRecord } from '../../../src/shared/subscriptions/subscription-types.js';
 import { memoryCatalogVault } from '../../support/document-vault-stubs.js';
 import { createFakePlugin, FAKE, FAKE_DEFAULTS, FakeSource } from '../../support/fake-source-plugin.js';
-import { createJobManager } from '../../support/job-manager.js';
+import { createdSubscription, createJobManager } from '../../support/job-manager.js';
 import { recordingLog } from '../../support/log.js';
 import { productSourcesWith } from '../../support/product-sources.js';
 
@@ -243,7 +243,7 @@ describe('SubscriptionJobCoordinator', () => {
     const { store, manager, coordinator, records, events } = await world.boot();
     world.source.addFeed('f', world.clock.now, []);
     const added = await manager.whenSettled((await coordinator.submitAdd('https://fake.example/feed/f')).job.id);
-    await manager.whenSettled(added.result!.followUpJobId!);
+    await manager.whenSettled(createdSubscription(added).followUpJobId);
 
     for (let attempt = 1; attempt <= AUTO_PAUSE_FAILURES; attempt += 1) {
       if (attempt === AUTO_PAUSE_FAILURES) {

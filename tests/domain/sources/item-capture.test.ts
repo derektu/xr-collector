@@ -97,7 +97,7 @@ describe('ItemCapturer', () => {
         order.push(`save:${captured.sourceType}:${intent.status}:${intent.explicitAt ?? 'auto'}`);
         return { document: savedDocument({ title: captured.title }) };
       }),
-      index: vi.fn(async (document) => {
+      index: vi.fn(async (document): Promise<IndexOutcome> => {
         order.push(`index:${document.id}`);
         return { indexed: true };
       }),
@@ -122,6 +122,7 @@ describe('ItemCapturer', () => {
       document: savedDocument({ title: 'Captured Title' }),
       indexed: true,
     });
+    expect(outcome).not.toHaveProperty('indexMessage');
     expect(order).toEqual([
       'capture:2026-10-01T00:00:00.000Z:sub-1',
       'beforeSave:Captured Title',
@@ -205,7 +206,7 @@ describe('ItemCapturer', () => {
     const deletedOnIndexCapturer = new ItemCapturer(
       makePlugin(async () => capturedItem()),
       makeDocuments({
-        index: vi.fn(async () => ({ indexed: false, deleted: true })),
+        index: vi.fn(async (): Promise<IndexOutcome> => ({ indexed: false, deleted: true })),
       }),
     );
     expect(await deletedOnIndexCapturer.capture(ITEM_REF, { explicitAt: null })).toEqual({
@@ -216,7 +217,7 @@ describe('ItemCapturer', () => {
 
   it('keeps the saved document and surfaces the index error message when indexing fails', async () => {
     const documents = makeDocuments({
-      index: vi.fn(async () => ({ indexed: false, message: 'search index unavailable' })),
+      index: vi.fn(async (): Promise<IndexOutcome> => ({ indexed: false, message: 'search index unavailable' })),
     });
     const capturer = new ItemCapturer(makePlugin(async () => capturedItem()), documents);
 

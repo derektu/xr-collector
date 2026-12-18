@@ -78,10 +78,11 @@ export class CheckItems {
 function checkResult(items: JobItem[]): JobResult {
   if (items.length === 0) return { outcome: 'empty' };
   const progress = progressOf(items);
-  const outcome = progress.failed > 0 ? 'partial' : progress.created > 0 ? 'created'
-    : progress.existing > 0 ? 'existing' : 'skipped';
-  const skipReason = outcome === 'skipped' ? items.find((item) => item.skipReason)?.skipReason : undefined;
-  return { outcome, ...(skipReason ? { skipReason } : {}) };
+  if (progress.failed > 0) return { outcome: 'partial' };
+  if (progress.created > 0) return { outcome: 'created' };
+  if (progress.existing > 0) return { outcome: 'existing' };
+  const skipReason = items.find((item) => item.skipReason !== undefined)?.skipReason;
+  return skipReason ? { outcome: 'skipped', skipReason } : { outcome: 'empty' };
 }
 
 function settledItem(item: JobItem, child: CollectionJob): JobItem {
@@ -91,7 +92,7 @@ function settledItem(item: JobItem, child: CollectionJob): JobItem {
     state: child.state,
     outcome: child.result?.outcome === 'created' || child.result?.outcome === 'existing' || child.result?.outcome === 'skipped'
       ? child.result.outcome : null,
-    ...(child.result?.skipReason ? { skipReason: child.result.skipReason } : {}),
+    ...(child.result?.outcome === 'skipped' ? { skipReason: child.result.skipReason } : {}),
     error: child.error,
     ...(child.retry ? { retry: child.retry } : {}),
   };

@@ -79,20 +79,27 @@ function createItemExecutor(
       if (captured.kind === 'skipped') {
         return { kind: 'skipped', reason: captured.reason };
       }
-      if (!captured.indexed) {
-        context.emitEvent({
-          eventType: 'document.index_failed', message: '文件已保存，搜尋更新失敗。',
-          phase: 'index', documentId: captured.document.id,
-        });
+      if (captured.indexed) {
+        return {
+          kind: 'completed',
+          result: {
+            outcome: captured.outcome,
+            documentId: captured.document.id,
+            indexed: true,
+          },
+        };
       }
+      context.emitEvent({
+        eventType: 'document.index_failed', message: '文件已保存，搜尋更新失敗。',
+        phase: 'index', documentId: captured.document.id,
+      });
       return {
         kind: 'completed',
         result: {
           outcome: captured.outcome,
           documentId: captured.document.id,
-          saved: true,
-          indexed: captured.indexed,
-          ...(captured.indexMessage ? { indexMessage: captured.indexMessage } : {}),
+          indexed: false,
+          indexMessage: captured.indexMessage,
         },
       };
     },

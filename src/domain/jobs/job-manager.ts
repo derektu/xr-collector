@@ -182,7 +182,7 @@ export class JobManager {
     const listed = await failedJobs(this.runner.stored(), {
       sources: this.options.sources, now: this.runner.now(), hasDocument: (type, key) => this.options.hasDocument(type, key),
     });
-    if (!listed.some((candidate) => candidate.id === id)) {
+    if (!listed.some((candidate) => candidate.jobId === id)) {
       throw new CollectorError('job_not_dismissable', '只有失敗清單中的工作可以移除。');
     }
     const timestamp = this.runner.now().toISOString();

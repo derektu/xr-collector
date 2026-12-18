@@ -1,7 +1,7 @@
 import type { CollectionScheduleView } from '../../../shared/subscriptions/subscription-types.js';
 import type { DeviceUpdateStatus } from '../../../shared/api/update-types.js';
 import { downloadPercent, updateStepText } from '../../../shared/api/update-step.js';
-import type { JobOverview, JobOverviewEntry } from '../../../shared/jobs/job-types.js';
+import type { ActiveJobOverviewEntry, JobOverview } from '../../../shared/jobs/job-types.js';
 import type { Change } from '../../../shared/api/changes.js';
 import type { AutoPauseNotification } from '../../../shared/api/device-types.js';
 import { upcomingTime, upcomingTimeText, type UpcomingTime } from '../../../shared/subscriptions/upcoming-time.js';
@@ -197,15 +197,15 @@ function updateItems(update: DeviceUpdateStatus | undefined): Array<MenuItem<Tra
   ];
 }
 
-function runningLine(entry: JobOverviewEntry): TrayLabel {
+function runningLine(entry: ActiveJobOverviewEntry): TrayLabel {
   const name = entry.title ?? displayAddress(entry.url);
-  if (entry.status?.state === 'retrying') return { text: 'running', activity: 'retrying', name, progress: null };
+  if (entry.status.state === 'retrying') return { text: 'running', activity: 'retrying', name, progress: null };
   if (entry.progress) return { text: 'running', activity: 'collecting', name, progress: entry.progress };
-  if (entry.status?.state === 'checking') return { text: 'running', activity: 'checking', name, progress: null };
+  if (entry.status.state === 'checking') return { text: 'running', activity: 'checking', name, progress: null };
   return { text: 'running', activity: 'collecting', name, progress: null };
 }
 
-function workOf(icon: TrayIcon, current: JobOverviewEntry | undefined): TrayWork {
+function workOf(icon: TrayIcon, current: ActiveJobOverviewEntry | undefined): TrayWork {
   if (icon === 'offline' || icon === 'auto_check_off') return { state: icon };
   if (icon === 'collecting') return { state: 'collecting', progress: current?.progress ?? null };
   return { state: 'idle' };
