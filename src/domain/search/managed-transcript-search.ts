@@ -117,16 +117,7 @@ export class ManagedTranscriptSearch implements TranscriptSearch {
   remove(id: string): Promise<void> {
     this.pendingRemovals.add(id);
     if (this.pendingRemovals.size > MAX_PENDING_REMOVALS) {
-      return this.enqueue(async () => {
-        const removed = [...this.pendingRemovals];
-        await this.rebuildFrom(await this.source.versions());
-        for (const id of removed) this.pendingRemovals.delete(id);
-        this.currentStatus = {
-          state: 'ready',
-          indexedDocuments: await this.backend.count(),
-          lastRebuiltAt: this.currentStatus.lastRebuiltAt,
-        };
-      }, '無法重建搜尋索引。');
+      return this.rebuild();
     }
     const run = this.operationTail.then(async () => {
       await this.flushRemovals();

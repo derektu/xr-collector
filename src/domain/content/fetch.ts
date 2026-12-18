@@ -43,14 +43,20 @@ export async function fetchText(url: string, request: FetchRequest): Promise<Fet
     throw new CollectorError('network_error', '無法連線到這個網站，請稍後再試。', { cause: error });
   }
   const contentType = response.headers.get('content-type');
-  const mediaType = (contentType ?? '').split(';')[0]!.trim().toLowerCase();
+  const mediaType = (contentType?.split(';')[0] ?? '').trim().toLowerCase();
   const refuse = async (reason: RefusalReason): Promise<never> => {
     await response.body?.cancel().catch(() => undefined);
     throw request.refused({ reason, status: response.status, mediaType });
   };
-  if (response.status === 429) throw new CollectorError('rate_limited', '這個網站暫時限制連線。');
+  if (response.status === 429) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new CollectorError('rate_limited', '這個網站暫時限制連線。');
+  }
   if (response.status === 404 || response.status === 410) return refuse('not_found');
-  if (response.status >= 500) throw new CollectorError('network_error', `網站暫時無法回應（HTTP ${response.status}）。`);
+  if (response.status >= 500) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new CollectorError('network_error', `網站暫時無法回應（HTTP ${response.status}）。`);
+  }
   if (!response.ok) return refuse('denied');
   if (request.reads && !request.reads(mediaType)) return refuse('unsupported_type');
   let bytes: Uint8Array | null;
@@ -69,15 +75,19 @@ async function readLimited(response: Response): Promise<Uint8Array | null> {
   if (!reader) return new Uint8Array();
   const chunks: Uint8Array[] = [];
   let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > MAX_BYTES) {
-      await reader.cancel();
-      return null;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_BYTES) {
+        await reader.cancel().catch(() => undefined);
+        return null;
+      }
+      chunks.push(value);
     }
-    chunks.push(value);
+  } finally {
+    reader.releaseLock();
   }
   const bytes = new Uint8Array(size);
   let offset = 0;

@@ -22,7 +22,7 @@ export interface Article extends PageInfo {
   markdown: string;
 }
 
-export const MIN_ARTICLE_CHARACTERS = 200;
+const MIN_ARTICLE_CHARACTERS = 200;
 
 export async function readPageInfo(html: string, url: string): Promise<PageInfo> {
   return extract(html, url).info;

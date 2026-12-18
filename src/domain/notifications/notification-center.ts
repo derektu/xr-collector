@@ -1,10 +1,10 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { AutoPauseNotification, NotificationAvailability, NotificationState } from '../../shared/api/device-types.js';
 import type { CheckFailures, SubscriptionRecord } from '../../shared/subscriptions/subscription-types.js';
 import { limitText, redact } from '../../shared/lib/redact.js';
-import { replaceFile } from '../../shared/lib/json-file.js';
+import { readJsonFile, writeJsonFile } from '../../shared/lib/json-file.js';
+import { isRecord } from '../../shared/lib/records.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
 
 export interface SystemNotificationAdapter {
@@ -24,13 +24,15 @@ export class NotificationCenter {
   static async open(profilePath: string, log: LogWriter, adapter?: SystemNotificationAdapter): Promise<NotificationCenter> {
     const center = new NotificationCenter(path.join(profilePath, 'notifications.json'), adapter);
     try {
-      const value = JSON.parse(await readFile(center.file, 'utf8')) as Partial<StoredState>;
-      if (value.version === 1 && typeof value.enabled === 'boolean') center.state = { version: 1, enabled: value.enabled };
-      else log.write({ level: 'warn', source: 'notifications', message: 'Ignoring an unreadable notification profile' });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-        log.write({ level: 'warn', source: 'notifications', message: 'Ignoring an unreadable notification profile', error });
+      const value = await readJsonFile(center.file);
+      if (value === undefined) return center;
+      if (isRecord(value) && value.version === 1 && typeof value.enabled === 'boolean') {
+        center.state = { version: 1, enabled: value.enabled };
+      } else {
+        log.write({ level: 'warn', source: 'notifications', message: 'Ignoring an unreadable notification profile' });
       }
+    } catch (error) {
+      log.write({ level: 'warn', source: 'notifications', message: 'Ignoring an unreadable notification profile', error });
     }
     return center;
   }
@@ -42,11 +44,9 @@ export class NotificationCenter {
 
   async update(enabled: boolean): Promise<void> {
     const result = this.writes.then(async () => {
-      this.state = { version: 1, enabled };
-      await mkdir(path.dirname(this.file), { recursive: true });
-      const temporary = `${this.file}.tmp`;
-      await writeFile(temporary, `${JSON.stringify(this.state, null, 2)}\n`, 'utf8');
-      await replaceFile(temporary, this.file);
+      const next: StoredState = { version: 1, enabled };
+      await writeJsonFile(this.file, next);
+      this.state = next;
     });
     this.writes = result.catch(() => undefined);
     await result;

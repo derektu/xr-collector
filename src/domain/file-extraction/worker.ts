@@ -1,31 +1,11 @@
 import { Worker } from 'node:worker_threads';
 import { isRecord } from '../../shared/lib/records.js';
 import { convertDocument } from './convert.js';
-import type { FileExtractionOptions, FileExtractionResult } from './types.js';
+import { isWorkerRequest, type WorkerReply } from './protocol.js';
 
 interface ElectronParentPort {
   on(event: 'message', listener: (event: { data: unknown }) => void): void;
   postMessage(message: unknown): void;
-}
-
-interface ConvertRequest {
-  type: 'convert';
-  id: number;
-  filePath: string;
-  options: FileExtractionOptions;
-}
-
-interface ShutdownRequest {
-  type: 'shutdown';
-}
-
-type WorkerRequest = ConvertRequest | ShutdownRequest;
-
-interface WorkerReply {
-  type: 'result';
-  id: number;
-  result: FileExtractionResult;
-  rssMB: number;
 }
 
 const WATCHDOG_SCRIPT = `
@@ -87,12 +67,6 @@ function sendReply(port: ElectronParentPort | null, payload: WorkerReply): void 
   } catch {
     process.exit(0);
   }
-}
-
-function isWorkerRequest(value: unknown): value is WorkerRequest {
-  if (typeof value !== 'object' || value === null || !('type' in value)) return false;
-  if (value.type === 'shutdown') return true;
-  return value.type === 'convert' && 'id' in value && typeof value.id === 'number' && 'filePath' in value && typeof value.filePath === 'string';
 }
 
 async function handleMessage(port: ElectronParentPort | null, message: unknown): Promise<void> {

@@ -1,4 +1,3 @@
-import { once } from 'node:events';
 import { Worker } from 'node:worker_threads';
 import type { SavedDocument } from '../../shared/documents/document-types.js';
 import type { DocumentVersion } from '../../shared/documents/document-vault.js';
@@ -36,7 +35,31 @@ export class SqliteSearchBackend implements SearchBackend {
       workerData: options,
       ...(runningFromSource ? { execArgv: ['--import', 'tsx'] } : {}),
     });
-    const [started] = await once(worker, 'message') as [SearchWorkerStart];
+    const started = await new Promise<SearchWorkerStart>((resolve, reject) => {
+      const cleanup = () => {
+        worker.off('message', onMessage);
+        worker.off('error', onError);
+        worker.off('exit', onExit);
+      };
+      const onMessage = (message: SearchWorkerStart) => {
+        cleanup();
+        resolve(message);
+      };
+      const onError = (error: Error) => {
+        cleanup();
+        reject(error);
+      };
+      const onExit = (code: number) => {
+        cleanup();
+        reject(new Error(`The search worker exited before ready with code ${code}.`));
+      };
+      worker.once('message', onMessage);
+      worker.once('error', onError);
+      worker.once('exit', onExit);
+    }).catch(async (error: unknown) => {
+      await worker.terminate().catch(() => undefined);
+      throw error;
+    });
     if (!started.ready) {
       await worker.terminate();
       throw new Error(started.error);
