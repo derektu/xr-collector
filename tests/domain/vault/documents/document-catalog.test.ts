@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { transcriptDocument } from '../../../../src/domain/sources/youtube/server.js';
 import { ManagedTranscriptSearch, type SearchBackend } from '../../../../src/domain/search/managed-transcript-search.js';
 import { catalogFile } from '../../../../src/domain/vault/documents/catalog-file.js';
-import { Collector } from '../../../../src/domain/vault/documents/collector.js';
+import { DocumentService } from '../../../../src/domain/vault/documents/document-service.js';
 import { DocumentCatalog } from '../../../../src/domain/vault/documents/document-catalog.js';
 import { MarkdownVault } from '../../../../src/domain/vault/documents/markdown-vault.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
@@ -167,31 +167,31 @@ describe('the document catalog while the App writes', () => {
     const root = await temporary();
     const clock = { now: new Date('2026-10-01T00:00:00.000Z') };
     const { vault, reads } = await vaultWithCatalog(root, clock);
-    const collector = new Collector(vault, undefined, { log: recordingLog() });
-    await collector.save(transcriptDocument(video('aaaaaaaaaa1', { channelId: 'UC-a' })));
+    const documents = new DocumentService(vault, undefined, { log: recordingLog() });
+    await documents.save(transcriptDocument(video('aaaaaaaaaa1', { channelId: 'UC-a' })));
     let note = '';
     const steps: Array<{ write: string; act: () => Promise<unknown>; titles: string[]; drafts: number; channel: number }> = [
-      { write: 'collect', act: () => collector.save(transcriptDocument(video('aaaaaaaaaa2', { channelId: 'UC-a' }))), titles: ['影片 aaaaaaaaaa2', '影片 aaaaaaaaaa1'], drafts: 0, channel: 2 },
-      { write: 'create a note', act: async () => { note = (await collector.createNote({ title: '筆記', bodyMarkdown: '內容', status: 'draft' })).id; }, titles: ['筆記', '影片 aaaaaaaaaa2', '影片 aaaaaaaaaa1'], drafts: 1, channel: 2 },
-      { write: 'edit', act: async () => collector.updateContent(note, { title: '改過的筆記', updatedAt: (await collector.read(note)).updatedAt }), titles: ['改過的筆記', '影片 aaaaaaaaaa2', '影片 aaaaaaaaaa1'], drafts: 1, channel: 2 },
-      { write: 'change the status', act: () => collector.setStatus(note, 'published'), titles: ['改過的筆記', '影片 aaaaaaaaaa2', '影片 aaaaaaaaaa1'], drafts: 0, channel: 2 },
-      { write: 'delete', act: () => collector.delete('youtube:aaaaaaaaaa1'), titles: ['改過的筆記', '影片 aaaaaaaaaa2'], drafts: 0, channel: 1 },
-      { write: 'restore', act: () => collector.restore('youtube:aaaaaaaaaa1'), titles: ['改過的筆記', '影片 aaaaaaaaaa2', '影片 aaaaaaaaaa1'], drafts: 0, channel: 2 },
-      { write: 'delete again', act: () => collector.delete('youtube:aaaaaaaaaa2'), titles: ['改過的筆記', '影片 aaaaaaaaaa1'], drafts: 0, channel: 1 },
-      { write: 'purge', act: () => collector.purge('youtube:aaaaaaaaaa2'), titles: ['改過的筆記', '影片 aaaaaaaaaa1'], drafts: 0, channel: 1 },
+      { write: 'collect', act: () => documents.save(transcriptDocument(video('aaaaaaaaaa2', { channelId: 'UC-a' }))), titles: ['影片 aaaaaaaaaa2', '影片 aaaaaaaaaa1'], drafts: 0, channel: 2 },
+      { write: 'create a note', act: async () => { note = (await documents.createNote({ title: '筆記', bodyMarkdown: '內容', status: 'draft' })).id; }, titles: ['筆記', '影片 aaaaaaaaaa2', '影片 aaaaaaaaaa1'], drafts: 1, channel: 2 },
+      { write: 'edit', act: async () => documents.updateContent(note, { title: '改過的筆記', updatedAt: (await documents.read(note)).updatedAt }), titles: ['改過的筆記', '影片 aaaaaaaaaa2', '影片 aaaaaaaaaa1'], drafts: 1, channel: 2 },
+      { write: 'change the status', act: () => documents.setStatus(note, 'published'), titles: ['改過的筆記', '影片 aaaaaaaaaa2', '影片 aaaaaaaaaa1'], drafts: 0, channel: 2 },
+      { write: 'delete', act: () => documents.delete('youtube:aaaaaaaaaa1'), titles: ['改過的筆記', '影片 aaaaaaaaaa2'], drafts: 0, channel: 1 },
+      { write: 'restore', act: () => documents.trash.restore('youtube:aaaaaaaaaa1'), titles: ['改過的筆記', '影片 aaaaaaaaaa2', '影片 aaaaaaaaaa1'], drafts: 0, channel: 2 },
+      { write: 'delete again', act: () => documents.delete('youtube:aaaaaaaaaa2'), titles: ['改過的筆記', '影片 aaaaaaaaaa1'], drafts: 0, channel: 1 },
+      { write: 'purge', act: () => documents.trash.purge('youtube:aaaaaaaaaa2'), titles: ['改過的筆記', '影片 aaaaaaaaaa1'], drafts: 0, channel: 1 },
     ];
     for (const step of steps) {
       clock.now = new Date(clock.now.getTime() + 60_000);
       await step.act();
       reads.length = 0;
-      const page = await collector.listDocuments({}, { offset: 0, limit: 100 });
-      const publishers = await collector.publishers();
+      const page = await documents.listDocuments({}, { offset: 0, limit: 100 });
+      const publishers = await documents.publishers();
       expect({
         write: step.write,
         titles: page.documents.map(({ title }) => title),
         drafts: page.statusCounts.draft,
         channel: publishers.find((row) => row.publisher?.id === 'UC-a')?.count ?? 0,
-        count: await collector.count(),
+        count: await documents.count(),
       }).toEqual({ write: step.write, titles: step.titles, drafts: step.drafts, channel: step.channel, count: step.titles.length });
       expect(reads.sort()).toEqual(page.documents.map(({ sourceId }) => sourceId).sort());
     }

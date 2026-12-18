@@ -7,7 +7,7 @@ import { openJobRecords } from '../../../src/app/runtime/job-records.js';
 import { vaultEventRecorder } from '../../../src/domain/activity/vault-events.js';
 import { SubscriptionJobCoordinator } from '../../../src/domain/subscriptions/subscription-job-coordinator.js';
 import { JsonSubscriptionStore, type SubscriptionPatch, type SubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
-import { Collector } from '../../../src/domain/vault/documents/collector.js';
+import { DocumentService } from '../../../src/domain/vault/documents/document-service.js';
 import { VaultFileWriter } from '../../../src/domain/vault/vault-files.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import { AUTO_PAUSE_AFTER_MS, AUTO_PAUSE_FAILURES } from '../../../src/shared/subscriptions/subscription-limits.js';
@@ -68,7 +68,7 @@ async function persistentWorld(options: {
 
   const boot = async () => {
     const records = await openJobRecords(jobsDir, SOURCES, { log: recordingLog(), now });
-    const collector = new Collector(memoryCatalogVault(new VaultFileWriter(root, SOURCES), { now }), undefined, { log: recordingLog() });
+    const documents = new DocumentService(memoryCatalogVault(new VaultFileWriter(root, SOURCES), { now }), undefined, { log: recordingLog() });
     const baseStore = new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake', { now });
     const store = options.storeHook ? wrapStore(baseStore, options.storeHook) : baseStore;
     const recordEvent = vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, records.jobs);
@@ -79,7 +79,7 @@ async function persistentWorld(options: {
       vaultId: 'vault-id',
       store: records.jobs,
       plugins: [plugin],
-      documents: collector,
+      documents,
       now,
       retry: { maxAttempts: 1 },
     });
@@ -92,7 +92,7 @@ async function persistentWorld(options: {
       recordEvent,
       resolveTarget: (url, context) => plugin.urlCollection.subscription.resolveTarget(url, context),
       listSubscriptionItems: (target, context) => plugin.urlCollection.subscription.listSubscriptionItems(target, context),
-      isKnownDocument: (key) => collector.isKnown({ sourceType: 'fake', sourceId: key }),
+      isKnownDocument: (key) => documents.isKnown({ sourceType: 'fake', sourceId: key }),
       now,
       ...(options.onAutoPaused ? { onAutoPaused: options.onAutoPaused } : {}),
     });

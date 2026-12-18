@@ -7,17 +7,14 @@ import type {
   DocumentKey,
   DocumentMetadata,
   DocumentPage,
-  DocumentSourcePublisher,
-  DocumentSources,
-  DocumentStatus,
   DocumentPurge,
+  DocumentStatus,
   NewNote,
   SavedDocument,
   TrashedDocument,
   TrashedDocumentMetadata,
 } from '../../../shared/documents/document-types.js';
 import type { TrashRetentionDays } from '../../../shared/documents/trash-retention.js';
-import type { SubscriptionRecord } from '../../../shared/subscriptions/subscription-types.js';
 import type { TranscriptSearch } from '../../../shared/api/search-types.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
 import { documentExcerpt } from '../../../shared/documents/document-text.js';
@@ -33,25 +30,51 @@ import { NOTE_SOURCE_TYPE } from '../../../shared/documents/note.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-export interface TypeSubscriptions {
-  subscriptions: SubscriptionRecord[];
-  removals?: Array<{ id: string; title: string }>;
-}
-
-export interface CollectorOptions {
+export interface DocumentServiceOptions {
   log: LogWriter;
   recordEvent?: VaultEventRecorder;
   noteChange?: NoteChange;
 }
 
-export class Collector implements DocumentCollector {
+export interface DocumentTrashService {
+  /** Every trashed document, the most recently deleted first. */
+  list(): Promise<TrashedDocumentMetadata[]>;
+  read(id: string): Promise<TrashedDocument>;
+  restore(id: string): Promise<SavedDocument>;
+  purge(id: string): Promise<DocumentPurge>;
+  /** Purges every trashed document; returns how many. */
+  empty(): Promise<{ purged: number }>;
+  /** Purges the documents that stayed in the trash longer than the Vault's retention; returns how many. */
+  purgeExpired(): Promise<number>;
+  /** Purges expired documents now and then once a day, until the returned function is called. */
+  purgeEveryDay(timers: Timers): () => void;
+  retentionDays(): Promise<TrashRetentionDays>;
+  setRetentionDays(days: TrashRetentionDays): Promise<void>;
+}
+
+export type ProvidedDocumentSaver = Pick<DocumentService, 'saveProvided'>;
+
+export class DocumentService implements DocumentCollector {
   private readonly locks = new Map<string, Promise<void>>();
+  readonly trash: DocumentTrashService;
 
   constructor(
     private readonly vault: DocumentVault,
     private readonly search: (Pick<TranscriptSearch, 'index'> & Partial<Pick<TranscriptSearch, 'remove'>>) | undefined,
-    private readonly options: CollectorOptions,
-  ) {}
+    private readonly options: DocumentServiceOptions,
+  ) {
+    this.trash = {
+      list: () => this.vault.trash.list(),
+      read: (id) => this.readTrashed(id),
+      restore: (id) => this.restoreTrashed(id),
+      purge: (id) => this.purgeTrashed(id),
+      empty: () => this.emptyTrash(),
+      purgeExpired: () => this.purgeExpired(),
+      purgeEveryDay: (timers) => this.purgeEveryDay(timers),
+      retentionDays: () => this.vault.trash.retentionDays(),
+      setRetentionDays: (days) => this.vault.trash.setRetentionDays(days),
+    };
+  }
 
   findExisting(key: DocumentKey): Promise<SavedDocument | null> {
     return this.vault.getByKey(key);
@@ -191,18 +214,13 @@ export class Collector implements DocumentCollector {
     });
   }
 
-  /** Every trashed document, the most recently deleted first. */
-  listTrash(): Promise<TrashedDocumentMetadata[]> {
-    return this.vault.trash.list();
-  }
-
-  async readTrashed(id: string): Promise<TrashedDocument> {
+  private async readTrashed(id: string): Promise<TrashedDocument> {
     const document = await this.vault.trash.read(id);
     if (!document) throw new CollectorError('document_not_found', '垃圾桶裡沒有這份文件。');
     return document;
   }
 
-  restore(id: string): Promise<SavedDocument> {
+  private restoreTrashed(id: string): Promise<SavedDocument> {
     return this.exclusive(id, async () => {
       const document = await this.vault.trash.restore(id, this.vault.now().toISOString());
       if (!document) throw new CollectorError('document_not_found', '垃圾桶裡沒有這份文件。');
@@ -213,7 +231,7 @@ export class Collector implements DocumentCollector {
     });
   }
 
-  purge(id: string): Promise<DocumentPurge> {
+  private purgeTrashed(id: string): Promise<DocumentPurge> {
     return this.exclusive(id, async () => {
       const purged = await this.purgeOne(id);
       if (!purged) throw new CollectorError('document_not_found', '垃圾桶裡沒有這份文件。');
@@ -222,8 +240,7 @@ export class Collector implements DocumentCollector {
     });
   }
 
-  /** Purges every trashed document; returns how many. */
-  async emptyTrash(): Promise<{ purged: number }> {
+  private async emptyTrash(): Promise<{ purged: number }> {
     let purged = 0;
     for (const document of await this.vault.trash.list()) {
       if (await this.exclusive(document.id, () => this.purgeOne(document.id))) purged += 1;
@@ -232,8 +249,7 @@ export class Collector implements DocumentCollector {
     return { purged };
   }
 
-  /** Purges the documents that stayed in the trash longer than the Vault's retention; returns how many. */
-  async purgeExpired(): Promise<number> {
+  private async purgeExpired(): Promise<number> {
     const days = await this.vault.trash.retentionDays();
     const cutoff = this.vault.now().getTime() - days * DAY_MS;
     let purged = 0;
@@ -249,8 +265,7 @@ export class Collector implements DocumentCollector {
     return purged;
   }
 
-  /** Purges expired documents now and then once a day, until the returned function is called. */
-  purgeEveryDay(timers: Timers): () => void {
+  private purgeEveryDay(timers: Timers): () => void {
     const run = () => {
       void this.purgeExpired().catch((error: unknown) => {
         this.options.log.write({ level: 'error', source: 'vault', message: 'Purging expired trash failed', error });
@@ -258,14 +273,6 @@ export class Collector implements DocumentCollector {
     };
     run();
     return timers.every(DAY_MS, run);
-  }
-
-  retentionDays(): Promise<TrashRetentionDays> {
-    return this.vault.trash.retentionDays();
-  }
-
-  setRetentionDays(days: TrashRetentionDays): Promise<void> {
-    return this.vault.trash.setRetentionDays(days);
   }
 
   private async purgeOne(id: string): Promise<(TrashedDocument & { purgedAt: string }) | null> {
@@ -398,40 +405,6 @@ export class Collector implements DocumentCollector {
     return this.vault.rescan();
   }
 
-  async sources(byType: Readonly<Record<string, TypeSubscriptions>>): Promise<DocumentSources> {
-    const groups = new Map<string, { count: number; publishers: DocumentSourcePublisher[] }>();
-    let total = 0;
-    for (const row of await this.vault.publishers()) {
-      const group = groups.get(row.sourceType) ?? { count: 0, publishers: [] };
-      groups.set(row.sourceType, group);
-      group.count += row.count;
-      total += row.count;
-      if (row.publisher) group.publishers.push({ id: row.publisher.id, name: row.publisher.name, count: row.count, subscribed: false, removed: false });
-    }
-    return {
-      total,
-      groups: [...groups.entries()].map(([sourceType, { count, publishers }]) => {
-        const declaration = this.vault.sources.get(sourceType);
-        const subscribed = new Map((byType[sourceType]?.subscriptions ?? []).map((record) => [record.id, record]));
-        const removals = new Map((byType[sourceType]?.removals ?? []).map((record) => [record.id, record]));
-        const unknown = `未知${this.vault.sources.subscription(sourceType)?.targetNoun ?? '發布者'}`;
-        const list = publishers.map((publisher) => {
-          const subscription = publisher.id ? subscribed.get(publisher.id) : undefined;
-          if (publisher.id === null) return { ...publisher, name: unknown, subscribed: null };
-          if (subscription) return { ...publisher, name: subscription.title || publisher.name, subscribed: true };
-          const removal = publisher.id ? removals.get(publisher.id) : undefined;
-          return removal ? { ...publisher, name: removal.title || publisher.name, removed: true } : publisher;
-        }).sort(comparePublishers);
-        return {
-          sourceType,
-          label: declaration?.label ?? sourceType,
-          count,
-          publishers: list,
-        };
-      }),
-    };
-  }
-
   async read(id: string): Promise<SavedDocument> {
     const document = await this.vault.read(id);
     if (!document) throw await this.missing(id);
@@ -451,9 +424,4 @@ function subjectOf(document: SavedDocument): { documentId: string; sourceId: str
 
 function explicitAfter(intent: Pick<SaveIntent, 'explicitAt'>, deletedAt: string): boolean {
   return intent.explicitAt !== null && Date.parse(intent.explicitAt) > Date.parse(deletedAt);
-}
-
-function comparePublishers(left: DocumentSourcePublisher, right: DocumentSourcePublisher): number {
-  if ((left.id === null) !== (right.id === null)) return left.id === null ? 1 : -1;
-  return left.name.localeCompare(right.name, 'zh-Hant') || (left.id ?? '').localeCompare(right.id ?? '');
 }

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
-import { Collector } from '../../../src/domain/vault/documents/collector.js';
+import { DocumentService } from '../../../src/domain/vault/documents/document-service.js';
 import type { DocumentVault } from '../../../src/shared/documents/document-vault.js';
 import { EMPTY_LISTING, withoutDocumentChanges } from '../../support/document-vault-stubs.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
@@ -39,8 +39,8 @@ const captured: CapturedTranscript = {
   bodyMarkdown: '內容',
 };
 
-function makeCollector(): Collector {
-  return makeServices().collector;
+function makeDocumentService(): DocumentService {
+  return makeServices().documents;
 }
 
 function makeServices(
@@ -71,7 +71,7 @@ function makeServices(
     read: async () => saved,
     ...withoutDocumentChanges(),
   };
-  const collector = new Collector(vault, { index: async () => undefined }, { log: recordingLog() });
+  const documents = new DocumentService(vault, { index: async () => undefined }, { log: recordingLog() });
   const plugins = [youtubePlugin({
     resolveChannel: async () => ({ id: 'UC-http', title: 'HTTP 頻道', url: 'https://www.youtube.com/channel/UC-http/videos' }),
     discover: async () => [],
@@ -87,13 +87,13 @@ function makeServices(
     store,
     sources: PRODUCT_SOURCES,
     plugins,
-    documents: collector,
+    documents,
   });
-  const recorder = new SubscriptionRecorder(PRODUCT_SOURCES).attach(jobs, { plugins, documents: collector });
+  const recorder = new SubscriptionRecorder(PRODUCT_SOURCES).attach(jobs, { plugins, documents });
   const subscriptions = subscriptionRegistry([subscriptionCollection('youtube', {
     add: (url, settings) => recorder.submitAdd('youtube', url, settings as never),
   })]);
-  return { collector, jobs, subscriptions };
+  return { documents, jobs, subscriptions };
 }
 
 async function settledJob(app: FastifyInstance, id: string) {
@@ -133,7 +133,7 @@ describe('HTTP app', () => {
       },
       runNow: async () => [],
     };
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector: makeCollector(), schedule });
+    const app = await createHttpApp({ sources: PRODUCT_SOURCES, documents: makeDocumentService(), schedule });
 
     const read = await app.inject({ method: 'GET', url: '/api/schedule' });
     const updated = await app.inject({ method: 'PUT', url: '/api/schedule', payload: { enabled: false } });
@@ -232,7 +232,7 @@ describe('HTTP app', () => {
         return [{ job: job('run-2'), deduplicated: false }];
       },
     };
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector: makeCollector(), subscriptions: subscriptionRegistry([channels]), schedule });
+    const app = await createHttpApp({ sources: PRODUCT_SOURCES, documents: makeDocumentService(), subscriptions: subscriptionRegistry([channels]), schedule });
 
     const previewed = await app.inject({
       method: 'POST', url: '/api/subscription-previews', payload: { url: '@channel-one' },
@@ -310,7 +310,7 @@ describe('HTTP app', () => {
         return { subscription: record, submission: null };
       },
     });
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector: makeCollector(), subscriptions: subscriptionRegistry([channels]) });
+    const app = await createHttpApp({ sources: PRODUCT_SOURCES, documents: makeDocumentService(), subscriptions: subscriptionRegistry([channels]) });
 
     const resumed = await app.inject({
       method: 'PATCH', url: `/api/subscriptions/youtube/${record.id}`, payload: { enabled: true, settings: { backfillDays: 45 } },
@@ -347,7 +347,7 @@ describe('HTTP app', () => {
       },
       rebuild: async () => undefined,
     };
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector: makeCollector(), search });
+    const app = await createHttpApp({ sources: PRODUCT_SOURCES, documents: makeDocumentService(), search });
 
     const response = await app.inject({
       method: 'GET',
@@ -398,7 +398,7 @@ describe('HTTP app', () => {
       remove: async () => undefined,
       rebuild: async () => undefined,
     };
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector: makeCollector(), search });
+    const app = await createHttpApp({ sources: PRODUCT_SOURCES, documents: makeDocumentService(), search });
 
     const response = await app.inject({
       method: 'GET',
@@ -412,8 +412,8 @@ describe('HTTP app', () => {
   });
 
   it('accepts a video with 202 and exposes its progress through the jobs API', async () => {
-    const { collector, jobs } = makeServices();
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector, jobs });
+    const { documents, jobs } = makeServices();
+    const app = await createHttpApp({ sources: PRODUCT_SOURCES, documents, jobs });
     const response = await app.inject({
       method: 'POST',
       url: '/api/items',
@@ -436,8 +436,8 @@ describe('HTTP app', () => {
 
   it('classifies a pasted address into a video or channel job', async () => {
     let release!: () => void;
-    const { collector, jobs, subscriptions } = makeServices(undefined, new Promise<void>((resolve) => { release = resolve; }));
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector, jobs, subscriptions });
+    const { documents, jobs, subscriptions } = makeServices(undefined, new Promise<void>((resolve) => { release = resolve; }));
+    const app = await createHttpApp({ sources: PRODUCT_SOURCES, documents, jobs, subscriptions });
     const submit = (url: string) => app.inject({ method: 'POST', url: '/api/submissions', payload: { url } });
 
     const video = await submit('https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123');
@@ -459,8 +459,8 @@ describe('HTTP app', () => {
   });
 
   it('reports a capture failure on the job with a stable error code', async () => {
-    const { collector, jobs } = makeServices(new CollectorError('no_subtitles', '沒有字幕'));
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector, jobs });
+    const { documents, jobs } = makeServices(new CollectorError('no_subtitles', '沒有字幕'));
+    const app = await createHttpApp({ sources: PRODUCT_SOURCES, documents, jobs });
     const response = await app.inject({
       method: 'POST',
       url: '/api/items',
@@ -482,8 +482,8 @@ describe('HTTP app', () => {
     try {
       const store = await JobStore.open(directory, PRODUCT_SOURCES, { event: () => undefined }, recordingLog());
       await writeFile(directory, '');
-      const { collector, jobs } = makeServices(undefined, undefined, store);
-      const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector, jobs });
+      const { documents, jobs } = makeServices(undefined, undefined, store);
+      const app = await createHttpApp({ sources: PRODUCT_SOURCES, documents, jobs });
       const response = await app.inject({ method: 'POST', url: '/api/items', payload: { url: captured.sourceUrl } });
       expect(response.statusCode).toBe(500);
       expect(response.json().error.code).toBe('jobs_write_failed');
@@ -495,8 +495,8 @@ describe('HTTP app', () => {
   });
 
   it('rejects malformed requests without accepting a job', async () => {
-    const { collector, jobs } = makeServices();
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector, jobs });
+    const { documents, jobs } = makeServices();
+    const app = await createHttpApp({ sources: PRODUCT_SOURCES, documents, jobs });
     const empty = await app.inject({ method: 'POST', url: '/api/items', payload: {} });
     const channelAsVideo = await app.inject({ method: 'POST', url: '/api/items', payload: { url: '@channel' } });
     const badState = await app.inject({ method: 'GET', url: '/api/jobs?state=done' });
@@ -516,7 +516,7 @@ describe('HTTP app', () => {
 describe('Host header', () => {
   it('answers only requests addressed to the server by its loopback name and port', async () => {
     const { startServer } = await import('../../../src/transport/server/start.js');
-    const server = await startServer({ sources: PRODUCT_SOURCES, port: 0, collector: makeCollector() });
+    const server = await startServer({ sources: PRODUCT_SOURCES, port: 0, documents: makeDocumentService() });
     try {
       const get = (host: string) => server.app.inject({ method: 'GET', url: '/api/health', headers: { host } });
       for (const host of [`127.0.0.1:${server.port}`, `localhost:${server.port}`, `LOCALHOST:${server.port}`]) {

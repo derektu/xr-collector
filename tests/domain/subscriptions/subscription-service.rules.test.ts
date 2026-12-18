@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { Collector } from '../../../src/domain/vault/documents/collector.js';
+import { DocumentService } from '../../../src/domain/vault/documents/document-service.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import type { CollectionJob } from '../../../src/shared/jobs/job-types.js';
 import type { SubscriptionRecord } from '../../../src/shared/subscriptions/subscription-types.js';
@@ -56,12 +56,12 @@ async function world(onAutoPaused?: (type: FakeType, subscription: SubscriptionR
   const build = async () => {
     const records = await openJobRecords(jobsDirectory, SOURCES, { log: recordingLog(), now });
     const store = records.jobs;
-    const collector = new Collector(memoryCatalogVault(new VaultFileWriter(root, SOURCES), { now }), undefined, { log: recordingLog() });
+    const documents = new DocumentService(memoryCatalogVault(new VaultFileWriter(root, SOURCES), { now }), undefined, { log: recordingLog() });
     const stores = { fake: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake', { now }), fake2: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake2', { now }) };
     const jobs: JobManager = createJobManager({
       log: recordingLog(),
       sources: SOURCES,
-      vaultPath: root, vaultId: 'vault-id', store, plugins, documents: collector, now,
+      vaultPath: root, vaultId: 'vault-id', store, plugins, documents, now,
       limits: { discovery: 1, capture: 1 }, retry: { maxAttempts: 1 }, timers: stoppedTimers,
     });
     const recordEvent = vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, store);
@@ -76,7 +76,7 @@ async function world(onAutoPaused?: (type: FakeType, subscription: SubscriptionR
         recordEvent,
         resolveTarget: (url, context) => plugin.urlCollection.subscription.resolveTarget(url, context),
         listSubscriptionItems: (target, context) => plugin.urlCollection.subscription.listSubscriptionItems(target, context),
-        isKnownDocument: (key) => collector.isKnown({ sourceType: type, sourceId: key }),
+        isKnownDocument: (key) => documents.isKnown({ sourceType: type, sourceId: key }),
         now,
         ...(onAutoPaused ? { onAutoPaused: (subscription: SubscriptionRecord) => onAutoPaused(type, subscription) } : {}),
       });
@@ -87,7 +87,7 @@ async function world(onAutoPaused?: (type: FakeType, subscription: SubscriptionR
         recordEvent,
         autoCollection: async () => true,
         resolveTarget: (url, signal) => plugin.urlCollection.subscription.resolveTarget(url, { priority: 'interactive', signal }),
-        documents: collector,
+        documents,
         now,
       });
     };

@@ -4,7 +4,7 @@ import { SubscriptionJobCoordinator } from '../../../src/domain/subscriptions/su
 import { SubscriptionService } from '../../../src/domain/subscriptions/subscription-service.js';
 import type { SubscriptionPatch, SubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
 import { DEFAULT_POLICY } from '../../../src/domain/sources/youtube/settings.js';
-import { Collector } from '../../../src/domain/vault/documents/collector.js';
+import { DocumentService } from '../../../src/domain/vault/documents/document-service.js';
 import type { DocumentVault } from '../../../src/shared/documents/document-vault.js';
 import { EMPTY_LISTING, withoutDocumentChanges } from '../../support/document-vault-stubs.js';
 import type { SubscriptionRecord } from '../../../src/shared/subscriptions/subscription-types.js';
@@ -77,7 +77,7 @@ function setup(source: Partial<YouTubeSource> = {}, fixedNow?: Date) {
     capture: async () => { throw new Error('not used'); },
     ...source,
   });
-  const documents = new Collector(emptyVault, undefined, { log: recordingLog() });
+  const documents = new DocumentService(emptyVault, undefined, { log: recordingLog() });
   const recordEvent = vaultEventRecorder({ vaultPath: '/vault', vaultId: 'vault-id' }, jobStore);
   const jobs: JobManager = createJobManager({
     log: recordingLog(),

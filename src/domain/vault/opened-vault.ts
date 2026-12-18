@@ -1,7 +1,9 @@
 import type { TranscriptSearch } from '../../shared/api/search-types.js';
+import type { DocumentVault } from '../../shared/documents/document-vault.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import type { SourceRegistry } from '../../shared/sources/source-registry.js';
-import { Collector, type CollectorOptions } from './documents/collector.js';
+import type { VaultFiles } from '../../shared/vault/vault-files.js';
+import { DocumentService, type DocumentServiceOptions } from './documents/document-service.js';
 import { MarkdownVault } from './documents/markdown-vault.js';
 import { readVaultId } from './vault-directory.js';
 import { VaultFileWriter } from './vault-files.js';
@@ -12,9 +14,9 @@ import type { LogWriter } from '../../shared/log/log-types.js';
 export interface OpenedVault {
   readonly root: string;
   readonly vaultId: string;
-  readonly files: VaultFileWriter;
-  readonly documents: MarkdownVault;
-  collector(search: TranscriptSearch, options: Omit<CollectorOptions, 'log'>): Collector;
+  readonly files: VaultFiles;
+  readonly documents: DocumentVault;
+  documentService(search: TranscriptSearch, options: Omit<DocumentServiceOptions, 'log'>): DocumentService;
   /** Closes the document catalog; the Vault's documents are not used afterwards. */
   close(): void;
 }
@@ -42,7 +44,7 @@ export async function openVault(root: string, options: OpenVaultOptions): Promis
   documents.rescan().catch((error: unknown) => log.write({ level: 'error', source: 'vault', message: 'Document catalog scan failed', error }));
   return {
     root, vaultId, files, documents,
-    collector: (search, collectorOptions) => new Collector(documents, search, { ...collectorOptions, log }),
+    documentService: (search, serviceOptions) => new DocumentService(documents, search, { ...serviceOptions, log }),
     close: () => documents.close(),
   };
 }

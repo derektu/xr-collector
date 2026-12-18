@@ -9,7 +9,6 @@ import type { SourceRegistry } from '../../../shared/sources/source-registry.js'
 import type { SubscriptionPreview } from '../../../shared/subscriptions/subscription-types.js';
 import { SourceCatalog, recognizeUrl, sourceTypeInfo, type ItemPreviewer, type SourceTypeDeclaration } from '../../../domain/sources/index.js';
 import type { SubscriptionService } from '../../../domain/subscriptions/index.js';
-import type { Collector } from '../../../domain/vault/index.js';
 import { serve } from '../api-route.js';
 import { ownedAddress, requestedIntent, requiredUrl } from './addresses.js';
 import type { NetworkGuard } from './network.js';
@@ -32,7 +31,7 @@ export interface SubscriptionRouteOptions {
   network: NetworkGuard;
   closing: AbortSignal;
   schedule?: ScheduleManagement;
-  collector?: Collector;
+  documents?: PublisherCounts;
   activity?: ActivityAccess;
 }
 
@@ -124,7 +123,7 @@ export function registerSubscriptionRoutes(app: FastifyInstance, options: Subscr
 
   const activity = options.activity;
   const summarize = activity?.summary?.bind(activity);
-  const catalog = new SourceCatalog(sources, subscriptions, options.collector ?? NO_DOCUMENTS,
+  const catalog = new SourceCatalog(sources, subscriptions, options.documents ?? NO_DOCUMENTS,
     summarize ? async (type, id) => {
       const summaries: ActivityCheckSummary[] = [];
       let cursor: string | undefined;

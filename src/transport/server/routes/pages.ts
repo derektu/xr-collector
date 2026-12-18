@@ -3,7 +3,7 @@ import { API_ROUTES } from '../../../shared/api/api-routes.js';
 import type { DocumentStatus } from '../../../shared/documents/document-types.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
 import type { ProvidedHtmlCapturer, SourceTypeDeclaration } from '../../../domain/sources/index.js';
-import type { Collector } from '../../../domain/vault/index.js';
+import type { ProvidedDocumentSaver } from '../../../domain/vault/index.js';
 import { serve } from '../api-route.js';
 import { ownedAddress, requiredUrl } from './addresses.js';
 import type { CollectionJobs } from './jobs.js';
@@ -13,7 +13,7 @@ import { requestedStatus } from './query-params.js';
 export interface PageRouteOptions {
   recognizers: readonly SourceTypeDeclaration[];
   network: NetworkGuard;
-  collector?: Collector;
+  documents?: ProvidedDocumentSaver;
   jobs?: CollectionJobs;
   providedHtml?: ProvidedHtmlCapturer;
 }
@@ -31,7 +31,7 @@ export function registerPageRoutes(app: FastifyInstance, options: PageRouteOptio
       ? await options.providedHtml(type, { url: input, html: body.html, ...(body.title !== undefined ? { title: body.title } : {}) })
       : null;
     if (captured) {
-      return options.collector!.saveProvided(captured, status);
+      return options.documents!.saveProvided(captured, status);
     }
     network.requireOnline();
     const submission = await options.jobs!.submitItem(type, input, status);

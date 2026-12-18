@@ -5,7 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { Collector } from '../../../../src/domain/vault/documents/collector.js';
+import { DocumentService } from '../../../../src/domain/vault/documents/document-service.js';
 import type { SearchResponse, TranscriptSearch } from '../../../../src/shared/api/search-types.js';
 import { transcriptDocument } from '../../../../src/domain/sources/youtube/server.js';
 import { ManagedTranscriptSearch } from '../../../../src/domain/search/managed-transcript-search.js';
@@ -33,22 +33,22 @@ async function setup(search?: { current: TranscriptSearch | null }) {
   cleanup.push(() => rm(root, { recursive: true, force: true }));
   const vault = memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES));
   for (const id of IDS) await vault.add(transcriptDocument(video(id, { channelId: 'UC-trash', bodyMarkdown: `${id} 談果園觀測站 orchard。` })));
-  const collector = new Collector(vault, search ? {
+  const documents = new DocumentService(vault, search ? {
     index: (document) => search.current!.index(document), remove: (id) => search.current!.remove(id),
   } : undefined, { log: recordingLog() });
-  return { root, vault, collector };
+  return { root, vault, documents };
 }
 
-async function app(collector: Collector, search?: TranscriptSearch) {
-  const created = await createHttpApp({ sources: PRODUCT_SOURCES, collector, ...(search ? { search } : {}), agentAuthorize: acceptsBearer(TOKEN) });
+async function app(documents: DocumentService, search?: TranscriptSearch) {
+  const created = await createHttpApp({ sources: PRODUCT_SOURCES, documents, ...(search ? { search } : {}), agentAuthorize: acceptsBearer(TOKEN) });
   cleanup.push(() => created.close());
   return created;
 }
 
 describe('the trash for an Agent (#8)', () => {
   it('lists, reads, restores, purges and empties the trash and reads and writes the retention, and refuses each without the key', async () => {
-    const { collector } = await setup();
-    const http = await app(collector);
+    const { documents } = await setup();
+    const http = await app(documents);
     const call = async (method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: object, headers: Record<string, string> = agent) => {
       const response = await http.inject({ method, url, headers, ...(payload ? { payload } : {}) });
       return { status: response.statusCode, body: response.json() as Record<string, unknown> & { error?: { code: string } } };
@@ -90,7 +90,7 @@ describe('the trash for an Agent (#8)', () => {
 describe('a trashed document in reads and search (#2)', () => {
   it('leaves the list, the source counts, search and Agent reads while in the trash, and search finds it again once restored', async () => {
     const searchRef: { current: TranscriptSearch | null } = { current: null };
-    const { vault, collector } = await setup(searchRef);
+    const { vault, documents } = await setup(searchRef);
     const searchRoot = await mkdtemp(path.join(tmpdir(), 'xr-trash-search-'));
     cleanup.push(() => rm(searchRoot, { recursive: true, force: true }));
     const backend = await openSearchBackend(path.join(searchRoot, 'search.sqlite'));
@@ -103,7 +103,7 @@ describe('a trashed document in reads and search (#2)', () => {
     );
     await search.start();
     searchRef.current = search;
-    const http = await app(collector, search);
+    const http = await app(documents, search);
     const get = async <T>(url: string) => (await http.inject({ url, headers: agent })).json() as T;
     const hits = async () => (await get<SearchResponse>('/api/search?q=果園')).hits.map((hit) => hit.id).sort();
     const target = `youtube:${IDS[0]}`;

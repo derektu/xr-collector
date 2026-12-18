@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
-import { Collector } from '../../../src/domain/vault/documents/collector.js';
+import { DocumentService } from '../../../src/domain/vault/documents/document-service.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import type { CollectionJob } from '../../../src/shared/jobs/job-types.js';
 import type { SubscriptionRecord } from '../../../src/shared/subscriptions/subscription-types.js';
@@ -83,12 +83,12 @@ async function world(options: { retry?: { maxAttempts: number; delaysMs: number[
     const store = records.jobs;
     const vault = memoryCatalogVault(new VaultFileWriter(root, SOURCES), { now });
     const recordEvent = vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, store);
-    const collector: Collector = new Collector(vault, search, { log: recordingLog(), recordEvent });
+    const documents: DocumentService = new DocumentService(vault, search, { log: recordingLog(), recordEvent });
     const stores = { fake: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake', { now }), fake2: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake2', { now }) };
     const jobs: JobManager = createJobManager({
       log: recordingLog(),
       sources: SOURCES,
-      vaultPath: root, vaultId: 'vault-id', store, plugins, documents: collector, now, timers: manualTimers,
+      vaultPath: root, vaultId: 'vault-id', store, plugins, documents, now, timers: manualTimers,
       pacing: [gates.fake, gates.fake2],
       limits: { discovery: 1, capture: options.capture ?? 2 },
       retry: options.retry ?? { maxAttempts: 1, delaysMs: [MINUTE] },
@@ -105,7 +105,7 @@ async function world(options: { retry?: { maxAttempts: number; delaysMs: number[
         recordEvent,
         resolveTarget: (url, context) => plugin.urlCollection.subscription.resolveTarget(url, context),
         listSubscriptionItems: (target, context) => plugin.urlCollection.subscription.listSubscriptionItems(target, context),
-        isKnownDocument: (key) => collector.isKnown({ sourceType: type, sourceId: key }),
+        isKnownDocument: (key) => documents.isKnown({ sourceType: type, sourceId: key }),
         now,
       });
       coordinator.attach();
@@ -115,21 +115,21 @@ async function world(options: { retry?: { maxAttempts: number; delaysMs: number[
         recordEvent,
         autoCollection: () => scheduler.isEnabled(),
         resolveTarget: (url, signal) => plugin.urlCollection.subscription.resolveTarget(url, { priority: 'interactive', signal }),
-        documents: collector,
-        deleteDocument: (id) => collector.delete(id),
+        documents,
+        deleteDocument: (id) => documents.delete(id),
         loginRequired: () => !sources[type].signedIn,
         now,
       });
     };
     const services = { fake: service('fake'), fake2: service('fake2') };
     scheduler = new CollectionScheduler([services.fake, services.fake2], schedule, { log: recordingLog(), now, pollIntervalMs: 24 * 60 * MINUTE });
-    return { records, store, vault, collector, stores, jobs, services, scheduler };
+    return { records, store, vault, documents, stores, jobs, services, scheduler };
   };
   let current = await build();
   const w = {
     root, jobsDirectory, clock, sources, gates, timers, indexed,
     get jobs() { return current.jobs; },
-    get collector() { return current.collector; },
+    get documents() { return current.documents; },
     get vault() { return current.vault; },
     get stores() { return current.stores; },
     get store() { return current.store; },
@@ -192,7 +192,7 @@ describe('single items of a type the core does not name (P-T2)', () => {
       collector: { id: 'fake:alpha-1', source: 'fake', source_id: 'alpha-1', publisher: 'fake 作者', fake_detail: { rating: 7 } },
     });
     expect(front.collector).not.toHaveProperty('subtitle');
-    const document = await w.collector.read('fake:alpha-1');
+    const document = await w.documents.read('fake:alpha-1');
     expect(document).toMatchObject({ sourceType: 'fake', sourceId: 'alpha-1', type: 'Article', details: { rating: 7, note: null } });
     expect(w.indexed.has('fake:alpha-1')).toBe(true);
     await w.close();
@@ -205,7 +205,7 @@ describe('single items of a type the core does not name (P-T2)', () => {
     expect(two.deduplicated).toBe(false);
     await w.jobs.whenSettled(one.job.id);
     await w.jobs.whenSettled(two.job.id);
-    expect((await everyDocument(w.collector)).map((document) => document.id).sort()).toEqual(['fake2:same-key', 'fake:same-key']);
+    expect((await everyDocument(w.documents)).map((document) => document.id).sort()).toEqual(['fake2:same-key', 'fake:same-key']);
     expect(existsSync(path.join(w.root, 'documents/fake2/same-key.md'))).toBe(true);
     await expect(w.jobs.submitItem('fake', itemUrl('fake2', 'other'))).rejects.toMatchObject({ code: 'invalid_url' });
     await w.close();
@@ -228,7 +228,7 @@ describe('subscriptions of a type the core does not name (P-T2)', () => {
     expect(await w.subscription('fake', 'news')).toMatchObject({ enabled: true, settings: { ...FAKE_DEFAULTS, maxItems: 3 } });
     expect(JSON.parse(await readFile(path.join(w.root, 'settings/fake-feeds.json'), 'utf8'))).toMatchObject({ version: 1, feeds: [{ id: 'news' }] });
     expect(await w.service('fake').preview(feedUrl('fake', 'news'))).toMatchObject({ subscription: { enabled: true, settings: { maxItems: 3 } } });
-    expect((await w.collector.read(`fake:${keys[0]}`))).toMatchObject({ publisher: { id: 'news', name: 'fake 動態 news' }, details: { note: '來自 fake 動態 news' } });
+    expect((await w.documents.read(`fake:${keys[0]}`))).toMatchObject({ publisher: { id: 'news', name: 'fake 動態 news' }, details: { note: '來自 fake 動態 news' } });
     await w.close();
   });
 
@@ -305,9 +305,9 @@ describe('subscriptions of a type the core does not name (P-T2)', () => {
     w.sources.fake.release('leaving-late');
     const done = await w.jobs.whenSettled(check!.job.id);
     expect(done.items).toEqual([expect.objectContaining({ sourceId: 'leaving-late', skipReason: 'subscription_removed' })]);
-    expect(await everyDocument(w.collector)).toEqual([]);
+    expect(await everyDocument(w.documents)).toEqual([]);
     expect(await w.stores.fake.list()).toEqual([]);
-    expect((await w.collector.listTrash()).map((document) => document.id)).toEqual([`fake:${keys[0]}`]);
+    expect((await w.documents.trash.list()).map((document) => document.id)).toEqual([`fake:${keys[0]}`]);
     expect(await readFile(path.join(w.root, '.trash', 'fake', `${keys[0]}.md`), 'utf8')).toContain('deleted_at: ');
     await w.close();
   });
@@ -316,7 +316,7 @@ describe('subscriptions of a type the core does not name (P-T2)', () => {
     const w = await world();
     const [key] = w.sources.fake.addFeed('kept', w.clock.now, [1]);
     await w.subscribe('fake', 'kept');
-    await w.collector.delete(`fake:${key}`);
+    await w.documents.delete(`fake:${key}`);
     w.advance(MINUTE);
     const check = await w.jobs.whenSettled((await w.service('fake').startRun({ trigger: 'manual', subscriptionIds: ['kept'] }))[0]!.job.id);
     expect(itemsOf(check)).toEqual([]);
@@ -324,7 +324,7 @@ describe('subscriptions of a type the core does not name (P-T2)', () => {
 
     const explicit = await w.jobs.whenSettled((await w.jobs.submitItem('fake', itemUrl('fake', key!))).job.id);
     expect(explicit).toMatchObject({ state: 'completed', result: { outcome: 'created' } });
-    expect(await w.collector.read(`fake:${key}`)).toMatchObject({ sourceType: 'fake', sourceId: key });
+    expect(await w.documents.read(`fake:${key}`)).toMatchObject({ sourceType: 'fake', sourceId: key });
     await w.close();
   });
 
@@ -346,7 +346,7 @@ describe('subscriptions of a type the core does not name (P-T2)', () => {
       log,
       sources: SOURCES,
       vaultPath: w.root, vaultId: 'vault-id', store: reopened, plugins: [createFakePlugin(FAKE, remaining)],
-      documents: new Collector(memoryCatalogVault(new VaultFileWriter(w.root, SOURCES)), undefined, { log: recordingLog() }),
+      documents: new DocumentService(memoryCatalogVault(new VaultFileWriter(w.root, SOURCES)), undefined, { log: recordingLog() }),
     });
     await manager.resume();
     await eventually(() => expect(manager.isBusy()).toBe(false));
@@ -444,7 +444,7 @@ describe('exchanging a Vault that holds several source types (P-T2)', () => {
     expect(await items(b.vault)).toEqual(await items(a.vault));
 
     await memoryCatalogVault(new VaultFileWriter(b.vault, SOURCES), { now: () => new Date(at(1)) }).add(document('fake', 'b-only'));
-    await new Collector(memoryCatalogVault(new VaultFileWriter(b.vault, SOURCES), { now: () => new Date(at(1)) }), undefined, { log: recordingLog() }).delete('fake2:shared-2');
+    await new DocumentService(memoryCatalogVault(new VaultFileWriter(b.vault, SOURCES), { now: () => new Date(at(1)) }), undefined, { log: recordingLog() }).delete('fake2:shared-2');
     await new JsonSubscriptionStore(new VaultFileWriter(b.vault, SOURCES), 'fake2', { now: () => new Date(at(1)) }).add(feed('fake2', 'b-feed'));
     const file = await exportFrom(b, 'b-1');
     const replacing = await machine('A-replace', root);
@@ -457,7 +457,7 @@ describe('exchanging a Vault that holds several source types (P-T2)', () => {
         localNewer: 0,
       });
       expect(status).toMatchObject({ state: 'completed', operation: 'import' });
-      expect((await everyDocument(workspace.collector)).map((entry) => entry.id).sort()).toEqual(['fake:b-only', 'fake:shared-1', 'youtube:dQw4w9WgXcQ']);
+      expect((await everyDocument(workspace.documents)).map((entry) => entry.id).sort()).toEqual(['fake:b-only', 'fake:shared-1', 'youtube:dQw4w9WgXcQ']);
       expect((await workspace.subscriptions.of('youtube')!.list()).map((row) => row.id)).toEqual(['UC123']);
       expect((await workspace.subscriptions.of('fake')!.list()).map((row) => row.id)).toEqual(['news']);
       expect((await workspace.subscriptions.of('fake2')!.list()).map((row) => row.id)).toEqual(['b-feed']);
@@ -622,7 +622,7 @@ describe('failed items of a type the core does not name (N69-T5–T7)', () => {
     const empty = await check(w, 'r');
     await w.service('fake').setEnabled('r', false);
     const failures = await w.service('fake').itemFailures('r');
-    const documents = (await everyDocument(w.collector)).filter((document) => document.publisher?.id === 'r');
+    const documents = (await everyDocument(w.documents)).filter((document) => document.publisher?.id === 'r');
     const record = collectionRecord(SOURCES, 'fake', failures, documents, w.service('fake').checkJobs('r'));
     expect(record.map((entry) => entry.kind === 'check' ? `check:${entry.created}/${entry.failed}` : `${entry.kind}:${'key' in entry ? entry.key : undefined}`)).toEqual([
       'check:0/1', `failed:${failing}`, 'check:1/2', `collected:${ok}`, `skipped:${gone}`,

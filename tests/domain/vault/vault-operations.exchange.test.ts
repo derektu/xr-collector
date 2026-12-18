@@ -9,7 +9,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { parse, stringify } from 'yaml';
 import { JsonScheduleStore } from '../../../src/domain/subscriptions/schedule-store.js';
 import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
-import { Collector } from '../../../src/domain/vault/documents/collector.js';
+import { DocumentService } from '../../../src/domain/vault/documents/document-service.js';
 import { PURGED_FILE } from '../../../src/domain/vault/documents/purged-documents.js';
 import { readVaultId, VAULT_MARKER } from '../../../src/domain/vault/vault-directory.js';
 import { importNewVault } from '../../../src/domain/vault/exchange/vault-import.js';
@@ -56,13 +56,13 @@ async function modify(root: string, id: string, text: string, when: string) {
   await writeFile(file, `---\n${stringify(metadata, { lineWidth: 0 }).trimEnd()}\n---\n\n${body!.trim()}\n${text}\n`);
 }
 async function setStatus(root: string, id: string, status: 'draft' | 'published', when: string) {
-  await new Collector(memoryCatalogVault(files(root), { now: () => new Date(when) }), undefined, { log: recordingLog() }).setStatus(`youtube:${id}`, status);
+  await new DocumentService(memoryCatalogVault(files(root), { now: () => new Date(when) }), undefined, { log: recordingLog() }).setStatus(`youtube:${id}`, status);
 }
 async function remove(root: string, id: string, when: string) {
-  await new Collector(memoryCatalogVault(files(root), { now: () => new Date(when) }), undefined, { log: recordingLog() }).delete(`youtube:${id}`);
+  await new DocumentService(memoryCatalogVault(files(root), { now: () => new Date(when) }), undefined, { log: recordingLog() }).delete(`youtube:${id}`);
 }
 async function purge(root: string, id: string, when: string) {
-  await new Collector(memoryCatalogVault(files(root), { now: () => new Date(when) }), undefined, { log: recordingLog() }).purge(`youtube:${id}`);
+  await new DocumentService(memoryCatalogVault(files(root), { now: () => new Date(when) }), undefined, { log: recordingLog() }).trash.purge(`youtube:${id}`);
 }
 const store = (root: string, when?: string) => new JsonSubscriptionStore(files(root), 'youtube', when ? { now: () => new Date(when) } : {});
 const pauseCollection = (root: string) => new JsonScheduleStore(files(root)).save({ enabled: false });
@@ -415,7 +415,7 @@ describe('merge and replace rules', () => {
     const file = await exportFrom(c, 'c-1');
     await using(a, async (workspace) => {
       expect((await importFile(workspace, file)).preview).toMatchObject({ merge: counts({ added: 1 }, { updated: 1 }), localNewer: 2 });
-      expect((await everyDocument(workspace.collector)).map((document) => document.sourceId).sort())
+      expect((await everyDocument(workspace.documents)).map((document) => document.sourceId).sort())
         .toEqual([D1, 'aaaaaaaaaaA', 'aaaaaaaaaaC', 'dQw4w9WgXcQ'].sort());
     });
     expect((await rowOf(a.vault)).settings).toMatchObject({ intervalMinutes: 30 });
@@ -630,7 +630,7 @@ it('updates the real search index with what an import wrote and removed, and kee
     await eventually(async () => expect(await ids(workspace, '珊瑚觀察')).toEqual([`youtube:${D3}`]));
     await eventually(async () => expect(await ids(workspace, `${D5} 的字幕`)).toContain(`youtube:${D5}`));
     await eventually(async () => expect(await ids(workspace, `${D2} 的字幕`)).not.toContain(`youtube:${D2}`));
-    const listed = (await everyDocument(workspace.collector)).map((document) => document.sourceId);
+    const listed = (await everyDocument(workspace.documents)).map((document) => document.sourceId);
     expect([listed.includes(D2), listed.includes(D5)]).toEqual([false, true]);
   }, real);
   await using(a, async (workspace) => {

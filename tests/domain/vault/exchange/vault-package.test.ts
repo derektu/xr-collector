@@ -8,7 +8,7 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import yauzl from 'yauzl';
 import { JsonScheduleStore } from '../../../../src/domain/subscriptions/schedule-store.js';
 import { JsonSubscriptionStore } from '../../../../src/domain/subscriptions/subscription-store.js';
-import { Collector } from '../../../../src/domain/vault/documents/collector.js';
+import { DocumentService } from '../../../../src/domain/vault/documents/document-service.js';
 import { PURGED_FILE } from '../../../../src/domain/vault/documents/purged-documents.js';
 import { FORMAT_VERSION } from '../../../../src/domain/vault/vault-directory.js';
 import { MANIFEST, registeredFiles, writePackage } from '../../../../src/domain/vault/exchange/vault-package.js';
@@ -42,9 +42,9 @@ async function seed(root: string) {
   await vault.add(transcriptDocument(capture));
   await vault.add(transcriptDocument({ ...capture, videoId: 'abcdefghijk', sourceUrl: 'https://www.youtube.com/watch?v=abcdefghijk', title: '第二份' }));
   await vault.add(transcriptDocument({ ...capture, videoId: deletedId, sourceUrl: `https://www.youtube.com/watch?v=${deletedId}`, title: '已刪除' }));
-  const collector = new Collector(vault, undefined, { log: recordingLog() });
-  await collector.delete(`youtube:${deletedId}`);
-  await collector.setRetentionDays(7);
+  const documents = new DocumentService(vault, undefined, { log: recordingLog() });
+  await documents.delete(`youtube:${deletedId}`);
+  await documents.trash.setRetentionDays(7);
   await new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube').add({
     id: 'UC123', title: '測試頻道', url: 'https://www.youtube.com/channel/UC123', enabled: true, addedAt: '2026-09-18T00:00:00.000Z', updatedAt: '2026-09-18T00:00:00.000Z',
     settings, nextCheckAt: null, lastDispatchedAt: null, lastCheckedAt: null, checkFailures: null, autoPausedAt: null, outOfRange: [{ videoId: 'old00000001', before: '2026-09-01T00:00:00.000Z' }],

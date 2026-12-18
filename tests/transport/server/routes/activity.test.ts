@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { Collector } from '../../../../src/domain/vault/documents/collector.js';
+import { DocumentService } from '../../../../src/domain/vault/documents/document-service.js';
 import type { DocumentVault } from '../../../../src/shared/documents/document-vault.js';
 import { EMPTY_LISTING, withoutDocumentChanges } from '../../../support/document-vault-stubs.js';
 import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
@@ -51,10 +51,10 @@ function services(failures: CollectorError[] = []) {
   };
   const records = memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog() });
   const store = records.jobs;
-  const collector = new Collector(vault, { index: async () => undefined }, { log: recordingLog() });
+  const documents = new DocumentService(vault, { index: async () => undefined }, { log: recordingLog() });
   const jobs = createJobManager({
     log: recordingLog(),
-    vaultPath: VAULT, vaultId: VAULT_ID, store, sources: PRODUCT_SOURCES, documents: collector,
+    vaultPath: VAULT, vaultId: VAULT_ID, store, sources: PRODUCT_SOURCES, documents,
     plugins: [youtubePlugin({
       resolveChannel: async () => { throw new CollectorError('invalid_subscription', '無法辨認'); },
       discover: async () => [],
@@ -74,7 +74,7 @@ function services(failures: CollectorError[] = []) {
     group: (groupId, limit, cursor, severity) => records.views.group(groupId, { vaultPath: VAULT }, limit, cursor, severity),
     health: () => records.views.health(),
   };
-  return { collector, jobs, store, activity };
+  return { documents, jobs, store, activity };
 }
 
 async function settled(app: Awaited<ReturnType<typeof createHttpApp>>, id: string, headers: Record<string, string> = {}): Promise<CollectionJob> {
@@ -87,7 +87,7 @@ async function settled(app: Awaited<ReturnType<typeof createHttpApp>>, id: strin
 
 describe('activity and job routes (A-T8, A-T10)', () => {
   it('serves the summary and exact group detail (A4-A5)', async () => {
-    const { collector, jobs, store, activity } = services();
+    const { documents, jobs, store, activity } = services();
     for (let index = 0; index < 2; index += 1) {
       store.event({
         severity: 'debug', eventType: 'job.started', message: '開始。', vaultPath: VAULT, jobId: `check-${index}`,
@@ -99,7 +99,7 @@ describe('activity and job routes (A-T8, A-T10)', () => {
         check: { trigger: 'scheduled', result: 'empty', created: 0, existing: 5, failed: 0, skipped: 0 },
       });
     }
-    const ui = await createHttpApp({ sources: PRODUCT_SOURCES, collector, jobs, activity });
+    const ui = await createHttpApp({ sources: PRODUCT_SOURCES, documents, jobs, activity });
     cleanups.push(() => ui.close());
     const query = '/api/activity?view=summary&sourceType=youtube&subscriptionId=UC-summary&limit=1';
     const uiPage = (await ui.inject({ method: 'GET', url: query })).json();
@@ -117,13 +117,13 @@ describe('activity and job routes (A-T8, A-T10)', () => {
   });
 
   it('names the shape of each activity page in view, including a summary query that names a job', async () => {
-    const { collector, jobs, store, activity } = services();
+    const { documents, jobs, store, activity } = services();
     store.event({
       severity: 'info', eventType: 'job.completed', message: '沒有新影片。', vaultPath: VAULT, jobId: 'check-0',
       sourceType: 'youtube', sourceId: 'UC-view', subscriptionId: 'UC-view', sourceTitle: '格式頻道', trigger: 'scheduled', outcome: 'empty',
       check: { trigger: 'scheduled', result: 'empty', created: 0, existing: 1, failed: 0, skipped: 0 },
     });
-    const ui = await createHttpApp({ sources: PRODUCT_SOURCES, collector, jobs, activity });
+    const ui = await createHttpApp({ sources: PRODUCT_SOURCES, documents, jobs, activity });
     cleanups.push(() => ui.close());
     const read = async (query: string) => (await ui.inject({ method: 'GET', url: `/api/activity?${query}` })).json();
 
@@ -142,8 +142,8 @@ describe('activity and job routes (A-T8, A-T10)', () => {
   });
 
   it('stays readable before a Vault is chosen', async () => {
-    const { collector, jobs, activity } = services();
-    const notReady = await createHttpApp({ sources: PRODUCT_SOURCES, collector, jobs, activity, notReady: () => '尚未設定 Vault。' });
+    const { documents, jobs, activity } = services();
+    const notReady = await createHttpApp({ sources: PRODUCT_SOURCES, documents, jobs, activity, notReady: () => '尚未設定 Vault。' });
     cleanups.push(() => notReady.close());
     expect((await notReady.inject({ method: 'GET', url: '/api/documents' })).statusCode).toBe(503);
     expect((await notReady.inject({ method: 'GET', url: '/api/activity' })).statusCode).toBe(200);
@@ -152,8 +152,8 @@ describe('activity and job routes (A-T8, A-T10)', () => {
   });
 
   it('answers the activity, job summary and retry routes for an authorized Agent, and rejects malformed queries', async () => {
-    const { collector, jobs, activity } = services([new CollectorError('no_subtitles', '這支影片沒有可取得的既有字幕。')]);
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, collector, jobs, activity, agentAuthorize: acceptsBearer('agent-token-for-tests') });
+    const { documents, jobs, activity } = services([new CollectorError('no_subtitles', '這支影片沒有可取得的既有字幕。')]);
+    const app = await createHttpApp({ sources: PRODUCT_SOURCES, documents, jobs, activity, agentAuthorize: acceptsBearer('agent-token-for-tests') });
     cleanups.push(() => app.close());
     const headers = { authorization: 'Bearer agent-token-for-tests' };
     expect((await app.inject({ method: 'GET', url: '/api/activity' })).statusCode).toBe(401);

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { PacingGate } from '../../../src/domain/pacing/pacing-gate.js';
 import { YOUTUBE_PACING } from '../../../src/domain/sources/youtube/server.js';
-import { Collector } from '../../../src/domain/vault/documents/collector.js';
+import { DocumentService } from '../../../src/domain/vault/documents/document-service.js';
 import type { DocumentVault } from '../../../src/shared/documents/document-vault.js';
 import { EMPTY_TRASH, MemoryListing, unusedVaultWrite } from '../../support/document-vault-stubs.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
@@ -172,7 +172,7 @@ async function world(options: { waitMs?: number } = {}) {
     const store = records.jobs;
     const source = new GatedSource(gate);
     const plugins = [youtubePlugin(source)];
-    const documents = new Collector(vault, { index: async () => undefined }, { log: recordingLog() });
+    const documents = new DocumentService(vault, { index: async () => undefined }, { log: recordingLog() });
     const manager = createJobManager({
       log: recordingLog(),
       sources: PRODUCT_SOURCES,

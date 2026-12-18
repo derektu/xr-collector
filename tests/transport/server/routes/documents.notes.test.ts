@@ -7,7 +7,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { NewJobEvent } from '../../../../src/shared/activity/activity-types.js';
 import type { SavedDocument } from '../../../../src/shared/documents/document-types.js';
-import { Collector } from '../../../../src/domain/vault/documents/collector.js';
+import { DocumentService } from '../../../../src/domain/vault/documents/document-service.js';
 import { createHttpApp } from '../../../../src/transport/server/app.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
 import { fakeSearch } from '../../../support/exchange-fixtures.js';
@@ -29,8 +29,8 @@ async function setup() {
   const vault = memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES), { now: () => new Date('2026-11-01T00:00:00.000Z') });
   const search = fakeSearch(root);
   const events: Array<Omit<NewJobEvent, 'vaultPath' | 'jobId'>> = [];
-  const collector = new Collector(vault, search, { log: recordingLog(), recordEvent: (entry) => events.push(entry) });
-  const http = await createHttpApp({ sources: PRODUCT_SOURCES, collector, search, agentAuthorize: acceptsBearer(TOKEN) });
+  const documents = new DocumentService(vault, search, { log: recordingLog(), recordEvent: (entry) => events.push(entry) });
+  const http = await createHttpApp({ sources: PRODUCT_SOURCES, documents, search, agentAuthorize: acceptsBearer(TOKEN) });
   cleanup.push(() => http.close());
   const noteFiles = async () => {
     try { return await readdir(path.join(root, 'documents', 'note')); } catch { return []; }

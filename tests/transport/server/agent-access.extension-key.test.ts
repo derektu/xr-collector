@@ -23,7 +23,7 @@ async function listener() {
   const extension = await openExtensionConnection({ settingsFile: path.join(root, 'extension-settings.json'), packageFolder: path.join(root, 'package'),
     folder: path.join(root, 'extension'), agent: agent.access });
   await startAgentListener(agent, extension, {
-    sources: PRODUCT_SOURCES, log: anyService(), collector: anyService(), jobs: anyService(), search: anyService(), schedule: anyService(),
+    sources: PRODUCT_SOURCES, log: anyService(), documents: anyService(), jobs: anyService(), search: anyService(), schedule: anyService(),
     vaultSetup: anyService(), notifications: anyService(), activity: anyService(),
   });
   const { url } = agent.access.connection();

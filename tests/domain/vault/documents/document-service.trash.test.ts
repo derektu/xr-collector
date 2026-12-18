@@ -1,13 +1,14 @@
 // Broken, a document the user deleted cannot be brought back, comes back changed, comes back on its own through
-// collection, or the trash purges what it should keep.
+// collection, loses serialization between document and trash mutations, or the trash purges what it should keep.
 import { everyDocument, memoryCatalogVault } from '../../../support/document-vault-stubs.js';
 import { mkdtemp, readFile, rm, stat, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { Collector, type CollectorOptions } from '../../../../src/domain/vault/documents/collector.js';
+import { DocumentService, type DocumentServiceOptions } from '../../../../src/domain/vault/documents/document-service.js';
 import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
 import type { SavedDocument } from '../../../../src/shared/documents/document-types.js';
+import type { DocumentVault } from '../../../../src/shared/documents/document-vault.js';
 import type { SubscriptionRecord } from '../../../../src/shared/subscriptions/subscription-types.js';
 import type { JobManager } from '../../../../src/domain/jobs/job-manager.js';
 import { createJobManager } from '../../../support/job-manager.js';
@@ -21,7 +22,7 @@ import type {
   YouTubeVideoRef,
 } from '../../../../src/domain/sources/youtube/url.js';
 import { youtubePlugin } from '../../../../src/domain/sources/youtube/server.js';
-import type { CapturedDocument, SubscriptionTarget } from '../../../../src/shared/sources/source-contract.js';
+import type { SubscriptionTarget } from '../../../../src/shared/sources/source-contract.js';
 import { transcriptDocument } from '../../../../src/domain/sources/youtube/server.js';
 import { SubscriptionRecorder } from '../../../support/subscription-recorder.js';
 import { HeldCaptures } from '../../../support/held-captures.js';
@@ -107,8 +108,8 @@ async function world() {
       indexed.delete(id);
     },
   };
-  const events: Parameters<NonNullable<CollectorOptions['recordEvent']>>[0][] = [];
-  const collector = new Collector(vault, search, { log: recordingLog(), recordEvent: (entry) => events.push({ ...entry, severity: entry.severity ?? eventSpec(entry.eventType)!.severity }) });
+  const events: Parameters<NonNullable<DocumentServiceOptions['recordEvent']>>[0][] = [];
+  const documents = new DocumentService(vault, search, { log: recordingLog(), recordEvent: (entry) => events.push({ ...entry, severity: entry.severity ?? eventSpec(entry.eventType)!.severity }) });
   const subs = new SubscriptionRecorder();
   const subscription = subs.add('youtube', SUBSCRIPTION, { settings: SUBSCRIPTION.settings });
   const source = new Source();
@@ -121,15 +122,15 @@ async function world() {
     const manager = createJobManager({
       log: recordingLog(),
       sources: PRODUCT_SOURCES,
-      vaultPath: root, vaultId: 'vault-id', store, plugins, documents: collector,
+      vaultPath: root, vaultId: 'vault-id', store, plugins, documents,
       limits: { discovery: 1, capture: 1 }, now: () => clock.now, createId: () => `job-${++sequence}`,
     });
-    subs.attach(manager, { plugins, documents: collector, now: () => clock.now });
+    subs.attach(manager, { plugins, documents, now: () => clock.now });
     return { store, manager };
   }
 
   return {
-    root, vault, collector, subs, subscription, source, clock, tick, indexed, removed, events, boot,
+    root, vault, documents, subs, subscription, source, clock, tick, indexed, removed, events, boot,
     holdRemovals() { let open = () => {}; removeGate = new Promise((resolve) => { open = resolve; }); return () => { removeGate = null; open(); }; },
     async collect(manager: JobManager, id: string) {
       const submission = await manager.submitItem('youtube', watchUrl(id));
@@ -145,7 +146,6 @@ async function world() {
 async function exists(file: string): Promise<boolean> {
   return stat(file).then(() => true, () => false);
 }
-
 
 const DAY = 24 * 60 * 60 * 1000;
 const documentFile = (root: string, id: string) => path.join(root, 'documents/youtube', `${id}.md`);
@@ -167,11 +167,11 @@ describe('deleting moves the document into the trash, and restoring brings it ba
     await w.collect(manager, a);
     await w.collect(manager, b);
     w.tick();
-    await w.collector.setStatus(`youtube:${a}`, 'draft');
+    await w.documents.setStatus(`youtube:${a}`, 'draft');
     const original = await readFile(documentFile(w.root, a), 'utf8');
     w.tick();
 
-    const result = await w.collector.delete(`youtube:${a}`);
+    const result = await w.documents.delete(`youtube:${a}`);
 
     const deletedAt = w.clock.now.toISOString();
     expect(result).toEqual({ deleted: { id: `youtube:${a}`, sourceType: 'youtube', sourceId: a, title: `影片 ${a}`, deletedAt }, indexed: true });
@@ -180,17 +180,17 @@ describe('deleting moves the document into the trash, and restoring brings it ba
     expect(bodyOf(trashed)).toBe(bodyOf(original));
     expect(withoutLines(trashed, /^ {2}deleted_at: /u)).toBe(original);
     expect(trashed).toContain(`  deleted_at: ${deletedAt}\n`);
-    expect((await everyDocument(w.collector)).map((document) => document.id)).toEqual([`youtube:${b}`]);
-    expect((await w.collector.sources({ youtube: { subscriptions: [SUBSCRIPTION] } })).total).toBe(1);
-    expect(await w.collector.findExisting(youtubeKey(a))).toBeNull();
+    expect((await everyDocument(w.documents)).map((document) => document.id)).toEqual([`youtube:${b}`]);
+    expect(await w.documents.publishers()).toEqual([expect.objectContaining({ sourceType: 'youtube', count: 1 })]);
+    expect(await w.documents.findExisting(youtubeKey(a))).toBeNull();
     expect([...w.indexed.keys()]).toEqual([`youtube:${b}`]);
-    expect(await w.collector.listTrash()).toEqual([expect.objectContaining({ id: `youtube:${a}`, status: 'draft', deletedAt })]);
-    await expect(w.collector.read(`youtube:${a}`)).rejects.toMatchObject({ code: 'document_deleted' });
-    await expect(w.collector.delete(`youtube:${a}`)).rejects.toMatchObject({ code: 'document_deleted' });
-    await expect(w.collector.delete(`youtube:${vid('nothing')}`)).rejects.toMatchObject({ code: 'document_not_found' });
+    expect(await w.documents.trash.list()).toEqual([expect.objectContaining({ id: `youtube:${a}`, status: 'draft', deletedAt })]);
+    await expect(w.documents.read(`youtube:${a}`)).rejects.toMatchObject({ code: 'document_deleted' });
+    await expect(w.documents.delete(`youtube:${a}`)).rejects.toMatchObject({ code: 'document_deleted' });
+    await expect(w.documents.delete(`youtube:${vid('nothing')}`)).rejects.toMatchObject({ code: 'document_not_found' });
 
     w.tick();
-    const restored = await w.collector.restore(`youtube:${a}`);
+    const restored = await w.documents.trash.restore(`youtube:${a}`);
 
     const back = await readFile(documentFile(w.root, a), 'utf8');
     expect(bodyOf(back)).toBe(bodyOf(original));
@@ -198,9 +198,9 @@ describe('deleting moves the document into the trash, and restoring brings it ba
     expect(back).toContain(`  updated_at: ${w.clock.now.toISOString()}\n`);
     expect(restored).toMatchObject({ id: `youtube:${a}`, status: 'draft' });
     expect(await exists(trashFile(w.root, a))).toBe(false);
-    expect(await w.collector.listTrash()).toEqual([]);
+    expect(await w.documents.trash.list()).toEqual([]);
     expect(w.indexed.get(`youtube:${a}`)).toMatchObject({ status: 'draft' });
-    await expect(w.collector.restore(`youtube:${a}`)).rejects.toMatchObject({ code: 'document_not_found' });
+    await expect(w.documents.trash.restore(`youtube:${a}`)).rejects.toMatchObject({ code: 'document_not_found' });
     expect(w.events.map((event) => [event.eventType, event.documentId])).toEqual([
       ['document.status_changed', `youtube:${a}`], ['document.deleted', `youtube:${a}`], ['document.restored', `youtube:${a}`],
     ]);
@@ -213,7 +213,7 @@ describe('deleting moves the document into the trash, and restoring brings it ba
     await w.collect(manager, a);
     const open = w.holdRemovals();
 
-    const result = await w.collector.delete(`youtube:${a}`);
+    const result = await w.documents.delete(`youtube:${a}`);
 
     expect(result.indexed).toBe(true);
     expect(w.removed).toEqual([`youtube:${a}`]);
@@ -227,7 +227,7 @@ describe('deleting moves the document into the trash, and restoring brings it ba
     directories.push(root);
     const vault = memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES));
     await vault.add(transcriptDocument(captured(vid('alpha'))));
-    const result = await new Collector(vault, undefined, { log: recordingLog() }).delete(`youtube:${vid('alpha')}`);
+    const result = await new DocumentService(vault, undefined, { log: recordingLog() }).delete(`youtube:${vid('alpha')}`);
     expect(result).toMatchObject({ indexed: false, indexMessage: expect.stringContaining('搜尋服務尚未啟用') });
   });
 
@@ -246,8 +246,8 @@ describe('deleting moves the document into the trash, and restoring brings it ba
   });
 });
 
-const IN_TRASH = async (w: Awaited<ReturnType<typeof world>>, id: string) => { await w.collector.delete(`youtube:${id}`); };
-const PURGED = async (w: Awaited<ReturnType<typeof world>>, id: string) => { await w.collector.delete(`youtube:${id}`); w.tick(); await w.collector.purge(`youtube:${id}`); };
+const IN_TRASH = async (w: Awaited<ReturnType<typeof world>>, id: string) => { await w.documents.delete(`youtube:${id}`); };
+const PURGED = async (w: Awaited<ReturnType<typeof world>>, id: string) => { await w.documents.delete(`youtube:${id}`); w.tick(); await w.documents.trash.purge(`youtube:${id}`); };
 
 describe('trashed and purged items and collection (#3)', () => {
   it.each([['in the trash', IN_TRASH], ['purged', PURGED]])('a channel check passes over an item %s without fetching it, where it still takes its place within the item limit', async (_case, remove) => {
@@ -264,7 +264,7 @@ describe('trashed and purged items and collection (#3)', () => {
 
     expect(job.items?.map((item) => item.sourceId)).toEqual([b, c]);
     expect(w.source.captures).toEqual([a, b, c]);
-    expect((await everyDocument(w.collector)).map((document) => document.sourceId)).not.toContain(a);
+    expect((await everyDocument(w.documents)).map((document) => document.sourceId)).not.toContain(a);
   });
 
   it.each([['in the trash', IN_TRASH], ['purged', PURGED]])('an item a check queued ends skipped (deleted) without a capture once it is %s', async (_case, remove) => {
@@ -321,13 +321,13 @@ describe('trashed and purged items and collection (#3)', () => {
     const w = await world();
     const a = vid('alpha');
     await w.vault.add(transcriptDocument(captured(a)));
-    await w.collector.delete(`youtube:${a}`);
+    await w.documents.delete(`youtube:${a}`);
 
-    await expect(w.collector.save(transcriptDocument(captured(a)), { explicitAt: T0.toISOString(), status: 'published' })).rejects.toMatchObject({ code: 'document_deleted' });
-    await expect(w.collector.save(transcriptDocument(captured(a)))).rejects.toMatchObject({ code: 'document_deleted' });
+    await expect(w.documents.save(transcriptDocument(captured(a)), { explicitAt: T0.toISOString(), status: 'published' })).rejects.toMatchObject({ code: 'document_deleted' });
+    await expect(w.documents.save(transcriptDocument(captured(a)))).rejects.toMatchObject({ code: 'document_deleted' });
 
     const later = new Date(T0.getTime() + 1).toISOString();
-    const result = await w.collector.save(transcriptDocument({ ...captured(a), bodyMarkdown: '重新收集的正文' }), { explicitAt: later, status: 'published' });
+    const result = await w.documents.save(transcriptDocument({ ...captured(a), bodyMarkdown: '重新收集的正文' }), { explicitAt: later, status: 'published' });
     expect(result.document.collectedAt).toBe(later);
     expect(await readFile(documentFile(w.root, a), 'utf8')).toContain('重新收集的正文');
     expect(await w.vault.trash.list()).toEqual([]);
@@ -344,12 +344,12 @@ describe('trashed and purged items and collection (#3)', () => {
     w.tick();
     await w.vault.add(transcriptDocument(captured(a)));
     w.tick();
-    await w.collector.delete(`youtube:${a}`);
+    await w.documents.delete(`youtube:${a}`);
     w.source.release(hold);
     await manager.whenSettled(blocker.job.id);
 
     expect((await manager.whenSettled(early.job.id)).result).toMatchObject({ outcome: 'skipped', skipReason: 'deleted' });
-    expect(await w.collector.findExisting(youtubeKey(a))).toBeNull();
+    expect(await w.documents.findExisting(youtubeKey(a))).toBeNull();
 
     w.tick();
     expect((await w.collect(manager, a)).result).toMatchObject({ outcome: 'created' });
@@ -367,17 +367,17 @@ describe('automatic purge (#4)', () => {
     const w = await world();
     const a = vid('alpha');
     await w.vault.add(transcriptDocument(captured(a)));
-    await w.collector.delete(`youtube:${a}`);
+    await w.documents.delete(`youtube:${a}`);
     w.clock.now = new Date(T0.getTime() + age);
     const expected = (purged: boolean) => ({ trashed: !purged, purged: purged ? [{ sourceType: 'youtube', sourceId: a, purgedAt: w.clock.now.toISOString() }] : [] });
     const state = async () => ({ trashed: await exists(trashFile(w.root, a)), purged: await purgedRecords(w.root) });
 
-    expect(await w.collector.retentionDays()).toBe(30);
-    expect(await w.collector.purgeExpired()).toBe(at30 ? 1 : 0);
+    expect(await w.documents.trash.retentionDays()).toBe(30);
+    expect(await w.documents.trash.purgeExpired()).toBe(at30 ? 1 : 0);
     expect(await state()).toEqual(expected(at30));
 
-    await w.collector.setRetentionDays(7);
-    expect(await w.collector.purgeExpired()).toBe(at7 && !at30 ? 1 : 0);
+    await w.documents.trash.setRetentionDays(7);
+    expect(await w.documents.trash.purgeExpired()).toBe(at7 && !at30 ? 1 : 0);
     expect(await state()).toEqual(expected(at7));
     expect(await exists(documentFile(w.root, a))).toBe(false);
   });
@@ -386,27 +386,27 @@ describe('automatic purge (#4)', () => {
     const w = await world();
     const [a, b] = [vid('alpha'), vid('bravo')];
     for (const id of [a, b]) await w.vault.add(transcriptDocument(captured(id)));
-    await w.collector.delete(`youtube:${a}`);
+    await w.documents.delete(`youtube:${a}`);
     w.clock.now = new Date(T0.getTime() + 20 * DAY);
-    await w.collector.delete(`youtube:${b}`);
+    await w.documents.delete(`youtube:${b}`);
     const daily: Array<{ ms: number; run: () => void }> = [];
     let stopped = false;
     const timers: Timers = { after: () => () => undefined, every: (ms, run) => { daily.push({ ms, run }); return () => { stopped = true; }; } };
     w.clock.now = new Date(T0.getTime() + 31 * DAY);
     const purgedIds = async () => (await purgedRecords(w.root)).map((record) => record.sourceId).sort();
 
-    const stop = w.collector.purgeEveryDay(timers);
+    const stop = w.documents.trash.purgeEveryDay(timers);
     expect(daily.map((timer) => timer.ms)).toEqual([DAY]);
     await eventually(async () => {
       expect(await purgedIds()).toEqual([a]);
-      expect((await w.collector.listTrash()).map((document) => document.sourceId)).toEqual([b]);
+      expect((await w.documents.trash.list()).map((document) => document.sourceId)).toEqual([b]);
     });
 
     w.clock.now = new Date(T0.getTime() + 51 * DAY);
     daily[0]!.run();
     await eventually(async () => {
       expect(await purgedIds()).toEqual([a, b].sort());
-      expect(await w.collector.listTrash()).toEqual([]);
+      expect(await w.documents.trash.list()).toEqual([]);
     });
     stop();
     expect(stopped).toBe(true);
@@ -419,14 +419,14 @@ describe('permanent deletion and emptying the trash (#5)', () => {
     const a = vid('alpha');
     await w.vault.add(transcriptDocument(captured(a)));
     const text = await readFile(documentFile(w.root, a), 'utf8');
-    await w.collector.delete(`youtube:${a}`);
+    await w.documents.delete(`youtube:${a}`);
     await writeFile(documentFile(w.root, a), text);
 
-    expect(await w.collector.listTrash()).toEqual([]);
-    await expect(w.collector.purge(`youtube:${a}`)).rejects.toMatchObject({ code: 'document_not_found' });
-    expect(await w.collector.emptyTrash()).toEqual({ purged: 0 });
+    expect(await w.documents.trash.list()).toEqual([]);
+    await expect(w.documents.trash.purge(`youtube:${a}`)).rejects.toMatchObject({ code: 'document_not_found' });
+    expect(await w.documents.trash.empty()).toEqual({ purged: 0 });
     expect(await purgedRecords(w.root)).toEqual([]);
-    expect((await w.collector.read(`youtube:${a}`)).id).toBe(`youtube:${a}`);
+    expect((await w.documents.read(`youtube:${a}`)).id).toBe(`youtube:${a}`);
   });
 
   it('removes a trashed file for good and leaves a purged record; a document outside the trash is not purged', async () => {
@@ -434,32 +434,186 @@ describe('permanent deletion and emptying the trash (#5)', () => {
     const [a, b] = [vid('alpha'), vid('bravo')];
     await w.vault.add(transcriptDocument(captured(a)));
     await w.vault.add(transcriptDocument(captured(b)));
-    await w.collector.delete(`youtube:${a}`);
+    await w.documents.delete(`youtube:${a}`);
     w.tick();
 
-    expect(await w.collector.purge(`youtube:${a}`)).toEqual({
+    expect(await w.documents.trash.purge(`youtube:${a}`)).toEqual({
       purged: { id: `youtube:${a}`, sourceType: 'youtube', sourceId: a, title: `影片 ${a}`, purgedAt: w.clock.now.toISOString() },
     });
     expect(await exists(trashFile(w.root, a))).toBe(false);
     expect(await purgedRecords(w.root)).toEqual([{ sourceType: 'youtube', sourceId: a, purgedAt: w.clock.now.toISOString() }]);
-    await expect(w.collector.purge(`youtube:${b}`)).rejects.toMatchObject({ code: 'document_not_found' });
+    await expect(w.documents.trash.purge(`youtube:${b}`)).rejects.toMatchObject({ code: 'document_not_found' });
     expect(await exists(documentFile(w.root, b))).toBe(true);
-    await expect(w.collector.read(`youtube:${a}`)).rejects.toMatchObject({ code: 'document_deleted' });
+    await expect(w.documents.read(`youtube:${a}`)).rejects.toMatchObject({ code: 'document_deleted' });
   });
 
   it('empties every trashed document into purged records and leaves the documents outside the trash', async () => {
     const w = await world();
     const [a, b, c] = [vid('alpha'), vid('bravo'), vid('charlie')];
     for (const id of [a, b, c]) await w.vault.add(transcriptDocument(captured(id)));
-    await w.collector.delete(`youtube:${a}`);
-    await w.collector.delete(`youtube:${b}`);
+    await w.documents.delete(`youtube:${a}`);
+    await w.documents.delete(`youtube:${b}`);
     w.tick();
 
-    expect(await w.collector.emptyTrash()).toEqual({ purged: 2 });
+    expect(await w.documents.trash.empty()).toEqual({ purged: 2 });
 
-    expect(await w.collector.listTrash()).toEqual([]);
+    expect(await w.documents.trash.list()).toEqual([]);
     expect((await purgedRecords(w.root)).map((record) => record.sourceId).sort()).toEqual([a, b].sort());
-    expect((await everyDocument(w.collector)).map((document) => document.sourceId)).toEqual([c]);
+    expect((await everyDocument(w.documents)).map((document) => document.sourceId)).toEqual([c]);
     expect(w.events.filter((event) => event.eventType === 'trash.emptied')).toHaveLength(1);
+  });
+});
+
+function wrapVault(
+  base: DocumentVault,
+  overrides: { vault?: Partial<DocumentVault>; trash?: Partial<DocumentVault['trash']> },
+): DocumentVault {
+  return {
+    sources: base.sources,
+    getByKey: (key) => base.getByKey(key),
+    add: (doc, options) => base.add(doc, options),
+    read: (id) => base.read(id),
+    page: (filter, range) => base.page(filter, range),
+    publishers: () => base.publishers(),
+    publisherDocuments: (type, id) => base.publisherDocuments(type, id),
+    versions: () => base.versions(),
+    rescan: () => base.rescan(),
+    writeEdit: (id, edit) => base.writeEdit(id, edit),
+    now: () => base.now(),
+    ...overrides.vault,
+    trash: {
+      put: (id, deletedAt) => base.trash.put(id, deletedAt),
+      restore: (id, updatedAt) => base.trash.restore(id, updatedAt),
+      purge: (id, purgedAt) => base.trash.purge(id, purgedAt),
+      list: () => base.trash.list(),
+      read: (id) => base.trash.read(id),
+      deletedAt: (id) => base.trash.deletedAt(id),
+      forget: (id) => base.trash.forget(id),
+      retentionDays: () => base.trash.retentionDays(),
+      setRetentionDays: (days) => base.trash.setRetentionDays(days),
+      ...overrides.trash,
+    },
+  };
+}
+
+describe('shared per-document exclusive lock between DocumentService and DocumentService.trash', () => {
+  it('serializes trash.restore with concurrent DocumentService.delete on the same document', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'xr-lock-restore-'));
+    directories.push(root);
+    const clock = { now: new Date(T0) };
+    const base = memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES), { now: () => clock.now });
+    const a = vid('alpha');
+    const b = vid('bravo');
+    await base.add(transcriptDocument(captured(a)));
+    await base.add(transcriptDocument(captured(b)));
+
+    const trace: string[] = [];
+    let releaseIndex!: () => void;
+    let enteredIndex!: () => void;
+    const indexEntered = new Promise<void>((resolve) => { enteredIndex = resolve; });
+    const indexGate = new Promise<void>((resolve) => { releaseIndex = resolve; });
+
+    const vault = wrapVault(base, {
+      trash: {
+        put: async (id, deletedAt) => {
+          if (id === `youtube:${a}` && trace.length > 0) trace.push('delete:put');
+          return base.trash.put(id, deletedAt);
+        },
+      },
+    });
+
+    const documents = new DocumentService(vault, {
+      index: async (doc) => {
+        if (doc.id === `youtube:${a}`) {
+          trace.push('restore:index-start');
+          enteredIndex();
+          await indexGate;
+          trace.push('restore:index-end');
+        }
+      },
+      remove: async () => undefined,
+    }, { log: recordingLog() });
+
+    await documents.delete(`youtube:${a}`);
+    clock.now = new Date(clock.now.getTime() + 1000);
+
+    const restoring = documents.trash.restore(`youtube:${a}`);
+    await indexEntered;
+    const deletingSame = documents.delete(`youtube:${a}`);
+    await documents.delete(`youtube:${b}`);
+
+    expect(trace).toEqual(['restore:index-start']);
+    releaseIndex();
+    await Promise.all([restoring, deletingSame]);
+
+    expect(trace).toEqual(['restore:index-start', 'restore:index-end', 'delete:put']);
+    expect((await documents.trash.list()).map((item) => item.id).sort()).toEqual([`youtube:${a}`, `youtube:${b}`].sort());
+  });
+
+  it('serializes DocumentService.save re-collection with concurrent trash.purgeExpired so the saved copy is never purged', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'xr-lock-purge-'));
+    directories.push(root);
+    const clock = { now: new Date(T0) };
+    const base = memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES), { now: () => clock.now });
+    const a = vid('alpha');
+    await base.add(transcriptDocument(captured(a)));
+
+    const trace: string[] = [];
+    let enteredAdd!: () => void;
+    let releaseAdd!: () => void;
+    let listedTrash!: () => void;
+    const addEntered = new Promise<void>((resolve) => { enteredAdd = resolve; });
+    const addGate = new Promise<void>((resolve) => { releaseAdd = resolve; });
+    const trashListed = new Promise<void>((resolve) => { listedTrash = resolve; });
+
+    const vault = wrapVault(base, {
+      vault: {
+        add: async (doc, options) => {
+          trace.push('save:add-start');
+          enteredAdd();
+          await addGate;
+          const saved = await base.add(doc, options);
+          trace.push('save:add-end');
+          return saved;
+        },
+      },
+      trash: {
+        list: async () => {
+          const items = await base.trash.list();
+          if (trace.length > 0) listedTrash();
+          return items;
+        },
+        read: async (id) => {
+          if (trace.length > 0) trace.push('purgeExpired:read');
+          return base.trash.read(id);
+        },
+        forget: async (id) => {
+          await base.trash.forget(id);
+          trace.push('save:forget');
+        },
+      },
+    });
+
+    const documents = new DocumentService(vault, { index: async () => undefined, remove: async () => undefined }, { log: recordingLog() });
+    await documents.delete(`youtube:${a}`);
+    clock.now = new Date(T0.getTime() + 31 * DAY);
+
+    const saving = documents.save(transcriptDocument({ ...captured(a), bodyMarkdown: '重新收集的正文' }), {
+      explicitAt: clock.now.toISOString(),
+      status: 'published',
+    });
+    await addEntered;
+    const purging = documents.trash.purgeExpired();
+    await trashListed;
+
+    expect(trace).toEqual(['save:add-start']);
+    releaseAdd();
+    const [saved, purgedCount] = await Promise.all([saving, purging]);
+
+    expect(purgedCount).toBe(0);
+    expect(trace).toEqual(['save:add-start', 'save:add-end', 'save:forget', 'purgeExpired:read']);
+    expect(saved.document.id).toBe(`youtube:${a}`);
+    expect(await exists(documentFile(root, a))).toBe(true);
+    expect(await purgedRecords(root)).toEqual([]);
   });
 });

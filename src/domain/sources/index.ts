@@ -1,4 +1,4 @@
-export { SourceCatalog } from './source-catalog.js';
+export { documentSources, SourceCatalog, type TypeSubscriptions } from './source-catalog.js';
 export { addressOwner, forIntent, recognizeUrl, sourceTypeDeclarations, sourceTypeInfo, type SourceTypeDeclaration } from './source-types.js';
 export { ItemCapturer, type ItemCaptureOptions, type ItemCaptureOutcome } from './item-capture.js';
 export { itemPreviewer, type ItemPreviewer } from './item-preview.js';

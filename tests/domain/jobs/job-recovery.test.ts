@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { Collector } from '../../../src/domain/vault/documents/collector.js';
+import { DocumentService } from '../../../src/domain/vault/documents/document-service.js';
 import type { DocumentVault } from '../../../src/shared/documents/document-vault.js';
 import { EMPTY_TRASH, MemoryListing, unusedVaultWrite } from '../../support/document-vault-stubs.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
@@ -170,7 +170,7 @@ async function world(options: { limits?: Partial<JobLimits>; retry?: Partial<Ret
     const search = { index: async () => { if (hangIndex) await never(); } };
     const timers: Timer[] = [];
     const plugins = [youtubePlugin(source)];
-    const documents = new Collector(vault, search, { log: recordingLog() });
+    const documents = new DocumentService(vault, search, { log: recordingLog() });
     const manager = createJobManager({
       log: recordingLog(),
       sources: PRODUCT_SOURCES,

@@ -24,7 +24,7 @@ import { openJobRecords, type JobRecords } from './job-records.js';
 import { openAgentConnection, type AgentConnectionHandle, type OpenedAgentConnection } from './agent-connection.js';
 import { DEVELOPMENT_AGENT_PORT } from './agent-connection-defaults.js';
 import { openExtensionConnection, type ExtensionConnectionAccess } from './extension-connection.js';
-import { DeviceVaults, type Collector, type VaultOperations } from '../../domain/vault/index.js';
+import { DeviceVaults, type DocumentService, type VaultOperations } from '../../domain/vault/index.js';
 import { forwarding, VaultWorkspace, type WorkspaceOptions } from './vault-workspace.js';
 import type { Pacing } from '../../domain/pacing/index.js';
 import {
@@ -75,7 +75,7 @@ export interface RuntimeServices {
   notifications: NotificationAccess;
   loginStartup?: LoginStartupAccess;
   updates?: UpdateAccess;
-  collector?: Collector;
+  documents?: DocumentService;
   jobs?: JobManager;
   previewItem?: ItemPreviewer;
   providedFile?: ProvidedFileCapturer;
@@ -207,7 +207,7 @@ export class CollectorRuntime<L extends RuntimeListeners = RuntimeListeners> {
     } : undefined;
     const providedFile = options.workspace ? providedFileCapturer(options.workspace.plugins) : null;
     const services = options.workspace ? {
-      collector: forwarding(() => current().collector),
+      documents: forwarding(() => current().documents),
       jobs: forwarding(() => current().jobs),
       previewItem: itemPreviewer(options.workspace.plugins),
       ...(providedFile ? { providedFile } : {}),

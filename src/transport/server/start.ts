@@ -5,7 +5,7 @@ import type { FastifyInstance } from 'fastify';
 import type {
   ActivityAccess, AgentCaller, ConnectivityAccess, ScheduleManagement, SubscriptionRegistry, CollectionJobs, VaultSetup, NotificationAccess,
 } from './app.js';
-import type { Collector, VaultOperations } from '../../domain/vault/index.js';
+import type { DocumentService, VaultOperations } from '../../domain/vault/index.js';
 import type { SourceRegistry } from '../../shared/sources/source-registry.js';
 import type { BuildInfo } from '../../shared/api/update-types.js';
 import type { TranscriptSearch } from '../../shared/api/search-types.js';
@@ -20,7 +20,7 @@ export interface StartServerOptions {
   pageLog?: LogWriter;
   buildInfo?: BuildInfo;
   changes?: ChangeFeed;
-  collector?: Collector;
+  documents?: DocumentService;
   jobs?: CollectionJobs;
   previewItem?: ItemPreviewer;
   providedFile?: ProvidedFileCapturer;
@@ -61,7 +61,7 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
     ...(options.pageLog ? { pageLog: options.pageLog } : {}),
     ...(options.buildInfo ? { buildInfo: options.buildInfo } : {}),
     ...(options.changes ? { changes: options.changes } : {}),
-    ...(options.collector ? { collector: options.collector } : {}),
+    ...(options.documents ? { documents: options.documents } : {}),
     ...(options.jobs ? { jobs: options.jobs } : {}),
     ...(options.previewItem ? { previewItem: options.previewItem } : {}),
     ...(options.providedFile ? { providedFile: options.providedFile } : {}),

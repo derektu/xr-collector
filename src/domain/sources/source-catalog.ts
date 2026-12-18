@@ -1,9 +1,9 @@
-import type { SourceRegistry } from '../../shared/sources/source-registry.js';
+import type { SourceDeclarations, SourceRegistry } from '../../shared/sources/source-registry.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import type { ActivityCheckSummary } from '../../shared/activity/activity-types.js';
 import type { JobView, SkipReason } from '../../shared/jobs/job-types.js';
-import type { DocumentMetadata } from '../../shared/documents/document-types.js';
-import type { PublisherCounts } from '../../shared/documents/document-vault.js';
+import type { DocumentMetadata, DocumentSourcePublisher, DocumentSources } from '../../shared/documents/document-types.js';
+import type { PublisherCounts, PublisherDocuments } from '../../shared/documents/document-vault.js';
 import { MAX_CHECK_ATTEMPTS } from '../../shared/subscriptions/subscription-limits.js';
 import type {
   ItemFailureEntry,
@@ -13,6 +13,7 @@ import type {
   SubscriptionList,
   Subscription,
   SubscriptionDetail,
+  SubscriptionRecord,
 } from '../../shared/subscriptions/subscription-types.js';
 
 export const COLLECTION_LIMIT = 30;
@@ -149,4 +150,52 @@ export function collectionRecord(
 
 function isCheckRow(entry: SubscriptionCollectionEntry): boolean {
   return entry.kind === 'check' || entry.kind === 'check-group';
+}
+
+export interface TypeSubscriptions {
+  subscriptions: readonly Pick<SubscriptionRecord, 'id' | 'title'>[];
+  removals?: readonly { id: string; title: string }[];
+}
+
+export function documentSources(
+  sources: SourceDeclarations,
+  publishers: readonly PublisherDocuments[],
+  byType: Readonly<Record<string, TypeSubscriptions>>,
+): DocumentSources {
+  const groups = new Map<string, { count: number; publishers: DocumentSourcePublisher[] }>();
+  let total = 0;
+  for (const row of publishers) {
+    const group = groups.get(row.sourceType) ?? { count: 0, publishers: [] };
+    groups.set(row.sourceType, group);
+    group.count += row.count;
+    total += row.count;
+    if (row.publisher) group.publishers.push({ id: row.publisher.id, name: row.publisher.name, count: row.count, subscribed: false, removed: false });
+  }
+  return {
+    total,
+    groups: [...groups.entries()].map(([sourceType, { count, publishers: groupPublishers }]) => {
+      const declaration = sources.get(sourceType);
+      const subscribed = new Map((byType[sourceType]?.subscriptions ?? []).map((record) => [record.id, record]));
+      const removals = new Map((byType[sourceType]?.removals ?? []).map((record) => [record.id, record]));
+      const unknown = `未知${sources.subscription(sourceType)?.targetNoun ?? '發布者'}`;
+      const list = groupPublishers.map((publisher) => {
+        const subscription = publisher.id ? subscribed.get(publisher.id) : undefined;
+        if (publisher.id === null) return { ...publisher, name: unknown, subscribed: null };
+        if (subscription) return { ...publisher, name: subscription.title || publisher.name, subscribed: true };
+        const removal = publisher.id ? removals.get(publisher.id) : undefined;
+        return removal ? { ...publisher, name: removal.title || publisher.name, removed: true } : publisher;
+      }).sort(comparePublishers);
+      return {
+        sourceType,
+        label: declaration?.label ?? sourceType,
+        count,
+        publishers: list,
+      };
+    }),
+  };
+}
+
+function comparePublishers(left: DocumentSourcePublisher, right: DocumentSourcePublisher): number {
+  if ((left.id === null) !== (right.id === null)) return left.id === null ? 1 : -1;
+  return left.name.localeCompare(right.name, 'zh-Hant') || (left.id ?? '').localeCompare(right.id ?? '');
 }
