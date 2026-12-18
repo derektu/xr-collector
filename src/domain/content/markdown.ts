@@ -1,4 +1,4 @@
-import type { Element, ElementContent, Root, RootContent } from 'hast';
+import type { Element, ElementContent, Root } from 'hast';
 import rehypeParse from 'rehype-parse';
 import rehypeRemark from 'rehype-remark';
 import remarkGfm from 'remark-gfm';
@@ -26,7 +26,7 @@ export function htmlToText(html: string): string {
 }
 
 function prepare(parent: Root | Element, base: string): void {
-  const children: Array<RootContent | ElementContent> = [];
+  const children: ElementContent[] = [];
   for (const child of parent.children) {
     if (child.type !== 'element') {
       if (child.type === 'text') children.push(child);
@@ -34,7 +34,7 @@ function prepare(parent: Root | Element, base: string): void {
     }
     if (DROPPED.has(child.tagName) || IMAGES.has(child.tagName)) continue;
     if (child.tagName === 'table' && isComplexTable(child)) {
-      children.push(...tableRows(child, base));
+      children.push(...tableRows(child));
       continue;
     }
     if (EMBEDDED.has(child.tagName)) {
@@ -56,7 +56,7 @@ function prepare(parent: Root | Element, base: string): void {
     if (child.tagName === 'a' && !textOf(child).trim()) continue;
     children.push(child);
   }
-  parent.children = children as never;
+  parent.children = children;
 }
 
 function sourceOf(media: Element, base: string): string | null {
@@ -83,7 +83,7 @@ function isComplexTable(table: Element): boolean {
   return complex;
 }
 
-function tableRows(table: Element, base: string): Element[] {
+function tableRows(table: Element): Element[] {
   const rows: Element[] = [];
   const visit = (node: Element) => {
     for (const child of node.children) {
@@ -95,7 +95,7 @@ function tableRows(table: Element, base: string): Element[] {
       } else if (child.tagName !== 'table') {
         visit(child);
       } else {
-        rows.push(...tableRows(child, base));
+        rows.push(...tableRows(child));
       }
     }
   };

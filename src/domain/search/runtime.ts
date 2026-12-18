@@ -1,5 +1,3 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import path from 'node:path';
 import type { TranscriptSearch } from '../../shared/api/search-types.js';
 import {
   ManagedTranscriptSearch,
@@ -10,7 +8,8 @@ import {
 import { prepareSearchData } from './search-projection.js';
 import { SqliteSearchBackend } from './sqlite-search-backend.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
-import { replaceFile } from '../../shared/lib/json-file.js';
+import { readJsonFile, writeJsonFile } from '../../shared/lib/json-file.js';
+import { isRecord } from '../../shared/lib/records.js';
 import { limitText, redact } from '../../shared/lib/redact.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
 
@@ -69,19 +68,12 @@ export async function startSearchRuntime(
 export function fileSearchStateStore(filePath: string): SearchStateStore {
   return {
     async load() {
-      try {
-        const value = JSON.parse(await readFile(filePath, 'utf8')) as { lastRebuiltAt?: unknown };
-        return { lastRebuiltAt: typeof value.lastRebuiltAt === 'string' ? value.lastRebuiltAt : null };
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { lastRebuiltAt: null };
-        throw error;
-      }
+      const value = await readJsonFile(filePath);
+      if (value === undefined) return { lastRebuiltAt: null };
+      return { lastRebuiltAt: isRecord(value) && typeof value.lastRebuiltAt === 'string' ? value.lastRebuiltAt : null };
     },
     async save(state) {
-      await mkdir(path.dirname(filePath), { recursive: true });
-      const temporary = `${filePath}.${process.pid}.tmp`;
-      await writeFile(temporary, JSON.stringify(state), 'utf8');
-      await replaceFile(temporary, filePath);
+      await writeJsonFile(filePath, state);
     },
   };
 }

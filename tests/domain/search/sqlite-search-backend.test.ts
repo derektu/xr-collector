@@ -12,15 +12,22 @@ import type { SqliteSearchBackend } from '../../../src/domain/search/sqlite-sear
 import { documentSource, openSearchBackend } from '../../support/search.js';
 import { recordingLog } from '../../support/log.js';
 
-const workerGate = vi.hoisted(() => ({ gate: null as SharedArrayBuffer | null }));
+const workerOverride = vi.hoisted(() => ({
+  gate: null as SharedArrayBuffer | null,
+  exitBeforeReady: false,
+}));
 vi.mock('node:worker_threads', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:worker_threads')>();
   class TestWorker extends actual.Worker {
     constructor(filename: string | URL, options?: WorkerOptions) {
-      if (workerGate.gate) {
+      if (workerOverride.exitBeforeReady) {
+        super('process.exit(1)', { eval: true });
+        return;
+      }
+      if (workerOverride.gate) {
         super(new URL('./fixtures/gated-search-worker.ts', import.meta.url), {
           ...options,
-          workerData: { ...(options?.workerData as Record<string, unknown>), gate: workerGate.gate },
+          workerData: { ...(options?.workerData as Record<string, unknown>), gate: workerOverride.gate },
         });
         return;
       }
@@ -318,12 +325,12 @@ describe('search on the App database', () => {
     const gate = new SharedArrayBuffer(8);
     const control = new Int32Array(gate);
     const databasePath = await tempDatabase();
-    workerGate.gate = gate;
+    workerOverride.gate = gate;
     let backend: SqliteSearchBackend;
     try {
       backend = await openBackend(databasePath);
     } finally {
-      workerGate.gate = null;
+      workerOverride.gate = null;
     }
     let indexed = false;
     const indexing = backend.upsert([transcript('slowindex00', '半導體供應鏈與 semiconductor roadmap 的長篇討論。')])
@@ -338,5 +345,15 @@ describe('search on the App database', () => {
     }
     await indexing;
     expect(await backend.count()).toBe(1);
+  });
+
+  it('rejects open() immediately when the search worker exits before posting a ready message', async () => {
+    const databasePath = await tempDatabase();
+    workerOverride.exitBeforeReady = true;
+    try {
+      await expect(openSearchBackend(databasePath)).rejects.toThrow(/exited/i);
+    } finally {
+      workerOverride.exitBeforeReady = false;
+    }
   });
 });

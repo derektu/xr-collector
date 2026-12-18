@@ -8,7 +8,8 @@ interface GatedWorkerData extends SearchWorkerData {
   gate: SharedArrayBuffer;
 }
 
-const port = parentPort!;
+if (!parentPort) throw new Error('The gated search worker must run in a worker thread with a parentPort.');
+const port = parentPort;
 const { databasePath, lexiconPath, gate } = workerData as GatedWorkerData;
 const control = new Int32Array(gate);
 

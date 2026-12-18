@@ -2,11 +2,12 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { performance } from 'node:perf_hooks';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createFileExtractor } from '../../../src/domain/file-extraction/index.js';
 import type { WorkerProcess, WorkerSpawner } from '../../../src/shared/lib/worker-process-types.js';
 import { timersAfter } from '../../support/timers.js';
-import { flushMicrotasks } from '../../support/wait.js';
+import { eventually, flushMicrotasks } from '../../support/wait.js';
 
 function createManualTimers() {
   const scheduled: Array<{ ms: number; run: () => void; cancelled: boolean }> = [];
@@ -17,6 +18,9 @@ function createManualTimers() {
   });
   return {
     timers,
+    pendingCount() {
+      return scheduled.filter((entry) => !entry.cancelled).length;
+    },
     fireNext() {
       const next = scheduled.find((entry) => !entry.cancelled);
       if (!next) return;
@@ -43,21 +47,24 @@ interface FakeChildControl {
   process: WorkerProcess;
   sent: unknown[];
   killed: boolean;
+  killCount: number;
   emitMessage(msg: unknown): void;
   emitError(error: Error): void;
   emitExit(code: number | null, signal: string | null): void;
 }
 
-function createFakeChild(): FakeChildControl {
+function createFakeChild(options: { exitOnKill?: boolean | ((killCount: number) => boolean) } = {}): FakeChildControl {
   const sent: unknown[] = [];
   let messageListener: ((msg: unknown) => void) | null = null;
   let errorListener: ((err: Error) => void) | null = null;
   const exitListeners: Array<(code: number | null, signal: string | null) => void> = [];
   let exited = false;
+  const shouldExitOnKill = options.exitOnKill ?? true;
 
   const control: FakeChildControl = {
     sent,
     killed: false,
+    killCount: 0,
     emitMessage(msg) {
       messageListener?.(msg);
     },
@@ -76,7 +83,9 @@ function createFakeChild(): FakeChildControl {
       },
       kill() {
         control.killed = true;
-        control.emitExit(null, 'SIGKILL');
+        control.killCount += 1;
+        const exitNow = typeof shouldExitOnKill === 'function' ? shouldExitOnKill(control.killCount) : shouldExitOnKill;
+        if (exitNow) control.emitExit(null, 'SIGKILL');
       },
       onMessage(listener) {
         messageListener = listener;
@@ -129,23 +138,22 @@ describe('per-file isolated extractor', () => {
     cleanups.push(() => extractor.close());
 
     const pTimeout = extractor.extract(file);
+    await eventually(() => expect(children).toHaveLength(1));
     const pCrash = extractor.extract(file);
+    await eventually(() => expect(extractor.stats().queued).toBe(1));
     const pSuccess = extractor.extract(file);
-
-    expect(children).toHaveLength(1);
+    await eventually(() => expect(extractor.stats().queued).toBe(2));
     fireNext();
     const rTimeout = await pTimeout;
     expect(rTimeout).toMatchObject({ ok: false, code: 'extraction_timeout' });
     expect(children[0]!.killed).toBe(true);
 
-    await flushMicrotasks();
-    expect(children).toHaveLength(2);
+    await eventually(() => expect(children).toHaveLength(2));
     children[1]!.emitExit(139, null);
     const rCrash = await pCrash;
     expect(rCrash).toMatchObject({ ok: false, code: 'extraction_failed', exitCode: 139 });
 
-    await flushMicrotasks();
-    expect(children).toHaveLength(3);
+    await eventually(() => expect(children).toHaveLength(3));
     const req = children[2]!.sent[0] as { id: number };
     children[2]!.emitMessage({
       type: 'result',
@@ -189,9 +197,11 @@ describe('per-file isolated extractor', () => {
     const abortQueued = new AbortController();
 
     const pActive = extractor.extract(file);
+    await eventually(() => expect(children).toHaveLength(1));
     const pAbortedQueue = extractor.extract(file, { signal: abortQueued.signal });
+    await eventually(() => expect(extractor.stats().queued).toBe(1));
     const pQueued = extractor.extract(file);
-
+    await eventually(() => expect(extractor.stats().queued).toBe(2));
     abortQueued.abort();
     expect(await pAbortedQueue).toMatchObject({ ok: false, code: 'extraction_failed' });
 
@@ -222,5 +232,148 @@ describe('per-file isolated extractor', () => {
     const result = await extractor.extract(file, { signal: AbortSignal.abort() });
     expect(result).toMatchObject({ ok: false, code: 'extraction_failed' });
     expect(extractor.stats()).toMatchObject({ spawns: 0, queued: 0 });
+  });
+
+  it('cancels the kill fallback timer when a timed-out worker exits or when close() runs', async () => {
+    const file = await tempFile('sample.txt', 'hello');
+    const { timers, fireNext, pendingCount } = createManualTimers();
+    const children: FakeChildControl[] = [];
+    const spawnWorker: WorkerSpawner = () => {
+      const child = createFakeChild({ exitOnKill: false });
+      children.push(child);
+      return child.process;
+    };
+
+    const extractor = createFileExtractor({ concurrency: 1, timeoutMs: 500, spawnWorker, timers });
+    cleanups.push(() => extractor.close());
+
+    const first = extractor.extract(file);
+    await eventually(() => expect(children).toHaveLength(1));
+    fireNext();
+    expect(pendingCount()).toBe(1);
+    children[0]!.emitExit(null, 'SIGKILL');
+    expect(await first).toMatchObject({ ok: false, code: 'extraction_timeout' });
+    expect(pendingCount()).toBe(0);
+
+    const second = extractor.extract(file);
+    await eventually(() => expect(children).toHaveLength(2));
+    fireNext();
+    expect(pendingCount()).toBe(1);
+    const closing = extractor.close();
+    children[1]!.emitExit(null, 'SIGKILL');
+    await closing;
+    expect(await second).toMatchObject({ ok: false, code: 'extraction_failed' });
+    expect(pendingCount()).toBe(0);
+  });
+
+  it('tracks a timed-out worker that outlives the kill fallback so close() kills and reaps it', async () => {
+    const file = await tempFile('sample.txt', 'hello');
+    const { timers, fireNext } = createManualTimers();
+    const children: FakeChildControl[] = [];
+    const spawnWorker: WorkerSpawner = () => {
+      const child = createFakeChild({ exitOnKill: (count) => count >= 2 });
+      children.push(child);
+      return child.process;
+    };
+
+    const extractor = createFileExtractor({ concurrency: 1, timeoutMs: 500, spawnWorker, timers });
+
+    const pending = extractor.extract(file);
+    await eventually(() => expect(children).toHaveLength(1));
+    fireNext();
+    fireNext();
+    expect(await pending).toMatchObject({ ok: false, code: 'extraction_timeout' });
+    expect(children[0]!.killCount).toBe(1);
+    expect(children[0]!.process.hasExited()).toBe(false);
+
+    await extractor.close();
+    expect(children[0]!.killCount).toBe(2);
+    expect(children[0]!.process.hasExited()).toBe(true);
+  });
+
+  it('trusts the injected timeout timer rather than rejecting a reply based on wall-clock time', async () => {
+    const file = await tempFile('sample.txt', 'hello');
+    const { timers } = createManualTimers();
+    let now = 1_000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const children: FakeChildControl[] = [];
+    const spawnWorker: WorkerSpawner = () => {
+      const child = createFakeChild();
+      children.push(child);
+      return child.process;
+    };
+
+    const extractor = createFileExtractor({ concurrency: 1, timeoutMs: 500, spawnWorker, timers });
+    cleanups.push(() => extractor.close());
+
+    let settled = false;
+    const pending = extractor.extract(file).then((result) => {
+      settled = true;
+      return result;
+    });
+    await eventually(() => expect(children).toHaveLength(1));
+    now = 10_000;
+    const req = children[0]!.sent[0] as { id: number };
+    children[0]!.emitMessage({
+      type: 'result',
+      id: req.id,
+      rssMB: 12,
+      result: {
+        ok: true,
+        engine: 'plain-text',
+        detected: { kind: 'text', ext: 'txt', sniffed: 'text' },
+        textEncoding: 'utf-8',
+        extractedTitle: null,
+        sourceBytes: 5,
+        sourceSha256: 'a'.repeat(64),
+        outputSha256: 'b'.repeat(64),
+        pages: null,
+        warnings: [],
+        markdown: 'hello',
+        postProcessEffect: null,
+        quality: { chars: 5, lines: 1, headings: 0, tableRows: 0, tableDataRows: 0, images: 0, internalImages: 0, replacementChars: 0, cjkChars: 0, rawHtmlTags: {}, targetHtmlTags: {} },
+        elapsedMs: 1,
+        workerRssMB: null,
+      },
+    });
+    await flushMicrotasks();
+    expect(settled).toBe(true);
+    expect(await pending).toMatchObject({ ok: true, markdown: 'hello' });
+  });
+
+  it('does not enqueue or spawn a worker when closed or aborted while stat is pending', async () => {
+    const file = await tempFile('sample.txt', 'hello');
+    const { timers } = createManualTimers();
+    const spawnWorker: WorkerSpawner = () => createFakeChild().process;
+
+    const extractorA = createFileExtractor({ concurrency: 1, spawnWorker, timers });
+    const pendingClose = extractorA.extract(file);
+    const closing = extractorA.close();
+    expect(await pendingClose).toMatchObject({ ok: false, code: 'extraction_failed' });
+    await closing;
+    expect(extractorA.stats().spawns).toBe(0);
+
+    const childrenB: FakeChildControl[] = [];
+    const extractorB = createFileExtractor({
+      concurrency: 1,
+      spawnWorker: () => {
+        const child = createFakeChild();
+        childrenB.push(child);
+        return child.process;
+      },
+      timers,
+    });
+    cleanups.push(() => extractorB.close());
+    const blocking = extractorB.extract(file);
+    await eventually(() => expect(childrenB).toHaveLength(1));
+
+    const controller = new AbortController();
+    const pendingAbort = extractorB.extract(file, { signal: controller.signal });
+    controller.abort();
+    expect(await pendingAbort).toMatchObject({ ok: false, code: 'extraction_failed' });
+    expect(extractorB.stats()).toMatchObject({ spawns: 1, queued: 0 });
+
+    await extractorB.close();
+    await blocking;
   });
 });

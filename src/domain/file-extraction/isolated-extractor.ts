@@ -1,10 +1,12 @@
 import { fork } from 'node:child_process';
-import fs from 'node:fs';
+import type { Stats } from 'node:fs';
+import { stat as statFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { MAX_FILE_BYTES, MAX_OUTPUT_CHARS, MAX_PDF_PAGES } from '../../shared/files/file-limits.js';
 import { backgroundTimers, type Timers } from '../../shared/lib/time.js';
 import type { WorkerProcess, WorkerSpawner } from '../../shared/lib/worker-process-types.js';
+import { isWorkerReply, type ConvertRequest, type ShutdownRequest } from './protocol.js';
 import type {
   FileExtractionOptions,
   FileExtractionResult,
@@ -59,36 +61,17 @@ const nodeForkSpawner: WorkerSpawner = (scriptPath, options) => {
   };
 };
 
-interface WorkerResultMessage {
-  type: 'result';
-  id: number;
-  result: FileExtractionResult;
-  rssMB?: number | null;
-}
-
-function isWorkerResultMessage(value: unknown): value is WorkerResultMessage {
-  return typeof value === 'object'
-    && value !== null
-    && 'type' in value
-    && value.type === 'result'
-    && 'id' in value
-    && typeof value.id === 'number'
-    && 'result' in value
-    && typeof value.result === 'object'
-    && value.result !== null;
-}
-
 interface ActiveJob {
   id: number;
   resolve: (result: FileExtractionResult) => void;
   onSettled: () => void;
   startedAt: number;
-  deadlineAt: number;
   timeoutMs: number;
   timedOut: boolean;
   aborted: boolean;
   settled: boolean;
   cancelTimer: (() => void) | null;
+  cancelKillFallback: (() => void) | null;
   cancelAbort: (() => void) | null;
 }
 
@@ -137,12 +120,12 @@ class PerFileSlot {
         resolve,
         onSettled,
         startedAt,
-        deadlineAt: startedAt + timeoutMs,
         timeoutMs,
         timedOut: false,
         aborted: false,
         settled: false,
         cancelTimer: null,
+        cancelKillFallback: null,
         cancelAbort: null,
       };
       this.activeJob = job;
@@ -200,9 +183,13 @@ class PerFileSlot {
         job.timedOut = true;
         this.timeouts += 1;
         child.kill();
-        this.timers.after(KILL_FALLBACK_MS, () => {
+        if (job.settled) return;
+        job.cancelKillFallback = this.timers.after(KILL_FALLBACK_MS, () => {
           if (job.settled) return;
-          if (this.child === child) this.child = null;
+          if (this.child === child) {
+            this.child = null;
+            if (!child.hasExited()) this.terminating.add(child);
+          }
           this.settleActiveJob(job, {
             ok: false,
             code: 'extraction_timeout',
@@ -216,7 +203,8 @@ class PerFileSlot {
 
       const { signal: _signal, ...serializableOptions } = options;
       try {
-        child.send({ type: 'convert', id, filePath, options: serializableOptions });
+        const request: ConvertRequest = { type: 'convert', id, filePath, options: serializableOptions };
+        child.send(request);
       } catch (error) {
         this.crashes += 1;
         this.terminateChild(true);
@@ -238,6 +226,7 @@ class PerFileSlot {
     if (job && !job.settled) {
       job.settled = true;
       job.cancelTimer?.();
+      job.cancelKillFallback?.();
       job.cancelAbort?.();
       this.activeJob = null;
       this.busy = false;
@@ -275,6 +264,7 @@ class PerFileSlot {
     if (job.settled) return false;
     job.settled = true;
     job.cancelTimer?.();
+    job.cancelKillFallback?.();
     job.cancelAbort?.();
     if (this.activeJob === job) {
       this.activeJob = null;
@@ -298,10 +288,10 @@ class PerFileSlot {
     });
 
     child.onMessage((message) => {
-      if (this.child !== child || !isWorkerResultMessage(message)) return;
+      if (this.child !== child || !isWorkerReply(message)) return;
       const job = this.activeJob;
       if (!job || job.settled || message.id !== job.id) return;
-      if (job.timedOut || job.aborted || performance.now() > job.deadlineAt) return;
+      if (job.timedOut || job.aborted) return;
       this.terminateChild(false);
       this.settleActiveJob(job, { ...message.result, workerRssMB: message.rssMB ?? null });
     });
@@ -391,7 +381,8 @@ class PerFileSlot {
       child.kill();
     } else {
       try {
-        child.send({ type: 'shutdown' });
+        const request: ShutdownRequest = { type: 'shutdown' };
+        child.send(request);
       } catch {
         child.kill();
       }
@@ -441,32 +432,36 @@ export function createFileExtractor(options: FileExtractorOptions = {}): FileExt
     }
   }
 
+  function closedResult(): FileExtractionResult {
+    return {
+      ok: false,
+      code: 'extraction_failed',
+      message: '檔案轉換器已關閉。',
+      engine: null,
+      elapsedMs: 0,
+      workerRssMB: null,
+    };
+  }
+
+  function canceledResult(): FileExtractionResult {
+    return {
+      ok: false,
+      code: 'extraction_failed',
+      message: '檔案擷取已取消。',
+      engine: null,
+      elapsedMs: 0,
+      workerRssMB: null,
+    };
+  }
+
   async function extract(filePath: string, callOptions: FileExtractionOptions = {}): Promise<FileExtractionResult> {
-    if (closed) {
-      return {
-        ok: false,
-        code: 'extraction_failed',
-        message: '檔案轉換器已關閉。',
-        engine: null,
-        elapsedMs: 0,
-        workerRssMB: null,
-      };
-    }
-    if (callOptions.signal?.aborted) {
-      return {
-        ok: false,
-        code: 'extraction_failed',
-        message: '檔案擷取已取消。',
-        engine: null,
-        elapsedMs: 0,
-        workerRssMB: null,
-      };
-    }
+    if (closed) return closedResult();
+    if (callOptions.signal?.aborted) return canceledResult();
 
     const maxFileBytes = callOptions.maxFileBytes ?? defaultMaxFileBytes;
-    let stat: fs.Stats;
+    let fileStat: Stats;
     try {
-      stat = fs.statSync(filePath);
+      fileStat = await statFile(filePath);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       return {
@@ -478,7 +473,9 @@ export function createFileExtractor(options: FileExtractorOptions = {}): FileExt
         workerRssMB: null,
       };
     }
-    if (!stat.isFile()) {
+    if (closed) return closedResult();
+    if (callOptions.signal?.aborted) return canceledResult();
+    if (!fileStat.isFile()) {
       return {
         ok: false,
         code: 'extraction_failed',
@@ -488,13 +485,13 @@ export function createFileExtractor(options: FileExtractorOptions = {}): FileExt
         workerRssMB: null,
       };
     }
-    if (stat.size > maxFileBytes) {
+    if (fileStat.size > maxFileBytes) {
       return {
         ok: false,
         code: 'file_too_large',
-        message: `檔案大小超過上限（${stat.size} > ${maxFileBytes} bytes）。`,
+        message: `檔案大小超過上限（${fileStat.size} > ${maxFileBytes} bytes）。`,
         engine: null,
-        sourceBytes: stat.size,
+        sourceBytes: fileStat.size,
         elapsedMs: 0,
         workerRssMB: null,
       };
@@ -525,14 +522,7 @@ export function createFileExtractor(options: FileExtractorOptions = {}): FileExt
           const index = queue.indexOf(task);
           if (index >= 0) {
             queue.splice(index, 1);
-            resolve({
-              ok: false,
-              code: 'extraction_failed',
-              message: '檔案擷取已取消。',
-              engine: null,
-              elapsedMs: 0,
-              workerRssMB: null,
-            });
+            resolve(canceledResult());
           }
         };
         signal.addEventListener('abort', onAbort, { once: true });
@@ -555,17 +545,9 @@ export function createFileExtractor(options: FileExtractorOptions = {}): FileExt
 
   async function close(): Promise<void> {
     closed = true;
-    while (queue.length > 0) {
-      const item = queue.shift()!;
+    for (const item of queue.splice(0)) {
       item.cancelQueueAbort?.();
-      item.resolve({
-        ok: false,
-        code: 'extraction_failed',
-        message: '檔案轉換器已關閉。',
-        engine: null,
-        elapsedMs: 0,
-        workerRssMB: null,
-      });
+      item.resolve(closedResult());
     }
     await Promise.all(slots.map((slot) => slot.close()));
   }

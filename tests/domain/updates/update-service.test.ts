@@ -1,12 +1,13 @@
 // Broken, people stay on an old build, install something they did not choose, or see an install
 // that never happened.
 import { readFileSync } from 'node:fs';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { UpdateOffer } from '../../../src/shared/api/update-types.js';
 import { UpdateService, type AppUpdater, type UpdateServiceOptions } from '../../../src/domain/updates/index.js';
+import { eventually } from '../../support/wait.js';
 
 const offer: UpdateOffer = { version: '0.1.2' };
 
@@ -190,5 +191,160 @@ describe('installing an update', () => {
     await service.recordInstallFailure(new Error('Squirrel refused the update\n    at ShipIt (native)'));
     const restarted = await open({ directory });
     expect(restarted.service.status().lastAttempt).toMatchObject({ outcome: 'incomplete', detail: 'Squirrel refused the update' });
+  });
+
+  it('does not start a download when closed while waiting on an in-flight check', async () => {
+    const updater = new FakeUpdater(async () => offer);
+    const { service } = await open({ updater });
+    await service.check();
+
+    let resolveCheck: ((value: UpdateOffer | null) => void) | null = null;
+    updater.found = () => new Promise<UpdateOffer | null>((resolve) => {
+      resolveCheck = resolve;
+    });
+    const checking = service.check();
+    await eventually(() => expect(resolveCheck).not.toBeNull());
+    const downloading = service.download({ version: offer.version });
+    const closing = service.close();
+    resolveCheck!(offer);
+
+    await Promise.all([checking, downloading, closing]);
+    expect(updater.downloads).toHaveLength(0);
+  });
+
+  it('does not overwrite installing when a background check finishes after apply()', async () => {
+    let resolveCheck: ((value: UpdateOffer | null) => void) | null = null;
+    let rejectCheck: ((error: Error) => void) | null = null;
+    const restart = vi.fn();
+    const { service, updater } = await ready({ restartToInstall: restart });
+
+    updater.found = () => new Promise<UpdateOffer | null>((resolve, reject) => {
+      resolveCheck = resolve;
+      rejectCheck = reject;
+    });
+    const checking = service.check();
+    await eventually(() => expect(resolveCheck).not.toBeNull());
+
+    await service.apply({ version: offer.version });
+    expect(service.status().phase).toBe('installing');
+    expect(restart).toHaveBeenCalledTimes(1);
+
+    resolveCheck!({ version: '0.1.3' });
+    const checked = await checking;
+    expect(checked.phase).toBe('installing');
+    expect(service.status().phase).toBe('installing');
+
+    const failedCase = await ready({ restartToInstall: vi.fn() });
+    rejectCheck = null;
+    failedCase.updater.found = () => new Promise<UpdateOffer | null>((_resolve, reject) => {
+      rejectCheck = reject;
+    });
+    const failingCheck = failedCase.service.check();
+    await eventually(() => expect(rejectCheck).not.toBeNull());
+    await failedCase.service.apply({ version: offer.version });
+    rejectCheck!(failure('ERR_UPDATER_LATEST_VERSION_NOT_FOUND'));
+    await failingCheck;
+    expect(failedCase.service.status().phase).toBe('installing');
+
+    const concurrentRestart = vi.fn();
+    const concurrentCheck = vi.fn(async () => ({ version: '0.1.4' }));
+    const concurrentCase = await ready({ restartToInstall: concurrentRestart });
+    concurrentCase.updater.found = concurrentCheck;
+    const seenPhases: string[] = [];
+    concurrentCase.service.subscribe(() => {
+      seenPhases.push(concurrentCase.service.status().phase);
+    });
+    const applying = concurrentCase.service.apply({ version: offer.version });
+    const overlappingCheck = concurrentCase.service.check();
+    await Promise.all([applying, overlappingCheck]);
+    expect(concurrentRestart).toHaveBeenCalledTimes(1);
+    expect(concurrentCheck).not.toHaveBeenCalled();
+    expect(concurrentCase.service.status().phase).toBe('installing');
+    expect(seenPhases).toEqual(['installing']);
+  });
+
+  it('recovers from state write failures during check() and apply() without leaving stale state', async () => {
+    const checkBlock = await open();
+    const stateFile = path.join(checkBlock.directory, 'state.json');
+    let resolveCheck: ((value: UpdateOffer | null) => void) | null = null;
+    checkBlock.updater.found = () => new Promise<UpdateOffer | null>((resolve) => {
+      resolveCheck = resolve;
+    });
+
+    const checking = checkBlock.service.check();
+    await eventually(() => expect(resolveCheck).not.toBeNull());
+    expect(checkBlock.service.status().phase).toBe('checking');
+
+    await rm(stateFile, { force: true });
+    await mkdir(stateFile);
+    resolveCheck!(offer);
+    await expect(checking).rejects.toThrow();
+    expect(checkBlock.service.status().phase).toBe('idle');
+    expect(checkBlock.service.status().checkedAt).toBeNull();
+
+    await rm(stateFile, { recursive: true, force: true });
+    checkBlock.updater.found = async () => offer;
+    expect((await checkBlock.service.check()).phase).toBe('available');
+
+    const restart = vi.fn();
+    const applyBlock = await ready({ restartToInstall: restart });
+    const applyStateFile = path.join(applyBlock.directory, 'state.json');
+    await rm(applyStateFile, { force: true });
+    await mkdir(applyStateFile);
+    await expect(applyBlock.service.apply({ version: offer.version })).rejects.toThrow();
+    expect(applyBlock.service.status().phase).toBe('ready');
+    expect(restart).not.toHaveBeenCalled();
+
+    await rm(applyStateFile, { recursive: true, force: true });
+    await applyBlock.service.recordInstallFailure(new Error('should not write stale installing'));
+    const restarted = await open({ directory: applyBlock.directory });
+    expect(restarted.service.status().lastAttempt).toBeNull();
+
+    const closedRestart = vi.fn();
+    const closingApply = await ready({ restartToInstall: closedRestart });
+    const applying = closingApply.service.apply({ version: offer.version });
+    const closing = closingApply.service.close();
+    await Promise.all([applying, closing]);
+    expect(closedRestart).not.toHaveBeenCalled();
+    const reopenedAfterClose = await open({ directory: closingApply.directory });
+    expect(reopenedAfterClose.service.status().lastAttempt).toBeNull();
+  });
+
+  it('ignores download progress callbacks fired after cancellation or close', async () => {
+    const { service, updater } = await open();
+    await service.check();
+    const downloading = service.download({ version: offer.version });
+    const active = updater.downloads[0]!;
+    await service.cancel();
+    await downloading;
+    expect(service.status().phase).toBe('available');
+
+    active.progress(50, 100);
+    expect(service.status().phase).toBe('available');
+
+    const second = service.download({ version: offer.version });
+    const activeSecond = updater.downloads[1]!;
+    await service.close();
+    await second;
+    activeSecond.progress(80, 100);
+    expect(service.status().phase).toBe('available');
+  });
+
+  it('isolates exceptions thrown by one subscriber so other subscribers and transitions still run', async () => {
+    const { service, updater } = await open();
+    const phases: string[] = [];
+    service.subscribe(() => {
+      throw new Error('listener boom');
+    });
+    service.subscribe(() => {
+      phases.push(service.status().phase);
+    });
+
+    await expect(service.check()).resolves.toMatchObject({ phase: 'available', offer });
+    const downloading = service.download({ version: offer.version });
+    updater.downloads[0]!.progress(40, 100);
+    updater.downloads[0]!.finish();
+    await expect(downloading).resolves.toMatchObject({ phase: 'ready', ready: offer });
+    expect(phases).toEqual(['checking', 'available', 'downloading', 'downloading', 'ready']);
   });
 });

@@ -1,6 +1,6 @@
 // Broken, a user misses that a subscription paused itself, gets a backlog of notifications, or sees
 // a secret in one.
-import { mkdtemp } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -77,5 +77,41 @@ describe('auto-pause notification center (#136)', () => {
     expect(active).toEqual([expect.objectContaining({ vaultId: 'current-vault', sourceType: 'rss', subscriptionId: 'channel-a' })]);
     expect(notificationNavigation(active[0]!, 'current-vault')).toEqual({ kind: 'source', type: 'rss', id: 'channel-a' });
     expect(notificationNavigation(active[0]!, 'another-vault')).toEqual({ kind: 'message', message: expect.stringContaining('其他知識庫') });
+  });
+
+  it('keeps the previous enabled state when persisting fails, and succeeds once writable again', async () => {
+    const root = await profile();
+    const center = await NotificationCenter.open(root, recordingLog(), adapter().adapter);
+    expect(center.view([]).enabled).toBe(true);
+
+    const filePath = path.join(root, 'notifications.json');
+    await mkdir(filePath);
+    await expect(center.update(false)).rejects.toThrow();
+    expect(center.view([]).enabled).toBe(true);
+
+    await rm(filePath, { recursive: true, force: true });
+    await expect(center.update(false)).resolves.toBeUndefined();
+    expect(center.view([]).enabled).toBe(false);
+  });
+
+  it('ignores missing profiles silently and warns on unreadable or malformed profiles', async () => {
+    const missingLog = recordingLog();
+    const fresh = await NotificationCenter.open(await profile(), missingLog, adapter().adapter);
+    expect(fresh.view([]).enabled).toBe(true);
+    expect(missingLog.records).toEqual([]);
+
+    const corruptRoot = await profile();
+    await writeFile(path.join(corruptRoot, 'notifications.json'), '{broken', 'utf8');
+    const corruptLog = recordingLog();
+    const corrupt = await NotificationCenter.open(corruptRoot, corruptLog, adapter().adapter);
+    expect(corrupt.view([]).enabled).toBe(true);
+    expect(corruptLog.records).toEqual([expect.objectContaining({ level: 'warn', message: 'Ignoring an unreadable notification profile' })]);
+
+    const malformedRoot = await profile();
+    await writeFile(path.join(malformedRoot, 'notifications.json'), 'null', 'utf8');
+    const malformedLog = recordingLog();
+    const malformed = await NotificationCenter.open(malformedRoot, malformedLog, adapter().adapter);
+    expect(malformed.view([]).enabled).toBe(true);
+    expect(malformedLog.records).toEqual([expect.objectContaining({ level: 'warn', message: 'Ignoring an unreadable notification profile' })]);
   });
 });

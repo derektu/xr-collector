@@ -5,6 +5,7 @@ import type {
   DeviceUpdateStatus, DeviceUpdateStatusBase, UpdateError, UpdateInstallResult, UpdateOffer, UpdateSelection,
 } from '../../shared/api/update-types.js';
 import { readJsonFile, writeJsonFile } from '../../shared/lib/json-file.js';
+import { isRecord } from '../../shared/lib/records.js';
 import type { AppUpdater, UpdateAccess } from './types.js';
 import { updateStepText } from '../../shared/api/update-step.js';
 
@@ -81,8 +82,9 @@ export class UpdateService implements UpdateAccess {
   }
 
   async download(selection: UpdateSelection): Promise<DeviceUpdateStatus> {
-    if (this.closed || this.state.phase === 'installing') return this.status();
+    if (this.isStopped()) return this.status();
     if (this.checkWork) await this.checkWork;
+    if (this.isStopped()) return this.status();
     const offer = offerOf(this.state);
     if (!offer) throw new CollectorError('update_not_available', '目前沒有可下載的更新。');
     if (offer.version !== selection.version) throw new CollectorError('update_offer_changed', '可用更新已改變，請重新確認版本後再操作。');
@@ -91,12 +93,17 @@ export class UpdateService implements UpdateAccess {
   }
 
   async apply(selection: UpdateSelection): Promise<DeviceUpdateStatus> {
-    if (this.closed || this.state.phase === 'installing') return this.status();
+    if (this.isStopped()) return this.status();
     const ready = readyOf(this.state);
     if (!ready) throw new CollectorError('update_not_ready', '請先下載更新。');
     if (ready.version !== selection.version) throw new CollectorError('update_offer_changed', '可下載的更新已改變，請重新確認版本後再操作。');
-    this.saved = { ...this.saved, installing: { version: ready.version, failure: null } };
-    await this.save();
+    let wrote = false;
+    await this.persist((current) => {
+      if (this.isStopped() || current.installing) return null;
+      wrote = true;
+      return { ...current, installing: { version: ready.version, failure: null } };
+    });
+    if (!wrote || this.state.phase === 'installing') return this.status();
     this.transition({
       ...this.base({ message: stepMessage('installing', ready.version) }),
       phase: 'installing',
@@ -114,9 +121,12 @@ export class UpdateService implements UpdateAccess {
 
   /** Keeps why the installer did not take over, for the next start to show with the incomplete install. */
   async recordInstallFailure(error: unknown): Promise<void> {
-    if (!this.saved.installing) return;
-    this.saved = { ...this.saved, installing: { ...this.saved.installing, failure: messageOf(error, '安裝程式沒有接手。') } };
-    await this.save();
+    const failure = messageOf(error, '安裝程式沒有接手。');
+    await this.persist((current) => (
+      current.installing
+        ? { ...current, installing: { ...current.installing, failure } }
+        : null
+    ));
   }
 
   async close(): Promise<void> {
@@ -127,8 +137,9 @@ export class UpdateService implements UpdateAccess {
 
   private async performCheck(): Promise<DeviceUpdateStatus> {
     const attemptedAt = this.now().toISOString();
-    this.saved = { ...this.saved, lastCheckAttemptAt: attemptedAt };
-    await this.save();
+    await this.persist((current) => ({ ...current, lastCheckAttemptAt: attemptedAt }));
+    if (this.isStopped()) return this.status();
+    const previousState = this.state;
     const ready = this.state.phase === 'ready' ? this.state.ready : null;
     const previousOffer = offerOf(this.state);
     const checkingBase = this.base({ lastCheckAttemptAt: attemptedAt, message: '正在檢查更新…' });
@@ -140,7 +151,7 @@ export class UpdateService implements UpdateAccess {
       offer = await this.options.updater.check();
     } catch (error) {
       if (codeOf(error) !== NO_RELEASE_FOR_PLATFORM) {
-        if (this.closed) return this.status();
+        if (this.isStopped()) return this.status();
         const detail = messageOf(error, '無法檢查更新。');
         const checkError: UpdateError = { code: 'update_source_failed', detail };
         const failedBase = this.base({ message: '無法檢查更新，請稍後再試。' });
@@ -152,10 +163,17 @@ export class UpdateService implements UpdateAccess {
       }
       offer = null;
     }
-    if (this.closed) return this.status();
+    if (this.isStopped()) return this.status();
     const checkedAt = this.now().toISOString();
-    this.saved = { ...this.saved, checkedAt };
-    await this.save();
+    try {
+      await this.persist((current) => ({ ...current, checkedAt }));
+    } catch (error) {
+      if (!this.isStopped()) {
+        this.transition({ ...previousState, lastCheckAttemptAt: attemptedAt });
+      }
+      throw error;
+    }
+    if (this.isStopped()) return this.status();
     if (!offer) {
       this.lastCheckEvent = 'up_to_date';
       this.transition(ready
@@ -184,9 +202,10 @@ export class UpdateService implements UpdateAccess {
     });
     try {
       await this.options.updater.download((transferred, total) => {
+        if (abort.signal.aborted || this.closed || this.state.phase !== 'downloading') return;
         const percent = total > 0 ? Math.floor(transferred / total * 100) : 0;
-        const current = this.state.phase === 'downloading' ? this.state.progress : null;
-        if (percent !== current?.percent || total !== current.total) {
+        const current = this.state.progress;
+        if (percent !== current.percent || total !== current.total) {
           this.transition({
             ...this.base({ message: updateStepText('downloading', total > 0 ? percent : null) }),
             phase: 'downloading',
@@ -234,8 +253,7 @@ export class UpdateService implements UpdateAccess {
       return;
     }
     const result = installResult(installing, this.options.currentVersion);
-    this.saved = { ...this.saved, installing: null };
-    await this.save();
+    await this.persist((current) => ({ ...current, installing: null }));
     if (result.outcome === 'installed') {
       this.transition({ ...restoredBase, phase: 'idle', lastAttempt: result, message: result.message });
       this.options.event?.('info', 'device.update_installed', result.message);
@@ -265,14 +283,26 @@ export class UpdateService implements UpdateAccess {
     };
   }
 
-  private transition(next: DeviceUpdateStatus): void {
-    this.state = next;
-    for (const listener of [...this.listeners]) listener();
+  private isStopped(): boolean {
+    return this.closed || this.state.phase === 'installing';
   }
 
-  private save(): Promise<void> {
-    const snapshot = structuredClone(this.saved);
-    const next = this.saves.then(() => writeJsonFile(this.stateFile, snapshot));
+  private transition(next: DeviceUpdateStatus): void {
+    this.state = next;
+    for (const listener of [...this.listeners]) {
+      try {
+        listener();
+      } catch { }
+    }
+  }
+
+  private persist(update: (current: SavedUpdateState) => SavedUpdateState | null): Promise<void> {
+    const next = this.saves.then(async () => {
+      const candidate = update(this.saved);
+      if (!candidate) return;
+      await writeJsonFile(this.stateFile, structuredClone(candidate));
+      this.saved = candidate;
+    });
     this.saves = next.catch(() => undefined);
     return next;
   }
@@ -308,13 +338,12 @@ function installResult(installing: NonNullable<SavedUpdateState['installing']>, 
 }
 
 function parseState(value: unknown): SavedUpdateState {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return EMPTY_STATE;
-  const item = value as Record<string, unknown>;
+  if (!isRecord(value)) return EMPTY_STATE;
   const time = (entry: unknown) => typeof entry === 'string' && Number.isFinite(Date.parse(entry)) ? entry : null;
-  const installing = item.installing as Record<string, unknown> | null | undefined;
+  const installing = isRecord(value.installing) ? value.installing : null;
   return {
-    lastCheckAttemptAt: time(item.lastCheckAttemptAt),
-    checkedAt: time(item.checkedAt),
+    lastCheckAttemptAt: time(value.lastCheckAttemptAt),
+    checkedAt: time(value.checkedAt),
     installing: installing && typeof installing.version === 'string'
       ? { version: installing.version, failure: typeof installing.failure === 'string' ? installing.failure : null }
       : null,

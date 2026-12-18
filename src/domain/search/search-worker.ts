@@ -13,7 +13,8 @@ export type SearchWorkerRequest = { [M in SearchMethod]: { id: number; method: M
 export type SearchWorkerReply = { id: number; value: unknown } | { id: number; error: string };
 export type SearchWorkerStart = { ready: true } | { ready: false; error: string };
 
-const port = parentPort!;
+if (!parentPort) throw new Error('The search worker must run in a worker thread with a parentPort.');
+const port = parentPort;
 const { databasePath, lexiconPath } = workerData as SearchWorkerData;
 const index = await openIndex();
 
