@@ -5,17 +5,10 @@ import type { ChannelJobTrigger, JobOutcome, JobPhase, JobRole, JobStopKind, Ski
 
 export type EventSeverity = 'debug' | 'info' | 'warning' | 'error';
 
-export interface JobEvent {
-  eventId: string;
-  timestamp: string;
-  severity: EventSeverity;
+/** Fields shared by all activity events, before severity, Vault/job scope, and persisted identity are attached. */
+export interface EventPayload {
   eventType: EventType;
   message: string;
-  /** Null for events that belong to no Vault. */
-  vaultPath: string | null;
-  /** ID of the Vault the event belongs to; an event without it belongs by `vaultPath`. */
-  vaultId?: string;
-  jobId: string | null;
   phase?: JobPhase;
   outcome?: JobOutcome;
   skipReason?: SkipReason;
@@ -61,18 +54,33 @@ export interface JobEvent {
   };
 }
 
+/** An event of one Vault that belongs to no job, as its emitter gives it; the Vault's recorder adds the Vault. */
+export interface VaultEvent extends EventPayload {
+  severity?: EventSeverity;
+}
+
 /**
  * An event as its emitter gives it. The activity log assigns `eventId` and `timestamp`; a missing
  * `severity` is the catalog's default for the kind.
  */
-export type NewJobEvent = Omit<JobEvent, 'eventId' | 'timestamp' | 'severity'> & { severity?: EventSeverity };
+export interface NewJobEvent extends EventPayload {
+  severity?: EventSeverity;
+  /** Null for events that belong to no Vault. */
+  vaultPath: string | null;
+  /** ID of the Vault the event belongs to; an event without it belongs by `vaultPath`. */
+  vaultId?: string;
+  jobId: string | null;
+}
+
+export interface JobEvent extends NewJobEvent {
+  eventId: string;
+  timestamp: string;
+  severity: EventSeverity;
+}
 
 export interface EventRecorder {
   event(entry: NewJobEvent): void;
 }
-
-/** An event of one Vault that belongs to no job, as its emitter gives it; the Vault's recorder adds the Vault. */
-export type VaultEvent = Omit<NewJobEvent, 'vaultPath' | 'vaultId' | 'jobId'>;
 
 /** Records an event of the Vault it was made for. */
 export type VaultEventRecorder = (event: VaultEvent) => void;
@@ -113,7 +121,7 @@ export interface ActivityCheckSummary {
   firstFinishedAt: string;
   lastFinishedAt: string;
   severity: EventSeverity;
-  errorCode?: string;
+  errorCode: string | null;
   message: string;
 }
 
@@ -135,7 +143,7 @@ export interface ActivityCheckDetail {
   existing: number;
   failed: number;
   skipped: number;
-  errorCode?: string;
+  errorCode: string | null;
   message: string;
   events: JobEvent[];
 }
@@ -168,7 +176,7 @@ export interface ActivityPage {
 /** The device activity log, scoped to the active Vault; readable whatever state the Vault is in. */
 export interface ActivityAccess {
   query(query: ActivityQuery): Promise<ActivityPage>;
-  summary?(query: ActivityQuery): Promise<ActivitySummaryPage>;
-  group?(groupId: string, limit?: number, cursor?: string, severity?: EventSeverity[]): Promise<ActivityGroupPage>;
+  summary(query: ActivityQuery): Promise<ActivitySummaryPage>;
+  group(groupId: string, limit?: number, cursor?: string, severity?: EventSeverity[]): Promise<ActivityGroupPage>;
   health(): ActivityLogHealth;
 }

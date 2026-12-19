@@ -58,8 +58,10 @@ describe('activity check summaries (#96 A1-A5)', () => {
     const page = await views.summary({ view: 'summary' }, scope);
     const groups = page.entries.filter((entry) => entry.kind === 'check');
     expect(groups).toHaveLength(1);
-    expect(groups[0]).toMatchObject({ count: 12, firstFinishedAt: at(0), lastFinishedAt: at(11), result: 'empty' });
-    expect((await views.group(groups[0]!.groupId, scope)).checks).toHaveLength(12);
+    expect(groups[0]).toMatchObject({ count: 12, firstFinishedAt: at(0), lastFinishedAt: at(11), result: 'empty', errorCode: null });
+    const groupDetail = await views.group(groups[0]!.groupId, scope);
+    expect(groupDetail.checks).toHaveLength(12);
+    expect(groupDetail.checks[0]?.errorCode).toBeNull();
   });
 
   it('keeps empty, network errors with different messages, then empty as exactly three runs (A2)', async () => {
@@ -200,6 +202,31 @@ describe('summary pages', () => {
     expect(second.entries.map((entry) => entry.kind === 'check' && entry.subscriptionId)).toEqual(['sub-a']);
     expect(second.nextCursor).toBeNull();
     await expect(views.summary({ view: 'summary', severity: ['error'], cursor: first.nextCursor! }, scope)).rejects.toMatchObject({ code: 'invalid_request' });
+    for (const badPayload of ['[]', 'null']) {
+      const badCursor = Buffer.from(badPayload).toString('base64url');
+      await expect(views.query({ cursor: badCursor }, scope)).rejects.toMatchObject({ code: 'invalid_request' });
+      await expect(views.summary({ view: 'summary', cursor: badCursor }, scope)).rejects.toMatchObject({ code: 'invalid_request' });
+    }
+  });
+
+  it('rejects malformed group IDs, empty group bounds and invalid group cursors', async () => {
+    const log = ActivityLog.memory({ log: recordingLog(), now: () => new Date(at(59)) });
+    const views = new ActivityViews(log);
+    log.record(terminal('c1', at(1)));
+    log.record(terminal('c2', at(2)));
+    log.record(terminal('b1', at(3), { subscription: 'sub-b' }));
+
+    for (const badId of ['', 'c1.', '.c2', 'c1.c2.c3']) {
+      await expect(views.group(badId, scope)).rejects.toMatchObject({ code: 'invalid_request' });
+    }
+    await expect(views.group('missing', scope)).rejects.toMatchObject({ code: 'activity_group_expired' });
+    await expect(views.group('c2.c1', scope)).rejects.toMatchObject({ code: 'activity_group_expired' });
+    await expect(views.group('c1.b1', scope)).rejects.toMatchObject({ code: 'activity_group_expired' });
+
+    const encode = (payload: unknown) => Buffer.from(JSON.stringify(payload)).toString('base64url');
+    for (const badCursor of [encode([]), encode({ g: 'c1.c2', o: -1 }), encode({ g: 'c1.c2', o: 1.5 }), encode({ g: 'c1.c2', o: '1' }), encode({ g: 'other', o: 0 })]) {
+      await expect(views.group('c1.c2', scope, 1, badCursor)).rejects.toMatchObject({ code: 'invalid_request' });
+    }
   });
 });
 
@@ -208,7 +235,7 @@ describe('durable summary retention (#96 A6)', () => {
     const summaries: ActivityCheckSummary[] = Array.from({ length: 35 }, (_, index) => ({
       kind: 'check', groupId: `g${index}`, jobId: `j${index}`, sourceType: 'youtube', subscriptionId: 'sub-a', sourceTitle: 'A', trigger: 'scheduled',
       result: 'empty', created: 0, existing: 5, failed: 0, skipped: 0, count: 12,
-      firstFinishedAt: at(index), lastFinishedAt: at(index), severity: 'info', message: '沒有新影片。',
+      firstFinishedAt: at(index), lastFinishedAt: at(index), severity: 'info', errorCode: null, message: '沒有新影片。',
     }));
     const rows = collectionRecord(PRODUCT_SOURCES, 'youtube', [], [], [], summaries);
     expect(rows).toHaveLength(30);

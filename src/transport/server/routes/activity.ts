@@ -8,7 +8,7 @@ import { isInstant, pagination, singleValues } from './query-params.js';
 export function registerActivityRoutes(app: FastifyInstance, activity: ActivityAccess): void {
   serve(app, API_ROUTES.activity, async (request: FastifyRequest<{ Querystring: Record<string, unknown> }>) => {
     const query = activityQuery(singleValues(request.query));
-    return query.view === 'summary' && !query.jobId && activity.summary
+    return query.view === 'summary' && !query.jobId
       ? activity.summary(query) : activity.query({ ...query, view: 'raw' });
   });
   serve(app, API_ROUTES.activityGroup, async (request: FastifyRequest<{ Params: { groupId: string }; Querystring: Record<string, unknown> }>) => {
@@ -17,7 +17,6 @@ export function registerActivityRoutes(app: FastifyInstance, activity: ActivityA
     if (unknown) throw new CollectorError('invalid_request', `不支援的查詢參數：${unknown}`);
     const { limit } = pagination({ limit: query.limit ?? '50' });
     const severity = parseSeverity(query.severity);
-    if (!activity.group) throw new CollectorError('activity_group_expired', '此查詢連結已失效，請返回並重新整理。');
     return activity.group(request.params.groupId, limit, query.cursor, severity);
   });
 }
