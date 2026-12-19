@@ -102,8 +102,10 @@ describe('POST /api/files', () => {
       body: rawText,
     });
     expect(first.status).toBe(200);
-    const created = await first.json() as { outcome: string; document: { id: string; type: string; sourceType: string; title: string; status: string; sourceUrl: null; publisher: null; updatedAt: string; details: { fileName: string; originalFormat: string; sizeBytes: number } } };
+    const created = await first.json() as { outcome: string; indexed: boolean; indexMessage?: string; document: { id: string; type: string; sourceType: string; title: string; status: string; sourceUrl: null; publisher: null; updatedAt: string; details: { fileName: string; originalFormat: string; sizeBytes: number } } };
     expect(created.outcome).toBe('created');
+    expect(created.indexed).toBe(false);
+    expect(created.indexMessage).toEqual(expect.any(String));
     expect(created.document).toMatchObject({
       type: 'File',
       sourceType: 'file',
@@ -265,6 +267,7 @@ describe('POST /api/files', () => {
       const saved = await response.json() as { outcome: string; indexed: boolean; document: { id: string; collectedAt: string } };
       expect(saved.outcome).toBe('created');
       expect(saved.indexed).toBe(true);
+      expect(saved).not.toHaveProperty('indexMessage');
       expect(Number.isNaN(Date.parse(saved.document.collectedAt))).toBe(false);
 
       const searchRes = await (await fetch(`${uiUrl}/api/search?q=${encodeURIComponent(item.token)}`)).json() as { total: number; hits: Array<{ id: string }> };

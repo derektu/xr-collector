@@ -43,12 +43,17 @@ const ERROR_STATUS: Record<CoreErrorCode, number> = {
   activity_group_expired: 410,
 };
 
+const CORE_ERROR_STATUS: ReadonlyMap<string, number> = new Map(Object.entries(ERROR_STATUS));
+
 export function errorStatus(sources: SourceRegistry, code: string): number {
-  const core = (ERROR_STATUS as Record<string, number>)[code];
+  const core = CORE_ERROR_STATUS.get(code);
   if (core !== undefined) return core;
   for (const definition of sources.definitions) {
-    const declared = definition.errorStatus?.[code];
-    if (declared !== undefined) return declared;
+    const table = definition.errorStatus;
+    if (table && Object.hasOwn(table, code)) {
+      const declared = table[code];
+      if (declared !== undefined) return declared;
+    }
   }
   return 500;
 }

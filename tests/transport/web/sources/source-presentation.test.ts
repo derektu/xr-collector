@@ -143,7 +143,7 @@ describe('source presentation (T-09)', () => {
     expect(collectionRow({ ...check, created: 3, failed: 2 })).toEqual({ kind: 'check', outcome: 'collected', parts: [{ result: 'created', count: 3 }, { result: 'failed', count: 2 }] });
     const error = { code: 'network_error', message: 'unreachable' };
     expect(collectionRow({ ...check, trigger: 'subscribe', created: 1, error })).toEqual({ kind: 'check', outcome: 'error', error });
-    const group = { kind: 'check-group' as const, at, firstAt: '2026-10-14T05:30:00.000Z', groupId: 'g', trigger: 'scheduled' as const, count: 12, message: 'done' };
+    const group = { kind: 'check-group' as const, at, firstAt: '2026-10-14T05:30:00.000Z', groupId: 'g', trigger: 'scheduled' as const, count: 12, errorCode: null, message: 'done' };
     expect(collectionRow({ ...group, result: 'empty' }, now)).toEqual({
       kind: 'check-group', result: 'empty', message: 'done', count: 12,
       span: { sameDay: false, start: { day: 'yesterday', time: '13:30' }, end: { day: 'today', time: '13:30' } },

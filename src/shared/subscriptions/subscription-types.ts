@@ -144,7 +144,7 @@ export type SubscriptionCollectionEntry =
   }
   | {
     kind: 'check-group'; at: string; firstAt: string; groupId: string; trigger: ChannelJobTrigger;
-    result: ActivityCheckSummary['result']; count: number; errorCode?: string; message: string;
+    result: ActivityCheckSummary['result']; count: number; errorCode: string | null; message: string;
   };
 
 export interface SubscriptionDetail {

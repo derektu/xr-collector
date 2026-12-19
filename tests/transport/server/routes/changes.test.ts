@@ -276,6 +276,11 @@ describe('change events', () => {
     expect(empty).toMatchObject({ reset: false, batches: [] });
     expect((await app.inject({ method: 'GET', url: '/api/changes?after=nope' })).statusCode).toBe(400);
     expect((await app.inject({ method: 'GET', url: `/api/changes?after=${answer.revision}&kind=nope` })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'GET', url: `/api/changes?after=${answer.revision}&wait=0` })).statusCode).toBe(200);
+    for (const invalidWait of ['wait=', 'wait=%20', 'wait=1.5', 'wait=-1', 'wait=61', 'wait=abc', 'wait=5&wait=5']) {
+      const response = await app.inject({ method: 'GET', url: `/api/changes?after=${answer.revision}&${invalidWait}` });
+      expect([response.statusCode, response.json().error.code], invalidWait).toEqual([400, 'invalid_request']);
+    }
     expect((await app.inject({ method: 'GET', url: '/api/changes?after=ffffffff:1' })).json()).toMatchObject({ reset: true, batches: [] });
   });
 

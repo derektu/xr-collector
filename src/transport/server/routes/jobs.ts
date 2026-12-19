@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { JobManager } from '../../../domain/jobs/index.js';
 import { API_ROUTES } from '../../../shared/api/api-routes.js';
 import type { DocumentStatus } from '../../../shared/documents/document-types.js';
-import type { JobOverview, JobPage, JobSubmission, JobSummary, JobView } from '../../../shared/jobs/job-types.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
 import type { SourceRegistry } from '../../../shared/sources/source-registry.js';
 import type { SourceTypeDeclaration } from '../../../domain/sources/index.js';
@@ -11,15 +11,7 @@ import type { NetworkGuard } from './network.js';
 import { isInstant, pagination, requestedStatus, singleValues } from './query-params.js';
 import type { SubscriptionRegistry } from './subscriptions.js';
 
-export interface CollectionJobs {
-  submitItem(type: string, url: string, documentStatus: DocumentStatus): Promise<JobSubmission>;
-  get(id: string): JobView;
-  list(query: { state?: 'active' | 'all'; limit?: number; cursor?: string }): JobPage;
-  summary(since: string): JobSummary;
-  retry(id: string): Promise<JobSubmission>;
-  overview(): Promise<JobOverview>;
-  dismiss(id: string): Promise<JobView>;
-}
+export type CollectionJobs = Pick<JobManager, 'submitItem' | 'get' | 'list' | 'summary' | 'retry' | 'overview' | 'dismiss'>;
 
 export interface JobRouteOptions {
   jobs: CollectionJobs;
@@ -52,17 +44,17 @@ export function registerJobRoutes(app: FastifyInstance, options: JobRouteOptions
     return await jobs.submitItem(type, input, status);
   });
 
-  serve(app, API_ROUTES.jobs, async (request: FastifyRequest<{ Querystring: { state?: string; limit?: string; cursor?: string } }>) => {
-    const { state, cursor } = request.query;
+  serve(app, API_ROUTES.jobs, async (request: FastifyRequest<{ Querystring: Record<string, unknown> }>) => {
+    const query = singleValues(request.query);
+    const { state, cursor } = query;
     if (state !== undefined && state !== 'active' && state !== 'all') {
       throw new CollectorError('invalid_request', 'state 只能是 active 或 all。');
     }
-    if (cursor !== undefined && (typeof cursor !== 'string' || cursor.length === 0 || cursor.length > 100)) {
+    if (cursor !== undefined && cursor.length === 0) {
       throw new CollectorError('invalid_request', '分頁位置無效。');
     }
-    const { limit } = pagination({ limit: request.query.limit ?? '20' });
-    const page = jobs.list({ ...(state ? { state } : {}), limit, ...(cursor ? { cursor } : {}) });
-    return page;
+    const { limit } = pagination({ limit: query.limit ?? '20' });
+    return jobs.list({ ...(state ? { state } : {}), limit, ...(cursor ? { cursor } : {}) });
   });
 
   serve(app, API_ROUTES.jobSummary, async (request: FastifyRequest<{ Querystring: Record<string, unknown> }>) => {

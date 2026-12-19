@@ -100,6 +100,7 @@ describe('submitting pages via POST /api/pages and opening documents (#401)', ()
           status: 'published',
         },
       });
+      expect(normal.body).not.toHaveProperty('indexMessage');
       expect(normal.body.document.bodyMarkdown).toContain('半導體供應鏈分析');
 
       const memberParagraphs = paragraphsAbout('登入會員才能看到的內部報告', 4);

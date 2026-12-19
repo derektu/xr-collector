@@ -131,7 +131,7 @@ export function collectionRecord(
     } else entries.push({
       kind: 'check-group', at: summary.lastFinishedAt, firstAt: summary.firstFinishedAt, groupId: summary.groupId,
       trigger: summary.trigger, result: summary.result, count: summary.count,
-      ...(summary.errorCode ? { errorCode: summary.errorCode } : {}), message: summary.message,
+      errorCode: summary.errorCode, message: summary.message,
     });
   }
   for (const job of summaries === undefined ? checks : []) {

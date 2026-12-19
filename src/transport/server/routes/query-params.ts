@@ -1,4 +1,5 @@
 import { CollectorError } from '../../../shared/lib/collector-error.js';
+import { isRecord } from '../../../shared/lib/records.js';
 import type { DocumentContentEdit, DocumentFilter, DocumentStatus, NewNote } from '../../../shared/documents/document-types.js';
 import { parseDocumentStatus } from '../../../shared/documents/document-status.js';
 import type { SourceRegistry } from '../../../shared/sources/source-registry.js';
@@ -46,7 +47,7 @@ export function requestedStatus(value: unknown): DocumentStatus {
 }
 
 function bodyFields(body: unknown): Record<string, unknown> {
-  return typeof body === 'object' && body !== null ? body as Record<string, unknown> : {};
+  return isRecord(body) ? body : {};
 }
 
 function requestedTitle(title: unknown): string {

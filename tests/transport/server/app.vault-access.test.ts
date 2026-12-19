@@ -149,6 +149,32 @@ describe('Vault access declared by routes', () => {
     release();
     await work;
   });
+
+  it('releases each Vault write lock at most once across onSend, onResponse and onError', async () => {
+    const releaseCounts: number[] = [];
+    const transfer = {
+      enterWrite: () => {
+        const index = releaseCounts.push(0) - 1;
+        return () => { releaseCounts[index] = releaseCounts[index]! + 1; };
+      },
+      status: () => ({ state: 'idle', vaultPath: '/vault', relocationUnavailable: null }),
+    } as unknown as VaultOperations;
+    let shouldFail = false;
+    const app = await createHttpApp({
+      sources: PRODUCT_SOURCES,
+      transfer,
+      search: {
+        status: () => ({ state: 'ready', indexedDocuments: 0, lastRebuiltAt: null }),
+        rebuild: async () => { if (shouldFail) throw new Error('rebuild boom'); },
+      } as never,
+    });
+    apps.push(app);
+
+    expect((await app.inject({ method: 'POST', url: '/api/search/rebuild' })).statusCode).toBe(200);
+    shouldFail = true;
+    expect((await app.inject({ method: 'POST', url: '/api/search/rebuild' })).statusCode).toBe(500);
+    expect(releaseCounts).toEqual([1, 1]);
+  });
 });
 
 const DEVICE_ROUTES: readonly string[] = [
