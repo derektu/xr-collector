@@ -1,24 +1,20 @@
-import { useMemo, useRef, useState } from 'react';
+import { useState } from 'react';
 import { api } from '../api/api-client.js';
-import { useWindowEvent } from '../infra/lifecycle.js';
-import { useRead } from '../infra/use-read.js';
+import { useController, useWindowEvent } from '../infra/lifecycle.js';
 import { LoginStartupControl, loginStartupNote, type LoginStartupState } from './login-startup-control.js';
 
 export function LoginStartup({ onNotice }: { onNotice: (message: string) => void }) {
   const [{ status, pending, error }, setState] = useState<LoginStartupState>({ status: null, pending: false, error: null });
-  const announce = useRef(onNotice);
-  announce.current = onNotice;
-  const control = useMemo(() => new LoginStartupControl({
+  const [control] = useState(() => new LoginStartupControl({
     read: (signal) => api.getLoginStartup(signal),
     write: (enabled, signal) => api.setLoginStartup(enabled, signal),
-  }, setState, (enabled) => announce.current(enabled ? '已開啟登入自啟' : '已關閉登入自啟')), []);
+  }, setState));
 
-  useRead((signal) => {
-    signal.addEventListener('abort', () => control.close());
-    return control.start();
-  }, [control]);
+  useController(control);
   useWindowEvent('focus', () => void control.focus());
-  const update = (enabled: boolean) => control.write(enabled);
+  async function update(enabled: boolean): Promise<void> {
+    if (await control.write(enabled)) onNotice(enabled ? '已開啟登入自啟' : '已關閉登入自啟');
+  }
 
   const unavailable = status?.supported === false;
   const note = loginStartupNote({ status, pending, error });

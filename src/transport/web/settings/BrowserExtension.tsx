@@ -11,7 +11,7 @@ type Notice = { text: string; error: boolean };
 function errorText(error: unknown): string { return error instanceof Error && error.message ? error.message : '發生未預期的錯誤。'; }
 
 export function BrowserExtension() {
-  const read = useRead(() => api.extensionStatus(), []);
+  const read = useRead((signal) => api.extensionStatus(signal), []);
   const [saved, setSaved] = useState<ExtensionStatus | null>(null);
   const status = saved ?? read.value;
   const [open, setOpen] = useState<Open | null>(null);

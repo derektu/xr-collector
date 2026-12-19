@@ -98,7 +98,7 @@ export default function App() {
   const [update, setUpdate] = useState<DeviceUpdateStatus | null>(null);
   const stopRevealingUpdate = useRef<(() => void) | null>(null);
   const ready = vault?.state === 'ready';
-  const sourceTypes = useRead(() => api.sourceTypes(), [], { enabled: ready }).value ?? NO_SOURCE_TYPES;
+  const sourceTypes = useRead((signal) => api.sourceTypes(signal), [], { enabled: ready }).value ?? NO_SOURCE_TYPES;
   const [subscriptions] = useState(trackSubscriptionRequests);
   const { guard: leaveGuard, holding: leaving } = useLeaveGuard();
   useChangeStream();

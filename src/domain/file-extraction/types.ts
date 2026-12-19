@@ -64,8 +64,8 @@ export interface FileExtractionOptions {
   signal?: AbortSignal;
 }
 
-/** Successful file extraction outcome. */
-export interface FileExtractionSuccess {
+/** Shared fields of a successful file extraction, before choosing whether Markdown is included. */
+export interface FileExtractionSummarySuccess {
   ok: true;
   engine: string;
   detected: DetectedFileKind;
@@ -76,11 +76,20 @@ export interface FileExtractionSuccess {
   outputSha256: string;
   pages: FileExtractionPages | null;
   warnings: string[];
-  markdown: string | null;
   postProcessEffect: PostProcessEffect | null;
   quality: FileExtractionQuality;
   elapsedMs: number;
   workerRssMB: number | null;
+}
+
+/** Successful file extraction outcome carrying the extracted Markdown body. */
+export interface FileExtractionSuccess extends FileExtractionSummarySuccess {
+  markdown: string;
+}
+
+/** Successful file extraction outcome requested with `returnMarkdown: false` for corpus metrics. */
+export interface FileExtractionMetricsOnly extends FileExtractionSummarySuccess {
+  markdown: null;
 }
 
 /** Failed file extraction outcome. */
@@ -89,20 +98,23 @@ export interface FileExtractionFailure {
   code: FileExtractionErrorCode;
   message: string;
   engine: string | null;
-  detected?: DetectedFileKind;
-  sourceBytes?: number;
-  sourceSha256?: string;
-  outputChars?: number;
-  pages?: FileExtractionPages | null;
-  exitCode?: number | null;
-  signal?: string | null;
-  stderr?: string | null;
+  detected: DetectedFileKind | null;
+  sourceBytes: number | null;
+  sourceSha256: string | null;
+  outputChars: number | null;
+  pages: FileExtractionPages | null;
+  exitCode: number | null;
+  signal: string | null;
+  stderr: string | null;
   elapsedMs: number;
   workerRssMB: number | null;
 }
 
-/** Outcome of extracting one file. */
+/** Outcome of extracting one file with its Markdown body. */
 export type FileExtractionResult = FileExtractionSuccess | FileExtractionFailure;
+
+/** Outcome of extracting one file, including the metrics-only mode (`returnMarkdown: false`). */
+export type FileExtractionOutcome = FileExtractionSuccess | FileExtractionMetricsOnly | FileExtractionFailure;
 
 /** Runtime counters of a `FileExtractor`. */
 export interface FileExtractorStats {
@@ -126,7 +138,8 @@ export interface FileExtractorOptions {
 
 /** Extracts local files in isolated per-file child processes. */
 export interface FileExtractor {
-  extract(filePath: string, options?: FileExtractionOptions): Promise<FileExtractionResult>;
+  extract(filePath: string, options: FileExtractionOptions & { returnMarkdown: false }): Promise<FileExtractionMetricsOnly | FileExtractionFailure>;
+  extract(filePath: string, options?: FileExtractionOptions & { returnMarkdown?: true }): Promise<FileExtractionResult>;
   stats(): FileExtractorStats;
   close(): Promise<void>;
 }

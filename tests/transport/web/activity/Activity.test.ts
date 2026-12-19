@@ -175,4 +175,33 @@ describe('Activity', () => {
       returnTo: null,
     });
   });
+
+  it('marks ActivityGroup heading for focus management and aborts its in-flight read on unmount', async () => {
+    vi.spyOn(api, 'listSubscriptions').mockResolvedValue(emptySubscriptions);
+    vi.spyOn(api, 'activitySummary').mockResolvedValue({ view: 'summary', entries: [], nextCursor: null, retentionDays: 30, log: emptyHealth });
+    let capturedSignal: AbortSignal | undefined;
+    vi.spyOn(api, 'activityGroup').mockImplementation((_groupId, _query, signal) => {
+      capturedSignal = signal;
+      return Promise.resolve(groupPage);
+    });
+
+    const container = await mountActivity({
+      search: '?group=group-1&return=%2Factivity',
+      onState: vi.fn(),
+      onOpenDocument: vi.fn(),
+      onOpenSource: vi.fn(),
+      onReturn: vi.fn(),
+      onNotice: vi.fn(),
+    });
+
+    const heading = container.querySelector('h1.page-title');
+    expect(heading?.hasAttribute('data-page-heading')).toBe(true);
+    expect(heading?.getAttribute('tabindex')).toBe('-1');
+    expect(capturedSignal).toBeInstanceOf(AbortSignal);
+    expect(capturedSignal?.aborted).toBe(false);
+
+    activeCleanup?.();
+    activeCleanup = null;
+    expect(capturedSignal?.aborted).toBe(true);
+  });
 });

@@ -393,8 +393,27 @@ describe('file extraction conversion and format guards', () => {
     await writeFile(bigTxt, 'A'.repeat(2048), 'utf8');
 
     expect(sniffKind(Buffer.from('hello'), 'legacy.odt')).toMatchObject({ kind: 'unsupported', ext: 'odt' });
-    expect(await convertDocument(odtPath)).toMatchObject({ ok: false, code: 'unsupported_format' });
+    const unsupported = await convertDocument(odtPath);
+    expect(unsupported).toMatchObject({
+      ok: false,
+      code: 'unsupported_format',
+      engine: null,
+      outputChars: null,
+      pages: null,
+      exitCode: null,
+      signal: null,
+      stderr: null,
+      workerRssMB: null,
+    });
     expect(await convertDocument(bigTxt, { maxFileBytes: 1024 })).toMatchObject({ ok: false, code: 'file_too_large' });
     expect(await convertDocument(bigTxt, { maxOutputChars: 500 })).toMatchObject({ ok: false, code: 'output_too_large' });
+
+    const withMarkdown = await convertDocument(bigTxt);
+    expect(withMarkdown.ok).toBe(true);
+    if (withMarkdown.ok) expect(withMarkdown.markdown.length).toBe(2048);
+
+    const metricsOnly = await convertDocument(bigTxt, { returnMarkdown: false });
+    expect(metricsOnly.ok).toBe(true);
+    if (metricsOnly.ok) expect(metricsOnly.markdown).toBeNull();
   });
 });

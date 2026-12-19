@@ -1,5 +1,5 @@
 import { isRecord } from '../../shared/lib/records.js';
-import type { FileExtractionOptions, FileExtractionResult } from './types.js';
+import type { FileExtractionOptions, FileExtractionOutcome } from './types.js';
 
 export type SerializableFileExtractionOptions = Omit<FileExtractionOptions, 'signal'>;
 
@@ -19,7 +19,7 @@ export type WorkerRequest = ConvertRequest | ShutdownRequest;
 export interface WorkerReply {
   type: 'result';
   id: number;
-  result: FileExtractionResult;
+  result: FileExtractionOutcome;
   rssMB?: number | null;
 }
 

@@ -23,6 +23,7 @@ interface SavedSummary {
 
 type BadgeTone = 'ready' | 'info' | 'error';
 type FormView = { state: 'unset' | 'invalid' | 'settings'; problem?: string };
+type SavedIndexState = { indexed: true } | { indexed: false; indexMessage: string };
 type View =
   | { state: 'checking' }
   | FormView
@@ -31,7 +32,7 @@ type View =
   | { state: 'unsupported'; connection: ExtensionConnection }
   | { state: 'ready'; connection: ExtensionConnection; page: ActivePage; status: PageDocumentStatus }
   | { state: 'submitting'; connection: ExtensionConnection; page: ActivePage; status: PageDocumentStatus }
-  | { state: 'saved'; connection: ExtensionConnection; page: ActivePage; document: SavedSummary; indexed: boolean; indexMessage?: string; opening?: boolean; openError?: string }
+  | ({ state: 'saved'; connection: ExtensionConnection; page: ActivePage; document: SavedSummary; opening?: boolean; openError?: string } & SavedIndexState)
   | { state: 'existing'; connection: ExtensionConnection; page: ActivePage; document: SavedSummary; opening?: boolean; openError?: string }
   | { state: 'queued'; connection: ExtensionConnection; page: ActivePage; jobId: string }
   | { state: 'failed'; connection: ExtensionConnection; page: ActivePage; status: PageDocumentStatus; message: string };
@@ -176,7 +177,7 @@ function render(view: View): HTMLElement[] {
       return [
         header({ text: '已保存', tone: 'ready' }),
         pageCard(view.document.title, view.document.sourceUrl || view.page.url, view.document.status === 'draft'),
-        ...!view.indexed && view.indexMessage ? [element('p', {}, view.indexMessage)] : [],
+        ...!view.indexed ? [element('p', {}, view.indexMessage)] : [],
         ...view.openError ? [element('p', { className: 'popup-problem', attrs: { role: 'alert' } }, view.openError)] : [],
         actions(
           button('open', '在 App 開啟', () => void openInApp(view), { primary: true, disabled: Boolean(view.opening) }),

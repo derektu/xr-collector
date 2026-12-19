@@ -33,12 +33,12 @@ export function ConfirmApplySettings({ source, onCancel, onApplied }: {
 
   const count = others ? `其他 ${others.total} 個 ${source.kindLabel}${others.paused > 0 ? `（含 ${others.paused} 個已暫停）` : ''}` : null;
   return <dialog ref={showModalOnMount} className="confirm-dialog" aria-labelledby="confirm-apply-title" data-testid="confirm-apply-settings"
-    onCancel={(event) => { event.preventDefault(); onCancel(); }}>
+    onCancel={(event) => { event.preventDefault(); if (!busy) onCancel(); }}>
     <h2 id="confirm-apply-title">套用到所有 {source.kindLabel}？</h2>
     <p>{count ? `把這組收集設定套用到${count}？` : '正在讀取…'}</p>
     {shownFailure ? <p className="add-problem" role="alert">{shownFailure}</p> : null}
     <div className="dialog-actions">
-      <button type="button" className="button" onClick={onCancel}>取消</button>
+      <button type="button" className="button" disabled={busy} onClick={onCancel}>取消</button>
       <button type="button" className="button primary" disabled={busy || !others || others.total === 0} onClick={() => void apply()} data-testid="confirm-apply">
         {busy ? '套用中…' : '套用'}
       </button>

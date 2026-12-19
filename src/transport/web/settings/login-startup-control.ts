@@ -18,8 +18,7 @@ export class LoginStartupControl {
   private writing = false;
   private open = true;
 
-  constructor(private readonly port: LoginStartupPort, private readonly onChange: (state: LoginStartupState) => void,
-    private readonly onWritten: (enabled: boolean) => void = () => undefined) {}
+  constructor(private readonly port: LoginStartupPort, private readonly onChange: (state: LoginStartupState) => void) {}
 
   current(): LoginStartupState {
     return this.state;
@@ -47,18 +46,19 @@ export class LoginStartupControl {
     if (!this.writing) await this.refresh();
   }
 
-  async write(enabled: boolean): Promise<void> {
+  async write(enabled: boolean): Promise<boolean> {
     this.writing = true;
     this.set({ ...this.state, pending: true, error: null });
     try {
       const result = await this.requests.run((signal) => this.port.write(enabled, signal));
-      if (!result.current || !this.open) return;
+      if (!result.current || !this.open) return false;
       this.set({ ...this.state, status: result.value });
-      this.onWritten(enabled);
+      return true;
     } catch (caught) {
-      if (!this.open) return;
+      if (!this.open) return false;
       this.set({ ...this.state, error: caught instanceof Error ? caught.message : '無法更新登入自啟。' });
       await this.refresh({ keepError: true });
+      return false;
     } finally {
       this.writing = false;
       if (this.open) this.set({ ...this.state, pending: false });

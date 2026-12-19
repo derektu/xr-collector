@@ -1,6 +1,4 @@
-import { useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react';
-import { flushSync } from 'react-dom';
-import type { ExportFileChoice } from '../../../shared/api/desktop-types.js';
+import { useRef, useState, type ReactNode } from 'react';
 import type { ExportResult, ExportSuggestion, ImportMode, ImportPreview, ImportResult, TransferStatus } from '../../../shared/vault/vault-types.js';
 import { api } from '../api/api-client.js';
 import { ApiError } from '../api/api-error.js';
@@ -16,31 +14,43 @@ import {
 
 export const errorText = (error: unknown, fallback: string) => error instanceof Error && error.message ? error.message : fallback;
 
-type Open = { kind: 'export'; file?: ExportFileChoice } | { kind: 'import'; file?: string };
-
-export interface ChosenPathWork { start(): void }
+export function useDialogSignal(): { begin: () => AbortSignal; stop: () => void } {
+  const untilUnmount = useUnmountSignal();
+  const active = useRef<AbortController | null>(null);
+  return {
+    begin: () => {
+      active.current?.abort();
+      const controller = new AbortController();
+      active.current = controller;
+      return AbortSignal.any([controller.signal, untilUnmount()]);
+    },
+    stop: () => {
+      active.current?.abort();
+      active.current = null;
+    },
+  };
+}
 
 export function ExchangeActions({ onNotice }: { onNotice: (message: string) => void }) {
-  const [open, setOpen] = useState<Open | null>(null);
+  const exportFlow = useExportFlow();
+  const importFlow = useImportFlow(onNotice);
   const [problem, setProblem] = useState<string | null>(null);
-  const chosenPathWork = useRef<ChosenPathWork>(null);
   const desktop = window.xrCollectorDesktop;
 
-  function openWithFile(next: Open): void {
-    flushSync(() => setOpen(next));
-    chosenPathWork.current?.start();
-  }
-
-  async function choose(kind: Open['kind']): Promise<void> {
+  async function choose(kind: 'export' | 'import'): Promise<void> {
     setProblem(null);
-    if (!desktop) { setOpen({ kind }); return; }
+    if (!desktop) {
+      if (kind === 'export') exportFlow.openInput();
+      else importFlow.openInput();
+      return;
+    }
     try {
       if (kind === 'export') {
         const file = await desktop.chooseExportFile();
-        if (file) openWithFile({ kind, file });
+        if (file) void exportFlow.run(file.path, file.overwriteConfirmed, true);
       } else {
         const file = await desktop.chooseImportFile();
-        if (file) openWithFile({ kind, file });
+        if (file) void importFlow.compare(file);
       }
     } catch (error) {
       setProblem(`無法開啟檔案選擇視窗：${errorText(error, '請稍後再試。')}`);
@@ -53,9 +63,10 @@ export function ExchangeActions({ onNotice }: { onNotice: (message: string) => v
       <button type="button" className="button" onClick={() => void choose('export')} data-testid="vault-export">匯出…</button>
     </div>
     {problem ? <p className="add-problem" role="alert">{problem}</p> : null}
-    {open?.kind === 'export' ? <ExportDialog ref={chosenPathWork} file={open.file} onClose={() => setOpen(null)} /> : null}
-    {open?.kind === 'import' ? <ImportDialog ref={chosenPathWork} file={open.file}
-      onClose={(imported) => { setOpen(null); if (imported) onNotice('匯入完成。'); }} /> : null}
+    {exportFlow.state ? <ExportDialog state={exportFlow.state} onRun={exportFlow.run} onReveal={exportFlow.reveal}
+      onKeepExisting={exportFlow.keepExisting} onClose={exportFlow.close} /> : null}
+    {importFlow.state ? <ImportDialog state={importFlow.state} onCompare={importFlow.compare} onMode={importFlow.setMode}
+      onApply={importFlow.apply} onReveal={importFlow.reveal} onCancel={importFlow.cancel} onClose={importFlow.close} /> : null}
   </>;
 }
 
@@ -95,9 +106,13 @@ export function PathField({ label, value, onChange, testId, hint }: {
 
 type PathInput = { loaded: false } | { loaded: true; path: string };
 
-function useSuggestedPath(given: string | undefined, pick: (suggestion: ExportSuggestion) => string): [PathInput, (path: string) => void] {
+function useSuggestedPath(
+  given: string | undefined,
+  pick: (suggestion: ExportSuggestion) => string,
+  suggest = given === undefined,
+): [PathInput, (path: string) => void] {
   const [typed, setTyped] = useState<string | null>(null);
-  const suggestion = useRead(() => api.exportSuggestion(), [], { enabled: given === undefined });
+  const suggestion = useRead((signal) => api.exportSuggestion(signal), [], { enabled: suggest });
   const input: PathInput = typed !== null ? { loaded: true, path: typed }
     : given !== undefined ? { loaded: true, path: given }
       : suggestion.value ? { loaded: true, path: pick(suggestion.value) }
@@ -105,62 +120,103 @@ function useSuggestedPath(given: string | undefined, pick: (suggestion: ExportSu
   return [input, setTyped];
 }
 
-function ExportDialog({ file, onClose, ref }: { file: ExportFileChoice | undefined; onClose: () => void; ref: Ref<ChosenPathWork> }) {
-  const [target, setTarget] = useSuggestedPath(file?.path, (suggestion) => suggestion.path);
-  const [phase, setPhase] = useState<'input' | 'running' | 'exists' | 'done' | 'failed'>(file ? 'running' : 'input');
-  const [result, setResult] = useState<ExportResult | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
-  const progress = useTransferProgress(phase === 'running');
-  const chosen = useRef('');
+type ExportState =
+  | { phase: 'input'; failure: string | null }
+  | { phase: 'running'; path: string; fromDesktop: boolean }
+  | { phase: 'exists'; path: string; fromDesktop: boolean }
+  | { phase: 'done'; result: ExportResult; failure: string | null }
+  | { phase: 'failed'; failure: string };
+
+function useExportFlow() {
+  const [state, setState] = useState<ExportState | null>(null);
+  const signal = useDialogSignal();
   const desktop = window.xrCollectorDesktop;
 
-  async function reveal(): Promise<void> {
-    setFailure(null);
-    try { await desktop?.revealTransferFile(); } catch (error) { setFailure(errorText(error, '無法開啟資料夾。')); }
+  function openInput(): void {
+    signal.stop();
+    setState({ phase: 'input', failure: null });
   }
 
-  async function run(path: string, overwrite: boolean): Promise<void> {
-    chosen.current = path;
-    setPhase('running');
-    setFailure(null);
+  function close(): void {
+    signal.stop();
+    setState(null);
+  }
+
+  async function run(path: string, overwrite: boolean, fromDesktop: boolean): Promise<void> {
+    const currentSignal = signal.begin();
+    setState({ phase: 'running', path, fromDesktop });
     try {
       const status = await api.exportVault(path, overwrite);
-      setResult(status.result);
-      setPhase('done');
+      if (currentSignal.aborted) return;
+      setState({ phase: 'done', result: status.result, failure: null });
     } catch (error) {
-      if (error instanceof ApiError && error.code === 'file_exists') { setPhase('exists'); return; }
-      setFailure(errorText(error, '匯出失敗，請稍後再試。'));
-      setPhase(file ? 'failed' : 'input');
+      if (currentSignal.aborted) return;
+      if (error instanceof ApiError && error.code === 'file_exists') {
+        setState({ phase: 'exists', path, fromDesktop });
+        return;
+      }
+      const failure = errorText(error, '匯出失敗，請稍後再試。');
+      setState(fromDesktop ? { phase: 'failed', failure } : { phase: 'input', failure });
     }
   }
-  useImperativeHandle(ref, () => ({ start: () => { if (file) void run(file.path, file.overwriteConfirmed); } }));
 
-  return <Modal title="匯出知識庫" busy={phase === 'running'} onDismiss={onClose} testId="export-dialog">
-    {phase === 'input' && target.loaded ? <>
+  async function reveal(): Promise<void> {
+    setState((current) => (current?.phase === 'done' ? { ...current, failure: null } : current));
+    try {
+      await desktop?.revealTransferFile();
+    } catch (error) {
+      const failure = errorText(error, '無法開啟資料夾。');
+      setState((current) => (current?.phase === 'done' ? { ...current, failure } : current));
+    }
+  }
+
+  function keepExisting(): void {
+    if (state?.phase !== 'exists') return;
+    if (state.fromDesktop) close();
+    else setState({ phase: 'input', failure: null });
+  }
+
+  return { state, openInput, run, reveal, keepExisting, close };
+}
+
+function ExportDialog({ state, onRun, onReveal, onKeepExisting, onClose }: {
+  state: ExportState;
+  onRun: (path: string, overwrite: boolean, fromDesktop: boolean) => Promise<void>;
+  onReveal: () => Promise<void>;
+  onKeepExisting: () => void;
+  onClose: () => void;
+}) {
+  const [target, setTarget] = useSuggestedPath(undefined, (suggestion) => suggestion.path, state.phase === 'input');
+  const progress = useTransferProgress(state.phase === 'running');
+  const desktop = window.xrCollectorDesktop;
+  const failure = 'failure' in state ? state.failure : null;
+
+  return <Modal title="匯出知識庫" busy={state.phase === 'running'} onDismiss={onClose} testId="export-dialog">
+    {state.phase === 'input' && target.loaded ? <>
       <PathField label="匯出檔位置" value={target.path} onChange={setTarget} testId="export-path" hint="完整路徑，檔名以 .zip 結尾。" />
     </> : null}
-    {phase === 'running' ? <Progress progress={progress} fallback="處理中…" /> : null}
-    {phase === 'exists' ? <div data-testid="export-exists">
+    {state.phase === 'running' ? <Progress progress={progress} fallback="處理中…" /> : null}
+    {state.phase === 'exists' ? <div data-testid="export-exists">
       <p>已有同名檔案，要覆蓋嗎？</p>
-      <code className="setting-path">{chosen.current}</code>
+      <code className="setting-path">{state.path}</code>
     </div> : null}
-    {phase === 'done' && result ? <>
+    {state.phase === 'done' ? <>
       <p className="transfer-done" role="status">匯出完成。</p>
-      <code className="setting-path" data-testid="export-result-path">{result.exportPath}</code>
+      <code className="setting-path" data-testid="export-result-path">{state.result.exportPath}</code>
     </> : null}
     {failure ? <p className="add-problem" role="alert">{failure}</p> : null}
     <div className="dialog-actions">
-      {phase === 'input' ? <>
+      {state.phase === 'input' ? <>
         <button type="button" className="button" onClick={onClose}>取消</button>
         <button type="button" className="button primary" disabled={!target.loaded || !target.path.trim()}
-          onClick={() => { if (target.loaded) void run(target.path.trim(), false); }} data-testid="export-confirm">匯出</button>
+          onClick={() => { if (target.loaded) void onRun(target.path.trim(), false, false); }} data-testid="export-confirm">匯出</button>
       </> : null}
-      {phase === 'exists' ? <>
-        <button type="button" className="button" onClick={() => { if (file) onClose(); else setPhase('input'); }} data-testid="export-keep">取消</button>
-        <button type="button" className="button primary" onClick={() => void run(chosen.current, true)} data-testid="export-replace">覆蓋</button>
+      {state.phase === 'exists' ? <>
+        <button type="button" className="button" onClick={onKeepExisting} data-testid="export-keep">取消</button>
+        <button type="button" className="button primary" onClick={() => void onRun(state.path, true, state.fromDesktop)} data-testid="export-replace">覆蓋</button>
       </> : null}
-      {phase === 'done' && desktop ? <button type="button" className="button" onClick={() => void reveal()} data-testid="export-reveal">{revealLabel(desktop.platform)}</button> : null}
-      {phase === 'done' || phase === 'failed' ? <button type="button" className="button primary" onClick={onClose} data-testid="transfer-close">完成</button> : null}
+      {state.phase === 'done' && desktop ? <button type="button" className="button" onClick={() => void onReveal()} data-testid="export-reveal">{revealLabel(desktop.platform)}</button> : null}
+      {state.phase === 'done' || state.phase === 'failed' ? <button type="button" className="button primary" onClick={onClose} data-testid="transfer-close">完成</button> : null}
     </div>
   </Modal>;
 }
@@ -182,64 +238,104 @@ async function applyAndFollow(id: string, how: ImportMode, signal: AbortSignal):
   return importApplyOutcome(status);
 }
 
-type ImportPhase = 'input' | 'comparing' | 'preview' | 'applying' | 'done' | 'partial';
+type ImportState =
+  | { phase: 'input'; initialPath: string | undefined; failure: string | null }
+  | { phase: 'comparing'; sourcePath: string }
+  | { phase: 'preview'; sourcePath: string; preview: ImportPreview; mode: ImportMode }
+  | { phase: 'applying'; sourcePath: string }
+  | { phase: 'done'; result: ImportResult }
+  | { phase: 'partial'; backupPath: string; failure: string | null };
 
-function ImportDialog({ file, onClose, ref }: { file: string | undefined; onClose: (imported: boolean) => void; ref: Ref<ChosenPathWork> }) {
-  const [source, setSource] = useSuggestedPath(file, (suggestion) => `${suggestion.folder}/`);
-  const [phase, setPhase] = useState<ImportPhase>(file ? 'comparing' : 'input');
-  const [preview, setPreview] = useState<ImportPreview | null>(null);
-  const [mode, setMode] = useState<ImportMode>('merge');
-  const [result, setResult] = useState<ImportResult | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
-  const [backupPath, setBackupPath] = useState<string | null>(null);
-  const progress = useTransferProgress(phase === 'comparing' || phase === 'applying');
-  const untilUnmount = useUnmountSignal();
+function useImportFlow(onNotice: (message: string) => void) {
+  const [state, setState] = useState<ImportState | null>(null);
+  const signal = useDialogSignal();
   const desktop = window.xrCollectorDesktop;
 
+  function openInput(): void {
+    signal.stop();
+    setState({ phase: 'input', initialPath: undefined, failure: null });
+  }
+
+  function close(imported: boolean): void {
+    signal.stop();
+    setState(null);
+    if (imported) onNotice('匯入完成。');
+  }
+
   async function compare(path: string): Promise<void> {
-    setPhase('comparing');
-    setFailure(null);
+    const currentSignal = signal.begin();
+    setState({ phase: 'comparing', sourcePath: path });
     try {
       const next = await api.previewImport(path);
-      setPreview(next);
-      setMode('merge');
-      setPhase('preview');
+      if (currentSignal.aborted) return;
+      setState({ phase: 'preview', sourcePath: path, preview: next, mode: 'merge' });
     } catch (error) {
-      setFailure(errorText(error, '無法讀取這個匯出檔。'));
-      setPhase('input');
+      if (currentSignal.aborted) return;
+      setState({ phase: 'input', initialPath: path, failure: errorText(error, '無法讀取這個匯出檔。') });
     }
   }
-  useImperativeHandle(ref, () => ({ start: () => { if (file) void compare(file); } }));
 
-  function showFailedApply(failed: FailedApply): void {
-    setPreview(null);
-    if (failed.kind === 'partial') { setBackupPath(failed.backupPath); setPhase('partial'); return; }
-    setFailure(failed.kind === 'unchanged' ? `匯入失敗，知識庫未變更。${failed.reason}` : failed.reason);
-    setPhase('input');
+  function showFailedApply(failed: FailedApply, sourcePath: string): void {
+    if (failed.kind === 'partial') {
+      setState({ phase: 'partial', backupPath: failed.backupPath, failure: null });
+      return;
+    }
+    setState({
+      phase: 'input',
+      initialPath: sourcePath,
+      failure: failed.kind === 'unchanged' ? `匯入失敗，知識庫未變更。${failed.reason}` : failed.reason,
+    });
   }
 
   async function reveal(): Promise<void> {
-    setFailure(null);
-    try { await desktop?.revealTransferFile(); } catch (error) { setFailure(errorText(error, '無法開啟資料夾。')); }
+    setState((current) => (current?.phase === 'partial' ? { ...current, failure: null } : current));
+    try {
+      await desktop?.revealTransferFile();
+    } catch (error) {
+      const failure = errorText(error, '無法開啟資料夾。');
+      setState((current) => (current?.phase === 'partial' ? { ...current, failure } : current));
+    }
   }
 
-  async function apply(how: ImportMode): Promise<void> {
-    if (!preview) return;
-    const signal = untilUnmount();
-    setPhase('applying');
-    setFailure(null);
-    const applied = await applyAndFollow(preview.id, how, signal);
-    if (signal.aborted) return;
-    if (applied.kind !== 'imported') { showFailedApply(applied); return; }
-    setResult(applied.result);
-    setPhase('done');
+  async function apply(previewId: string, how: ImportMode): Promise<void> {
+    const sourcePath = state?.phase === 'preview' ? state.sourcePath : '';
+    const currentSignal = signal.begin();
+    setState({ phase: 'applying', sourcePath });
+    const applied = await applyAndFollow(previewId, how, currentSignal);
+    if (currentSignal.aborted) return;
+    if (applied.kind !== 'imported') { showFailedApply(applied, sourcePath); return; }
+    setState({ phase: 'done', result: applied.result });
+  }
+
+  function setMode(mode: ImportMode): void {
+    setState((current) => (current?.phase === 'preview' ? { ...current, mode } : current));
   }
 
   async function cancel(): Promise<void> {
-    if (preview) await api.cancelImport(preview.id).catch(() => undefined);
-    onClose(false);
+    if (state?.phase === 'preview') await api.cancelImport(state.preview.id).catch(() => undefined);
+    close(false);
   }
 
+  return { state, openInput, compare, setMode, apply, reveal, cancel, close };
+}
+
+function ImportDialog({ state, onCompare, onMode, onApply, onReveal, onCancel, onClose }: {
+  state: ImportState;
+  onCompare: (path: string) => Promise<void>;
+  onMode: (mode: ImportMode) => void;
+  onApply: (previewId: string, how: ImportMode) => Promise<void>;
+  onReveal: () => Promise<void>;
+  onCancel: () => Promise<void>;
+  onClose: (imported: boolean) => void;
+}) {
+  const initialPath = state.phase === 'input' ? state.initialPath : undefined;
+  const [source, setSource] = useSuggestedPath(initialPath, (suggestion) => `${suggestion.folder}/`, state.phase === 'input' && initialPath === undefined);
+  const progress = useTransferProgress(state.phase === 'comparing' || state.phase === 'applying');
+  const desktop = window.xrCollectorDesktop;
+
+  const failure = 'failure' in state ? state.failure : null;
+  const preview = state.phase === 'preview' ? state.preview : null;
+  const mode = state.phase === 'preview' ? state.mode : 'merge';
   const exported = preview ? sourceText(preview.package) : null;
   const header = preview ? <p className="merge-source" data-testid="import-source">
     <span>{preview.package.fileName}</span>{exported ? <span className="hint">・{exported}</span> : null}
@@ -247,64 +343,64 @@ function ImportDialog({ file, onClose, ref }: { file: string | undefined; onClos
   const mergeable = !!preview && hasChanges(preview.merge);
   const replaceable = !!preview && preview.localNewer > 0;
   const choosing = mergeable || mode === 'replace';
-  const chosen = preview ? preview[mode] : null;
 
-  return <Modal title="匯入" width="wide" busy={phase === 'comparing' || phase === 'applying'}
-    onDismiss={() => { if (phase === 'done') onClose(true); else if (phase === 'partial') onClose(false); else void cancel(); }} testId="import-dialog">
-    {phase === 'input' && source.loaded ? <>
+  return <Modal title="匯入" width="wide" busy={state.phase === 'comparing' || state.phase === 'applying'}
+    onDismiss={() => { if (state.phase === 'done') onClose(true); else if (state.phase === 'partial') onClose(false); else void onCancel(); }} testId="import-dialog">
+    {state.phase === 'input' && source.loaded ? <>
       <PathField label="匯出檔" value={source.path} onChange={setSource} testId="import-path" hint="完整路徑，例如另一台電腦匯出的 .zip 檔。" />
     </> : null}
-    {phase === 'comparing' ? <Progress progress={progress} fallback="正在比對…" /> : null}
-    {phase === 'preview' && preview && chosen && choosing ? <div data-testid="import-preview">
+    {state.phase === 'comparing' ? <Progress progress={progress} fallback="正在比對…" /> : null}
+    {state.phase === 'preview' && choosing ? <div data-testid="import-preview">
       {header}
       <p className="merge-counts" data-testid="import-counts"
-        data-documents-removed={chosen.documents.removed} data-subscriptions-removed={chosen.subscriptions.removed}>{changeText(chosen)}</p>
+        data-documents-removed={state.preview[state.mode].documents.removed}
+        data-subscriptions-removed={state.preview[state.mode].subscriptions.removed}>{changeText(state.preview[state.mode])}</p>
       <div className="import-options" role="radiogroup" aria-label="匯入方式">
-        <label className={mode === 'merge' ? 'import-option active' : 'import-option'} data-testid="import-mode-merge">
-          <input type="radio" name="import-mode" checked={mode === 'merge'} onChange={() => setMode('merge')} />
+        <label className={state.mode === 'merge' ? 'import-option active' : 'import-option'} data-testid="import-mode-merge">
+          <input type="radio" name="import-mode" checked={state.mode === 'merge'} onChange={() => onMode('merge')} />
           <div><strong>合併</strong></div>
         </label>
-        <label className={mode === 'replace' ? 'import-option active' : 'import-option'} data-testid="import-mode-replace">
-          <input type="radio" name="import-mode" checked={mode === 'replace'} onChange={() => setMode('replace')} />
+        <label className={state.mode === 'replace' ? 'import-option active' : 'import-option'} data-testid="import-mode-replace">
+          <input type="radio" name="import-mode" checked={state.mode === 'replace'} onChange={() => onMode('replace')} />
           <div><strong>完全取代</strong></div>
         </label>
       </div>
     </div> : null}
-    {phase === 'preview' && preview && !choosing ? <div data-testid="import-nothing">
+    {state.phase === 'preview' && !choosing ? <div data-testid="import-nothing">
       {header}
       <p>沒有需要匯入的內容</p>
-      {preview.localNewer ? <p className="hint" data-testid="import-local-newer">{localNewerText(preview.localNewer)}</p> : null}
+      {state.preview.localNewer ? <p className="hint" data-testid="import-local-newer">{localNewerText(state.preview.localNewer)}</p> : null}
     </div> : null}
-    {phase === 'applying' ? <Progress progress={progress} fallback="正在匯入…" /> : null}
-    {phase === 'done' && result ? <div data-testid="import-done">
+    {state.phase === 'applying' ? <Progress progress={progress} fallback="正在匯入…" /> : null}
+    {state.phase === 'done' ? <div data-testid="import-done">
       <p className="transfer-done" role="status">匯入完成。</p>
-      <p className="merge-counts">{changeText(result.imported)}</p>
+      <p className="merge-counts">{changeText(state.result.imported)}</p>
     </div> : null}
-    {phase === 'partial' && backupPath ? <div data-testid="import-partial">
+    {state.phase === 'partial' ? <div data-testid="import-partial">
       <p className="add-problem" role="alert">匯入未完成，部分內容已更新。用匯入前的備份以「完全取代」匯入即可還原。</p>
-      <code className="setting-path" data-testid="import-backup-path">{backupPath}</code>
+      <code className="setting-path" data-testid="import-backup-path">{state.backupPath}</code>
     </div> : null}
     {failure ? <p className="add-problem" role="alert">{failure}</p> : null}
     <div className="dialog-actions">
-      {phase === 'input' ? <>
+      {state.phase === 'input' ? <>
         <button type="button" className="button" onClick={() => onClose(false)}>取消</button>
         <button type="button" className="button primary" disabled={!source.loaded || !source.path.trim()}
-          onClick={() => { if (source.loaded) void compare(source.path.trim()); }} data-testid="import-compare">比對</button>
+          onClick={() => { if (source.loaded) void onCompare(source.path.trim()); }} data-testid="import-compare">比對</button>
       </> : null}
-      {phase === 'preview' && !choosing ? <>
-        {replaceable ? <button type="button" className="button" onClick={() => setMode('replace')}
+      {state.phase === 'preview' && !choosing ? <>
+        {replaceable ? <button type="button" className="button" onClick={() => onMode('replace')}
           data-testid="import-replace-instead">完全取代…</button> : null}
-        <button type="button" className="button primary" onClick={() => void cancel()} data-testid="import-close">完成</button>
+        <button type="button" className="button primary" onClick={() => void onCancel()} data-testid="import-close">完成</button>
       </> : null}
-      {phase === 'preview' && choosing ? <>
-        <button type="button" className="button" onClick={() => void cancel()} data-testid="import-cancel">取消</button>
-        {mode === 'merge'
-          ? <button type="button" className="button primary" onClick={() => void apply('merge')} data-testid="import-confirm">匯入</button>
-          : <button type="button" className="button danger" onClick={() => void apply('replace')} data-testid="import-replace">取代</button>}
+      {state.phase === 'preview' && choosing ? <>
+        <button type="button" className="button" onClick={() => void onCancel()} data-testid="import-cancel">取消</button>
+        {state.mode === 'merge'
+          ? <button type="button" className="button primary" onClick={() => void onApply(state.preview.id, 'merge')} data-testid="import-confirm">匯入</button>
+          : <button type="button" className="button danger" onClick={() => void onApply(state.preview.id, 'replace')} data-testid="import-replace">取代</button>}
       </> : null}
-      {phase === 'done' ? <button type="button" className="button primary" onClick={() => onClose(true)} data-testid="transfer-close">完成</button> : null}
-      {phase === 'partial' ? <>
-        {desktop ? <button type="button" className="button" onClick={() => void reveal()} data-testid="import-backup-reveal">顯示位置</button> : null}
+      {state.phase === 'done' ? <button type="button" className="button primary" onClick={() => onClose(true)} data-testid="transfer-close">完成</button> : null}
+      {state.phase === 'partial' ? <>
+        {desktop ? <button type="button" className="button" onClick={() => void onReveal()} data-testid="import-backup-reveal">顯示位置</button> : null}
         <button type="button" className="button primary" onClick={() => onClose(false)} data-testid="transfer-close">完成</button>
       </> : null}
     </div>

@@ -241,6 +241,12 @@ export const API_ROUTES = {
 export type ApiRouteName = keyof typeof API_ROUTES;
 
 /** The path of `route` with each `:name` replaced by its encoded value in `params`. */
-export function routePath<Path extends string>(route: { path: Path }, params: Record<PathParams<Path>, string>): string {
-  return route.path.replace(/:(\w+)/gu, (_match, name: string) => encodeURIComponent((params as Record<string, string>)[name]!));
+export function routePath<Path extends string>(
+  route: { path: Path },
+  params: string extends Path ? Record<string, string> : Record<PathParams<Path>, string>,
+): string {
+  return route.path.replace(/:(\w+)/gu, (match, name: string) => {
+    const value = (params as Record<string, string>)[name];
+    return value === undefined ? match : encodeURIComponent(value);
+  });
 }

@@ -14,7 +14,7 @@ export function useCollectionStatus(enabled: boolean, onActive: (active: JobView
   const [status, setStatus] = useState<CollectionStatus>({ active: null, schedule: null });
   const tick = useChanges(['activeJobs', 'schedule']);
 
-  useChangeRead(tick, [], (signal) => Promise.all([api.listJobs({ state: 'active', limit: 100 }, signal), api.getSchedule()]), (outcome) => {
+  useChangeRead(tick, [], (signal) => Promise.all([api.listJobs({ state: 'active', limit: 100 }, signal), api.getSchedule(signal)]), (outcome) => {
     if (!('value' in outcome)) return;
     const active = activeJobs(outcome.value[0].jobs);
     setStatus({ active, schedule: outcome.value[1] });

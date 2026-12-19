@@ -18,6 +18,7 @@ import {
   runWithConcurrency,
   UPLOAD_CONCURRENCY,
   type FileEntry,
+  type FileEntryBase,
 } from './add-file.js';
 
 type Phase = 'empty' | 'selected' | 'processing' | 'done';
@@ -84,8 +85,12 @@ export function AddFile({ onClose, onOpenDocument }: {
     onClose();
   }
 
-  function updateEntry(id: number, patch: Partial<FileEntry>): void {
-    setEntries((previous) => previous.map((entry) => (entry.id === id ? { ...entry, ...patch } : entry)));
+  function transitionEntry(id: number, next: (base: FileEntryBase) => FileEntry): void {
+    setEntries((previous) => previous.map((entry) => (
+      entry.id === id
+        ? next({ id: entry.id, file: entry.file, name: entry.name, ext: entry.ext, sizeLabel: entry.sizeLabel })
+        : entry
+    )));
   }
 
   async function startImport(): Promise<void> {
@@ -93,7 +98,7 @@ export function AddFile({ onClose, onOpenDocument }: {
     if (valid.length === 0 || phase === 'processing') return;
 
     rememberDocumentStatus('collect', saveStatus);
-    const queued: FileEntry[] = valid.map((entry) => ({ ...entry, status: 'queued' }));
+    const queued: FileEntry[] = valid.map(({ id, file, name, ext, sizeLabel }) => ({ id, file, name, ext, sizeLabel, status: 'queued' }));
     setEntries(queued);
     setPhase('processing');
 
@@ -104,23 +109,25 @@ export function AddFile({ onClose, onOpenDocument }: {
 
     await runWithConcurrency(queued, UPLOAD_CONCURRENCY, async (entry) => {
       if (signal.aborted) return;
-      updateEntry(entry.id, { status: 'running' });
+      transitionEntry(entry.id, (base) => ({ ...base, status: 'running' }));
       try {
         const result = await api.uploadFile(entry.file, saveStatus, signal);
         if (signal.aborted) return;
-        updateEntry(entry.id, {
+        transitionEntry(entry.id, (base) => ({
+          ...base,
           status: result.outcome === 'created' ? 'created' : 'existing',
           documentId: result.document.id,
-        });
+        }));
       } catch (error) {
         if (signal.aborted) return;
         const code = error instanceof ApiError ? error.code : 'extraction_failed';
         const reason = error instanceof Error ? error.message : '檔案擷取失敗。';
-        updateEntry(entry.id, {
+        transitionEntry(entry.id, (base) => ({
+          ...base,
           status: 'failed',
           errorLabel: fileFailureLabel(code, config.failureLabels),
           errorReason: reason,
-        });
+        }));
       }
     }, signal);
 
@@ -170,7 +177,7 @@ export function AddFile({ onClose, onOpenDocument }: {
             <span className="file-name" title={entry.name}>{entry.name}</span>
             <span className="file-sub">
               <span>{entry.sizeLabel}</span>
-              {entry.errorReason ? <><span>·</span><span className="file-reason" title={entry.errorReason}>{entry.errorReason}</span></> : null}
+              {entry.status === 'failed' ? <><span>·</span><span className="file-reason" title={entry.errorReason}>{entry.errorReason}</span></> : null}
             </span>
           </div>
           <div className="file-right">
@@ -182,13 +189,13 @@ export function AddFile({ onClose, onOpenDocument }: {
             {entry.status === 'running' ? <span className="status-chip collecting"><span className="spinner" aria-hidden="true" />擷取中</span> : null}
             {entry.status === 'created' ? <>
               <span className="status-chip tracking">已加入</span>
-              {entry.documentId ? <button type="button" className="inline-link" onClick={() => onOpenDocument(entry.documentId!)} data-testid="add-file-open">開啟</button> : null}
+              <button type="button" className="inline-link" onClick={() => onOpenDocument(entry.documentId)} data-testid="add-file-open">開啟</button>
             </> : null}
             {entry.status === 'existing' ? <>
               <span className="status-chip">已存在</span>
-              {entry.documentId ? <button type="button" className="inline-link" onClick={() => onOpenDocument(entry.documentId!)} data-testid="add-file-open">開啟</button> : null}
+              <button type="button" className="inline-link" onClick={() => onOpenDocument(entry.documentId)} data-testid="add-file-open">開啟</button>
             </> : null}
-            {entry.status === 'failed' ? <span className="status-chip error" title={entry.errorReason ?? undefined}>{entry.errorLabel}</span> : null}
+            {entry.status === 'failed' ? <span className="status-chip error" title={entry.errorReason}>{entry.errorLabel}</span> : null}
           </div>
         </li>)}
       </ul> : null}

@@ -1,6 +1,6 @@
 import type { BuildInfo, DeviceUpdateStatus } from '../../../shared/api/update-types.js';
 import type { ActivityPage, ActivitySummaryPage, ActivityGroupPage, ActivityQuery } from '../../../shared/activity/activity-types.js';
-import type { JobOverview, JobSummary, JobPage, JobSubmission, JobView } from '../../../shared/jobs/job-types.js';
+import type { JobOverview, JobPage, JobSubmission, JobView } from '../../../shared/jobs/job-types.js';
 import type {
   DocumentContentEdit,
   NewNote,
@@ -45,7 +45,8 @@ import type {
   AgentPortSetting,
 } from '../../../shared/api/device-types.js';
 import {
-  API_ROUTES, routePath,
+  API_ROUTES,
+  routePath,
   type ActivityParameters, type ApiRoute, type BodyOf, type FileSubmissionResponse, type PathParams, type QueryOf, type ResponseOf, type SubscriptionKey,
 } from '../../../shared/api/api-routes.js';
 import type { PageLogEntry } from '../../../shared/log/log-types.js';
@@ -92,7 +93,7 @@ function call<Route extends ApiRoute<unknown, unknown, unknown> & { path: string
   const given = (input ?? {}) as { signal?: AbortSignal; params?: Record<string, string>; body?: unknown; query?: Record<string, unknown> };
   const parameters = new URLSearchParams();
   for (const [key, value] of Object.entries(given.query ?? {})) if (value !== undefined) parameters.set(key, String(value));
-  const path = given.params ? routePath(route, given.params as never) : route.path;
+  const path = given.params ? routePath(route, given.params) : route.path;
   return request(parameters.size > 0 ? `${path}?${parameters.toString()}` : path, {
     method: route.method,
     ...(given.body !== undefined ? { body: JSON.stringify(given.body) } : {}),
@@ -151,8 +152,8 @@ export const api = {
     return (await call(API_ROUTES.describePackage, { body: { path } })).package;
   },
 
-  async getAgentConnectionStatus(): Promise<AgentConnectionStatus> {
-    return (await call(API_ROUTES.agent)).agent;
+  async getAgentConnectionStatus(signal?: AbortSignal): Promise<AgentConnectionStatus> {
+    return (await call(API_ROUTES.agent, { signal })).agent;
   },
   async agentConnection(): Promise<AgentConnection> {
     return (await call(API_ROUTES.agentConnection)).connection;
@@ -168,8 +169,8 @@ export const api = {
     if (!response.ok) throw await apiError(response);
     return response.blob();
   },
-  async extensionStatus(): Promise<ExtensionStatus> {
-    return (await call(API_ROUTES.extension)).extension;
+  async extensionStatus(signal?: AbortSignal): Promise<ExtensionStatus> {
+    return (await call(API_ROUTES.extension, { signal })).extension;
   },
   async extensionConnection(): Promise<ExtensionConnection> {
     return (await call(API_ROUTES.extensionConnection)).connection;
@@ -177,8 +178,8 @@ export const api = {
   async resetExtensionKey(): Promise<ExtensionStatus> {
     return (await call(API_ROUTES.resetExtensionKey)).extension;
   },
-  async getSchedule(): Promise<CollectionScheduleView> {
-    return (await call(API_ROUTES.schedule)).schedule;
+  async getSchedule(signal?: AbortSignal): Promise<CollectionScheduleView> {
+    return (await call(API_ROUTES.schedule, { signal })).schedule;
   },
 
   async setAutoCollection(enabled: boolean): Promise<CollectionScheduleView> {
@@ -217,10 +218,6 @@ export const api = {
     return (await call(API_ROUTES.job, { params: { id }, signal })).job;
   },
 
-  async jobSummary(since: string, signal?: AbortSignal): Promise<JobSummary> {
-    return (await call(API_ROUTES.jobSummary, { query: { since }, signal })).summary;
-  },
-
   retryJob(id: string): Promise<JobSubmission> {
     return call(API_ROUTES.retryJob, { params: { id } });
   },
@@ -241,10 +238,12 @@ export const api = {
     return pageOfView(await call(API_ROUTES.activity, { query: { ...activityParameters(query), view: 'summary' }, signal }), 'summary');
   },
 
-  activityGroup(groupId: string, query: { limit?: number; cursor?: string; severity?: ActivityQuery['severity'] } = {}): Promise<ActivityGroupPage> {
-    return call(API_ROUTES.activityGroup, { params: { groupId }, query: {
-      limit: query.limit || undefined, cursor: query.cursor || undefined, severity: query.severity?.join(','),
-    } });
+  activityGroup(groupId: string, query: { limit?: number; cursor?: string; severity?: ActivityQuery['severity'] } = {}, signal?: AbortSignal): Promise<ActivityGroupPage> {
+    return call(API_ROUTES.activityGroup, {
+      params: { groupId },
+      query: { limit: query.limit || undefined, cursor: query.cursor || undefined, severity: query.severity?.join(',') },
+      signal,
+    });
   },
 
   listDocuments(query: DocumentFilter & { offset: number; limit: number }, signal?: AbortSignal): Promise<DocumentPage> {
@@ -324,8 +323,8 @@ export const api = {
     }, signal });
   },
 
-  async sourceTypes(): Promise<SourceTypeInfo[]> {
-    return (await call(API_ROUTES.sourceTypes)).sourceTypes;
+  async sourceTypes(signal?: AbortSignal): Promise<SourceTypeInfo[]> {
+    return (await call(API_ROUTES.sourceTypes, { signal })).sourceTypes;
   },
 
   async recognizeUrl(url: string, intent: RecognitionIntent, signal?: AbortSignal): Promise<UrlRecognition> {
@@ -356,8 +355,8 @@ export const api = {
     return call(API_ROUTES.vaultStatus, { signal });
   },
 
-  exportSuggestion(): Promise<ExportSuggestion> {
-    return call(API_ROUTES.exportSuggestion);
+  exportSuggestion(signal?: AbortSignal): Promise<ExportSuggestion> {
+    return call(API_ROUTES.exportSuggestion, { signal });
   },
 
   exportVault(path: string, overwrite: boolean): Promise<ExportCompletedStatus> {
