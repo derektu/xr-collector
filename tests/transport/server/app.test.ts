@@ -500,17 +500,40 @@ describe('HTTP app', () => {
     const app = await createHttpApp({ sources: PRODUCT_SOURCES, documents, jobs });
     const empty = await app.inject({ method: 'POST', url: '/api/items', payload: {} });
     const channelAsVideo = await app.inject({ method: 'POST', url: '/api/items', payload: { url: '@channel' } });
-    const badState = await app.inject({ method: 'GET', url: '/api/jobs?state=done' });
     const missing = await app.inject({ method: 'GET', url: '/api/jobs/unknown' });
 
     expect(empty.statusCode).toBe(400);
     expect(empty.json().error.code).toBe('invalid_request');
     expect(channelAsVideo.json().error.code).toBe('invalid_url');
-    expect(badState.statusCode).toBe(400);
+    for (const query of ['state=done', 'cursor=', 'cursor=a&cursor=b', 'state=all&offset=1&offset=2']) {
+      const response = await app.inject({ method: 'GET', url: `/api/jobs?${query}` });
+      expect([response.statusCode, response.json().error.code], query).toEqual([400, 'invalid_request']);
+    }
     expect(missing.statusCode).toBe(404);
     expect(missing.json().error.code).toBe('job_not_found');
     expect(jobs.list().jobs).toEqual([]);
     await app.close();
+  });
+
+  it('omits document and page routes when their required services are absent, while keeping search routes available', async () => {
+    const { documents, jobs } = makeServices();
+    const withoutDocuments = await createHttpApp({ sources: PRODUCT_SOURCES, jobs });
+    const withoutJobs = await createHttpApp({ sources: PRODUCT_SOURCES, documents });
+    try {
+      expect((await withoutDocuments.inject({ method: 'GET', url: '/api/search/status' })).statusCode).toBe(200);
+      for (const response of [
+        await withoutDocuments.inject({ method: 'GET', url: '/api/documents' }),
+        await withoutDocuments.inject({ method: 'GET', url: '/api/trash' }),
+        await withoutDocuments.inject({ method: 'POST', url: '/api/pages', payload: { url: 'https://example.com/a', html: '<p>x</p>' } }),
+        await withoutJobs.inject({ method: 'POST', url: '/api/pages', payload: { url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', html: '<p>x</p>' } }),
+      ]) {
+        expect([response.statusCode, response.json().error.code]).toEqual([404, 'not_found']);
+      }
+    } finally {
+      await withoutDocuments.close();
+      await withoutJobs.close();
+      await jobs.close();
+    }
   });
 });
 

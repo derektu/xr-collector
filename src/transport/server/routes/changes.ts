@@ -65,10 +65,7 @@ export function registerChangeRoutes(app: FastifyInstance, changes: ChangeFeed, 
 
   serve(app, API_ROUTES.changes, async (request: FastifyRequest<{ Querystring: Record<string, unknown> }>, reply) => {
     const query = request.query;
-    const wait = query.wait === undefined ? 0 : Number(query.wait);
-    if (!Number.isInteger(wait) || wait < 0 || wait > MAX_WAIT_SECONDS) {
-      throw new CollectorError('invalid_request', `wait 必須是 0 到 ${MAX_WAIT_SECONDS} 的整數秒數。`);
-    }
+    const wait = waitSeconds(query.wait);
     const kinds = list(query.kind);
     if (kinds?.some((kind) => !isChangeKind(kind))) {
       throw new CollectorError('invalid_request', `kind 只能是 ${CHANGE_KINDS.join('、')}。`);
@@ -104,6 +101,18 @@ export function registerChangeRoutes(app: FastifyInstance, changes: ChangeFeed, 
       cancelTimer = timers.after(wait * 1000, finish);
     });
   });
+}
+
+function waitSeconds(value: unknown): number {
+  if (value === undefined) return 0;
+  if (typeof value !== 'string' || !/^\d+$/u.test(value)) {
+    throw new CollectorError('invalid_request', `wait 必須是 0 到 ${MAX_WAIT_SECONDS} 的整數秒數。`);
+  }
+  const seconds = Number(value);
+  if (seconds > MAX_WAIT_SECONDS) {
+    throw new CollectorError('invalid_request', `wait 必須是 0 到 ${MAX_WAIT_SECONDS} 的整數秒數。`);
+  }
+  return seconds;
 }
 
 function list(value: unknown): string[] | null {

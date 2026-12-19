@@ -343,8 +343,9 @@ async function submitCurrentPage(connection: ExtensionConnection, page: ActivePa
         connection,
         page,
         document: result.data.document,
-        indexed: result.data.indexed,
-        ...(result.data.indexMessage ? { indexMessage: result.data.indexMessage } : {}),
+        ...(result.data.indexed
+          ? { indexed: true }
+          : { indexed: false, indexMessage: result.data.indexMessage }),
       });
   }
 }

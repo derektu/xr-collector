@@ -23,7 +23,7 @@ import { registerActivityRoutes } from './routes/activity.js';
 import { registerAgentRoutes } from './routes/agent.js';
 import { registerChangeRoutes } from './routes/changes.js';
 import { registerDeviceRoutes } from './routes/device.js';
-import { registerDocumentRoutes } from './routes/documents.js';
+import { registerDocumentRoutes, registerSearchRoutes } from './routes/documents.js';
 import { registerExtensionRoutes } from './routes/extension.js';
 import { registerFileRoutes } from './routes/files.js';
 import { isApiRequest } from './api-route.js';
@@ -33,15 +33,11 @@ import { registerLogRoutes, registerPageLogRoute } from './routes/logs.js';
 import { networkGuard, type ConnectivityAccess } from './routes/network.js';
 import { registerPageRoutes } from './routes/pages.js';
 import { registerScheduleRoutes, type ScheduleManagement } from './routes/schedule.js';
-import { registerSubscriptionRoutes, type SubscriptionRegistry, type SubscriptionServiceView } from './routes/subscriptions.js';
+import { registerSubscriptionRoutes, type SubscriptionRegistry } from './routes/subscriptions.js';
 import { registerVaultSetupRoutes } from './routes/vault-setup.js';
 import { registerVaultTransferRoutes } from './routes/vault-transfer.js';
 
 export type AgentCaller = 'agent' | 'extension';
-
-export type {
-  ActivityAccess, CollectionJobs, ConnectivityAccess, NotificationAccess, ScheduleManagement, SubscriptionRegistry, SubscriptionServiceView, VaultSetup,
-};
 
 export interface HttpAppOptions {
   sources: SourceRegistry;
@@ -141,14 +137,20 @@ export async function createHttpApp(options: HttpAppOptions): Promise<FastifyIns
   if (options.transfer) {
     const transfer = options.transfer;
     const writes = new WeakMap<object, () => void>();
+    const release = (request: object): void => {
+      const leave = writes.get(request);
+      if (!leave) return;
+      writes.delete(request);
+      leave();
+    };
     app.addHook('preHandler', async (request) => {
       if (!isApiRequest(request) || request.routeOptions.config.vaultAccess) return;
       if (['GET', 'HEAD', 'OPTIONS'].includes(request.method)) return;
       writes.set(request, transfer.enterWrite());
     });
-    app.addHook('onResponse', async (request) => { writes.get(request)?.(); });
-    app.addHook('onSend', async (request, _reply, payload) => { writes.get(request)?.(); return payload; });
-    app.addHook('onError', async (request) => { writes.get(request)?.(); });
+    app.addHook('onResponse', async (request) => { release(request); });
+    app.addHook('onSend', async (request, _reply, payload) => { release(request); return payload; });
+    app.addHook('onError', async (request) => { release(request); });
     registerVaultTransferRoutes(app, transfer);
   }
 
@@ -195,14 +197,20 @@ export async function createHttpApp(options: HttpAppOptions): Promise<FastifyIns
   if (options.extensionConnection) registerExtensionRoutes(app, options.extensionConnection, buildInfo, options.notReady, options.vaultSetup);
   if (options.log) registerLogRoutes(app, options.log);
   if (options.pageLog) registerPageLogRoute(app, options.pageLog);
-  registerDocumentRoutes(app, {
+  registerSearchRoutes(app, {
     sources: options.sources,
-    ...(options.subscriptions ? { subscriptions: options.subscriptions } : {}),
     ...(options.documents ? { documents: options.documents } : {}),
     ...(options.search ? { search: options.search } : {}),
-    ...(options.openDocument ? { openDocument: options.openDocument } : {}),
-    ...(options.uiUrl ? { uiUrl: options.uiUrl } : {}),
   });
+  if (options.documents) {
+    registerDocumentRoutes(app, {
+      sources: options.sources,
+      documents: options.documents,
+      ...(options.subscriptions ? { subscriptions: options.subscriptions } : {}),
+      ...(options.openDocument ? { openDocument: options.openDocument } : {}),
+      ...(options.uiUrl ? { uiUrl: options.uiUrl } : {}),
+    });
+  }
   const recognizers = sourceTypeDeclarations(options.sources);
   if (options.jobs) {
     registerJobRoutes(app, {
@@ -213,11 +221,12 @@ export async function createHttpApp(options: HttpAppOptions): Promise<FastifyIns
       ...(options.subscriptions ? { subscriptions: options.subscriptions } : {}),
     });
   }
-  if (options.jobs || options.documents) {
+  if (options.documents && options.jobs) {
     registerPageRoutes(app, {
-      recognizers, network,
-      ...(options.documents ? { documents: options.documents } : {}),
-      ...(options.jobs ? { jobs: options.jobs } : {}),
+      recognizers,
+      network,
+      documents: options.documents,
+      jobs: options.jobs,
       ...(options.providedHtml ? { providedHtml: options.providedHtml } : {}),
     });
   }

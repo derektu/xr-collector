@@ -196,13 +196,10 @@ export class DocumentService implements DocumentCollector {
       const deletedAt = this.vault.now().toISOString();
       await this.vault.trash.put(id, deletedAt);
       const event = subjectOf(document);
-      let indexed = true;
-      let indexMessage: string | undefined;
-      if (!this.search?.remove) {
-        indexed = false;
-        indexMessage = '搜尋服務尚未啟用；下次啟動搜尋時會排除這份文件。';
-      } else {
-        void this.search.remove(id).catch((error: unknown) => {
+      const deleted = { id, sourceType: document.sourceType, sourceId: document.sourceId, title: document.title, deletedAt };
+      const remove = this.search?.remove?.bind(this.search);
+      if (remove) {
+        void remove(id).catch((error: unknown) => {
           this.options.log.write({ level: 'error', source: 'vault', message: 'Search index removal failed', error });
           this.options.recordEvent?.({
             eventType: 'document.index_remove_failed', ...event,
@@ -212,11 +209,9 @@ export class DocumentService implements DocumentCollector {
       }
       this.noted(id);
       this.options.recordEvent?.({ eventType: 'document.deleted', message: `已刪除「${document.title}」。`, ...event });
-      return {
-        deleted: { id, sourceType: document.sourceType, sourceId: document.sourceId, title: document.title, deletedAt },
-        indexed,
-        ...(indexMessage ? { indexMessage } : {}),
-      };
+      return remove
+        ? { deleted, indexed: true }
+        : { deleted, indexed: false, indexMessage: '搜尋服務尚未啟用；下次啟動搜尋時會排除這份文件。' };
     });
   }
 

@@ -20,29 +20,22 @@ export type DocumentServiceView = Pick<
   readonly trash: DocumentTrashView;
 };
 
+export interface SearchRouteOptions {
+  sources: SourceRegistry;
+  documents?: Pick<DocumentServiceView, 'count' | 'rescan'>;
+  search?: TranscriptSearch;
+}
+
 export interface DocumentRouteOptions {
   sources: SourceRegistry;
-  documents?: DocumentServiceView;
-  search?: TranscriptSearch;
+  documents: DocumentServiceView;
   subscriptions?: SubscriptionRegistry;
   openDocument?: (documentId: string) => void;
   uiUrl?: () => string | null;
 }
 
-export function registerDocumentRoutes(app: FastifyInstance, options: DocumentRouteOptions): void {
-  const { sources, subscriptions } = options;
-  serve(app, API_ROUTES.documents, async (request: FastifyRequest<{ Querystring: Record<string, unknown> }>) => {
-    const query = singleValues(request.query);
-    return options.documents!.listDocuments(documentFilter(sources, query), pagination(query));
-  });
-
-  serve(app, API_ROUTES.documentSources, async () => {
-    const byType: Record<string, TypeSubscriptions> = {};
-    for (const collection of subscriptions?.all() ?? []) {
-      byType[collection.type] = { subscriptions: await collection.list(), removals: await collection.listRemovals() };
-    }
-    return { sources: documentSources(sources, await options.documents!.publishers(), byType) };
-  });
+export function registerSearchRoutes(app: FastifyInstance, options: SearchRouteOptions): void {
+  const { sources } = options;
 
   serve(app, API_ROUTES.search, async (request: FastifyRequest<{ Querystring: Record<string, unknown> }>) => {
     if (!options.search) {
@@ -97,25 +90,41 @@ export function registerDocumentRoutes(app: FastifyInstance, options: DocumentRo
     await options.search.rebuild();
     return { status: await searchStatus() };
   });
+}
+
+export function registerDocumentRoutes(app: FastifyInstance, options: DocumentRouteOptions): void {
+  const { sources, documents, subscriptions } = options;
+  serve(app, API_ROUTES.documents, async (request: FastifyRequest<{ Querystring: Record<string, unknown> }>) => {
+    const query = singleValues(request.query);
+    return documents.listDocuments(documentFilter(sources, query), pagination(query));
+  });
+
+  serve(app, API_ROUTES.documentSources, async () => {
+    const byType: Record<string, TypeSubscriptions> = {};
+    for (const collection of subscriptions?.all() ?? []) {
+      byType[collection.type] = { subscriptions: await collection.list(), removals: await collection.listRemovals() };
+    }
+    return { sources: documentSources(sources, await documents.publishers(), byType) };
+  });
 
   serve(app, API_ROUTES.createNote, async (request: FastifyRequest<{ Body: unknown }>) => ({
-    document: await options.documents!.createNote(requestedNote(request.body)),
+    document: await documents.createNote(requestedNote(request.body)),
   }));
 
   serve(app, API_ROUTES.document, async (request: FastifyRequest<{ Params: { id: string } }>) => ({
-    document: await options.documents!.read(request.params.id),
+    document: await documents.read(request.params.id),
   }));
 
   serve(app, API_ROUTES.updateDocument, async (request: FastifyRequest<{ Params: { id: string }; Body: unknown }>) => ({
-    document: await options.documents!.updateContent(request.params.id, requestedContentEdit(request.body)),
+    document: await documents.updateContent(request.params.id, requestedContentEdit(request.body)),
   }));
 
   serve(app, API_ROUTES.setDocumentStatus, async (request: FastifyRequest<{ Params: { id: string }; Body: { status?: unknown } | null }>) => ({
-    document: await options.documents!.setStatus(request.params.id, requestedStatus(request.body?.status)),
+    document: await documents.setStatus(request.params.id, requestedStatus(request.body?.status)),
   }));
 
   serve(app, API_ROUTES.openDocument, async (request: FastifyRequest<{ Params: { id: string } }>) => {
-    const document = await options.documents!.read(request.params.id);
+    const document = await documents.read(request.params.id);
     if (options.openDocument) {
       options.openDocument(document.id);
       return { mode: 'app' as const, documentId: document.id };
@@ -125,31 +134,31 @@ export function registerDocumentRoutes(app: FastifyInstance, options: DocumentRo
   });
 
   serve(app, API_ROUTES.deleteDocument, async (request: FastifyRequest<{ Params: { id: string } }>) =>
-    options.documents!.delete(request.params.id));
+    documents.delete(request.params.id));
 
-  serve(app, API_ROUTES.trash, async () => ({ documents: await options.documents!.trash.list() }));
+  serve(app, API_ROUTES.trash, async () => ({ documents: await documents.trash.list() }));
 
   serve(app, API_ROUTES.trashedDocument, async (request: FastifyRequest<{ Params: { id: string } }>) => ({
-    document: await options.documents!.trash.read(request.params.id),
+    document: await documents.trash.read(request.params.id),
   }));
 
   serve(app, API_ROUTES.restoreDocument, async (request: FastifyRequest<{ Params: { id: string } }>) => ({
-    document: await options.documents!.trash.restore(request.params.id),
+    document: await documents.trash.restore(request.params.id),
   }));
 
   serve(app, API_ROUTES.purgeDocument, async (request: FastifyRequest<{ Params: { id: string } }>) =>
-    options.documents!.trash.purge(request.params.id));
+    documents.trash.purge(request.params.id));
 
-  serve(app, API_ROUTES.emptyTrash, async () => options.documents!.trash.empty());
+  serve(app, API_ROUTES.emptyTrash, async () => documents.trash.empty());
 
-  serve(app, API_ROUTES.trashRetention, async () => ({ retentionDays: await options.documents!.trash.retentionDays() }));
+  serve(app, API_ROUTES.trashRetention, async () => ({ retentionDays: await documents.trash.retentionDays() }));
 
   serve(app, API_ROUTES.setTrashRetention, async (request: FastifyRequest<{ Body: { retentionDays?: unknown } | null }>) => {
     const days = request.body?.retentionDays;
     if (!isTrashRetentionDays(days)) {
       throw new CollectorError('invalid_request', `retentionDays 必須是 ${TRASH_RETENTION_DAYS.join('、')} 其中之一。`);
     }
-    await options.documents!.trash.setRetentionDays(days);
+    await documents.trash.setRetentionDays(days);
     return { retentionDays: days };
   });
 }

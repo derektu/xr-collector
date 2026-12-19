@@ -1,11 +1,8 @@
+import type { Connectivity } from '../../../domain/jobs/index.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
-import type { ConnectivityState, ConnectivityStatus } from '../../../shared/api/device-types.js';
+import type { ConnectivityStatus } from '../../../shared/api/device-types.js';
 
-export interface ConnectivityAccess {
-  status(): ConnectivityStatus;
-  check(): Promise<ConnectivityState>;
-  confirm(): Promise<ConnectivityState>;
-}
+export type ConnectivityAccess = Pick<Connectivity, 'status' | 'check' | 'confirm'>;
 
 const OFFLINE_MESSAGE = '目前沒有網路，恢復後再試。';
 

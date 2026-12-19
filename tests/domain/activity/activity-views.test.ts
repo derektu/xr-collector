@@ -239,7 +239,13 @@ describe('durable summary retention (#96 A6)', () => {
     }));
     const rows = collectionRecord(PRODUCT_SOURCES, 'youtube', [], [], [], summaries);
     expect(rows).toHaveLength(30);
-    expect(rows.every((row) => row.kind === 'check-group' && row.count === 12)).toBe(true);
+    expect(rows.every((row) => row.kind === 'check-group' && row.count === 12 && row.errorCode === null)).toBe(true);
+
+    const failedGroup = collectionRecord(PRODUCT_SOURCES, 'youtube', [], [], [], [{
+      ...summaries[0]!, groupId: 'net-group', jobId: 'net-job', count: 3, result: 'network_error', severity: 'error',
+      errorCode: 'network_error', message: '網路連線失敗。',
+    }]);
+    expect(failedGroup[0]).toMatchObject({ kind: 'check-group', groupId: 'net-group', count: 3, errorCode: 'network_error' });
 
     const failed = collectionRecord(PRODUCT_SOURCES, 'youtube', [], [], [], [{
       ...summaries[0]!, groupId: 'failed-group', jobId: 'actual-job', count: 1, result: 'other', severity: 'error',

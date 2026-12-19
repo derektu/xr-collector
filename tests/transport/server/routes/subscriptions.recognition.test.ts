@@ -4,7 +4,8 @@ import { INTERVAL_OPTIONS } from '../../../../src/shared/sources/collection-sett
 import { DEFAULT_POLICY } from '../../../../src/domain/sources/youtube/settings.js';
 import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
 import type { SubscriptionPreview } from '../../../../src/shared/subscriptions/subscription-types.js';
-import { createHttpApp, type SubscriptionServiceView } from '../../../../src/transport/server/app.js';
+import { createHttpApp } from '../../../../src/transport/server/app.js';
+import type { SubscriptionServiceView } from '../../../../src/transport/server/routes/subscriptions.js';
 import { subscriptionCollection, subscriptionRegistry } from '../../../support/subscription-collection.js';
 import { recognizeUrl, sourceTypeDeclarations } from '../../../../src/domain/sources/source-types.js';
 import type { SourceRegistry } from '../../../../src/shared/sources/source-registry.js';

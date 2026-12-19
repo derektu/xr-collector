@@ -13,5 +13,9 @@ describe('the HTTP status of an error code', () => {
     expect(errorStatus(sources, 'status_test_gone')).toBe(410);
     expect(errorStatus(sources, 'rate_limited')).toBe(coreStatus);
     expect(errorStatus(sources, 'nobody_declares_this')).toBe(500);
+    for (const key of ['toString', 'constructor', '__proto__', 'valueOf']) {
+      expect(errorStatus(PRODUCT_SOURCES, key), `core:${key}`).toBe(500);
+      expect(errorStatus(sources, key), `plugin:${key}`).toBe(500);
+    }
   });
 });

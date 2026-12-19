@@ -121,12 +121,14 @@ const FILE_UPLOAD_BODY_LIMIT = MAX_FILE_BYTES + 1024 * 1024;
 export type PageDocumentStatus = DocumentStatus;
 export interface PageSubmissionRequest { url: string; html: string; title?: string; status?: DocumentStatus }
 export type PageSubmissionResponse =
-  | { outcome: 'created'; document: SavedDocument; indexed: boolean; indexMessage?: string }
+  | { outcome: 'created'; document: SavedDocument; indexed: true }
+  | { outcome: 'created'; document: SavedDocument; indexed: false; indexMessage: string }
   | { outcome: 'existing'; document: SavedDocument; indexed: true }
   | { outcome: 'queued'; job: JobView; deduplicated: boolean };
 export interface FileUploadQuery { fileName: string; status?: DocumentStatus }
 export type FileSubmissionResponse =
-  | { outcome: 'created'; document: SavedDocument; indexed: boolean; indexMessage?: string; warnings?: string[] }
+  | { outcome: 'created'; document: SavedDocument; indexed: true; warnings?: string[] }
+  | { outcome: 'created'; document: SavedDocument; indexed: false; indexMessage: string; warnings?: string[] }
   | { outcome: 'existing'; document: SavedDocument; indexed: true };
 export type DocumentOpenResponse =
   | { mode: 'app'; documentId: string }
