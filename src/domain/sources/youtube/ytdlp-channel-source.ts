@@ -1,4 +1,3 @@
-import { execFile } from 'node:child_process';
 import type {
   DiscoveredYouTubeVideo,
   ListingPage,
@@ -8,8 +7,8 @@ import type {
 } from './adapter.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
 import type { SubscriptionTarget } from '../../../shared/sources/source-contract.js';
-import { classifyYtDlpError, YTDLP_COMMAND_TIMEOUT_MS, type RequestGate } from './ytdlp-capture.js';
-import { VIDEO_ID_PATTERN, videoUrl } from './url.js';
+import { channelVideosUrl, VIDEO_ID_PATTERN, videoUrl } from './url.js';
+import type { YtDlpRunner } from './ytdlp-runner.js';
 
 interface YtDlpChannelEntry {
   id?: string;
@@ -30,27 +29,8 @@ interface YtDlpChannelInfo {
   entries?: YtDlpChannelEntry[];
 }
 
-type CommandRunner = (args: string[]) => Promise<string>;
-
-export interface YtDlpChannelSourceOptions {
-  binaryPath?: string;
-  javaScriptRuntimePath?: string;
-  gate: RequestGate;
-  run?: CommandRunner;
-}
-
 export class YtDlpChannelSource implements YouTubeChannelSource {
-  private readonly binaryPath: string;
-  private readonly javaScriptRuntimePath: string | null;
-  private readonly commandRunner: CommandRunner;
-  private readonly gate: RequestGate;
-
-  constructor(options: YtDlpChannelSourceOptions) {
-    this.binaryPath = options.binaryPath ?? 'yt-dlp';
-    this.javaScriptRuntimePath = options.javaScriptRuntimePath ?? null;
-    this.commandRunner = options.run ?? ((args) => this.runCommand(args));
-    this.gate = options.gate;
-  }
+  constructor(private readonly runner: YtDlpRunner) {}
 
   async resolve(inputUrl: string, options: RequestOptions = {}): Promise<ResolvedYouTubeChannel> {
     const url = channelVideosUrl(inputUrl);
@@ -93,8 +73,7 @@ export class YtDlpChannelSource implements YouTubeChannelSource {
   ): Promise<YtDlpChannelInfo> {
     let output: string;
     try {
-      output = await this.gate.run(options.priority ?? 'background', () => this.commandRunner([
-        ...this.runtimeArgs(),
+      output = await this.runner.run([
         '--flat-playlist',
         // External: yt-dlp fills an approximate upload_date and timestamp for flat-playlist entries only with approximate_date.
         // https://github.com/yt-dlp/yt-dlp#youtubetab-youtube-playlists-channels-feeds-etc
@@ -106,7 +85,7 @@ export class YtDlpChannelSource implements YouTubeChannelSource {
         String(page.offset + page.limit),
         '--dump-single-json',
         url,
-      ]), options.signal);
+      ], options);
     } catch (error) {
       if (options.signal?.aborted && error === options.signal.reason) throw error;
       if (resolvingChannel && error instanceof CollectorError && error.code !== 'network_error' && error.code !== 'rate_limited') {
@@ -126,55 +105,6 @@ export class YtDlpChannelSource implements YouTubeChannelSource {
       );
     }
   }
-
-  private runtimeArgs(): string[] {
-    const runtime = this.javaScriptRuntimePath
-      ? `deno:${this.javaScriptRuntimePath}`
-      : `node:${process.execPath}`;
-    return ['--js-runtimes', runtime, '--remote-components', 'ejs:github', '--no-progress'];
-  }
-
-  private runCommand(args: string[]): Promise<string> {
-    return new Promise((resolve, reject) => {
-      execFile(this.binaryPath, args, {
-        timeout: YTDLP_COMMAND_TIMEOUT_MS,
-        maxBuffer: 32 * 1024 * 1024,
-      }, (error, stdout, stderr) => {
-        if (!error) {
-          resolve(stdout);
-          return;
-        }
-        reject(classifyYtDlpError(error, stderr));
-      });
-    });
-  }
-}
-
-function channelVideosUrl(input: string): string {
-  const trimmed = input.trim();
-  const candidate = trimmed.startsWith('@')
-    ? `https://www.youtube.com/${trimmed}`
-    : trimmed;
-  let url: URL;
-  try {
-    url = new URL(candidate);
-  } catch (error) {
-    throw new CollectorError('invalid_subscription', '請輸入 YouTube 頻道網址或 @handle。', {
-      cause: error,
-    });
-  }
-  const hostname = url.hostname.toLowerCase().replace(/^(?:www|m)\./u, '');
-  const parts = url.pathname.split('/').filter(Boolean);
-  const first = parts[0] ?? '';
-  const acceptedPath = first.startsWith('@')
-    || (['channel', 'c', 'user'].includes(first) && Boolean(parts[1]));
-  if (url.protocol !== 'https:' || hostname !== 'youtube.com' || !acceptedPath) {
-    throw new CollectorError('invalid_subscription', '請輸入 YouTube 頻道網址或 @handle。');
-  }
-  if (parts.length === (first.startsWith('@') ? 1 : 2)) {
-    url.pathname = `/${[...parts, 'videos'].join('/')}`;
-  }
-  return url.toString();
 }
 
 function channelIdFromInfo(info: YtDlpChannelInfo): string | null {

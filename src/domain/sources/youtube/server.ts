@@ -19,6 +19,7 @@ import { youtubeDeclaration, youtubeDetails, youtubeUrlCollection, type YouTubeD
 import { classifyYouTubeInput, parseYouTubeVideoUrl } from './url.js';
 import { YtDlpCapture } from './ytdlp-capture.js';
 import { YtDlpChannelSource } from './ytdlp-channel-source.js';
+import { YtDlpRunner } from './ytdlp-runner.js';
 
 export const LISTING_PAGE = 50;
 export const LISTING_SCAN_LIMIT = 200;
@@ -157,10 +158,10 @@ export function youtubePlugin(source: YouTubeSource): SubscribingPlugin<Collecti
 }
 
 export function createYouTubePlugin(runtime: PluginRuntime): SubscribingPlugin<CollectionPolicy> {
-  const ytdlp = {
+  const runner = new YtDlpRunner({
     binaryPath: runtime.program('yt-dlp/yt-dlp', 'XR_COLLECTOR_YTDLP'),
     javaScriptRuntimePath: runtime.program('deno', 'XR_COLLECTOR_DENO'),
     gate: runtime.gate(YOUTUBE_PACING.group),
-  };
-  return youtubePlugin(youtubeSource(new YtDlpCapture(ytdlp), new YtDlpChannelSource(ytdlp)));
+  });
+  return youtubePlugin(youtubeSource(new YtDlpCapture(runner), new YtDlpChannelSource(runner)));
 }
