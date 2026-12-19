@@ -113,11 +113,8 @@ export interface JobKindNames {
   add?: string;
 }
 
-/**
- * Collecting items of a type from their addresses: which addresses the type owns, what they ask for,
- * and the jobs that capture them. A type with subscriptions collects their items this way too.
- */
-export interface UrlCollectionDeclaration<S extends SourceSettings = SourceSettings> {
+/** Shared URL-collection fields declared by a source type, without its subscription block. */
+export interface UrlCollectionBase {
   /** What the type offers to collect, as the HTTP API lists it. */
   kinds: SourceKindInfo[];
   requiresLogin: boolean;
@@ -125,6 +122,13 @@ export interface UrlCollectionDeclaration<S extends SourceSettings = SourceSetti
   jobKindNames: JobKindNames;
   /** Whether the input belongs to this type, decided by syntax alone. */
   owns(input: string, url: URL | null): boolean;
+}
+
+/**
+ * Collecting items of a type from their addresses: which addresses the type owns, what they ask for,
+ * and the jobs that capture them. A type with subscriptions collects their items this way too.
+ */
+export interface UrlCollectionDeclaration<S extends SourceSettings = SourceSettings> extends UrlCollectionBase {
   subscription?: SubscriptionDeclaration<S>;
 }
 
@@ -136,12 +140,8 @@ export interface FileImportDeclaration {
   maxFileBytes: number;
 }
 
-/**
- * A source type: what its documents are, and the ways it gets them. Every type declares its documents;
- * `urlCollection` and `fileImport` are the ways a plugin declares. Notes are the built-in type without
- * either: the core creates notes itself, and the type declares only what a note document is.
- */
-export interface SourcePluginDeclaration<S extends SourceSettings = SourceSettings> {
+/** Shared identity and document metadata of a source type, without collection capability blocks. */
+export interface SourceDeclarationBase {
   id: DocumentSourceType;
   label: string;
   icon: string;
@@ -150,6 +150,14 @@ export interface SourcePluginDeclaration<S extends SourceSettings = SourceSettin
   documentDetailLine?(document: DocumentMetadata): string | null;
   /** Words for the type's own failure codes, whichever way of getting documents reports them. */
   failureLabels?: Readonly<Record<string, string>>;
+}
+
+/**
+ * A source type: what its documents are, and the ways it gets them. Every type declares its documents;
+ * `urlCollection` and `fileImport` are the ways a plugin declares. Notes are the built-in type without
+ * either: the core creates notes itself, and the type declares only what a note document is.
+ */
+export interface SourcePluginDeclaration<S extends SourceSettings = SourceSettings> extends SourceDeclarationBase {
   urlCollection?: UrlCollectionDeclaration<S>;
   fileImport?: FileImportDeclaration;
 }
@@ -187,26 +195,36 @@ export interface SubscriptionDefinition<S extends SourceSettings = SourceSetting
   storage: SubscriptionStorage;
 }
 
-export interface UrlCollectionDefinition<S extends SourceSettings = SourceSettings> extends Omit<UrlCollectionDeclaration<S>, 'subscription'> {
+/** Server URL-collection fields shared by definitions and plugins, without their subscription block. */
+export interface UrlCollectionDefinitionBase extends UrlCollectionBase {
   /** What an owned address asks for; throws `invalid_url` or `unsupported_url` with the reason. */
   classify(input: string): InputClass;
   /** A single item's address as an item; throws `invalid_url` with the reason when it is not one. */
   parseItem(url: string): ItemRef;
   classifyFailure(error: { code: string }): FailureClass;
   pacing: PacingDeclaration | null;
+}
+
+export interface UrlCollectionDefinition<S extends SourceSettings = SourceSettings> extends UrlCollectionDefinitionBase {
   subscription?: SubscriptionDefinition<S>;
 }
 
-export interface SourceDefinition<S extends SourceSettings = SourceSettings> extends Omit<SourcePluginDeclaration<S>, 'urlCollection'> {
+/** Server source fields shared by definitions and plugins, without collection capability blocks. */
+export interface SourceDefinitionBase extends SourceDeclarationBase {
   frontmatter: FrontmatterCodec;
   /** HTTP statuses of the type's own error codes. */
   errorStatus?: Readonly<Record<string, number>>;
+}
+
+export interface SourceDefinition<S extends SourceSettings = SourceSettings> extends SourceDefinitionBase {
   urlCollection?: UrlCollectionDefinition<S>;
+  fileImport?: FileImportDeclaration;
 }
 
 /** A server definition of a type with subscriptions. */
-export type SubscribingDefinition<S extends SourceSettings = SourceSettings> = Omit<SourceDefinition<S>, 'urlCollection' | 'fileImport'>
-  & { urlCollection: UrlCollectionDefinition<S> & { subscription: SubscriptionDefinition<S> } };
+export interface SubscribingDefinition<S extends SourceSettings = SourceSettings> extends SourceDefinitionBase {
+  urlCollection: UrlCollectionDefinition<S> & { subscription: SubscriptionDefinition<S> };
+}
 
 export interface SourceLogin {
   status(): 'signed_in' | 'required';
@@ -251,7 +269,7 @@ export interface FileImportPlugin extends FileImportDeclaration {
   close?(): Promise<void>;
 }
 
-export interface UrlCollectionPlugin<S extends SourceSettings = SourceSettings> extends Omit<UrlCollectionDefinition<S>, 'subscription'> {
+export interface UrlCollectionPlugin<S extends SourceSettings = SourceSettings> extends UrlCollectionDefinitionBase {
   captureItem(ref: ItemRef, context: RequestContext): Promise<CapturedItem>;
   /** Captures an item from page HTML a client already loaded; absent for types that always fetch it themselves. */
   captureProvidedHtml?(page: ProvidedPage): Promise<CapturedItem>;
@@ -261,7 +279,7 @@ export interface UrlCollectionPlugin<S extends SourceSettings = SourceSettings> 
   subscription?: SubscriptionPlugin<S>;
 }
 
-export interface SourcePlugin<S extends SourceSettings = SourceSettings> extends Omit<SourceDefinition<S>, 'urlCollection' | 'fileImport'> {
+export interface SourcePlugin<S extends SourceSettings = SourceSettings> extends SourceDefinitionBase {
   urlCollection?: UrlCollectionPlugin<S>;
   fileImport?: FileImportPlugin;
 }

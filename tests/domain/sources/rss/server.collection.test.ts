@@ -33,7 +33,7 @@ afterEach(async () => {
 // External: RSS 2.0 dates follow RFC 822, which carries whole seconds.
 const now = Math.floor(Date.now() / 1000) * 1000;
 const ago = (days: number) => new Date(now - days * 86_400_000);
-const plugins = (): SourcePlugin[] => [...youtubePlugins(), rssPlugin((url, context) => fetchFeed(url, context.signal)) as unknown as SourcePlugin];
+const plugins = (): SourcePlugin[] => [...youtubePlugins(), rssPlugin((url, context) => fetchFeed(url, context.signal))];
 
 const BLOG: SyntheticArticle[] = [
   { title: '【合成】全文文章', guid: 'post-3', link: '/posts/3', publishedAt: ago(1), content: '<h2>小標</h2><p>正文 <a href="/about">關於</a></p><table><tr><th>欄</th></tr><tr><td>值</td></tr></table>' },
@@ -151,7 +151,7 @@ describe('a site that limits requests', () => {
     const gate = await PacingGate.open(rssDefinition.urlCollection.pacing!, { log: recordingLog(), waitRangeMs: { min: 0, max: 0 }, statePath: null });
     const events: PacingEvent[] = [];
     gate.subscribe((event) => events.push(event));
-    const rss = createRssPlugin({ gate: () => gate } as unknown as PluginRuntime) as unknown as SourcePlugin;
+    const rss = createRssPlugin({ gate: () => gate } as unknown as PluginRuntime);
     const records = memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog() });
     const jobStore = records.jobs;
     const a = await machine('A', await temp());
@@ -215,7 +215,7 @@ describe('a site that limits requests', () => {
       } finally {
         feeds.set('/a.xml', { body: limitedBody });
       }
-    }, { now }) as unknown as SourcePlugin;
+    }, { now });
     const a = await machine('A', await temp());
     await seed(a.vault);
     const workspace = await open(a, { plugins: [...youtubePlugins(), source] });

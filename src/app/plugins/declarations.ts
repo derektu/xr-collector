@@ -3,9 +3,9 @@ import { fileDeclaration, noteDeclaration, rssDeclaration, webDeclaration, youtu
 
 /** The source types this product offers, in display order. */
 export const SOURCE_DECLARATIONS: readonly SourcePluginDeclaration[] = [
-  youtubeDeclaration as SourcePluginDeclaration,
+  youtubeDeclaration,
   noteDeclaration,
   fileDeclaration,
   webDeclaration,
-  rssDeclaration as SourcePluginDeclaration,
+  rssDeclaration,
 ];
