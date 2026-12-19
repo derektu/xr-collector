@@ -6,9 +6,13 @@ import { fileURLToPath } from 'node:url';
 import { MAX_FILE_BYTES, MAX_OUTPUT_CHARS, MAX_PDF_PAGES } from '../../shared/files/file-limits.js';
 import { backgroundTimers, type Timers } from '../../shared/lib/time.js';
 import type { WorkerProcess, WorkerSpawner } from '../../shared/lib/worker-process-types.js';
+import { extractionFailure } from './failure.js';
 import { isWorkerReply, type ConvertRequest, type ShutdownRequest } from './protocol.js';
 import type {
+  FileExtractionFailure,
+  FileExtractionMetricsOnly,
   FileExtractionOptions,
+  FileExtractionOutcome,
   FileExtractionResult,
   FileExtractor,
   FileExtractorOptions,
@@ -63,7 +67,7 @@ const nodeForkSpawner: WorkerSpawner = (scriptPath, options) => {
 
 interface ActiveJob {
   id: number;
-  resolve: (result: FileExtractionResult) => void;
+  resolve: (result: FileExtractionOutcome) => void;
   onSettled: () => void;
   startedAt: number;
   timeoutMs: number;
@@ -81,7 +85,7 @@ interface QueuedTask {
   options: FileExtractionOptions;
   timeoutMs: number;
   signal: AbortSignal | undefined;
-  resolve: (result: FileExtractionResult) => void;
+  resolve: (result: FileExtractionOutcome) => void;
   cancelQueueAbort?: () => void;
 }
 
@@ -111,7 +115,7 @@ class PerFileSlot {
     timeoutMs: number,
     signal: AbortSignal | undefined,
     onSettled: () => void,
-  ): Promise<FileExtractionResult> {
+  ): Promise<FileExtractionOutcome> {
     this.busy = true;
     return new Promise((resolve) => {
       const startedAt = performance.now();
@@ -132,14 +136,7 @@ class PerFileSlot {
 
       if (signal?.aborted) {
         job.aborted = true;
-        this.settleActiveJob(job, {
-          ok: false,
-          code: 'extraction_failed',
-          message: '檔案擷取已取消。',
-          engine: null,
-          elapsedMs: 0,
-          workerRssMB: null,
-        });
+        this.settleActiveJob(job, extractionFailure('extraction_failed', '檔案擷取已取消。'));
         return;
       }
 
@@ -149,14 +146,9 @@ class PerFileSlot {
       } catch (error) {
         this.crashes += 1;
         const detail = error instanceof Error ? error.message : String(error);
-        this.settleActiveJob(job, {
-          ok: false,
-          code: 'extraction_failed',
-          message: `轉換程序無法啟動（${detail}）。`,
-          engine: null,
+        this.settleActiveJob(job, extractionFailure('extraction_failed', `轉換程序無法啟動（${detail}）。`, {
           elapsedMs: elapsedSince(startedAt),
-          workerRssMB: null,
-        });
+        }));
         return;
       }
 
@@ -165,14 +157,9 @@ class PerFileSlot {
           if (job.settled) return;
           job.aborted = true;
           this.terminateChild(true);
-          this.settleActiveJob(job, {
-            ok: false,
-            code: 'extraction_failed',
-            message: '檔案擷取已取消。',
-            engine: null,
+          this.settleActiveJob(job, extractionFailure('extraction_failed', '檔案擷取已取消。', {
             elapsedMs: elapsedSince(startedAt),
-            workerRssMB: null,
-          });
+          }));
         };
         signal.addEventListener('abort', onAbort, { once: true });
         job.cancelAbort = () => signal.removeEventListener('abort', onAbort);
@@ -190,14 +177,11 @@ class PerFileSlot {
             this.child = null;
             if (!child.hasExited()) this.terminating.add(child);
           }
-          this.settleActiveJob(job, {
-            ok: false,
-            code: 'extraction_timeout',
-            message: `檔案轉換超過上限時間（${job.timeoutMs} ms），已中止工作程序。`,
-            engine: null,
-            elapsedMs: elapsedSince(startedAt),
-            workerRssMB: null,
-          });
+          this.settleActiveJob(job, extractionFailure(
+            'extraction_timeout',
+            `檔案轉換超過上限時間（${job.timeoutMs} ms），已中止工作程序。`,
+            { elapsedMs: elapsedSince(startedAt) },
+          ));
         });
       });
 
@@ -209,14 +193,9 @@ class PerFileSlot {
         this.crashes += 1;
         this.terminateChild(true);
         const detail = error instanceof Error ? error.message : String(error);
-        this.settleActiveJob(job, {
-          ok: false,
-          code: 'extraction_failed',
-          message: `送出轉換工作失敗（${detail}）。`,
-          engine: null,
+        this.settleActiveJob(job, extractionFailure('extraction_failed', `送出轉換工作失敗（${detail}）。`, {
           elapsedMs: elapsedSince(startedAt),
-          workerRssMB: null,
-        });
+        }));
       }
     });
   }
@@ -230,14 +209,9 @@ class PerFileSlot {
       job.cancelAbort?.();
       this.activeJob = null;
       this.busy = false;
-      job.resolve({
-        ok: false,
-        code: 'extraction_failed',
-        message: '檔案轉換器已關閉，已中止進行中的工作。',
-        engine: null,
+      job.resolve(extractionFailure('extraction_failed', '檔案轉換器已關閉，已中止進行中的工作。', {
         elapsedMs: elapsedSince(job.startedAt),
-        workerRssMB: null,
-      });
+      }));
     }
     const exits: Promise<void>[] = [];
     const current = this.terminateChild(true);
@@ -260,7 +234,7 @@ class PerFileSlot {
     await Promise.all(exits);
   }
 
-  private settleActiveJob(job: ActiveJob, payload: FileExtractionResult): boolean {
+  private settleActiveJob(job: ActiveJob, payload: FileExtractionOutcome): boolean {
     if (job.settled) return false;
     job.settled = true;
     job.cancelTimer?.();
@@ -302,17 +276,10 @@ class PerFileSlot {
       const job = this.activeJob;
       if (!job || job.settled) return;
       this.crashes += 1;
-      this.settleActiveJob(job, {
-        ok: false,
-        code: 'extraction_failed',
-        message: `轉換程序啟動或通訊失敗（${error.message}）。`,
-        engine: null,
-        exitCode: null,
-        signal: null,
+      this.settleActiveJob(job, extractionFailure('extraction_failed', `轉換程序啟動或通訊失敗（${error.message}）。`, {
         stderr: stderrTail.trim() || null,
         elapsedMs: elapsedSince(job.startedAt),
-        workerRssMB: null,
-      });
+      }));
     });
 
     child.onExit((exitCode, signal) => {
@@ -322,27 +289,23 @@ class PerFileSlot {
       const job = this.activeJob;
       if (!job || job.settled) return;
       if (job.timedOut) {
-        this.settleActiveJob(job, {
-          ok: false,
-          code: 'extraction_timeout',
-          message: `檔案轉換超過上限時間（${job.timeoutMs} ms），已中止工作程序。`,
-          engine: null,
-          elapsedMs: elapsedSince(job.startedAt),
-          workerRssMB: null,
-        });
+        this.settleActiveJob(job, extractionFailure(
+          'extraction_timeout',
+          `檔案轉換超過上限時間（${job.timeoutMs} ms），已中止工作程序。`,
+          { elapsedMs: elapsedSince(job.startedAt) },
+        ));
       } else {
         this.crashes += 1;
-        this.settleActiveJob(job, {
-          ok: false,
-          code: 'extraction_failed',
-          message: `轉換程序異常中止（exit=${exitCode}, signal=${signal}）。`,
-          engine: null,
-          exitCode,
-          signal,
-          stderr: stderrTail.trim() || null,
-          elapsedMs: elapsedSince(job.startedAt),
-          workerRssMB: null,
-        });
+        this.settleActiveJob(job, extractionFailure(
+          'extraction_failed',
+          `轉換程序異常中止（exit=${exitCode}, signal=${signal}）。`,
+          {
+            exitCode,
+            signal,
+            stderr: stderrTail.trim() || null,
+            elapsedMs: elapsedSince(job.startedAt),
+          },
+        ));
       }
     });
 
@@ -420,41 +383,22 @@ export function createFileExtractor(options: FileExtractorOptions = {}): FileExt
         .then(item.resolve)
         .catch((error: unknown) => {
           const detail = error instanceof Error ? error.message : String(error);
-          item.resolve({
-            ok: false,
-            code: 'extraction_failed',
-            message: detail,
-            engine: null,
-            elapsedMs: 0,
-            workerRssMB: null,
-          });
+          item.resolve(extractionFailure('extraction_failed', detail));
         });
     }
   }
 
-  function closedResult(): FileExtractionResult {
-    return {
-      ok: false,
-      code: 'extraction_failed',
-      message: '檔案轉換器已關閉。',
-      engine: null,
-      elapsedMs: 0,
-      workerRssMB: null,
-    };
+  function closedResult(): FileExtractionFailure {
+    return extractionFailure('extraction_failed', '檔案轉換器已關閉。');
   }
 
-  function canceledResult(): FileExtractionResult {
-    return {
-      ok: false,
-      code: 'extraction_failed',
-      message: '檔案擷取已取消。',
-      engine: null,
-      elapsedMs: 0,
-      workerRssMB: null,
-    };
+  function canceledResult(): FileExtractionFailure {
+    return extractionFailure('extraction_failed', '檔案擷取已取消。');
   }
 
-  async function extract(filePath: string, callOptions: FileExtractionOptions = {}): Promise<FileExtractionResult> {
+  function extract(filePath: string, callOptions: FileExtractionOptions & { returnMarkdown: false }): Promise<FileExtractionMetricsOnly | FileExtractionFailure>;
+  function extract(filePath: string, callOptions?: FileExtractionOptions & { returnMarkdown?: true }): Promise<FileExtractionResult>;
+  async function extract(filePath: string, callOptions: FileExtractionOptions = {}): Promise<FileExtractionOutcome> {
     if (closed) return closedResult();
     if (callOptions.signal?.aborted) return canceledResult();
 
@@ -464,37 +408,17 @@ export function createFileExtractor(options: FileExtractorOptions = {}): FileExt
       fileStat = await statFile(filePath);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
-      return {
-        ok: false,
-        code: 'extraction_failed',
-        message: `無法存取檔案（${detail}）。`,
-        engine: null,
-        elapsedMs: 0,
-        workerRssMB: null,
-      };
+      return extractionFailure('extraction_failed', `無法存取檔案（${detail}）。`);
     }
     if (closed) return closedResult();
     if (callOptions.signal?.aborted) return canceledResult();
     if (!fileStat.isFile()) {
-      return {
-        ok: false,
-        code: 'extraction_failed',
-        message: '指定路徑不是一般檔案。',
-        engine: null,
-        elapsedMs: 0,
-        workerRssMB: null,
-      };
+      return extractionFailure('extraction_failed', '指定路徑不是一般檔案。');
     }
     if (fileStat.size > maxFileBytes) {
-      return {
-        ok: false,
-        code: 'file_too_large',
-        message: `檔案大小超過上限（${fileStat.size} > ${maxFileBytes} bytes）。`,
-        engine: null,
+      return extractionFailure('file_too_large', `檔案大小超過上限（${fileStat.size} > ${maxFileBytes} bytes）。`, {
         sourceBytes: fileStat.size,
-        elapsedMs: 0,
-        workerRssMB: null,
-      };
+      });
     }
 
     const timeoutMs = callOptions.timeoutMs ?? defaultTimeoutMs;

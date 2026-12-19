@@ -5,12 +5,16 @@ import { performance } from 'node:perf_hooks';
 import { MAX_FILE_BYTES, MAX_OUTPUT_CHARS, MAX_PDF_PAGES } from '../../shared/files/file-limits.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import { htmlToMarkdown, htmlToText, readArticle, readPageInfo } from '../content/index.js';
+import { extractionFailure } from './failure.js';
 import { analyzeMarkdown, normalizeMarkdown } from './post-process.js';
 import { sniffKind } from './sniff.js';
 import { decodeTextBytes } from './text-decode.js';
 import type {
   FileExtractionErrorCode,
+  FileExtractionFailure,
+  FileExtractionMetricsOnly,
   FileExtractionOptions,
+  FileExtractionOutcome,
   FileExtractionPages,
   FileExtractionResult,
   PostProcessEffect,
@@ -175,7 +179,10 @@ async function extractLocalHtml(html: string): Promise<{ title: string | null; m
   return { title, markdown: stripLeadingTitle(converted, title) };
 }
 
-export async function convertDocument(filePath: string, options: FileExtractionOptions = {}): Promise<FileExtractionResult> {
+export async function convertDocument(filePath: string, options: FileExtractionOptions & { returnMarkdown: false }): Promise<FileExtractionMetricsOnly | FileExtractionFailure>;
+export async function convertDocument(filePath: string, options?: FileExtractionOptions & { returnMarkdown?: true }): Promise<FileExtractionResult>;
+export async function convertDocument(filePath: string, options?: FileExtractionOptions): Promise<FileExtractionOutcome>;
+export async function convertDocument(filePath: string, options: FileExtractionOptions = {}): Promise<FileExtractionOutcome> {
   const t0 = performance.now();
   const maxFileBytes = options.maxFileBytes ?? MAX_FILE_BYTES;
   const maxOutputChars = options.maxOutputChars === undefined ? MAX_OUTPUT_CHARS : options.maxOutputChars;
@@ -187,15 +194,10 @@ export async function convertDocument(filePath: string, options: FileExtractionO
 
   const read = readFileBounded(filePath, maxFileBytes);
   if (!read.ok) {
-    return {
-      ok: false,
-      code: read.code,
-      message: read.message,
-      engine: null,
-      ...(read.sizeBytes !== undefined ? { sourceBytes: read.sizeBytes } : {}),
+    return extractionFailure(read.code, read.message, {
+      sourceBytes: read.sizeBytes ?? null,
       elapsedMs: elapsedSince(t0),
-      workerRssMB: null,
-    };
+    });
   }
 
   const { bytes, sizeBytes } = read;
@@ -203,45 +205,32 @@ export async function convertDocument(filePath: string, options: FileExtractionO
   const detected = sniffKind(bytes, displayName);
 
   if (detected.kind === 'encrypted_office') {
-    return {
-      ok: false,
-      code: 'encrypted_file',
-      message: '這份 Office 檔案已加密（需要開啟密碼）。',
+    return extractionFailure('encrypted_file', '這份 Office 檔案已加密（需要開啟密碼）。', {
       engine: 'anydoc-wasm',
       detected,
       sourceBytes: sizeBytes,
       sourceSha256,
       elapsedMs: elapsedSince(t0),
-      workerRssMB: null,
-    };
+    });
   }
 
   if (detected.kind === 'unsupported') {
-    return {
-      ok: false,
-      code: 'unsupported_format',
-      message: `不支援的檔案格式（.${detected.ext || '無副檔名'}）。`,
-      engine: null,
+    return extractionFailure('unsupported_format', `不支援的檔案格式（.${detected.ext || '無副檔名'}）。`, {
       detected,
       sourceBytes: sizeBytes,
       sourceSha256,
       elapsedMs: elapsedSince(t0),
-      workerRssMB: null,
-    };
+    });
   }
 
   if (detected.kind === 'pdf' && detected.sniffed === 'pdf-invalid-header') {
-    return {
-      ok: false,
-      code: 'malformed_file',
-      message: '這份 PDF 檔頭無效或檔案已損毀。',
+    return extractionFailure('malformed_file', '這份 PDF 檔頭無效或檔案已損毀。', {
       engine: 'liteparse',
       detected,
       sourceBytes: sizeBytes,
       sourceSha256,
       elapsedMs: elapsedSince(t0),
-      workerRssMB: null,
-    };
+    });
   }
 
   const warnings: string[] = [];
@@ -278,33 +267,25 @@ export async function convertDocument(filePath: string, options: FileExtractionO
         truncated,
       };
       if (truncated) {
-        return {
-          ok: false,
-          code: 'too_many_pages',
-          message: `這份 PDF 超過 ${maxPdfPages} 頁上限（共 ${totalPages} 頁）。`,
+        return extractionFailure('too_many_pages', `這份 PDF 超過 ${maxPdfPages} 頁上限（共 ${totalPages} 頁）。`, {
           engine: engineUsed,
           detected,
           sourceBytes: sizeBytes,
           sourceSha256,
           pages,
           elapsedMs: elapsedSince(t0),
-          workerRssMB: null,
-        };
+        });
       }
       rawMarkdown = pageTexts.filter((s) => s.length > 0).join('\n\n');
       if (!rawMarkdown) {
-        return {
-          ok: false,
-          code: 'no_extractable_text',
-          message: '這份 PDF 沒有可擷取的文字層（可能是掃描檔）。',
+        return extractionFailure('no_extractable_text', '這份 PDF 沒有可擷取的文字層（可能是掃描檔）。', {
           engine: engineUsed,
           detected,
           sourceBytes: sizeBytes,
           sourceSha256,
           pages,
           elapsedMs: elapsedSince(t0),
-          workerRssMB: null,
-        };
+        });
       }
       if (pageErrors.length > 0) {
         warnings.push(`page_errors:${pageErrors.length}`);
@@ -320,17 +301,13 @@ export async function convertDocument(filePath: string, options: FileExtractionO
       engineUsed = 'anydoc-wasm';
       const decoded = decodeTextBytes(bytes);
       if (!decoded.ok) {
-        return {
-          ok: false,
-          code: decoded.code,
-          message: decoded.message,
+        return extractionFailure(decoded.code, decoded.message, {
           engine: engineUsed,
           detected,
           sourceBytes: sizeBytes,
           sourceSha256,
           elapsedMs: elapsedSince(t0),
-          workerRssMB: null,
-        };
+        });
       }
       textEncoding = decoded.encoding;
       if (textEncoding === 'big5') warnings.push('decoded_as_big5');
@@ -340,17 +317,13 @@ export async function convertDocument(filePath: string, options: FileExtractionO
       engineUsed = 'readability';
       const decoded = decodeTextBytes(bytes);
       if (!decoded.ok) {
-        return {
-          ok: false,
-          code: decoded.code,
-          message: decoded.message,
+        return extractionFailure(decoded.code, decoded.message, {
           engine: engineUsed,
           detected,
           sourceBytes: sizeBytes,
           sourceSha256,
           elapsedMs: elapsedSince(t0),
-          workerRssMB: null,
-        };
+        });
       }
       textEncoding = decoded.encoding;
       if (textEncoding === 'big5') warnings.push('decoded_as_big5');
@@ -361,17 +334,13 @@ export async function convertDocument(filePath: string, options: FileExtractionO
       engineUsed = 'plain-text';
       const decoded = decodeTextBytes(bytes);
       if (!decoded.ok) {
-        return {
-          ok: false,
-          code: decoded.code,
-          message: decoded.message,
+        return extractionFailure(decoded.code, decoded.message, {
           engine: engineUsed,
           detected,
           sourceBytes: sizeBytes,
           sourceSha256,
           elapsedMs: elapsedSince(t0),
-          workerRssMB: null,
-        };
+        });
       }
       textEncoding = decoded.encoding;
       if (textEncoding === 'big5') warnings.push('decoded_as_big5');
@@ -379,51 +348,43 @@ export async function convertDocument(filePath: string, options: FileExtractionO
     }
   } catch (error) {
     const classified = classifyError(error);
-    return {
-      ok: false,
-      code: classified.code,
-      message: classified.message,
+    return extractionFailure(classified.code, classified.message, {
       engine: engineUsed || null,
       detected,
       sourceBytes: sizeBytes,
       sourceSha256,
       elapsedMs: elapsedSince(t0),
-      workerRssMB: null,
-    };
+    });
   }
 
   const applyPostProcess = detected.kind === 'pdf' || detected.kind === 'office';
   const markdown = applyPostProcess ? normalizeMarkdown(rawMarkdown) : rawMarkdown;
 
   if (!markdown.trim()) {
-    return {
-      ok: false,
-      code: 'no_extractable_text',
-      message: '這份檔案沒有可擷取的文字內容。',
+    return extractionFailure('no_extractable_text', '這份檔案沒有可擷取的文字內容。', {
       engine: engineUsed || null,
       detected,
       sourceBytes: sizeBytes,
       sourceSha256,
       pages,
       elapsedMs: elapsedSince(t0),
-      workerRssMB: null,
-    };
+    });
   }
 
   if (maxOutputChars !== null && markdown.length > maxOutputChars) {
-    return {
-      ok: false,
-      code: 'output_too_large',
-      message: `內容超過 ${maxOutputChars.toLocaleString('en-US')} 字元上限（${markdown.length.toLocaleString('en-US')} 字元）。`,
-      engine: engineUsed || null,
-      detected,
-      sourceBytes: sizeBytes,
-      sourceSha256,
-      outputChars: markdown.length,
-      pages,
-      elapsedMs: elapsedSince(t0),
-      workerRssMB: null,
-    };
+    return extractionFailure(
+      'output_too_large',
+      `內容超過 ${maxOutputChars.toLocaleString('en-US')} 字元上限（${markdown.length.toLocaleString('en-US')} 字元）。`,
+      {
+        engine: engineUsed || null,
+        detected,
+        sourceBytes: sizeBytes,
+        sourceSha256,
+        outputChars: markdown.length,
+        pages,
+        elapsedMs: elapsedSince(t0),
+      },
+    );
   }
 
   let postProcessEffect: PostProcessEffect | null = null;
@@ -444,8 +405,8 @@ export async function convertDocument(filePath: string, options: FileExtractionO
     }
   }
 
-  return {
-    ok: true,
+  const summary = {
+    ok: true as const,
     engine: engineUsed,
     detected,
     textEncoding,
@@ -455,10 +416,10 @@ export async function convertDocument(filePath: string, options: FileExtractionO
     outputSha256,
     pages,
     warnings,
-    markdown: returnMarkdown ? markdown : null,
     postProcessEffect,
     quality,
     elapsedMs: elapsedSince(t0),
     workerRssMB: null,
   };
+  return returnMarkdown ? { ...summary, markdown } : { ...summary, markdown: null };
 }

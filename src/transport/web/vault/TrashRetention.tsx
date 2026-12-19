@@ -3,23 +3,29 @@ import { TRASH_RETENTION_DAYS, isTrashRetentionDays, type TrashRetentionDays } f
 import { api } from '../api/api-client.js';
 import { useRead } from '../infra/use-read.js';
 
-export function TrashRetention() {
-  const read = useRead((signal) => api.trashRetention(signal), []);
-  const [chosen, setChosen] = useState<TrashRetentionDays | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-  const days = chosen ?? read.value;
+export function TrashRetention({ vaultPath }: { vaultPath: string }) {
+  const read = useRead((signal) => api.trashRetention(signal), [vaultPath]);
+  const [chosen, setChosen] = useState<{ vaultPath: string; days: TrashRetentionDays } | null>(null);
+  const [savingVault, setSavingVault] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ vaultPath: string; message: string } | null>(null);
+  const days = chosen?.vaultPath === vaultPath ? chosen.days : read.pending ? null : read.value;
+  const readError = read.pending ? null : read.error;
+  const saving = savingVault === vaultPath;
+  const activeFailure = failure?.vaultPath === vaultPath ? failure.message : null;
 
   function change(value: number): void {
     if (!isTrashRetentionDays(value)) return;
-    const previous = days;
-    setChosen(value);
-    setSaving(true);
+    const requestedVault = vaultPath;
+    const previous = chosen?.vaultPath === requestedVault ? chosen : null;
+    setChosen({ vaultPath: requestedVault, days: value });
+    setSavingVault(requestedVault);
     setFailure(null);
-    api.setTrashRetention(value).then(() => setSaving(false), (error: unknown) => {
-      setChosen(previous);
-      setSaving(false);
-      setFailure(error instanceof Error ? error.message : '無法儲存，請稍後再試。');
+    api.setTrashRetention(value).then(() => {
+      setSavingVault((current) => (current === requestedVault ? null : current));
+    }, (error: unknown) => {
+      setChosen((current) => (current?.vaultPath === requestedVault ? previous : current));
+      setSavingVault((current) => (current === requestedVault ? null : current));
+      setFailure({ vaultPath: requestedVault, message: error instanceof Error ? error.message : '無法儲存，請稍後再試。' });
     });
   }
 
@@ -34,6 +40,6 @@ export function TrashRetention() {
         </select>
       </span>
     </div>
-    {failure || read.error ? <p className="setting-message error" role="alert">{failure ?? (read.error instanceof Error ? read.error.message : '無法讀取。')}</p> : null}
+    {activeFailure || readError ? <p className="setting-message error" role="alert">{activeFailure ?? (readError instanceof Error ? readError.message : '無法讀取。')}</p> : null}
   </>;
 }

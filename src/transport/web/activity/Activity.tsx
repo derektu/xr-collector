@@ -33,7 +33,7 @@ import { api } from '../api/api-client.js';
 import type { SourceDeclarations } from '../../../shared/sources/source-registry.js';
 import { Icon, SourceIcon } from '../shell/icons.js';
 import { useChangeRead, useChanges } from '../infra/use-changes.js';
-import { useRead } from '../infra/use-read.js';
+import { useController } from '../infra/lifecycle.js';
 import { ActivityGroupPages, type GroupPagesState } from './activity-group-pages.js';
 import { readerPath } from '../documents/document-presentation.js';
 import { jobTitle } from '../jobs/job-presentation.js';
@@ -44,13 +44,9 @@ import { useSourceDeclarations } from '../sources/source-declarations.js';
 
 const LOG_PAGE = 50;
 
-interface LogState {
-  filter: string;
-  events: JobEvent[];
-  entries: ActivitySummaryEntry[];
-  nextCursor: string | null;
-  health: ActivityLogHealth;
-}
+type LogState =
+  | { mode: 'raw'; filter: string; events: JobEvent[]; nextCursor: string | null; health: ActivityLogHealth }
+  | { mode: 'summary'; filter: string; entries: ActivitySummaryEntry[]; nextCursor: string | null; health: ActivityLogHealth };
 
 export function Activity({ search, onState, onOpenDocument, onOpenSource, onReturn, onNotice }: {
   search: string;
@@ -100,11 +96,12 @@ export function Activity({ search, onState, onOpenDocument, onOpenSource, onRetu
     setLog((previous) => {
       const loaded = previous?.filter === requested ? previous : null;
       if (page.view === 'raw') {
-        return loaded ? { ...loaded, events: mergeNewest(loaded.events, page.events), health: page.log }
-          : { filter: requested, events: page.events, entries: [], nextCursor: page.nextCursor, health: page.log };
+        return loaded?.mode === 'raw'
+          ? { ...loaded, events: mergeNewest(loaded.events, page.events), health: page.log }
+          : { mode: 'raw', filter: requested, events: page.events, nextCursor: page.nextCursor, health: page.log };
       }
-      const merged = loaded ? mergeSummary(loaded, page) : page;
-      return { filter: requested, events: [], entries: merged.entries, nextCursor: merged.nextCursor, health: page.log };
+      const merged = loaded?.mode === 'summary' ? mergeSummary(loaded, page) : page;
+      return { mode: 'summary', filter: requested, entries: merged.entries, nextCursor: merged.nextCursor, health: page.log };
     });
     setLogError(null);
   });
@@ -128,12 +125,16 @@ export function Activity({ search, onState, onOpenDocument, onOpenSource, onRetu
       const page = effectiveMode === 'summary'
         ? await api.activitySummary({ ...query, limit: LOG_PAGE, cursor: requestedCursor })
         : await api.activity({ ...query, limit: LOG_PAGE, cursor: requestedCursor });
-      setLog((previous) => previous?.filter === requestedFilter && previous.nextCursor === requestedCursor
-        ? { ...previous,
-          events: [...previous.events, ...(page.view === 'raw' ? page.events : [])],
-          entries: [...previous.entries, ...(page.view === 'summary' ? page.entries : [])],
-          nextCursor: page.nextCursor, health: page.log }
-        : previous);
+      setLog((previous) => {
+        if (!previous || previous.filter !== requestedFilter || previous.nextCursor !== requestedCursor) return previous;
+        if (previous.mode === 'raw' && page.view === 'raw') {
+          return { ...previous, events: [...previous.events, ...page.events], nextCursor: page.nextCursor, health: page.log };
+        }
+        if (previous.mode === 'summary' && page.view === 'summary') {
+          return { ...previous, entries: [...previous.entries, ...page.entries], nextCursor: page.nextCursor, health: page.log };
+        }
+        return previous;
+      });
     } catch (error) {
       setLogError({ filter: requestedFilter, message: error instanceof Error ? error.message : '無法讀取更早的記錄。' });
     } finally {
@@ -201,8 +202,8 @@ export function Activity({ search, onState, onOpenDocument, onOpenSource, onRetu
       {dropped > 0 ? <p className="log-warning" role="alert" data-testid="log-warning">有 {dropped} 筆記錄未能寫入而遺失。</p> : null}
       {logError ? <p className="load-error activity-pad" role="alert">{logError}</p> : null}
       {log === null ? <p className="job-empty activity-pad">正在讀取…</p>
-        : (effectiveMode === 'summary' ? log.entries.length : log.events.length) === 0 ? <p className="job-empty activity-pad">這段期間沒有符合的記錄。</p>
-          : effectiveMode === 'summary' ? <ol className="summary-rows">{log.entries.map((entry) => entry.kind === 'event'
+        : (log.mode === 'summary' ? log.entries.length : log.events.length) === 0 ? <p className="job-empty activity-pad">這段期間沒有符合的記錄。</p>
+          : log.mode === 'summary' ? <ol className="summary-rows">{log.entries.map((entry) => entry.kind === 'event'
             ? <SummaryEvent key={entry.event.eventId} event={entry.event} onOpenDocument={onOpenDocument} onOpenSource={onOpenSource} />
             : <li key={entry.groupId} className={`summary-row level-${eventLevel(entry)}`} data-testid="summary-check"
               data-group={entry.groupId} data-result={entry.result} data-count={entry.count} data-severity={entry.severity}>
@@ -289,7 +290,7 @@ function ActivityGroup({ groupId, returnTo, state, onState, onReturn }: {
   };
   return <>
     <button type="button" className="back-link" onClick={back}><Icon name="back" size={15} />返回</button>
-    <div className="page-header"><h1 className="page-title">記錄</h1></div>
+    <div className="page-header"><h1 className="page-title" tabIndex={-1} data-page-heading>記錄</h1></div>
     {error ? <p className="load-error" role="alert">{error}</p> : null}
     {!page ? (error ? null : <p className="loading">正在讀取…</p>) : <>
       <section className="activity-context" data-testid="activity-group-context"
@@ -334,10 +335,10 @@ function checkResultTitle(declarations: SourceDeclarations, check: ActivityGroup
 
 function useActivityGroupPages(groupId: string, minLevel: ActivityMinLevel): GroupPagesState & { older: () => Promise<void> } {
   const [state, setState] = useState<GroupPagesState>({ page: null, error: null, loading: false });
-  const [pages] = useState(() => new ActivityGroupPages((id, query) => api.activityGroup(id, query), setState));
-  useRead((signal) => {
-    signal.addEventListener('abort', () => pages.close());
-    return pages.show(groupId, [...severityAtLeast(minLevel)]);
+  const [pages] = useState(() => new ActivityGroupPages((id, query, signal) => api.activityGroup(id, query, signal), setState));
+  useController({
+    start: () => pages.show(groupId, [...severityAtLeast(minLevel)]),
+    close: () => pages.close(),
   }, [groupId, minLevel]);
   return { ...state, older: () => pages.older() };
 }

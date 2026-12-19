@@ -44,12 +44,6 @@ export function Sources({ state, onState, sourceTypes, schedule, offline, onAdd,
   const loadError = read.error ? (read.error instanceof Error ? read.error.message : '無法讀取訂閱。') : null;
   const [checking, setChecking] = useState(false);
   const [switching, setSwitching] = useState(false);
-  const [draft, setDraft] = useState(state.query);
-  const [draftQuery, setDraftQuery] = useState(state.query);
-  if (draftQuery !== state.query) {
-    setDraftQuery(state.query);
-    setDraft(state.query);
-  }
 
   async function checkAll(): Promise<void> {
     setChecking(true);
@@ -117,7 +111,7 @@ export function Sources({ state, onState, sourceTypes, schedule, offline, onAdd,
         <label className="filter-input">
           <span className="visually-hidden">篩選訂閱</span>
           <Icon name="search" size={14} />
-          <input type="search" value={draft} placeholder="篩選訂閱" onChange={(event) => { setDraft(event.target.value); onState({ ...state, query: event.target.value }); }} data-testid="sources-filter" />
+          <input type="search" value={state.query} placeholder="篩選訂閱" onChange={(event) => onState({ ...state, query: event.target.value })} data-testid="sources-filter" />
         </label>
       </div>
 

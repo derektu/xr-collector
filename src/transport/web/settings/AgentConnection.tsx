@@ -9,11 +9,11 @@ import { useRead } from '../infra/use-read.js';
 function message(error: unknown): string { return error instanceof Error ? error.message : '發生未預期的錯誤。'; }
 
 export function AgentConnection() {
-  const read = useRead(() => api.getAgentConnectionStatus(), []);
+  const read = useRead((signal) => api.getAgentConnectionStatus(signal), []);
   const [saved, setStatus] = useState<AgentConnectionStatus | null>(null);
   const status = saved ?? read.value;
-  const [chosenMessage, setSummaryMessage] = useState<string>();
-  const summaryMessage = chosenMessage ?? (read.error ? message(read.error) : undefined);
+  const [chosenMessage, setSummaryMessage] = useState<{ text: string; error: boolean }>();
+  const summaryMessage = chosenMessage ?? (read.error ? { text: message(read.error), error: true } : undefined);
   const [dialogMessage, setDialogMessage] = useState<{ text: string; error: boolean }>();
   const [busy, setBusy] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
@@ -34,8 +34,8 @@ export function AgentConnection() {
   function hideDialog(dialog: HTMLDialogElement | null): void { dialog?.close(); setDialogOpen(false); }
   function closeDialog(dialog: HTMLDialogElement | null): void { resetDraft(); hideDialog(dialog); }
   async function download(): Promise<void> {
-    try { const blob = await api.downloadAgentSkill(); const url = URL.createObjectURL(blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'xr-collector-agent.zip'; anchor.click(); URL.revokeObjectURL(url); setSummaryMessage('Skill 下載已開始。'); }
-    catch (failure) { setSummaryMessage(message(failure)); }
+    try { const blob = await api.downloadAgentSkill(); const url = URL.createObjectURL(blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'xr-collector-agent.zip'; anchor.click(); URL.revokeObjectURL(url); setSummaryMessage({ text: 'Skill 下載已開始。', error: false }); }
+    catch (failure) { setSummaryMessage({ text: message(failure), error: true }); }
   }
   async function save(dialog: HTMLDialogElement | null): Promise<void> {
     const next: AgentPortSetting = mode === 'auto' ? { mode: 'auto' } : { mode: 'fixed', port: Number(port) };
@@ -59,13 +59,13 @@ export function AgentConnection() {
     <div className="settings-line agent-actions">
       <button className="button primary" type="button" disabled={!available} onClick={() => void download()}>下載 Skill</button>
       <CopyButton label="複製連線資料" text={async () => JSON.stringify(await api.agentConnection(), null, 2)} disabled={!available}
-        onCopied={() => setSummaryMessage(undefined)} onFailed={(failure) => setSummaryMessage(message(failure))} testId="agent-copy" />
+        onCopied={() => setSummaryMessage(undefined)} onFailed={(failure) => setSummaryMessage({ text: message(failure), error: true })} testId="agent-copy" />
       <button className="button" type="button" onClick={openDialog}>連線設定…</button>
     </div></div>
     {!status || !available ? <p className={!status ? 'setting-message' : 'setting-message error'}>{status?.message ?? '正在讀取連線狀態…'}</p> : null}
     {status?.restartRequired ? <p className="agent-restart" data-testid="agent-restart-required">設定已保存，重新啟動 XR Collector 後套用；目前連線保持不變。重啟後請重新下載 Skill 或複製連線資料。</p> : null}
-    {summaryMessage ? <p className={summaryMessage.includes('開始') ? 'setting-message' : 'setting-message error'} role="status">{summaryMessage}</p> : null}
-    {dialogOpen ? <dialog className="confirm-dialog agent-dialog" ref={showModalOnMount} aria-labelledby="agent-dialog-title" onCancel={(event) => { event.preventDefault(); closeDialog(event.currentTarget); }}>
+    {summaryMessage ? <p className={summaryMessage.error ? 'setting-message error' : 'setting-message'} role={summaryMessage.error ? 'alert' : 'status'}>{summaryMessage.text}</p> : null}
+    {dialogOpen ? <dialog className="confirm-dialog agent-dialog" ref={showModalOnMount} aria-labelledby="agent-dialog-title" onCancel={(event) => { event.preventDefault(); if (!busy) closeDialog(event.currentTarget); }}>
       <h2 id="agent-dialog-title">AI 助理連線設定</h2>
       <fieldset className="choice-list"><legend className="visually-hidden">連線埠</legend>
         <label className="choice"><input type="radio" checked={mode === 'auto'} onChange={() => setMode('auto')} />自動選擇可用連線埠</label>
@@ -80,7 +80,7 @@ export function AgentConnection() {
         <div className="dialog-actions"><button className="button" type="button" disabled={busy} onClick={() => setConfirmReset(false)}>取消</button>
           <button className="button danger-button" type="button" disabled={busy} onClick={() => void reset()}>確認重設</button></div>
       </div> : <button className="button danger-button" type="button" disabled={busy || !available} onClick={() => setConfirmReset(true)}>重設連線金鑰</button>}
-      <div className="dialog-actions"><button className="button" type="button" onClick={(event) => closeDialog(event.currentTarget.closest('dialog'))}>取消</button><button className="button primary" type="button" disabled={busy} onClick={(event) => void save(event.currentTarget.closest('dialog'))}>保存設定</button></div>
+      <div className="dialog-actions"><button className="button" type="button" disabled={busy} onClick={(event) => closeDialog(event.currentTarget.closest('dialog'))}>取消</button><button className="button primary" type="button" disabled={busy} onClick={(event) => void save(event.currentTarget.closest('dialog'))}>保存設定</button></div>
     </dialog> : null}
   </section>;
 }

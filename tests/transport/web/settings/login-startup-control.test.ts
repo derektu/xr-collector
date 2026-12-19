@@ -14,14 +14,13 @@ function heldOs() {
     calls.push({ kind, enabled, signal, answer: resolve, fail: reject });
   });
   const port: LoginStartupPort = { read: (signal) => call('read', signal), write: (enabled, signal) => call('write', signal, enabled) };
-  const written: boolean[] = [];
-  const control = new LoginStartupControl(port, () => undefined, (enabled) => written.push(enabled));
-  return { control, calls, written };
+  const control = new LoginStartupControl(port, () => undefined);
+  return { control, calls };
 }
 
 describe('login startup control', () => {
   it('reads the OS state again after a refused write instead of keeping the requested value', async () => {
-    const { control, calls, written } = heldOs();
+    const { control, calls } = heldOs();
     const started = control.start();
     calls[0]!.answer(status(true));
     await started;
@@ -31,10 +30,9 @@ describe('login startup control', () => {
     calls[1]!.fail(new Error('作業系統拒絕更新登入自啟。'));
     await eventually(() => expect(calls[2]?.kind).toBe('read'));
     calls[2]!.answer(status(true));
-    await writing;
+    expect(await writing).toBe(false);
 
     expect(control.current()).toMatchObject({ status: { enabled: true }, pending: false, error: '作業系統拒絕更新登入自啟。' });
-    expect(written).toEqual([]);
   });
 
   it('reads the OS state again when the window regains focus, but not while a write is on its way', async () => {
@@ -53,7 +51,7 @@ describe('login startup control', () => {
     const ignored = control.focus();
     expect(calls.map((entry) => entry.kind)).toEqual(['read', 'read', 'write']);
     calls[2]!.answer(status(true));
-    await writing;
+    expect(await writing).toBe(true);
     await ignored;
     expect(control.current().status?.enabled).toBe(true);
   });

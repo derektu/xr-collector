@@ -2,20 +2,22 @@ import { fileExtensionOf, formatFileSize } from '../../../shared/files/file-limi
 import type { FileImportDeclaration } from '../../../shared/sources/source-contract.js';
 import type { SourceDeclarations } from '../../../shared/sources/source-registry.js';
 
-export type FileEntryStatus = 'ready' | 'invalid' | 'queued' | 'running' | 'created' | 'existing' | 'failed';
-
-export interface FileEntry {
+export interface FileEntryBase {
   id: number;
   file: File;
   name: string;
   ext: string;
   sizeLabel: string;
-  status: FileEntryStatus;
-  invalidLabel: string | null;
-  documentId: string | null;
-  errorLabel: string | null;
-  errorReason: string | null;
 }
+
+export type FileEntry = FileEntryBase & (
+  | { status: 'ready' | 'queued' | 'running' }
+  | { status: 'invalid'; invalidLabel: string }
+  | { status: 'created' | 'existing'; documentId: string }
+  | { status: 'failed'; errorLabel: string; errorReason: string }
+);
+
+export type FileEntryStatus = FileEntry['status'];
 
 export const UPLOAD_CONCURRENCY = 2;
 
@@ -55,18 +57,16 @@ export function createFileEntries(
     const tooLarge = file.size > config.maxFileBytes;
     const supported = ext !== '' && config.extensions.has(ext);
     const invalidLabel = tooLarge ? limitLabel : !supported ? '不支援' : null;
-    return {
+    const base: FileEntryBase = {
       id: nextId(),
       file,
       name: file.name,
       ext: ext || '?',
       sizeLabel: formatFileSize(file.size),
-      status: invalidLabel ? 'invalid' : 'ready',
-      invalidLabel,
-      documentId: null,
-      errorLabel: null,
-      errorReason: null,
     };
+    return invalidLabel
+      ? { ...base, status: 'invalid', invalidLabel }
+      : { ...base, status: 'ready' };
   });
 }
 

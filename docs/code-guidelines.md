@@ -64,7 +64,7 @@ lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](buildin
 | `useDebouncedValue`、`useTimeout`（`timing.ts`） | 停止輸入後才用的值；延遲執行，`ms` 為 `null` 時不計時，`restartKey` 改變時重新計時 |
 | `useDismiss`（`dismiss.ts`） | 開啟中的選單或說明卡在外面按下指標或按 Esc 時關閉 |
 | `useFloatingPosition`、`menuPlace`（`floating-position.ts`） | 以視窗座標放置浮動元素，捲動或縮放視窗時跟著錨點移動 |
-| `useWindowEvent`、`useDesktopNavigation`、`useUnmountSignal`、`useFocusAfterChange`（`lifecycle.ts`） | 視窗事件、桌面端導覽通知、卸載時中止 event handler 啟動的工作、換頁後移動焦點 |
+| `useController`、`useWindowEvent`、`useDesktopNavigation`、`useUnmountSignal`、`useFocusAfterChange`（`lifecycle.ts`） | 具對稱 `start`／`close` 的命令式控制器生命週期（資料讀取一律用上方的 `useRead`／`useLiveRead`／`useChangeRead`，使用者觸發的操作一律在 event handler 啟動）、視窗事件、桌面端導覽通知、卸載時中止 event handler 啟動的工作、換頁後移動焦點 |
 
 ## Log
 

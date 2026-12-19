@@ -1,6 +1,7 @@
 import { Worker } from 'node:worker_threads';
 import { isRecord } from '../../shared/lib/records.js';
 import { convertDocument } from './convert.js';
+import { extractionFailure } from './failure.js';
 import { isWorkerRequest, type WorkerReply } from './protocol.js';
 
 interface ElectronParentPort {
@@ -86,14 +87,7 @@ async function handleMessage(port: ElectronParentPort | null, message: unknown):
       type: 'result',
       id,
       rssMB,
-      result: {
-        ok: false,
-        code: 'extraction_failed',
-        message: detail,
-        engine: null,
-        elapsedMs: 0,
-        workerRssMB: null,
-      },
+      result: extractionFailure('extraction_failed', detail),
     });
   }
 }

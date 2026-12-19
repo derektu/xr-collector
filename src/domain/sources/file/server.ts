@@ -7,7 +7,7 @@ import type {
   ProvidedFile,
   SourceDefinition,
 } from '../../../shared/sources/source-contract.js';
-import { createFileExtractor, type FileExtractor } from '../../file-extraction/index.js';
+import { createFileExtractor, type FileExtractionErrorCode, type FileExtractor } from '../../file-extraction/index.js';
 import { fileDeclaration, fileDetails, fileImportDeclaration, type FileDocumentMetadata } from './shared.js';
 
 const MAX_TITLE_LENGTH = 300;
@@ -18,7 +18,7 @@ interface StoredFileMetadata {
   size_bytes: number;
 }
 
-const FILE_ERROR_STATUS: Readonly<Record<string, number>> = {
+const FILE_ERROR_STATUS: Readonly<Record<FileExtractionErrorCode, number>> = {
   unsupported_format: 422,
   file_too_large: 413,
   too_many_pages: 422,
@@ -93,7 +93,7 @@ export function filePlugin(extractor: FileExtractor): FileImportingPlugin {
         return {
           key: result.sourceSha256.slice(0, 16),
           title,
-          bodyMarkdown: result.markdown ?? '',
+          bodyMarkdown: result.markdown,
           details,
           warnings: result.warnings,
         };

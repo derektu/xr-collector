@@ -93,7 +93,7 @@ export function Documents({ state, offline, scroller, onState, onOpen, onNavigat
 
   useChangeRead(sourceChanges, [edits], (signal) => api.documentSources(signal), (outcome) => {
     if ('value' in outcome) setSources(outcome.value);
-    else setLoadError(outcome.error instanceof Error ? outcome.error.message : '無法讀取頻道清單。');
+    else setLoadError(outcome.error instanceof Error ? outcome.error.message : '無法讀取篩選清單。');
   });
 
   const typedQuery = trimSearchQueryWhitespace(draft);
@@ -230,7 +230,7 @@ export function Documents({ state, offline, scroller, onState, onOpen, onNavigat
     {results && results.rows.length === 0 ? <section className="documents-none" data-testid="documents-no-results">
       {results.mode === 'search'
         ? <h3>沒有符合「{state.query}」的文件</h3>
-        : <h3>這個頻道目前沒有文件</h3>}
+        : <h3>沒有符合篩選條件的文件</h3>}
     </section> : null}
 
     {results && results.rows.length > 0 ? <ol ref={restoreScrollOnList} className="document-list" data-testid="document-list">

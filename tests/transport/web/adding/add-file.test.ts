@@ -27,12 +27,14 @@ describe('AddFile presentation and queue helpers', () => {
       fakeFile('錄影.mp4', 60 * 1024 * 1024),
     ], () => id++, config);
 
-    expect(entries.map((entry) => [entry.ext, entry.status, entry.invalidLabel])).toEqual([
+    expect(entries.map((entry) => [entry.ext, entry.status, entry.status === 'invalid' ? entry.invalidLabel : null])).toEqual([
       ['pdf', 'ready', null],
       ['docx', 'ready', null],
       ['odt', 'invalid', '不支援'],
       ['mp4', 'invalid', '超過 50 MB'],
     ]);
+    expect(entries[0]).not.toHaveProperty('invalidLabel');
+    expect(entries[0]).not.toHaveProperty('documentId');
     expect(config.accept).toContain('.pdf');
     expect(config.accept).toContain('.docx');
     expect(config.accept).not.toContain('.odt');
@@ -42,7 +44,7 @@ describe('AddFile presentation and queue helpers', () => {
       () => id++,
       { extensions: config.extensions, maxFileBytes: 10 * 1024 * 1024 },
     );
-    expect(customLimit[0]?.invalidLabel).toBe('超過 10 MB');
+    expect(customLimit[0]).toMatchObject({ status: 'invalid', invalidLabel: '超過 10 MB' });
   });
 
   it('maps every file extraction error code to its short failure chip label', () => {

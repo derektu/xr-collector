@@ -1,5 +1,20 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { DesktopNavigationTarget } from '../../../shared/api/desktop-types.js';
+import { useDepsVersion } from './deps-version.js';
+
+export interface LifecycleController {
+  start(): void | Promise<void>;
+  close(): void;
+}
+
+export function useController(controller: LifecycleController, deps: readonly unknown[] = []): void {
+  const version = useDepsVersion(deps);
+  const run = useEffectEvent(() => {
+    void controller.start();
+    return () => controller.close();
+  });
+  useEffect(() => run(), [version]);
+}
 
 export function useWindowEvent<K extends keyof WindowEventMap>(type: K, listener: (event: WindowEventMap[K]) => void): void {
   const handle = useEffectEvent((event: WindowEventMap[K]) => listener(event));

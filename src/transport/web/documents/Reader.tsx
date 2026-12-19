@@ -55,7 +55,7 @@ export function Reader({ id, initial, backLabel, guard, leaving, onBack, onTrash
   const [subscribed, setSubscribed] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
   const [purging, setPurging] = useState(false);
-  const [restoring, setRestoring] = useState<{ failed: string | null; running: boolean }>({ failed: null, running: false });
+  const [restoring, setRestoring] = useState<{ kind: 'idle' } | { kind: 'running' } | { kind: 'failed'; message: string }>({ kind: 'idle' });
   const [recollect, setRecollect] = useState<Recollect>({ kind: 'idle' });
   const [statusChange, setStatusChange] = useState<StatusChange>({ kind: 'idle' });
   const [base, setBase] = useState<SavedDocument | null>(initial ?? null);
@@ -96,9 +96,9 @@ export function Reader({ id, initial, backLabel, guard, leaving, onBack, onTrash
   }
 
   function restore(document: TrashedDocument): void {
-    setRestoring({ failed: null, running: true });
+    setRestoring({ kind: 'running' });
     api.restoreDocument(document.id).then(() => onLeft(`已還原「${document.title}」。`, true), (error: unknown) => {
-      setRestoring({ failed: error instanceof Error ? error.message : '無法還原，請稍後再試。', running: false });
+      setRestoring({ kind: 'failed', message: error instanceof Error ? error.message : '無法還原，請稍後再試。' });
     });
   }
 
@@ -233,7 +233,7 @@ export function Reader({ id, initial, backLabel, guard, leaving, onBack, onTrash
         <Icon name="external" size={15} />{declarations.get(state.document.sourceType)?.item.openOriginalLabel ?? '開啟原始內容'}
       </a> : null}
       {state.kind === 'trashed' ? <>
-        <button type="button" className="button primary" disabled={restoring.running} onClick={() => restore(state.document)} data-testid="reader-restore">還原</button>
+        <button type="button" className="button primary" disabled={restoring.kind === 'running'} onClick={() => restore(state.document)} data-testid="reader-restore">還原</button>
         <button type="button" className="button danger-outline" onClick={() => setPurging(true)} data-testid="reader-purge">永久刪除</button>
       </> : saveBar ? null : <button type="button" className="button icon" aria-label="刪除文件" title="刪除文件" disabled={state.kind !== 'ready'}
         onClick={() => setDeleting(true)} data-testid="reader-delete"><Icon name="trash" size={15} /></button>}
@@ -254,7 +254,7 @@ export function Reader({ id, initial, backLabel, guard, leaving, onBack, onTrash
       {state.kind === 'ready' && statusChange.kind === 'failed' ? <p className="add-problem" role="alert" data-testid="reader-status-problem">{statusChange.message}</p> : null}
       {(state.kind === 'ready' || state.kind === 'new') && saving.kind === 'failed'
         ? <p className="add-problem" role="alert" data-testid="reader-save-problem">{saving.message}</p> : null}
-      {state.kind === 'trashed' && restoring.failed ? <p className="add-problem" role="alert">{restoring.failed}</p> : null}
+      {state.kind === 'trashed' && restoring.kind === 'failed' ? <p className="add-problem" role="alert">{restoring.message}</p> : null}
       {state.kind === 'trashed' ? <ReaderDocument document={state.document} subscribed={isSubscribed(state.document)} onOpenSource={onOpenSource}
         body={<ReaderLinks><div className="reader-body" data-testid="reader-body"><MarkdownBody markdown={state.document.bodyMarkdown} /></div></ReaderLinks>} /> : null}
       {state.kind === 'ready' && base ? <ReaderDocument document={state.document} subscribed={isSubscribed(state.document)} onOpenSource={onOpenSource}
