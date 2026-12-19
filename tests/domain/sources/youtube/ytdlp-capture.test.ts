@@ -1,8 +1,9 @@
-// Broken, a translation is saved as the spoken text, or a yt-dlp failure is reported with the wrong cause.
+// Broken, a translation is saved as the spoken text, or json3 subtitles are misparsed.
 import { readFile, writeFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
-import { classifyYtDlpError, parseJson3Transcript, YtDlpCapture } from '../../../../src/domain/sources/youtube/ytdlp-capture.js';
+import { parseJson3Transcript, YtDlpCapture } from '../../../../src/domain/sources/youtube/ytdlp-capture.js';
+import { YtDlpRunner } from '../../../../src/domain/sources/youtube/ytdlp-runner.js';
 
 describe('parseJson3Transcript', () => {
   it('extracts subtitle text and preserves legitimate repetitions', () => {
@@ -32,16 +33,6 @@ describe('parseJson3Transcript', () => {
   });
 });
 
-describe('classifyYtDlpError', () => {
-  it('maps yt-dlp unavailable wording to a user-facing unavailable result', () => {
-    const result = classifyYtDlpError(
-      new Error('Command failed'),
-      'ERROR: [youtube] aaaaaaaaaaa: This video is unavailable',
-    );
-    expect(result.code).toBe('video_unavailable');
-  });
-});
-
 // External: yt-dlp downloads the last entry of the chosen format under a language code
 // (yt_dlp/YoutubeDL.py process_subtitles); on Lenny's Podcast JHo-aiePjoM the last `en` json3 entry is
 // a translation (`tlang=en`) and `en-orig` is the spoken track.
@@ -64,25 +55,32 @@ const englishGroups = () => [
   ...Array.from({ length: 17 }, () => group('English', 'en')).flat(),
 ];
 
-async function captureWith(info: object) {
+async function captureWith(info: object, options?: { signal?: AbortSignal }) {
   const calls: string[][] = [];
   const gatePasses: string[] = [];
+  const gateSignals: Array<AbortSignal | undefined> = [];
   const infoFiles: Array<Record<string, unknown>> = [];
-  const capture = new YtDlpCapture({
-    gate: { run: (priority, request) => { gatePasses.push(priority); return request(); } },
+  const capture = new YtDlpCapture(new YtDlpRunner({
+    gate: {
+      run: (priority, request, signal) => {
+        gatePasses.push(priority);
+        gateSignals.push(signal);
+        return request();
+      },
+    },
     run: async (args) => {
       calls.push(args);
-      if (args.includes('--dump-single-json')) return { stdout: JSON.stringify(info), stderr: '' };
+      if (args.includes('--dump-single-json')) return JSON.stringify(info);
       infoFiles.push(JSON.parse(await readFile(args[args.indexOf('--load-info-json') + 1]!, 'utf8')) as Record<string, unknown>);
       const output = args[args.indexOf('--output') + 1]!;
       const language = args[args.indexOf('--sub-langs') + 1]!;
       await writeFile(output.replace('%(ext)s', `${language}.json3`), JSON.stringify({ events: [{ segs: [{ utf8: 'Hello there.' }] }] }));
-      return { stdout: '', stderr: '' };
+      return '';
     },
-  });
-  const result = await capture.capture({ videoId: 'JHo-aiePjoM', canonicalUrl: 'https://www.youtube.com/watch?v=JHo-aiePjoM' })
+  }));
+  const result = await capture.capture({ videoId: 'JHo-aiePjoM', canonicalUrl: 'https://www.youtube.com/watch?v=JHo-aiePjoM' }, options)
     .catch((error: unknown) => error);
-  return { result, calls, gatePasses, infoFiles };
+  return { result, calls, gatePasses, gateSignals, infoFiles };
 }
 
 describe('YtDlpCapture subtitle track (P-T1)', () => {
@@ -139,29 +137,13 @@ describe('YtDlpCapture subtitle track (P-T1)', () => {
     const { result } = await captureWith(info);
     expect(result).toMatchObject({ languageCode: 'zh-TW', subtitleKind: 'manual' });
   });
-});
 
-describe('classifyYtDlpError (P-T2)', () => {
-  it.each([
-    'ERROR: [youtube] abc: Unable to download webpage: HTTP Error 429: Too Many Requests',
-    'ERROR: [youtube] abc: Too Many Requests',
-    "ERROR: [youtube] abc: Sign in to confirm you're not a bot. Use --cookies-from-browser",
-    'ERROR: [youtube] abc: Sign in to confirm you’re not a bot.',
-    'WARNING: [youtube] Your IP is likely being blocked; you have been rate-limited by YouTube',
-  ])('reads a YouTube limit as rate_limited: %s', (stderr) => {
-    const error = classifyYtDlpError(new Error('Command failed'), stderr);
-    expect(error.code).toBe('rate_limited');
-    expect(error.detail).toBe(stderr);
-  });
-
-  it('keeps an age-restricted video unavailable', () => {
-    expect(classifyYtDlpError(new Error('Command failed'), 'ERROR: [youtube] abc: Sign in to confirm your age.').code)
-      .toBe('video_unavailable');
-  });
-
-  it('keeps other connection problems a network error', () => {
-    expect(classifyYtDlpError(new Error('Command failed'), 'ERROR: Unable to download webpage: <urlopen error timed out>').code)
-      .toBe('network_error');
-    expect(classifyYtDlpError(new Error('Command failed'), 'ERROR: HTTP Error 503: Service Unavailable').code).toBe('network_error');
+  it('forwards the abort signal to the request channel for both info lookup and subtitle download', async () => {
+    const abort = new AbortController();
+    const { gateSignals } = await captureWith(
+      lennyInfo({ 'en-orig': group('English (Original)', null) }),
+      { signal: abort.signal },
+    );
+    expect(gateSignals).toEqual([abort.signal, abort.signal]);
   });
 });

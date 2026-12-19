@@ -1,13 +1,20 @@
 // Broken, a channel cannot be subscribed, or its videos and premieres go missing.
 import { describe, expect, it } from 'vitest';
 import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
+import type { RequestChannel } from '../../../../src/shared/sources/source-contract.js';
 import { YtDlpChannelSource } from '../../../../src/domain/sources/youtube/ytdlp-channel-source.js';
-import { UNGATED } from '../../../../src/domain/sources/youtube/ytdlp-capture.js';
+import { YtDlpRunner, type YtDlpRunnerOptions } from '../../../../src/domain/sources/youtube/ytdlp-runner.js';
+
+const UNGATED: RequestChannel = { run: (_priority, request) => request() };
+
+function channelSource(options: YtDlpRunnerOptions): YtDlpChannelSource {
+  return new YtDlpChannelSource(new YtDlpRunner(options));
+}
 
 describe('YtDlpChannelSource', () => {
   it('resolves channel identity and lists one dated page of video references', async () => {
     const commands: string[][] = [];
-    const source = new YtDlpChannelSource({
+    const source = channelSource({
       gate: UNGATED,
       run: async (args) => {
         commands.push(args);
@@ -61,7 +68,7 @@ describe('YtDlpChannelSource', () => {
 
   it('resolves a channel through its videos tab alone', async () => {
     const urls: string[] = [];
-    const source = new YtDlpChannelSource({
+    const source = channelSource({
       gate: UNGATED,
       run: async (args) => {
         urls.push(args.at(-1)!);
@@ -89,7 +96,7 @@ describe('YtDlpChannelSource', () => {
   });
 
   it('reports a channel without a videos tab as one it cannot read', async () => {
-    const source = new YtDlpChannelSource({
+    const source = channelSource({
       gate: UNGATED,
       run: async () => {
         throw new CollectorError('capture_failed', '字幕取得失敗，請稍後再試。', {
@@ -104,7 +111,7 @@ describe('YtDlpChannelSource', () => {
 
   it('rejects a video URL before invoking yt-dlp', async () => {
     let invoked = false;
-    const source = new YtDlpChannelSource({
+    const source = channelSource({
       gate: UNGATED,
       run: async () => {
         invoked = true;
@@ -118,7 +125,7 @@ describe('YtDlpChannelSource', () => {
   });
 
   it('accepts a mobile YouTube channel URL', async () => {
-    const source = new YtDlpChannelSource({
+    const source = channelSource({
       gate: UNGATED,
       run: async () => JSON.stringify({
         channel_id: 'UCabcdefghijklmnopqrstuv',
@@ -134,7 +141,7 @@ describe('YtDlpChannelSource', () => {
 
   it('passes a preview through the gate with its priority and keeps a YouTube limit as rate_limited', async () => {
     const passes: string[] = [];
-    const source = new YtDlpChannelSource({
+    const source = channelSource({
       gate: { run: (priority, request) => { passes.push(priority); return request(); } },
       run: async () => { throw new CollectorError('rate_limited', 'YouTube 暫時限制連線。'); },
     });
@@ -147,7 +154,7 @@ describe('YtDlpChannelSource', () => {
     const abort = new AbortController();
     const reason = new CollectorError('vault_busy', '收集步驟已暫停。');
     abort.abort(reason);
-    const source = new YtDlpChannelSource({
+    const source = channelSource({
       gate: { run: (_priority, _request, signal) => Promise.reject(signal!.reason) },
       run: async () => '{}',
     });

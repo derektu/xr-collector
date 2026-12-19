@@ -1,7 +1,7 @@
 // Broken, a pasted YouTube link is misread, saved under a second address, or another site passes as a video.
 import { describe, expect, it } from 'vitest';
 import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
-import { classifyYouTubeInput, parseYouTubeVideoUrl } from '../../../../src/domain/sources/youtube/url.js';
+import { channelVideosUrl, classifyYouTubeInput, parseYouTubeVideoUrl } from '../../../../src/domain/sources/youtube/url.js';
 
 describe('classifyYouTubeInput', () => {
   it.each([
@@ -18,6 +18,7 @@ describe('classifyYouTubeInput', () => {
   it.each([
     ['@3blue1brown', 'https://www.youtube.com/@3blue1brown'],
     [' https://www.youtube.com/@3blue1brown/videos ', 'https://www.youtube.com/@3blue1brown'],
+    ['https://www.youtube.com/@老高與小茉', 'https://www.youtube.com/@%E8%80%81%E9%AB%98%E8%88%87%E5%B0%8F%E8%8C%89'],
     ['https://youtube.com/channel/UCYO_jab_esuFRV4b17AJtAw/featured', 'https://www.youtube.com/channel/UCYO_jab_esuFRV4b17AJtAw'],
     ['http://www.youtube.com/c/sample', 'https://www.youtube.com/c/sample'],
     ['https://www.youtube.com/user/older', 'https://www.youtube.com/user/older'],
@@ -33,12 +34,40 @@ describe('classifyYouTubeInput', () => {
     expect(() => classifyYouTubeInput(input)).toThrowError(expect.objectContaining({ code: 'unsupported_url' }));
   });
 
-  it.each(['', 'not a url', '@', 'https://example.com/@sample', 'https://youtube.com.evil.example/watch?v=dQw4w9WgXcQ', 'https://www.youtube.com/feed/trending'])(
+  it.each(['', 'not a url', '@', 'https://example.com/@sample', 'https://youtu.be/@abc', 'https://youtube.com.evil.example/watch?v=dQw4w9WgXcQ', 'https://www.youtube.com/feed/trending', 'https://www.youtube.com/%E0%A4%A'])(
     'rejects %s',
     (input) => {
       expect(() => classifyYouTubeInput(input)).toThrowError(expect.objectContaining({ code: 'invalid_url' }));
     },
   );
+});
+
+describe('channelVideosUrl', () => {
+  it.each([
+    ['@example', 'https://www.youtube.com/@example/videos'],
+    ['https://www.youtube.com/@example?si=share', 'https://www.youtube.com/@example/videos?si=share'],
+    ['https://www.youtube.com/@老高與小茉', 'https://www.youtube.com/@%E8%80%81%E9%AB%98%E8%88%87%E5%B0%8F%E8%8C%89/videos'],
+    ['https://m.youtube.com/channel/UCabcdefghijklmnopqrstuv/', 'https://m.youtube.com/channel/UCabcdefghijklmnopqrstuv/videos'],
+    ['https://www.youtube.com/c/example', 'https://www.youtube.com/c/example/videos'],
+    ['https://www.youtube.com/user/example', 'https://www.youtube.com/user/example/videos'],
+    ['https://www.youtube.com/@example/videos', 'https://www.youtube.com/@example/videos'],
+    ['https://www.youtube.com/@example/shorts', 'https://www.youtube.com/@example/shorts'],
+  ])('normalizes %s to %s', (input, expected) => {
+    expect(channelVideosUrl(input)).toBe(expected);
+  });
+
+  it.each([
+    '',
+    'not a url',
+    '@',
+    'http://www.youtube.com/@example',
+    'https://music.youtube.com/@example',
+    'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    'https://www.youtube.com/channel/',
+    'https://www.youtube.com/%E0%A4%A',
+  ])('rejects %s as invalid_subscription', (input) => {
+    expect(() => channelVideosUrl(input)).toThrowError(expect.objectContaining({ code: 'invalid_subscription' }));
+  });
 });
 
 describe('parseYouTubeVideoUrl', () => {

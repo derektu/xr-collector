@@ -1,4 +1,3 @@
-import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -6,9 +5,9 @@ import { chooseSubtitleTrack, type SubtitleTrack } from './language.js';
 import { formatTranscriptSegments } from './transcript.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
 import { publishedSince } from '../../../shared/documents/published.js';
-import type { GatePriority } from '../../pacing/index.js';
 import type { CaptureOptions, CapturedTranscript, YouTubeCapture } from './adapter.js';
 import type { YouTubeVideoRef } from './url.js';
+import type { YtDlpRunner } from './ytdlp-runner.js';
 
 interface YtDlpFormat {
   ext?: string;
@@ -41,26 +40,6 @@ interface Json3Event {
 
 interface Json3Transcript {
   events?: Json3Event[];
-}
-
-export interface CommandResult {
-  stdout: string;
-  stderr: string;
-}
-
-export type YtDlpRunner = (args: string[]) => Promise<CommandResult>;
-
-export interface RequestGate {
-  run<T>(priority: GatePriority, request: () => Promise<T>, signal?: AbortSignal): Promise<T>;
-}
-
-export const UNGATED: RequestGate = { run: (_priority, request) => request() };
-
-export interface YtDlpCaptureOptions {
-  binaryPath?: string;
-  javaScriptRuntimePath?: string;
-  gate: RequestGate;
-  run?: YtDlpRunner;
 }
 
 function firstTrackName(formats: YtDlpFormat[] | undefined): string | null {
@@ -126,23 +105,11 @@ export function parseJson3Transcript(input: string): string[] {
   });
 }
 
-export const YTDLP_COMMAND_TIMEOUT_MS = 90_000;
-
 export class YtDlpCapture implements YouTubeCapture {
-  private readonly binaryPath: string;
-  private readonly javaScriptRuntimePath: string | null;
-  private readonly gate: RequestGate;
-  private readonly runner: YtDlpRunner;
-
-  constructor(options: YtDlpCaptureOptions) {
-    this.binaryPath = options.binaryPath ?? 'yt-dlp';
-    this.javaScriptRuntimePath = options.javaScriptRuntimePath ?? null;
-    this.gate = options.gate;
-    this.runner = options.run ?? ((args) => this.runCommand(args));
-  }
+  constructor(private readonly runner: YtDlpRunner) {}
 
   async capture(video: YouTubeVideoRef, options: CaptureOptions = {}): Promise<CapturedTranscript> {
-    const { info, raw } = await this.readInfo(video, options.signal);
+    const { info, raw } = await this.readInfo(video, options);
     if (options.publishedNotBefore && !publishedSince(publishedAtFromInfo(info), options.publishedNotBefore)) {
       throw new CollectorError('out_of_range', '這支影片的發布時間早於收集範圍。');
     }
@@ -158,7 +125,7 @@ export class YtDlpCapture implements YouTubeCapture {
       // https://github.com/yt-dlp/yt-dlp/blob/28b379d666051e795cbb663adac85179d5ce81f7/yt_dlp/YoutubeDL.py#L3725-L3731
       const { webpage_url: _pageUrl, ...pageless } = JSON.parse(raw) as Record<string, unknown>;
       await writeFile(infoFile, JSON.stringify(pageless), 'utf8');
-      await this.request([
+      await this.runner.run([
         '--load-info-json',
         infoFile,
         '--skip-download',
@@ -170,7 +137,7 @@ export class YtDlpCapture implements YouTubeCapture {
         'json3',
         '--output',
         path.join(workDir, 'caption.%(ext)s'),
-      ], options.signal);
+      ], options);
 
       const files = await readdir(workDir);
       const subtitleFile = files.find((file) => file.endsWith('.json3'));
@@ -201,92 +168,17 @@ export class YtDlpCapture implements YouTubeCapture {
     }
   }
 
-  private async readInfo(video: YouTubeVideoRef, signal: AbortSignal | undefined): Promise<{ info: YtDlpInfo; raw: string }> {
-    const { stdout } = await this.request([
+  private async readInfo(video: YouTubeVideoRef, options: CaptureOptions): Promise<{ info: YtDlpInfo; raw: string }> {
+    const stdout = await this.runner.run([
       '--no-playlist',
       '--skip-download',
       '--dump-single-json',
       video.canonicalUrl,
-    ], signal);
+    ], options);
     try {
       return { info: JSON.parse(stdout) as YtDlpInfo, raw: stdout };
     } catch (error) {
       throw new CollectorError('capture_failed', '無法解析影片資訊。', { cause: error });
     }
   }
-
-  private runtimeArgs(): string[] {
-    const runtime = this.javaScriptRuntimePath
-      ? `deno:${this.javaScriptRuntimePath}`
-      : `node:${process.execPath}`;
-    return ['--js-runtimes', runtime, '--remote-components', 'ejs:github', '--no-progress'];
-  }
-
-  private request(args: string[], signal: AbortSignal | undefined): Promise<CommandResult> {
-    return this.gate.run('background', () => this.runner([...this.runtimeArgs(), ...args]), signal);
-  }
-
-  private runCommand(args: string[]): Promise<CommandResult> {
-    return new Promise((resolve, reject) => {
-      execFile(
-        this.binaryPath,
-        args,
-        {
-          timeout: YTDLP_COMMAND_TIMEOUT_MS,
-          maxBuffer: 32 * 1024 * 1024,
-        },
-        (error, stdout, stderr) => {
-          if (!error) {
-            resolve({ stdout, stderr });
-            return;
-          }
-          reject(classifyYtDlpError(error, stderr));
-        },
-      );
-    });
-  }
-}
-
-const STDERR_TAIL_CHARS = 4000;
-
-export function classifyYtDlpError(
-  error: Error & { code?: string | number | null },
-  stderr: string,
-): CollectorError {
-  if (error.code === 'ENOENT') {
-    return new CollectorError(
-      'capture_failed',
-      '找不到字幕擷取工具，請重新安裝 XR Collector。',
-      { cause: error },
-    );
-  }
-
-  const details = `${error.message}\n${stderr}`;
-  const diagnostic = stderr.trim() ? { detail: stderr.trim().slice(-STDERR_TAIL_CHARS) } : {};
-  if (/http error 429|too many requests|confirm you['’]re not a bot|rate-limited by youtube/i.test(details)) {
-    return new CollectorError('rate_limited', 'YouTube 暫時限制連線。', {
-      cause: error, ...diagnostic,
-    });
-  }
-  if (
-    /video (?:is )?unavailable|private video|members[- ]only|sign in to confirm your age|age[- ]restricted|not available/i.test(
-      details,
-    )
-  ) {
-    return new CollectorError('video_unavailable', '這支影片目前無法存取。', {
-      cause: error, ...diagnostic,
-    });
-  }
-  if (
-    /timed? out|network is unreachable|temporary failure|unable to download|connection|http error 5\d\d/i.test(
-      details,
-    )
-  ) {
-    return new CollectorError('network_error', '無法連線到 YouTube，請稍後再試。', {
-      cause: error, ...diagnostic,
-    });
-  }
-  return new CollectorError('capture_failed', '字幕取得失敗，請稍後再試。', {
-    cause: error, ...diagnostic,
-  });
 }

@@ -11,7 +11,23 @@ export type YouTubeInput =
 
 export const VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{11}$/u;
 const HANDLE_PATTERN = /^@[\p{L}\p{N}._-]{1,100}$/u;
+const CHANNEL_PREFIXES = new Set(['channel', 'c', 'user']);
 const YOUTUBE_HOST = /(^|\.)youtube\.com$/u;
+
+function decodeSegment(segment: string): string | null {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return null;
+  }
+}
+
+function channelPathLength(parts: readonly string[]): number | null {
+  const first = parts[0] ?? '';
+  const decoded = decodeSegment(first);
+  if (decoded && HANDLE_PATTERN.test(decoded)) return 1;
+  return CHANNEL_PREFIXES.has(first) && parts[1] ? 2 : null;
+}
 
 export function videoUrl(videoId: string): string {
   return `https://www.youtube.com/watch?v=${videoId}`;
@@ -101,11 +117,34 @@ export function classifyYouTubeInput(input: string): YouTubeInput {
   if (youtube && (first === 'playlist' || (first === 'watch' && url.searchParams.has('list')))) {
     throw new CollectorError('unsupported_url', '目前不支援播放清單網址；請貼上清單中的單支影片網址。');
   }
-  if (youtube && HANDLE_PATTERN.test(decodeURIComponent(first))) {
-    return { kind: 'channel', url: `https://www.youtube.com/${first}` };
-  }
-  if (youtube && ['channel', 'c', 'user'].includes(first) && parts[1]) {
-    return { kind: 'channel', url: `https://www.youtube.com/${first}/${parts[1]}` };
+  const channelLength = youtube ? channelPathLength(parts) : null;
+  if (channelLength !== null) {
+    return { kind: 'channel', url: `https://www.youtube.com/${parts.slice(0, channelLength).join('/')}` };
   }
   throw new CollectorError('invalid_url', '這個網址不包含可辨識的 YouTube 影片或頻道。');
+}
+
+export function channelVideosUrl(input: string): string {
+  const trimmed = input.trim();
+  const candidate = trimmed.startsWith('@')
+    ? `https://www.youtube.com/${trimmed}`
+    : trimmed;
+  let url: URL;
+  try {
+    url = new URL(candidate);
+  } catch (error) {
+    throw new CollectorError('invalid_subscription', '請輸入 YouTube 頻道網址或 @handle。', {
+      cause: error,
+    });
+  }
+  const hostname = url.hostname.toLowerCase().replace(/^(?:www|m)\./u, '');
+  const parts = url.pathname.split('/').filter(Boolean);
+  const prefixLength = channelPathLength(parts);
+  if (url.protocol !== 'https:' || hostname !== 'youtube.com' || prefixLength === null) {
+    throw new CollectorError('invalid_subscription', '請輸入 YouTube 頻道網址或 @handle。');
+  }
+  if (parts.length === prefixLength) {
+    url.pathname = `/${[...parts, 'videos'].join('/')}`;
+  }
+  return url.toString();
 }
