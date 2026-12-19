@@ -88,7 +88,7 @@ const summaryPage: ActivitySummaryPage = {
 };
 
 const groupPage: ActivityGroupPage = {
-  group: { ...failedCheck, groupId: 'group-1', result: 'empty', severity: 'info', count: 1, message: 'empty' },
+  group: { ...failedCheck, groupId: 'group-1', result: 'empty', severity: 'info', count: 1, errorCode: null, message: 'empty' },
   checks: [],
   nextCursor: null,
   retentionDays: 30,

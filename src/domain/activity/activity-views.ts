@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { eventSpec } from '../../shared/activity/event-catalog.js';
+import type { DocumentSourceType } from '../../shared/documents/document-types.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
+import { isRecord } from '../../shared/lib/records.js';
 import type {
   ActivityCheckDetail,
   ActivityCheckSummary,
@@ -22,13 +24,20 @@ export interface ActivityViewsOptions {
   sourceTitle?: (jobId: string) => string | undefined;
 }
 
-type CheckEvent = JobEvent & { check: NonNullable<JobEvent['check']> };
+type CheckEvent = JobEvent & {
+  jobId: string;
+  sourceType: DocumentSourceType;
+  subscriptionId: string;
+  check: NonNullable<JobEvent['check']>;
+};
 
 interface CheckTerminal {
   event: CheckEvent;
   detail: ActivityCheckDetail;
   hidden: boolean;
 }
+
+type CheckRun = readonly [CheckTerminal, ...CheckTerminal[]];
 
 interface Positioned {
   entry: ActivitySummaryEntry;
@@ -92,14 +101,20 @@ export class ActivityViews {
   }
 
   async group(groupId: string, scope: ActivityScope, limit = DEFAULT_LIMIT, cursor?: string, severity?: ActivityQuery['severity']): Promise<ActivityGroupPage> {
-    const [firstJobId, lastJobId = firstJobId] = groupId.split(GROUP_SEPARATOR);
+    const parsedGroup = parseGroupId(groupId);
+    if (!parsedGroup) throw new CollectorError('invalid_request', '檢查群組識別碼無效。');
     const all = await this.events(scope);
     const terminals = checkTerminals(eventsByRoot(all), all);
-    const first = terminals.get(firstJobId!)?.event;
-    const last = terminals.get(lastJobId!)?.event;
-    if (!first || !last) throw new CollectorError('activity_group_expired', '這組檢查的記錄已超過 30 天保留期限。');
-    const run = [...terminals.values()].filter(({ event, hidden }) => !hidden && event.sourceType === last.sourceType
+    const first = terminals.get(parsedGroup.firstJobId)?.event;
+    const last = terminals.get(parsedGroup.lastJobId)?.event;
+    if (!first || !last || first.sourceType !== last.sourceType || first.subscriptionId !== last.subscriptionId) {
+      throw new CollectorError('activity_group_expired', '這組檢查的記錄已超過 30 天保留期限。');
+    }
+    const matching = [...terminals.values()].filter(({ event, hidden }) => !hidden && event.sourceType === last.sourceType
       && event.subscriptionId === last.subscriptionId && compareEvents(event, first) >= 0 && compareEvents(event, last) <= 0).sort(byFinish);
+    const [firstRun, ...restRun] = matching;
+    if (!firstRun) throw new CollectorError('activity_group_expired', '這組檢查的記錄已超過 30 天保留期限。');
+    const run: CheckRun = [firstRun, ...restRun];
     const details = run.map((terminal) => terminal.detail).reverse();
     const offset = cursor ? decodeGroupCursor(cursor, groupId) : 0;
     const checks = details.slice(offset, offset + limit).map((check) => ({
@@ -145,18 +160,19 @@ export class ActivityViews {
     const checkEntries: Array<Positioned & { entry: ActivityCheckSummary }> = [];
     for (const checks of bySubscription.values()) {
       checks.sort(byFinish);
-      let run: CheckTerminal[] = [];
+      let run: [CheckTerminal, ...CheckTerminal[]] | null = null;
       const flush = () => {
-        if (run.length === 0) return;
-        const last = run[run.length - 1]!;
+        if (!run) return;
+        const last = lastOf(run);
         checkEntries.push({ entry: runSummary(run), timestamp: last.event.timestamp, eventId: last.event.eventId });
-        run = [];
+        run = null;
       };
       for (const item of checks) {
         if (item.hidden) { flush(); continue; }
         if (!isUneventfulScheduledCheck(item.event)) { flush(); run = [item]; flush(); continue; }
-        if (run.length > 0 && run[run.length - 1]!.event.check.result !== item.event.check.result) flush();
-        run.push(item);
+        if (run && lastOf(run).event.check.result !== item.event.check.result) flush();
+        if (run) run.push(item);
+        else run = [item];
       }
       flush();
     }
@@ -166,7 +182,7 @@ export class ActivityViews {
       .map(([jobId]) => jobId));
     const independent = base.filter((event) => {
       const spec = eventSpec(event.eventType);
-      if (!spec?.summary) return false;
+      if (!spec.summary) return false;
       if (event.jobId && checkJobIds.has(event.jobId)) {
         return event.eventType === 'job.started' && meaningfulStartJobIds.has(event.jobId);
       }
@@ -198,20 +214,27 @@ function eventsByRoot(all: readonly JobEvent[]): Map<string, JobEvent[]> {
   return roots;
 }
 
+function parseGroupId(groupId: string): { firstJobId: string; lastJobId: string } | null {
+  const parts = groupId.split(GROUP_SEPARATOR);
+  if (parts.length === 1 && parts[0]) return { firstJobId: parts[0], lastJobId: parts[0] };
+  if (parts.length === 2 && parts[0] && parts[1]) return { firstJobId: parts[0], lastJobId: parts[1] };
+  return null;
+}
+
 function checkTerminals(roots: ReadonlyMap<string, JobEvent[]>, base: readonly JobEvent[]): Map<string, CheckTerminal> {
   const terminals = new Map<string, CheckTerminal>();
   for (const event of base) {
-    if (!event.jobId || (event.eventType !== 'job.completed' && event.eventType !== 'job.failed')) continue;
-    const check = event.check;
-    if (!check || !event.subscriptionId || !event.sourceType) continue;
-    terminals.set(event.jobId, {
-      event: { ...event, check },
+    const { jobId, check, subscriptionId, sourceType } = event;
+    if (!jobId || (event.eventType !== 'job.completed' && event.eventType !== 'job.failed')) continue;
+    if (!check || !subscriptionId || !sourceType) continue;
+    terminals.set(jobId, {
+      event: { ...event, jobId, check, subscriptionId, sourceType },
       hidden: event.outcome === 'skipped' && event.skipReason !== undefined && HIDDEN_SKIPS.has(event.skipReason),
       detail: {
-        jobId: event.jobId, finishedAt: event.timestamp, result: check.result,
+        jobId, finishedAt: event.timestamp, result: check.result,
         created: check.created, existing: check.existing, failed: check.failed, skipped: check.skipped,
-        ...(event.errorCode ? { errorCode: event.errorCode } : {}), message: event.message,
-        events: [...roots.get(event.jobId) ?? []]
+        errorCode: event.errorCode ?? null, message: event.message,
+        events: [...roots.get(jobId) ?? []]
           .sort((a, b) => a.timestamp.localeCompare(b.timestamp) || a.eventId.localeCompare(b.eventId)),
       },
     });
@@ -223,18 +246,23 @@ function byFinish(a: CheckTerminal, b: CheckTerminal): number {
   return compareEvents(a.event, b.event);
 }
 
-function runSummary(run: readonly CheckTerminal[]): ActivityCheckSummary {
-  const first = run[0]!.event;
-  const last = run[run.length - 1]!.event;
+function lastOf(run: CheckRun): CheckTerminal {
+  const [first, ...rest] = run;
+  return rest.at(-1) ?? first;
+}
+
+function runSummary(run: CheckRun): ActivityCheckSummary {
+  const first = run[0].event;
+  const last = lastOf(run).event;
   const { check } = last;
   return {
     kind: 'check',
-    groupId: first.jobId === last.jobId ? last.jobId! : `${first.jobId}${GROUP_SEPARATOR}${last.jobId}`,
-    jobId: last.jobId!, sourceType: last.sourceType!, subscriptionId: last.subscriptionId!,
+    groupId: first.jobId === last.jobId ? last.jobId : `${first.jobId}${GROUP_SEPARATOR}${last.jobId}`,
+    jobId: last.jobId, sourceType: last.sourceType, subscriptionId: last.subscriptionId,
     sourceTitle: last.sourceTitle ?? null, trigger: check.trigger, result: check.result,
     created: check.created, existing: check.existing, failed: check.failed, skipped: check.skipped,
     count: run.length, firstFinishedAt: first.timestamp, lastFinishedAt: last.timestamp,
-    severity: last.severity, ...(last.errorCode ? { errorCode: last.errorCode } : {}), message: last.message,
+    severity: last.severity, errorCode: last.errorCode ?? null, message: last.message,
   };
 }
 
@@ -285,9 +313,11 @@ function encodeGroupCursor(groupId: string, offset: number): string {
 function decodeGroupCursor(cursor: string, groupId: string): number {
   const invalid = () => new CollectorError('invalid_request', '檢查細節的分頁位置無效，請重新讀取。');
   try {
-    const value = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as { g?: unknown; o?: unknown };
-    if (value.g !== groupId || !Number.isSafeInteger(value.o) || (value.o as number) < 0) throw invalid();
-    return value.o as number;
+    const value: unknown = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
+    if (!isRecord(value) || value.g !== groupId || typeof value.o !== 'number' || !Number.isSafeInteger(value.o) || value.o < 0) {
+      throw invalid();
+    }
+    return value.o;
   } catch (error) {
     if (error instanceof CollectorError) throw error;
     throw invalid();
@@ -300,12 +330,12 @@ function encodeCursor(event: Pick<JobEvent, 'timestamp' | 'eventId'>, filter: st
 
 function decodeCursor(cursor: string, filter: string): Pick<JobEvent, 'timestamp' | 'eventId'> {
   const invalid = () => new CollectorError('invalid_request', '記錄的分頁位置無效，請重新讀取第一頁。');
-  let value: { t?: unknown; id?: unknown; f?: unknown };
+  let value: unknown;
   try {
-    value = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as typeof value;
+    value = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
   } catch {
     throw invalid();
   }
-  if (!value || typeof value.t !== 'string' || typeof value.id !== 'string' || value.f !== filter) throw invalid();
+  if (!isRecord(value) || typeof value.t !== 'string' || typeof value.id !== 'string' || value.f !== filter) throw invalid();
   return { timestamp: value.t, eventId: value.id };
 }

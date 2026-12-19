@@ -122,7 +122,7 @@ export function registerSubscriptionRoutes(app: FastifyInstance, options: Subscr
   });
 
   const activity = options.activity;
-  const summarize = activity?.summary?.bind(activity);
+  const summarize = activity ? activity.summary.bind(activity) : undefined;
   const catalog = new SourceCatalog(sources, subscriptions, options.documents ?? NO_DOCUMENTS,
     summarize ? async (type, id) => {
       const summaries: ActivityCheckSummary[] = [];

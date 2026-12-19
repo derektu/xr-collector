@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { appendFile, mkdir, open, readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { eventSpec } from '../../shared/activity/event-catalog.js';
-import type { ActivityLogHealth, EventRecorder, JobEvent, NewJobEvent } from '../../shared/activity/activity-types.js';
+import { eventSpec, isEventType } from '../../shared/activity/event-catalog.js';
+import type { ActivityLogHealth, EventPayload, EventRecorder, EventSeverity, JobEvent, NewJobEvent } from '../../shared/activity/activity-types.js';
+import { isRecord } from '../../shared/lib/records.js';
 import { limitText, redact } from '../../shared/lib/redact.js';
 import { backgroundTimers, type Timers } from '../../shared/lib/time.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
@@ -28,10 +29,9 @@ export interface ActivityLogOptions {
   onRecorded?: (event: JobEvent) => void;
 }
 
-export interface ActivityScope {
-  vaultPath: string | null;
-  vaultId?: string | null;
-}
+export type ActivityScope =
+  | { vaultPath: null }
+  | { vaultPath: string; vaultId?: string };
 
 function inScope(event: JobEvent, scope: ActivityScope): boolean {
   if (scope.vaultPath === null || event.vaultPath === null) return true;
@@ -47,7 +47,7 @@ interface CachedFile {
 }
 
 export class ActivityLog implements EventRecorder {
-  readonly now: () => Date;
+  private readonly now: () => Date;
   private sequence = 0;
   private readonly timers: Timers;
   private readonly append: (file: string, data: string) => Promise<void>;
@@ -84,7 +84,7 @@ export class ActivityLog implements EventRecorder {
   event(entry: NewJobEvent): void {
     const eventId = `${String(++this.sequence).padStart(SEQUENCE_DIGITS, '0')}-${randomUUID()}`;
     const event: JobEvent = {
-      ...entry, eventId, timestamp: this.now().toISOString(), severity: entry.severity ?? eventSpec(entry.eventType)!.severity,
+      ...entry, eventId, timestamp: this.now().toISOString(), severity: entry.severity ?? eventSpec(entry.eventType).severity,
     };
     this.record(event);
     this.options.onRecorded?.(event);
@@ -92,17 +92,18 @@ export class ActivityLog implements EventRecorder {
 
   record(entry: JobEvent): void {
     const event = this.maskWithCurrentSecrets(entry);
-    if (!this.directory) {
+    const directory = this.directory;
+    if (!directory) {
       this.memory.push(event);
       return;
     }
     this.pending.push(event);
-    if (this.closed) this.kick();
-    else this.scheduleFlush();
+    if (this.closed) this.kick(directory);
+    else this.scheduleFlush(directory);
   }
 
   async flush(): Promise<void> {
-    if (this.directory) this.kick();
+    if (this.directory) this.kick(this.directory);
     await this.writeTail;
   }
 
@@ -112,7 +113,7 @@ export class ActivityLog implements EventRecorder {
     return { ...this.healthValue, skippedLines };
   }
 
-  retentionStart(): Date {
+  private retentionStart(): Date {
     return new Date(this.now().getTime() - RETENTION_DAYS * DAY_MS);
   }
 
@@ -163,24 +164,24 @@ export class ActivityLog implements EventRecorder {
     });
   }
 
-  private scheduleFlush(): void {
+  private scheduleFlush(directory: string): void {
     if (this.cancelFlush) return;
     this.cancelFlush = this.timers.after(FLUSH_INTERVAL_MS, () => {
       this.cancelFlush = null;
-      this.kick();
+      this.kick(directory);
     });
   }
 
-  private kick(): void {
-    this.writeTail = this.writeTail.then(() => this.drain());
+  private kick(directory: string): void {
+    this.writeTail = this.writeTail.then(() => this.drain(directory));
   }
 
-  private async drain(): Promise<void> {
-    const directory = path.join(this.directory!, SEGMENT_DIRECTORY);
-    while (this.pending.length > 0) {
-      const day = this.pending[0]!.timestamp.slice(0, 10);
-      let count = 0;
-      while (count < this.pending.length && this.pending[count]!.timestamp.slice(0, 10) === day) count += 1;
+  private async drain(baseDirectory: string): Promise<void> {
+    const directory = path.join(baseDirectory, SEGMENT_DIRECTORY);
+    for (let first = this.pending[0]; first; first = this.pending[0]) {
+      const day = first.timestamp.slice(0, 10);
+      const nextDay = this.pending.findIndex((item) => item.timestamp.slice(0, 10) !== day);
+      const count = nextDay < 0 ? this.pending.length : nextDay;
       const batch = this.pending.slice(0, count);
       try {
         await mkdir(directory, { recursive: true });
@@ -200,11 +201,12 @@ export class ActivityLog implements EventRecorder {
   }
 
   private async readAll(): Promise<JobEvent[]> {
-    if (!this.directory) return [...this.memory];
+    const directory = this.directory;
+    if (!directory) return [...this.memory];
     const files: string[] = [];
     try {
-      const names = (await readdir(path.join(this.directory, SEGMENT_DIRECTORY))).filter((name) => SEGMENT_NAME.test(name)).sort();
-      files.push(...names.map((name) => path.join(this.directory!, SEGMENT_DIRECTORY, name)));
+      const names = (await readdir(path.join(directory, SEGMENT_DIRECTORY))).filter((name) => SEGMENT_NAME.test(name)).sort();
+      files.push(...names.map((name) => path.join(directory, SEGMENT_DIRECTORY, name)));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
@@ -264,22 +266,32 @@ export class ActivityLog implements EventRecorder {
   }
 }
 
+const SEVERITIES: ReadonlySet<unknown> = new Set<EventSeverity>(['debug', 'info', 'warning', 'error']);
+
+function isEventSeverity(value: unknown): value is EventSeverity {
+  return SEVERITIES.has(value);
+}
+
 function parseEvent(line: string): JobEvent | null {
   try {
-    const value = JSON.parse(line) as Partial<JobEvent> | null;
-    if (!value || typeof value !== 'object' || typeof value.eventId !== 'string' || typeof value.timestamp !== 'string'
-      || typeof value.eventType !== 'string' || typeof value.message !== 'string' || Number.isNaN(Date.parse(value.timestamp))) return null;
-    const spec = eventSpec(value.eventType);
-    if (!spec) return null;
+    const parsed: unknown = JSON.parse(line);
+    if (!isRecord(parsed)) return null;
+    const { eventId, timestamp, eventType, message, severity, vaultPath, vaultId, jobId, ...rest } = parsed;
+    if (typeof eventId !== 'string' || typeof timestamp !== 'string' || typeof eventType !== 'string'
+      || typeof message !== 'string' || Number.isNaN(Date.parse(timestamp))) return null;
+    if (!isEventType(eventType)) return null;
+    const spec = eventSpec(eventType);
     return {
-      ...value,
-      severity: value.severity === 'debug' || value.severity === 'info' || value.severity === 'warning' || value.severity === 'error'
-        ? value.severity : spec.severity,
-      vaultPath: typeof value.vaultPath === 'string' ? value.vaultPath : null,
-      ...(typeof value.vaultId === 'string' ? { vaultId: value.vaultId } : { vaultId: undefined }),
-      jobId: typeof value.jobId === 'string' ? value.jobId : null,
-      timestamp: new Date(value.timestamp).toISOString(),
-    } as JobEvent;
+      ...(rest as Partial<EventPayload>),
+      eventId,
+      timestamp: new Date(timestamp).toISOString(),
+      severity: isEventSeverity(severity) ? severity : spec.severity,
+      eventType,
+      message,
+      vaultPath: typeof vaultPath === 'string' ? vaultPath : null,
+      ...(typeof vaultId === 'string' ? { vaultId } : {}),
+      jobId: typeof jobId === 'string' ? jobId : null,
+    };
   } catch {
     return null;
   }

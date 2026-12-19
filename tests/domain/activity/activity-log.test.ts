@@ -62,9 +62,12 @@ describe('activity log files (A-T1)', () => {
   it('reads every day file, skipping broken and half-written lines', async () => {
     const directory = await tempDirectory();
     const clock = new Clock(new Date('2026-10-15T06:00:00.000Z'));
-    const old = [event('2026-10-14T01:00:00.000Z', { jobId: 'job-video', eventType: 'job.accepted' }), event('2026-10-14T02:00:00.000Z')];
+    const old = [event('2026-10-14T01:00:00.000Z', { jobId: 'job-video', eventType: 'job.accepted' }), event('2026-10-14T02:00:00.000Z', { vaultId: 'vault-a' })];
     await mkdir(path.join(directory, 'events'), { recursive: true });
-    await writeFile(path.join(directory, 'events', '2026-10-14.jsonl'), `${lines(old)}not json\n{"eventId":"x"}\n{"eventId":"half","timest`);
+    await writeFile(
+      path.join(directory, 'events', '2026-10-14.jsonl'),
+      `${lines(old)}not json\n{"eventId":"x"}\n[]\n"text"\nnull\n${JSON.stringify({ ...event('2026-10-14T03:00:00.000Z', { eventType: 'job.resumed' }), severity: 'fatal', vaultId: 123 })}\n{"eventId":"half","timest`,
+    );
     const log = await ActivityLog.open(directory, { log: recordingLog(), now: () => clock.now });
     const titles: Record<string, string> = { 'job-video': '影片標題', 'job-channel': '頻道' };
     const views = new ActivityViews(log, { sourceTitle: (id) => titles[id] });
@@ -72,11 +75,15 @@ describe('activity log files (A-T1)', () => {
     await log.flush();
 
     const page = await views.query({}, { vaultPath: VAULT });
-    expect(page.events.map((entry) => entry.eventType)).toEqual(['job.completed', 'job.started', 'job.accepted']);
-    expect(page.events[2]).toMatchObject({ sourceTitle: '影片標題' });
-    expect(page.events[2]).not.toHaveProperty('parentJobId');
-    expect(page.events[2]).not.toHaveProperty('subscriptionId');
-    expect(page.log.skippedLines).toBe(2);
+    expect(page.events.map((entry) => entry.eventType)).toEqual(['job.completed', 'job.resumed', 'job.started', 'job.accepted']);
+    expect(page.events[1]?.severity).toBe('info');
+    expect(page.events[1]).not.toHaveProperty('vaultId');
+    expect(page.events[2]).toMatchObject({ vaultId: 'vault-a' });
+    expect(page.events[3]).toMatchObject({ sourceTitle: '影片標題' });
+    expect(page.events[3]).not.toHaveProperty('vaultId');
+    expect(page.events[3]).not.toHaveProperty('parentJobId');
+    expect(page.events[3]).not.toHaveProperty('subscriptionId');
+    expect(page.log.skippedLines).toBe(5);
     expect((await readdir(path.join(directory, 'events'))).sort()).toEqual(['2026-10-14.jsonl', '2026-10-15.jsonl']);
     expect(page.retentionDays).toBe(RETENTION_DAYS);
     await log.close();
@@ -255,6 +262,27 @@ describe('filters (A-T5)', () => {
     expect(await types({ jobId: 'other' })).toEqual(['job.failed', 'job.retry_requested']);
     expect(await types({ subscriptionId: 'UC1' })).toEqual(['job.accepted', 'document.saved', 'job.retry_scheduled', 'subscription.paused']);
     expect(await types({ since: '2026-10-15T01:02:00.000Z', until: '2026-10-15T01:04:00.000Z' })).toEqual(['job.retry_scheduled', 'job.failed']);
+  });
+
+  it('scopes events by vaultId when given, falling back to vaultPath when either side lacks a vaultId', async () => {
+    const log = ActivityLog.memory({ log: recordingLog(), now: () => new Date('2026-10-15T06:00:00.000Z') });
+    log.record(event('2026-10-15T01:00:00.000Z', { message: 'same-id-same-path', vaultPath: VAULT, vaultId: 'vault-a' }));
+    log.record(event('2026-10-15T01:01:00.000Z', { message: 'same-id-moved-path', vaultPath: '/vaults/moved', vaultId: 'vault-a' }));
+    log.record(event('2026-10-15T01:02:00.000Z', { message: 'other-id-same-path', vaultPath: VAULT, vaultId: 'vault-b' }));
+    log.record(event('2026-10-15T01:03:00.000Z', { message: 'path-only-same', vaultPath: VAULT }));
+    log.record(event('2026-10-15T01:04:00.000Z', { message: 'path-only-other', vaultPath: '/vaults/b' }));
+    log.record(event('2026-10-15T01:05:00.000Z', { message: 'device-wide', vaultPath: null }));
+
+    const messages = async (scope: Parameters<ActivityLog['read']>[0]) =>
+      (await log.read(scope)).map((entry) => entry.message);
+
+    expect(await messages({ vaultPath: VAULT, vaultId: 'vault-a' })).toEqual([
+      'same-id-same-path', 'same-id-moved-path', 'path-only-same', 'device-wide',
+    ]);
+    expect(await messages({ vaultPath: VAULT })).toEqual([
+      'same-id-same-path', 'other-id-same-path', 'path-only-same', 'device-wide',
+    ]);
+    expect(await messages({ vaultPath: null })).toHaveLength(6);
   });
 });
 

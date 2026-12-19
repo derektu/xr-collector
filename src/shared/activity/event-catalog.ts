@@ -98,7 +98,14 @@ function isPacingSuffix(suffix: string): suffix is PacingSuffix {
   return Object.hasOwn(PACING_EVENTS, suffix);
 }
 
+/** Whether a string names an event kind listed in the catalog. */
+export function isEventType(type: string): type is EventType {
+  return eventSpec(type) !== null;
+}
+
 /** The catalog entry of an event kind; null for a text that names no kind. */
+export function eventSpec(type: EventType): EventSpec;
+export function eventSpec(type: string): EventSpec | null;
 export function eventSpec(type: string): EventSpec | null {
   if (isNamedEvent(type)) return NAMED_EVENTS[type];
   const dot = type.lastIndexOf('.');
