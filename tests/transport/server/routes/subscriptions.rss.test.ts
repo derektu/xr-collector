@@ -25,8 +25,8 @@ const ago = (days: number) => new Date(Date.now() - days * 86_400_000);
 async function world() {
   const at = await machine('A', await temp());
   await seed(at.vault);
-  const plugins = [
-    ...youtubePlugins(), webPlugin((url, context) => fetchPage(url, context.signal)), rssPlugin((url, context) => fetchFeed(url, context.signal)) as unknown as SourcePlugin,
+  const plugins: SourcePlugin[] = [
+    ...youtubePlugins(), webPlugin((url, context) => fetchPage(url, context.signal)), rssPlugin((url, context) => fetchFeed(url, context.signal)),
   ];
   const workspace = await open(at, { plugins });
   const options = {

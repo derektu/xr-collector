@@ -4,7 +4,7 @@ import type {
 import type { SubscriptionExchange } from '../subscriptions/subscription-exchange.js';
 import type { JobRole } from '../jobs/job-types.js';
 import type { SubscriptionSettings } from '../subscriptions/subscription-types.js';
-import { withCommonSettings } from './collection-settings.js';
+import { withCommonSettings, type WithCommonSubscription } from './collection-settings.js';
 
 /** A source type that collects items from their addresses. */
 export type UrlCollectingDeclaration = SourcePluginDeclaration<SubscriptionSettings>
@@ -18,18 +18,23 @@ export type SubscribingDeclaration = SourcePluginDeclaration<SubscriptionSetting
 export type FileImportingDeclaration = SourcePluginDeclaration<SubscriptionSettings>
   & { fileImport: FileImportDeclaration };
 
-function declarationWithCommonSettings(declaration: SourcePluginDeclaration): SourcePluginDeclaration<SubscriptionSettings> {
-  const { urlCollection, ...rest } = declaration;
-  if (!urlCollection) return rest;
+type CollectionWithCommonSettings<C extends UrlCollectionDeclaration> = Omit<C, 'subscription'> & {
+  subscription?: WithCommonSubscription<NonNullable<C['subscription']>>;
+};
+
+function collectionWithCommonSettings<C extends UrlCollectionDeclaration>(urlCollection: C): CollectionWithCommonSettings<C> {
   const { subscription, ...collection } = urlCollection;
-  return { ...rest, urlCollection: subscription ? { ...collection, subscription: withCommonSettings(subscription) } : collection };
+  return subscription ? { ...collection, subscription: withCommonSettings(subscription) } : collection;
 }
 
-function definitionWithCommonSettings(definition: SourceDefinition): SourceDefinition<SubscriptionSettings> {
-  const { urlCollection, ...rest } = definition;
+type SourceWithCommonSettings<D extends SourcePluginDeclaration> = Omit<D, 'urlCollection'> & {
+  urlCollection?: CollectionWithCommonSettings<NonNullable<D['urlCollection']>>;
+};
+
+function withCommonSourceSettings<D extends SourcePluginDeclaration>(source: D): SourceWithCommonSettings<D> {
+  const { urlCollection, ...rest } = source;
   if (!urlCollection) return rest;
-  const { subscription, ...collection } = urlCollection;
-  return { ...rest, urlCollection: subscription ? { ...collection, subscription: withCommonSettings(subscription) } : collection };
+  return { ...rest, urlCollection: collectionWithCommonSettings(urlCollection) };
 }
 
 /** Whether a type, at any layer of the contract, collects by address. */
@@ -63,7 +68,7 @@ export class SourceDeclarations {
 
   constructor(declared: readonly SourcePluginDeclaration[]) {
     if (declared.length === 0) throw new Error('No source types are given');
-    const list = declared.map((declaration) => declarationWithCommonSettings(declaration));
+    const list = declared.map((declaration) => withCommonSourceSettings(declaration));
     const byId = new Map<string, SourcePluginDeclaration<SubscriptionSettings>>();
     for (const declaration of list) {
       if (byId.has(declaration.id)) throw new Error(`Source type ${declaration.id} is given twice`);
@@ -124,7 +129,7 @@ export class SourceRegistry extends SourceDeclarations {
     exchange: (registry: SourceRegistry) => SubscriptionExchange,
   ) {
     super(declared);
-    this.definitions = Object.freeze(declared.map((definition) => definitionWithCommonSettings(definition)));
+    this.definitions = Object.freeze(declared.map((definition) => withCommonSourceSettings(definition)));
     this.subscriptionDefinitions = Object.freeze(this.definitions.filter(subscribes));
     const groups = new Map<string, PacingDeclaration>();
     for (const definition of this.definitions) {

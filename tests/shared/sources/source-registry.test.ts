@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { roleOf } from '../../../src/shared/jobs/job-role.js';
 import { SourceDeclarations } from '../../../src/shared/sources/source-registry.js';
 import { sourceRegistry } from '../../../src/app/plugins/index.js';
+import { noteDefinition, webDefinition } from '../../../src/domain/sources/server-entries.js';
 import { fakeDefinition } from '../../support/fake-source-plugin.js';
 
 const fake = fakeDefinition('fake', 'fake-net');
@@ -57,5 +58,18 @@ describe('source declarations', () => {
     expect(both.exchange.files().map((file) => file.type)).toEqual(['fake2', 'fake']);
     expect(Object.isFrozen(one)).toBe(true);
     expect(() => (one.definitions as unknown[]).push(fake2)).toThrow(TypeError);
+  });
+
+  it('attaches common subscription settings without dropping server fields or altering non-subscribing types', () => {
+    const registry = sourceRegistry([noteDefinition, webDefinition, fake]);
+    expect(registry.require('note')).not.toHaveProperty('urlCollection');
+    expect(registry.require('note').frontmatter).toBe(noteDefinition.frontmatter);
+    expect(registry.require('web').urlCollection).not.toHaveProperty('subscription');
+    expect(registry.require('web').urlCollection?.classify).toBe(webDefinition.urlCollection.classify);
+    const subscribing = registry.requireSubscribing('fake');
+    expect(subscribing.urlCollection.subscription.defaults.documentStatus).toBe('published');
+    expect(subscribing.urlCollection.subscription.storage).toEqual(fake.urlCollection.subscription.storage);
+    expect(subscribing.frontmatter).toBe(fake.frontmatter);
+    expect(registry.subscription('fake')?.defaults.documentStatus).toBe('published');
   });
 });

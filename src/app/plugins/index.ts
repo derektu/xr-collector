@@ -16,7 +16,7 @@ const SERVER_ENTRIES: Readonly<Record<string, SourceEntry>> = {
   note: { definition: noteDefinition, create: createNotePlugin },
   file: { definition: fileDefinition, create: createFilePlugin },
   web: { definition: webDefinition, create: createWebPlugin },
-  rss: { definition: rssDefinition as SourceDefinition, create: createRssPlugin },
+  rss: { definition: rssDefinition, create: createRssPlugin },
 };
 
 /**

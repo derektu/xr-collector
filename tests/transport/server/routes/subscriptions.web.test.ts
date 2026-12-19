@@ -41,7 +41,7 @@ async function world(at: Machine) {
   const plugins: SourcePlugin[] = [
     ...youtubePlugins(),
     webPlugin((url, context) => fetchPage(url, context.signal)),
-    rssPlugin((url, context) => fetchFeed(url, context.signal)) as unknown as SourcePlugin,
+    rssPlugin((url, context) => fetchFeed(url, context.signal)),
   ];
   const workspace = await open(at, { plugins });
   const app = await createHttpApp({

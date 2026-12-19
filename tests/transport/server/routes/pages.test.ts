@@ -25,7 +25,7 @@ async function world(at: Machine, options: {
   const plugins: SourcePlugin[] = [
     ...youtubePlugins(),
     webPlugin(fetchSpy),
-    rssPlugin((url, context) => fetchFeed(url, context.signal)) as unknown as SourcePlugin,
+    rssPlugin((url, context) => fetchFeed(url, context.signal)),
   ];
   const workspace = await open(at, { plugins });
   const online = options.online ?? (() => true);
