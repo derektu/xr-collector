@@ -4,6 +4,7 @@ import path from 'node:path';
 import { chooseSubtitleTrack, type SubtitleTrack } from './language.js';
 import { formatTranscriptSegments } from './transcript.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
+import { isRecord } from '../../../shared/lib/records.js';
 import { publishedSince } from '../../../shared/documents/published.js';
 import type { CaptureOptions, CapturedTranscript, YouTubeCapture } from './adapter.js';
 import type { YouTubeVideoRef } from './url.js';
@@ -16,7 +17,6 @@ interface YtDlpFormat {
 }
 
 interface YtDlpInfo {
-  id?: string;
   title?: string;
   channel?: string;
   channel_id?: string;
@@ -30,16 +30,68 @@ interface YtDlpInfo {
   automatic_captions?: Record<string, YtDlpFormat[]>;
 }
 
-interface Json3Segment {
-  utf8?: string;
+function optionalInfoString(record: Record<string, unknown>, key: string): string | undefined {
+  const value = record[key];
+  if (value === undefined || value === null) return undefined;
+  if (typeof value === 'string') return value;
+  throw new CollectorError('capture_failed', '無法解析影片資訊。');
 }
 
-interface Json3Event {
-  segs?: Json3Segment[];
+function optionalInfoNumber(record: Record<string, unknown>, key: string): number | undefined {
+  const value = record[key];
+  if (value === undefined || value === null) return undefined;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  throw new CollectorError('capture_failed', '無法解析影片資訊。');
 }
 
-interface Json3Transcript {
-  events?: Json3Event[];
+function parseSubtitleFormat(value: unknown): YtDlpFormat {
+  if (!isRecord(value)) throw new CollectorError('capture_failed', '無法解析影片資訊。');
+  const ext = optionalInfoString(value, 'ext');
+  const name = optionalInfoString(value, 'name');
+  const url = optionalInfoString(value, 'url');
+  return {
+    ...(ext !== undefined ? { ext } : {}),
+    ...(name !== undefined ? { name } : {}),
+    ...(url !== undefined ? { url } : {}),
+  };
+}
+
+function parseSubtitleMap(value: unknown): Record<string, YtDlpFormat[]> | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!isRecord(value)) throw new CollectorError('capture_failed', '無法解析影片資訊。');
+  const result: Record<string, YtDlpFormat[]> = {};
+  for (const [code, formats] of Object.entries(value)) {
+    if (!Array.isArray(formats)) throw new CollectorError('capture_failed', '無法解析影片資訊。');
+    result[code] = formats.map(parseSubtitleFormat);
+  }
+  return result;
+}
+
+function parseYtDlpInfo(raw: Record<string, unknown>): YtDlpInfo {
+  const title = optionalInfoString(raw, 'title');
+  const channel = optionalInfoString(raw, 'channel');
+  const channel_id = optionalInfoString(raw, 'channel_id');
+  const uploader = optionalInfoString(raw, 'uploader');
+  const uploader_id = optionalInfoString(raw, 'uploader_id');
+  const webpage_url = optionalInfoString(raw, 'webpage_url');
+  const timestamp = optionalInfoNumber(raw, 'timestamp');
+  const release_timestamp = optionalInfoNumber(raw, 'release_timestamp');
+  const upload_date = optionalInfoString(raw, 'upload_date');
+  const subtitles = parseSubtitleMap(raw.subtitles);
+  const automatic_captions = parseSubtitleMap(raw.automatic_captions);
+  return {
+    ...(title !== undefined ? { title } : {}),
+    ...(channel !== undefined ? { channel } : {}),
+    ...(channel_id !== undefined ? { channel_id } : {}),
+    ...(uploader !== undefined ? { uploader } : {}),
+    ...(uploader_id !== undefined ? { uploader_id } : {}),
+    ...(webpage_url !== undefined ? { webpage_url } : {}),
+    ...(timestamp !== undefined ? { timestamp } : {}),
+    ...(release_timestamp !== undefined ? { release_timestamp } : {}),
+    ...(upload_date !== undefined ? { upload_date } : {}),
+    ...(subtitles !== undefined ? { subtitles } : {}),
+    ...(automatic_captions !== undefined ? { automatic_captions } : {}),
+  };
 }
 
 function firstTrackName(formats: YtDlpFormat[] | undefined): string | null {
@@ -87,22 +139,38 @@ function publishedAtFromInfo(info: YtDlpInfo): string | null {
 }
 
 export function parseJson3Transcript(input: string): string[] {
-  let parsed: Json3Transcript;
+  let raw: unknown;
   try {
-    parsed = JSON.parse(input) as Json3Transcript;
+    raw = JSON.parse(input);
   } catch (error) {
     throw new CollectorError('capture_failed', '字幕格式無法解析。', { cause: error });
   }
-
-  return (parsed.events ?? []).flatMap((event) => {
-    const text = (event.segs ?? [])
-      .map((segment) => segment.utf8 ?? '')
-      .join('')
-      .replace(/\s*\n\s*/g, ' ')
-      .trim();
-    if (!text) return [];
-    return [text];
-  });
+  if (!isRecord(raw)) {
+    throw new CollectorError('capture_failed', '字幕格式無法解析。');
+  }
+  const events = raw.events;
+  if (events !== undefined && !Array.isArray(events)) {
+    throw new CollectorError('capture_failed', '字幕格式無法解析。');
+  }
+  const segments: string[] = [];
+  for (const event of events ?? []) {
+    if (!isRecord(event)) throw new CollectorError('capture_failed', '字幕格式無法解析。');
+    const segs = event.segs;
+    if (segs !== undefined && !Array.isArray(segs)) {
+      throw new CollectorError('capture_failed', '字幕格式無法解析。');
+    }
+    const parts: string[] = [];
+    for (const segment of segs ?? []) {
+      if (!isRecord(segment)) throw new CollectorError('capture_failed', '字幕格式無法解析。');
+      if (segment.utf8 !== undefined && typeof segment.utf8 !== 'string') {
+        throw new CollectorError('capture_failed', '字幕格式無法解析。');
+      }
+      parts.push(segment.utf8 ?? '');
+    }
+    const text = parts.join('').replace(/\s*\n\s*/g, ' ').trim();
+    if (text) segments.push(text);
+  }
+  return segments;
 }
 
 export class YtDlpCapture implements YouTubeCapture {
@@ -123,7 +191,7 @@ export class YtDlpCapture implements YouTubeCapture {
       const infoFile = path.join(workDir, 'info.json');
       // External: yt-dlp retries a failed --load-info-json download by loading webpage_url itself.
       // https://github.com/yt-dlp/yt-dlp/blob/28b379d666051e795cbb663adac85179d5ce81f7/yt_dlp/YoutubeDL.py#L3725-L3731
-      const { webpage_url: _pageUrl, ...pageless } = JSON.parse(raw) as Record<string, unknown>;
+      const { webpage_url: _pageUrl, ...pageless } = raw;
       await writeFile(infoFile, JSON.stringify(pageless), 'utf8');
       await this.runner.run([
         '--load-info-json',
@@ -168,17 +236,22 @@ export class YtDlpCapture implements YouTubeCapture {
     }
   }
 
-  private async readInfo(video: YouTubeVideoRef, options: CaptureOptions): Promise<{ info: YtDlpInfo; raw: string }> {
+  private async readInfo(video: YouTubeVideoRef, options: CaptureOptions): Promise<{ info: YtDlpInfo; raw: Record<string, unknown> }> {
     const stdout = await this.runner.run([
       '--no-playlist',
       '--skip-download',
       '--dump-single-json',
       video.canonicalUrl,
     ], options);
+    let parsed: unknown;
     try {
-      return { info: JSON.parse(stdout) as YtDlpInfo, raw: stdout };
+      parsed = JSON.parse(stdout);
     } catch (error) {
       throw new CollectorError('capture_failed', '無法解析影片資訊。', { cause: error });
     }
+    if (!isRecord(parsed)) {
+      throw new CollectorError('capture_failed', '無法解析影片資訊。');
+    }
+    return { info: parseYtDlpInfo(parsed), raw: parsed };
   }
 }

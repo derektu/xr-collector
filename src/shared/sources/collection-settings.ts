@@ -1,7 +1,7 @@
 import type { SubscriptionDeclaration } from './source-contract.js';
 import { intervalLabel } from '../subscriptions/check-interval.js';
 import { CollectorError } from '../lib/collector-error.js';
-import { isRecord } from '../lib/records.js';
+import { findUnknownKey, isRecord } from '../lib/records.js';
 import type { ChoiceSettingField, SourceSettingField } from './source-info-types.js';
 import type { SubscriptionSettings } from '../subscriptions/subscription-types.js';
 import type { DocumentStatus } from '../documents/document-types.js';
@@ -62,10 +62,9 @@ export function parseSettingsPatch(
   fields: readonly SourceSettingField[], value: unknown, options: { allowEmpty?: boolean } = {},
 ): Partial<SubscriptionSettings> {
   if (!isRecord(value)) throw new CollectorError('invalid_request', '收集設定必須是 JSON 物件。');
-  const keys = Object.keys(value);
-  const unknown = keys.find((key) => !fields.some((field) => field.key === key));
-  if (unknown) throw new CollectorError('invalid_request', `不支援的設定欄位：${unknown}`);
-  if (keys.length === 0 && !options.allowEmpty) throw new CollectorError('invalid_request', '請提供至少一個要修改的設定。');
+  const unknown = findUnknownKey(value, (key) => fields.some((field) => field.key === key));
+  if (unknown !== null) throw new CollectorError('invalid_request', `不支援的設定欄位：${unknown || '""'}`);
+  if (Object.keys(value).length === 0 && !options.allowEmpty) throw new CollectorError('invalid_request', '請提供至少一個要修改的設定。');
   for (const field of fields) {
     const message = field.key in value ? settingFieldError(field, value[field.key]) : null;
     if (message) throw new CollectorError('invalid_request', message);

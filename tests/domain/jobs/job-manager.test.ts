@@ -617,6 +617,46 @@ describe('JobStore', () => {
         result: null, error: null, retry: null, wait: null, recovery: null, checkpoint: null, retryOf: null, dismissedAt: null, retriedBy: null,
       }],
     }),
+    JSON.stringify({
+      version: 1,
+      jobs: [{
+        id: 'missing-created-at', kind: 'youtube.video', state: 'completed', phase: null, vaultPath: VAULT, vaultId: VAULT_ID, parentId: null,
+        source: { type: 'youtube', id: 'v1', url: watchUrl(videoId(1)), title: null, publisher: null },
+        startedAt: null, finishedAt: null, updatedAt: '2026-10-15T00:00:00.000Z',
+        progress: null, scope: null, publishedNotBefore: null, documentStatus: null, items: null, result: null, error: null,
+        retry: null, wait: null, recovery: null, checkpoint: null, retryOf: null, dismissedAt: null, retriedBy: null,
+      }],
+    }),
+    JSON.stringify({
+      version: 1,
+      jobs: [{
+        id: 'missing-kind', state: 'completed', phase: null, vaultPath: VAULT, vaultId: VAULT_ID, parentId: null,
+        source: { type: 'youtube', id: 'v1', url: watchUrl(videoId(1)), title: null, publisher: null },
+        createdAt: '2026-10-15T00:00:00.000Z', startedAt: null, finishedAt: null, updatedAt: '2026-10-15T00:00:00.000Z',
+        progress: null, scope: null, publishedNotBefore: null, documentStatus: null, items: null, result: null, error: null,
+        retry: null, wait: null, recovery: null, checkpoint: null, retryOf: null, dismissedAt: null, retriedBy: null,
+      }],
+    }),
+    JSON.stringify({
+      version: 1,
+      jobs: [{
+        id: 'invalid-state', kind: 'youtube.video', state: 'bogus', phase: null, vaultPath: VAULT, vaultId: VAULT_ID, parentId: null,
+        source: { type: 'youtube', id: 'v1', url: watchUrl(videoId(1)), title: null, publisher: null },
+        createdAt: '2026-10-15T00:00:00.000Z', startedAt: null, finishedAt: null, updatedAt: '2026-10-15T00:00:00.000Z',
+        progress: null, scope: null, publishedNotBefore: null, documentStatus: null, items: null, result: null, error: null,
+        retry: null, wait: null, recovery: null, checkpoint: null, retryOf: null, dismissedAt: null, retriedBy: null,
+      }],
+    }),
+    JSON.stringify({
+      version: 1,
+      jobs: [{
+        id: 'invalid-phase', kind: 'youtube.video', state: 'running', phase: 'unknown', vaultPath: VAULT, vaultId: VAULT_ID, parentId: null,
+        source: { type: 'youtube', id: 'v1', url: watchUrl(videoId(1)), title: null, publisher: null },
+        createdAt: '2026-10-15T00:00:00.000Z', startedAt: null, finishedAt: null, updatedAt: '2026-10-15T00:00:00.000Z',
+        progress: null, scope: null, publishedNotBefore: null, documentStatus: null, items: null, result: null, error: null,
+        retry: null, wait: null, recovery: null, checkpoint: null, retryOf: null, dismissedAt: null, retriedBy: null,
+      }],
+    }),
   ])(
     'sets aside an unreadable jobs file %j and starts with no history',
     async (contents) => {

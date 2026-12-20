@@ -56,7 +56,7 @@ it('writes nothing for a page record sent to the Agent listener, which has no pa
 });
 
 it.each([
-  ['level=fatal'], ['since=2026-11-26T01:00:00'], ['until=yesterday'], ['limit=0'], ['limit=101'], ['cursor='], ['source=page'],
+  ['level=fatal'], ['since=2026-11-26T01:00:00'], ['until=yesterday'], ['limit=0'], ['limit=101'], ['cursor='], ['source=page'], ['=1'], ['=1&bogus=2'],
 ])('answers 400 invalid_request to %s', async (query) => {
   const { agent } = await started();
   const response = await agent(`/api/device/logs?${query}`);
@@ -66,6 +66,7 @@ it.each([
 
 it.each([
   [{ level: 'info', message: 'x' }], [{ level: 'warn', message: '' }], [{ level: 'warn', message: 'x', source: 'jobs' }], [{ level: 'warn', message: 'x', stack: 1 }],
+  [{ '': 1 }], [{ '': 1, bogus: 2 }], [{ '': 1, level: 'warn', message: 'x' }],
 ])('refuses a page record %j', async (body) => {
   const { ui } = await started();
   const response = await fetch(`${ui}/api/device/log`, pageWrite(body));

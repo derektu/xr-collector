@@ -89,8 +89,7 @@ export type SourceSettings = { intervalMinutes: number; [key: string]: string | 
 
 /**
  * Collection settings of one subscription: its source type's settings and the status of the
- * documents its checks save, which the core adds for every type. A stored subscription without
- * `documentStatus` reads as `published`.
+ * documents its checks save, which the core requires for every type.
  */
 export type SubscriptionSettings = SourceSettings & { documentStatus: DocumentStatus };
 

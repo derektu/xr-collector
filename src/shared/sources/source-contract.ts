@@ -90,6 +90,11 @@ export interface SubscriptionDeclaration<S extends SourceSettings = SourceSettin
   describeSettings(settings: S): string;
   checkRange(settings: S, now: Date): CheckRange;
   /**
+   * Canonical form of a subscription address used to deduplicate pending additions and group failed
+   * requests. When omitted, `jobKey` normalizes scheme and host case while keeping path and query case.
+   */
+  normalizeAddress?(address: string): string;
+  /**
    * The settings form's "every check" row: words and the setting fields between them, in reading
    * order. Without it, the form shows each range field with its own label.
    */

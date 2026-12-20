@@ -1,138 +1,32 @@
-import { access, readFile, readdir, stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { parse, stringify } from 'yaml';
+import { documentId } from '../../../shared/documents/document-id.js';
+import type { DocumentFilter, DocumentKey, DocumentMetadata, DocumentStatus, SavedDocument } from '../../../shared/documents/document-types.js';
 import type {
   DocumentListPage, DocumentTrash, DocumentVault, DocumentVersion, DocumentWrite, NewDocument, PublisherDocuments,
 } from '../../../shared/documents/document-vault.js';
-import type { SourceRegistry } from '../../../shared/sources/source-registry.js';
-import type {
-  ContentExtent, DocumentFilter, DocumentKey, DocumentMetadata, DocumentStatus, SavedDocument, TrashedDocument, TrashedDocumentMetadata,
-} from '../../../shared/documents/document-types.js';
-import type { TrashRetentionDays } from '../../../shared/documents/trash-retention.js';
-import { storedDocumentStatus } from '../../../shared/documents/document-status.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
 import { errorCode } from '../../../shared/lib/errors.js';
 import { SerialQueue } from '../../../shared/lib/serial.js';
+import type { SourceRegistry } from '../../../shared/sources/source-registry.js';
 import type { VaultFiles } from '../../../shared/vault/vault-files.js';
-import { documentId } from '../../../shared/documents/document-id.js';
-import { PurgedLedger } from './purged-documents.js';
-import {
-  TRASH_FOLDER, documentIdFromPath, documentKeyFromId, documentKeyFromPath, documentKeyFromTrashPath, documentPath, trashPath,
-} from './document-paths.js';
-import { editDocumentText, type DocumentEdit } from './document-edit.js';
-import { splitFrontmatter } from './frontmatter.js';
-import { TrashSettings } from './trash-settings.js';
 import { DocumentCatalog, type CatalogChange, type CatalogEntry, type FileStamp } from './document-catalog.js';
+import {
+  DocumentFileError, READ_CONCURRENCY, editedFile, listFolder, parseCatalogEntry, parseDocument, readEveryDocument, readOptional, serializeDocument,
+} from './document-file.js';
+import { documentIdFromPath, documentKeyFromId, documentKeyFromPath, documentPath } from './document-paths.js';
+import { MarkdownTrash } from './document-trash.js';
 
-interface StoredMetadata {
-  type: string;
-  title: string;
-  resource?: string;
-  tags: string[];
-  status?: DocumentStatus;
-  collector: {
-    id: string;
-    source: string;
-    source_id: string;
-    publisher?: string;
-    publisher_id?: string;
-    published_at?: string;
-    collected_at: string;
-    updated_at?: string;
-    content_extent: ContentExtent;
-    source_tags: [];
-    [field: string]: unknown;
-  };
-}
+export { DocumentFileError, parseDocument, readEveryDocument } from './document-file.js';
+export { listTrash } from './document-trash.js';
 
-interface ListedFile {
-  relative: string;
-  key: DocumentKey;
-}
-
-function parseFrontmatter(sources: SourceRegistry, content: string): { metadata: StoredMetadata; body: string } {
-  const parts = splitFrontmatter(content);
-  if (!parts || !parts.frontmatter) throw new Error('Invalid document frontmatter');
-  const metadata = parse(parts.frontmatter) as StoredMetadata;
-  const definition = typeof metadata?.collector?.source === 'string' ? sources.definition(metadata.collector.source) : undefined;
-  if (!definition || metadata.type !== definition.item.documentType) {
-    throw new Error('Unsupported document format');
-  }
-  return {
-    metadata,
-    body: parts.body,
-  };
-}
-
-export class DocumentFileError extends CollectorError {
-  constructor(readonly file: string, options?: ErrorOptions) {
-    super('vault_invalid', `知識庫文件無法讀取，請修正或移除這個檔案後再試：${file}`, options);
-    this.name = 'DocumentFileError';
-  }
-}
-
-export function parseDocument(sources: SourceRegistry, content: string): SavedDocument {
-  const { metadata, body } = parseFrontmatter(sources, content);
-  return toSavedDocument(sources, metadata, body.trim());
-}
-
-function parseCatalogEntry(sources: SourceRegistry, content: string, stamp: FileStamp): CatalogEntry {
-  const { metadata, body } = parseFrontmatter(sources, content);
-  const tags = Array.isArray(metadata.tags) ? metadata.tags.filter((tag): tag is string => typeof tag === 'string') : [];
-  return { document: toSavedDocument(sources, metadata, body.trim()), tags, stamp };
-}
-
-function parseTrashedDocument(sources: SourceRegistry, content: string): TrashedDocument {
-  const { metadata, body } = parseFrontmatter(sources, content);
-  const deletedAt = metadata.collector.deleted_at;
-  if (typeof deletedAt !== 'string') throw new Error('A trashed document has no deletion time');
-  return { ...toSavedDocument(sources, metadata, body.trim()), deletedAt };
-}
-
-const READ_CONCURRENCY = 16;
 const STAT_CONCURRENCY = 64;
 const CATALOG_BATCH = 500;
-
-function toSavedDocument(sources: SourceRegistry, metadata: StoredMetadata, bodyMarkdown: string): SavedDocument {
-  const sourceType = metadata.collector.source;
-  const details = sources.require(sourceType).frontmatter.read(metadata.collector);
-  return {
-    id: metadata.collector.id,
-    type: metadata.type,
-    sourceType,
-    sourceId: metadata.collector.source_id,
-    sourceUrl: metadata.resource ?? null,
-    title: metadata.title,
-    publisher: metadata.collector.publisher === undefined ? null : {
-      id: metadata.collector.publisher_id ?? null,
-      name: metadata.collector.publisher,
-    },
-    publishedAt: metadata.collector.published_at ?? null,
-    collectedAt: metadata.collector.collected_at,
-    updatedAt: metadata.collector.updated_at ?? metadata.collector.collected_at,
-    status: storedDocumentStatus(metadata.status),
-    contentExtent: metadata.collector.content_extent === 'summary' ? 'summary' : 'full',
-    details,
-    bodyMarkdown,
-  };
-}
-
-function metadataOf<T extends SavedDocument>(document: T): Omit<T, 'bodyMarkdown' | 'contentExtent' | 'updatedAt'> {
-  const { bodyMarkdown: _body, contentExtent: _extent, updatedAt: _updated, ...rest } = document;
-  // External: V8 keeps a whole file's text alive while a substring sliced from it lives: https://crbug.com/v8/2869
-  return structuredClone(rest);
-}
 
 export interface MarkdownVaultOptions {
   now?: () => Date;
   catalog: DocumentCatalog;
   readText?: (file: string) => Promise<string>;
-}
-
-interface CatalogWrites {
-  exclusive<T>(work: () => Promise<T>): Promise<T>;
-  record(relative: string, text: string): Promise<void>;
-  drop(id: string): void;
 }
 
 interface ListedDocumentFile {
@@ -184,28 +78,10 @@ export class MarkdownVault implements DocumentVault {
       await this.files.remove(file);
 
       const collectedAt = (options.collectedAt ?? this.now()).toISOString();
-      const metadata: StoredMetadata = {
-        type: definition.item.documentType,
-        title: capture.title,
-        ...(capture.sourceUrl === null ? {} : { resource: capture.sourceUrl }),
-        tags: [],
-        status: options.status ?? 'published',
-        collector: {
-          id,
-          source: capture.sourceType,
-          source_id: capture.key,
-          ...(capture.publisher === null ? {} : { publisher: capture.publisher.name }),
-          collected_at: collectedAt,
-          content_extent: capture.contentExtent,
-          ...definition.frontmatter.write(capture.details),
-          source_tags: [],
-        },
-      };
-      if (capture.publisher?.id) metadata.collector.publisher_id = capture.publisher.id;
-      if (capture.publishedAt) metadata.collector.published_at = capture.publishedAt;
-
-      const body = capture.bodyMarkdown.trim();
-      const serialized = `---\n${stringify(metadata, { lineWidth: 0 }).trimEnd()}\n---\n\n${body}\n`;
+      const serialized = serializeDocument(definition, capture, id, {
+        ...(options.status !== undefined ? { status: options.status } : {}),
+        collectedAt,
+      });
       await this.files.create(file, serialized);
 
       const saved = await this.read(id);
@@ -347,164 +223,9 @@ export class MarkdownVault implements DocumentVault {
   }
 }
 
-class MarkdownTrash implements DocumentTrash {
-  private readonly purged: PurgedLedger;
-  private readonly settings: TrashSettings;
-  private readonly sources: SourceRegistry;
-
-  constructor(private readonly files: VaultFiles, private readonly catalog: CatalogWrites) {
-    this.sources = files.sources;
-    this.purged = new PurgedLedger(files);
-    this.settings = new TrashSettings(files);
-  }
-
-  async put(id: string, deletedAt: string): Promise<boolean> {
-    const key = this.key(id);
-    if (!key) return false;
-    return this.catalog.exclusive(async () => {
-      const text = await editedFile(this.files.root, documentPath(key), { deletedAt });
-      if (text === null) return false;
-      await this.files.writeText(trashPath(key), text);
-      await this.files.remove(documentPath(key));
-      this.catalog.drop(id);
-      return true;
-    });
-  }
-
-  async restore(id: string, updatedAt: string): Promise<SavedDocument | null> {
-    const key = this.key(id);
-    if (!key) return null;
-    return this.catalog.exclusive(async () => {
-      if (await this.outsideTrash(key)) return null;
-      const text = await editedFile(this.files.root, trashPath(key), { deletedAt: null, updatedAt });
-      if (text === null) return null;
-      const document = parseDocument(this.sources, text);
-      await this.files.writeText(documentPath(key), text);
-      await this.catalog.record(documentPath(key), text);
-      await this.files.remove(trashPath(key));
-      return document;
-    });
-  }
-
-  async purge(id: string, purgedAt: string): Promise<boolean> {
-    const key = this.key(id);
-    if (!key || !(await this.read(id))) return false;
-    await this.purged.record(key, purgedAt);
-    await this.files.remove(trashPath(key));
-    return true;
-  }
-
-  list(): Promise<TrashedDocumentMetadata[]> {
-    return listTrash(this.files.root, this.sources);
-  }
-
-  async read(id: string): Promise<TrashedDocument | null> {
-    const key = this.key(id);
-    if (!key) return null;
-    const relative = trashPath(key);
-    if (await this.outsideTrash(key)) return null;
-    try {
-      return await readOptional(path.join(this.files.root, ...relative.split('/')), (content) => parseTrashedDocument(this.sources, content));
-    } catch (error) {
-      throw new DocumentFileError(relative, { cause: error });
-    }
-  }
-
-  async deletedAt(id: string): Promise<string | null> {
-    return (await this.read(id))?.deletedAt ?? (await this.purged.get(id))?.purgedAt ?? null;
-  }
-
-  async forget(id: string): Promise<void> {
-    const key = this.key(id);
-    if (!key) return;
-    await this.files.remove(trashPath(key));
-    await this.purged.clear(id);
-  }
-
-  retentionDays(): Promise<TrashRetentionDays> {
-    return this.settings.retentionDays();
-  }
-
-  setRetentionDays(days: TrashRetentionDays): Promise<void> {
-    return this.settings.setRetentionDays(days);
-  }
-
-  private key(id: string): DocumentKey | null {
-    return documentKeyFromId(this.sources, id);
-  }
-
-  private outsideTrash(key: DocumentKey): Promise<boolean> {
-    return outsideTrash(this.files.root, key);
-  }
-}
-
-export async function listTrash(root: string, sources: SourceRegistry): Promise<TrashedDocumentMetadata[]> {
-  const documents = await readFolder(root, sources, TRASH_FOLDER, (relative) => documentKeyFromTrashPath(sources, relative),
-    (content) => parseTrashedDocument(sources, content));
-  const inTrash = await Promise.all(documents.map(async (document) => !(await outsideTrash(root, document))));
-  return documents.filter((_document, index) => inTrash[index]).sort((left, right) => right.deletedAt.localeCompare(left.deletedAt) || left.id.localeCompare(right.id));
-}
-
-async function outsideTrash(root: string, key: DocumentKey): Promise<boolean> {
-  try {
-    await access(path.join(root, ...documentPath(key).split('/')));
-    return true;
-  } catch (error) {
-    if (errorCode(error) === 'ENOENT') return false;
-    throw error;
-  }
-}
-
-export async function readEveryDocument(root: string, sources: SourceRegistry): Promise<DocumentMetadata[]> {
-  const documents = await readFolder(root, sources, 'documents', (relative) => documentKeyFromPath(sources, relative),
-    (content) => parseDocument(sources, content));
-  return documents.sort((left, right) => right.collectedAt.localeCompare(left.collectedAt) || left.id.localeCompare(right.id));
-}
-
-async function listFolder(root: string, sources: SourceRegistry, top: string, keyOf: (relative: string) => DocumentKey | null): Promise<ListedFile[]> {
-  const listed: ListedFile[] = [];
-  for (const definition of sources.definitions) {
-    const folder = `${top}/${definition.id}`;
-    let files: string[];
-    try {
-      files = await readdir(path.join(root, ...folder.split('/')));
-    } catch (error) {
-      if (errorCode(error) === 'ENOENT') continue;
-      throw error;
-    }
-    for (const file of files) {
-      const relative = `${folder}/${file}`;
-      const key = keyOf(relative);
-      if (key !== null) listed.push({ relative, key });
-    }
-  }
-  return listed;
-}
-
 async function listDocumentFiles(root: string, sources: SourceRegistry): Promise<ListedDocumentFile[]> {
   const listed = await listFolder(root, sources, 'documents', (relative) => documentKeyFromPath(sources, relative));
   return listed.map(({ relative, key }) => ({ relative, id: documentId(key) }));
-}
-
-async function readFolder<T extends SavedDocument>(
-  root: string, sources: SourceRegistry, top: string, keyOf: (relative: string) => DocumentKey | null, parse: (content: string) => T,
-): Promise<Array<Omit<T, 'bodyMarkdown' | 'contentExtent' | 'updatedAt'>>> {
-  const listed = await listFolder(root, sources, top, keyOf);
-  const documents: Array<Omit<T, 'bodyMarkdown' | 'contentExtent' | 'updatedAt'>> = [];
-  for (let start = 0; start < listed.length; start += READ_CONCURRENCY) {
-    const batch = await Promise.all(listed.slice(start, start + READ_CONCURRENCY).map(async ({ relative, key }) => {
-      let document: T | null;
-      try {
-        document = await readOptional(path.join(root, ...relative.split('/')), parse);
-      } catch (error) {
-        throw new DocumentFileError(relative, { cause: error });
-      }
-      if (document && document.id !== documentId(key)) throw new DocumentFileError(relative);
-      return document;
-    }));
-    for (const document of batch) if (document) documents.push(metadataOf(document));
-  }
-  return documents;
 }
 
 async function mapInBatches<T, R>(items: readonly T[], size: number, map: (item: T) => Promise<R>): Promise<R[]> {
@@ -525,20 +246,4 @@ async function fileStamp(file: string): Promise<FileStamp | null> {
 
 function sameStamp(left: FileStamp | undefined, right: FileStamp): boolean {
   return left !== undefined && left.mtimeMs === right.mtimeMs && left.size === right.size;
-}
-
-async function editedFile(root: string, relative: string, edit: DocumentEdit): Promise<string | null> {
-  const content = await readOptional(path.join(root, ...relative.split('/')), (text) => text);
-  return content === null ? null : editDocumentText(content, edit);
-}
-
-async function readOptional<T>(
-  filePath: string, parse: (content: string) => T, readText: (file: string) => Promise<string> = (file) => readFile(file, 'utf8'),
-): Promise<T | null> {
-  try {
-    return parse(await readText(filePath));
-  } catch (error) {
-    if (errorCode(error) === 'ENOENT') return null;
-    throw error;
-  }
 }

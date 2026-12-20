@@ -4,11 +4,12 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { MarkdownVault } from '../../../../src/domain/vault/documents/markdown-vault.js';
+import { MarkdownVault, parseDocument } from '../../../../src/domain/vault/documents/markdown-vault.js';
 import type { CapturedTranscript } from '../../../../src/domain/sources/youtube/adapter.js';
 import { transcriptDocument } from '../../../../src/domain/sources/youtube/server.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
-import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
+import type { SourceDefinition } from '../../../../src/shared/sources/source-contract.js';
+import { PRODUCT_SOURCES, productSourcesWith } from '../../../support/product-sources.js';
 
 const temporaryRoots: string[] = [];
 
@@ -57,5 +58,114 @@ describe('MarkdownVault', () => {
 
     expect(second.title).toBe(first.title);
     expect(await everyDocument(vault)).toHaveLength(1);
+  });
+
+  it('rejects malformed frontmatter missing required fields or holding wrong types', () => {
+    const valid = [
+      '---',
+      'type: Transcript',
+      'title: Hello',
+      'collector:',
+      '  id: youtube:dQw4w9WgXcQ',
+      '  source: youtube',
+      '  source_id: dQw4w9WgXcQ',
+      '  collected_at: 2026-09-01T08:00:00.000Z',
+      '  subtitle:',
+      '    language_code: en',
+      '    kind: manual',
+      '---',
+      '',
+      'Body',
+    ].join('\n');
+    expect(parseDocument(PRODUCT_SOURCES, valid).id).toBe('youtube:dQw4w9WgXcQ');
+
+    for (const broken of [
+      '---\njust a scalar\n---\n\nBody',
+      '---\n- array\n---\n\nBody',
+      valid.replace('title: Hello\n', ''),
+      valid.replace('title: Hello', 'title: 123'),
+      valid.replace('  id: youtube:dQw4w9WgXcQ\n', ''),
+      valid.replace('  source_id: dQw4w9WgXcQ\n', ''),
+      valid.replace('  collected_at: 2026-09-01T08:00:00.000Z\n', ''),
+    ]) {
+      expect(() => parseDocument(PRODUCT_SOURCES, broken)).toThrow();
+    }
+  });
+
+  it('prevents a source frontmatter codec from overwriting or injecting reserved collector keys', async () => {
+    const collidingSource: SourceDefinition = {
+      id: 'custom',
+      label: 'Custom',
+      icon: 'custom',
+      item: { noun: '條目', measureWord: '則', keyPattern: /^[a-z0-9]+$/u, documentType: 'CustomDoc' },
+      frontmatter: {
+        write: () => ({
+          id: 'forged:id',
+          source: 'youtube',
+          source_id: 'forged',
+          publisher: 'Forged Pub',
+          publisher_id: 'forged-pub',
+          published_at: '1999-01-01T00:00:00.000Z',
+          collected_at: '1999-01-01T00:00:00.000Z',
+          updated_at: '1999-01-01T00:00:00.000Z',
+          content_extent: 'summary',
+          source_tags: ['forged'],
+          deleted_at: '1999-01-01T00:00:00.000Z',
+          custom_field: 'kept',
+        }),
+        read: (collector) => (typeof collector.custom_field === 'string' ? { customField: collector.custom_field } : null),
+      },
+    };
+    const sources = productSourcesWith(collidingSource);
+    const root = await mkdtemp(path.join(tmpdir(), 'xr-collector-reserved-'));
+    temporaryRoots.push(root);
+    const vault = memoryCatalogVault(new VaultFileWriter(root, sources), { now: () => new Date('2026-10-20T00:00:00.000Z') });
+
+    const saved = await vault.add({
+      sourceType: 'custom',
+      key: 'abc123',
+      sourceUrl: 'https://example.test/abc123',
+      title: 'Original Title',
+      publisher: { id: 'real-pub', name: 'Real Pub' },
+      publishedAt: '2026-10-19T00:00:00.000Z',
+      contentExtent: 'full',
+      details: { customField: 'kept' },
+      bodyMarkdown: 'Body text',
+    });
+
+    const raw = await readFile(path.join(root, 'documents', 'custom', 'abc123.md'), 'utf8');
+    expect(raw).not.toContain('deleted_at:');
+    expect(raw).not.toContain('updated_at:');
+    expect(saved).toMatchObject({
+      id: 'custom:abc123',
+      sourceType: 'custom',
+      sourceId: 'abc123',
+      publisher: { id: 'real-pub', name: 'Real Pub' },
+      publishedAt: '2026-10-19T00:00:00.000Z',
+      collectedAt: '2026-10-20T00:00:00.000Z',
+      updatedAt: '2026-10-20T00:00:00.000Z',
+      contentExtent: 'full',
+      details: { customField: 'kept' },
+    });
+  });
+
+  it('moves documents through trash, restore and purge without leaving stale entries', async () => {
+    const { vault } = await makeVault();
+    const saved = await vault.add(transcriptDocument(capture));
+
+    expect(await vault.trash.put(saved.id, '2026-10-21T00:00:00.000Z')).toBe(true);
+    expect(await vault.read(saved.id)).toBeNull();
+    expect((await vault.trash.list()).map((doc) => doc.id)).toEqual([saved.id]);
+    expect(await vault.trash.read(saved.id)).toMatchObject({ id: saved.id, deletedAt: '2026-10-21T00:00:00.000Z' });
+
+    const restored = await vault.trash.restore(saved.id, '2026-10-22T00:00:00.000Z');
+    expect(restored).toMatchObject({ id: saved.id, updatedAt: '2026-10-22T00:00:00.000Z' });
+    expect(await vault.trash.list()).toEqual([]);
+    expect(await vault.read(saved.id)).not.toBeNull();
+
+    expect(await vault.trash.put(saved.id, '2026-10-23T00:00:00.000Z')).toBe(true);
+    expect(await vault.trash.purge(saved.id, '2026-10-24T00:00:00.000Z')).toBe(true);
+    expect(await vault.trash.list()).toEqual([]);
+    expect(await vault.trash.deletedAt(saved.id)).toBe('2026-10-24T00:00:00.000Z');
   });
 });

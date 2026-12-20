@@ -2,7 +2,7 @@ import { isRecord } from '../../../shared/lib/records.js';
 import type { SourcePluginDeclaration, SubscriptionDeclaration, UrlCollectionDeclaration } from '../../../shared/sources/source-contract.js';
 import type { SubtitleKind } from './adapter.js';
 import { type CollectionPolicy, YOUTUBE_SETTINGS } from './settings.js';
-import { ownsYouTubeInput, VIDEO_ID_PATTERN, videoUrl } from './url.js';
+import { normalizeYouTubeAddress, ownsYouTubeInput, VIDEO_ID_PATTERN, videoUrl } from './url.js';
 
 export interface YouTubeDocumentMetadata {
   languageCode: string;
@@ -45,6 +45,7 @@ export const youtubeUrlCollection: UrlCollectionDeclaration<CollectionPolicy> & 
   owns: ownsYouTubeInput,
   subscription: {
     targetNoun: '頻道',
+    normalizeAddress: normalizeYouTubeAddress,
     ...YOUTUBE_SETTINGS,
   },
 };

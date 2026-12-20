@@ -7,7 +7,25 @@ import { isRecord } from '../../shared/lib/records.js';
 import { inOwnStep, jobEventSubject } from '../../shared/jobs/job-role.js';
 import type { SourceDeclarations } from '../../shared/sources/source-registry.js';
 import type { NoteChange } from '../../shared/api/changes.js';
-import type { CollectionJob, JobStopKind } from '../../shared/jobs/job-types.js';
+import type {
+  ChannelJobScope,
+  ChannelJobTrigger,
+  CollectionJob,
+  JobCheckpoint,
+  JobError,
+  JobItem,
+  JobPhase,
+  JobProgress,
+  JobRecovery,
+  JobResult,
+  JobRetry,
+  JobState,
+  JobStopKind,
+  JobWait,
+  SkipReason,
+} from '../../shared/jobs/job-types.js';
+import { parseDocumentStatus } from '../../shared/documents/document-status.js';
+import type { DocumentStatus } from '../../shared/documents/document-types.js';
 import type { EventRecorder, NewJobEvent } from '../../shared/activity/activity-types.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
 
@@ -184,45 +202,258 @@ function belongsTo(job: CollectionJob, vaultPath: string, vaultId: string): bool
   return job.vaultPath === vaultPath && job.vaultId === vaultId;
 }
 
-function isJobCheckpoint(value: unknown): boolean {
-  if (!isRecord(value)) return false;
-  if (value.kind === 'item') return typeof value.savedDocumentId === 'string';
-  if (value.kind === 'add') {
-    return isRecord(value.settings)
-      && (value.target === null || (isRecord(value.target)
-        && typeof value.target.id === 'string' && typeof value.target.title === 'string' && typeof value.target.url === 'string'));
+const JOB_STATES: readonly JobState[] = ['queued', 'running', 'completed', 'failed', 'interrupted'];
+const JOB_PHASES: readonly JobPhase[] = ['resolve', 'discover', 'capture', 'save', 'index'];
+const SKIP_REASONS: readonly SkipReason[] = ['out_of_range', 'subscription_paused', 'subscription_removed', 'deleted'];
+const TRIGGERS: readonly ChannelJobTrigger[] = ['subscribe', 'resume', 'scheduled', 'manual'];
+const STOP_KINDS: readonly JobStopKind[] = ['shutdown', 'crash', 'vault_switch'];
+
+function oneOf<T extends string>(value: unknown, allowed: readonly T[]): T | null {
+  return typeof value === 'string' ? allowed.find((candidate) => candidate === value) ?? null : null;
+}
+
+function isNonNegativeInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+}
+
+function parseNullableString(value: unknown): string | null | undefined {
+  if (value === null) return null;
+  return typeof value === 'string' ? value : undefined;
+}
+
+function parseNullable<T>(value: unknown, parse: (entry: unknown) => T | null): T | null | undefined {
+  if (value === null) return null;
+  return parse(value) ?? undefined;
+}
+
+function parseJobError(value: unknown): JobError | null {
+  if (!isRecord(value) || typeof value.code !== 'string' || typeof value.message !== 'string') return null;
+  return { code: value.code, message: value.message };
+}
+
+function parseJobRetry(value: unknown): JobRetry | null {
+  if (!isRecord(value) || !isNonNegativeInt(value.attempts) || !isNonNegativeInt(value.maxAttempts) || value.maxAttempts < 1) {
+    return null;
   }
-  return false;
+  const nextAttemptAt = parseNullableString(value.nextAttemptAt);
+  const lastError = parseJobError(value.lastError);
+  if (nextAttemptAt === undefined || lastError === null) return null;
+  return { attempts: value.attempts, maxAttempts: value.maxAttempts, nextAttemptAt, lastError };
 }
 
-function isJobItem(value: unknown): boolean {
-  if (!isRecord(value)) return false;
-  const base = typeof value.sourceId === 'string' && typeof value.title === 'string' && typeof value.url === 'string'
-    && (value.jobId === null || typeof value.jobId === 'string') && typeof value.state === 'string'
-    && (value.error === null || isRecord(value.error))
-    && (value.retry === null || isRecord(value.retry))
-    && (value.wait === null || isRecord(value.wait));
-  if (!base) return false;
-  if (value.outcome === 'skipped') return typeof value.skipReason === 'string';
-  return (value.outcome === null || value.outcome === 'created' || value.outcome === 'existing') && !('skipReason' in value);
+function parseJobWait(value: unknown): JobWait | null {
+  if (!isRecord(value) || value.reason !== 'rate_limited' || typeof value.until !== 'string') return null;
+  return { reason: 'rate_limited', until: value.until };
 }
 
-function isStoredJob(value: unknown): boolean {
-  if (!isRecord(value) || !isRecord(value.source)) return false;
-  return typeof value.id === 'string' && typeof value.kind === 'string' && typeof value.state === 'string'
-    && typeof value.vaultPath === 'string' && typeof value.vaultId === 'string'
-    && (value.source.publisher === null || typeof value.source.publisher === 'string')
-    && (value.scope === null || isRecord(value.scope))
-    && (value.publishedNotBefore === null || typeof value.publishedNotBefore === 'string')
-    && (value.documentStatus === null || typeof value.documentStatus === 'string')
-    && (value.retry === null || isRecord(value.retry))
-    && (value.wait === null || isRecord(value.wait))
-    && (value.recovery === null || isRecord(value.recovery))
-    && (value.checkpoint === null || isJobCheckpoint(value.checkpoint))
-    && (value.retryOf === null || typeof value.retryOf === 'string')
-    && (value.dismissedAt === null || typeof value.dismissedAt === 'string')
-    && (value.retriedBy === null || typeof value.retriedBy === 'string')
-    && (value.items === null || (Array.isArray(value.items) && value.items.every(isJobItem)));
+function parseJobRecovery(value: unknown): JobRecovery | null {
+  if (!isRecord(value) || !isNonNegativeInt(value.resumedCount) || !isNonNegativeInt(value.uncleanStops)) return null;
+  const lastResumedAt = parseNullableString(value.lastResumedAt);
+  const lastStop = oneOf(value.lastStop, STOP_KINDS);
+  if (typeof value.lastInterruptedAt !== 'string' || lastResumedAt === undefined || lastStop === null) return null;
+  return {
+    resumedCount: value.resumedCount,
+    uncleanStops: value.uncleanStops,
+    lastInterruptedAt: value.lastInterruptedAt,
+    lastResumedAt,
+    lastStop,
+  };
+}
+
+function parseJobProgress(value: unknown): JobProgress | null {
+  if (!isRecord(value)) return null;
+  const { total, done, created, existing, failed, skipped } = value;
+  if (!isNonNegativeInt(total) || !isNonNegativeInt(done) || !isNonNegativeInt(created)
+    || !isNonNegativeInt(existing) || !isNonNegativeInt(failed) || !isNonNegativeInt(skipped)) {
+    return null;
+  }
+  return { total, done, created, existing, failed, skipped };
+}
+
+function parseChannelJobScope(value: unknown): ChannelJobScope | null {
+  if (!isRecord(value)) return null;
+  const trigger = oneOf(value.trigger, TRIGGERS);
+  return trigger ? { trigger } : null;
+}
+
+type AddCheckpointSettings = Extract<JobCheckpoint, { kind: 'add' }>['settings'];
+
+function parseAddSettings(value: unknown): AddCheckpointSettings | null {
+  if (!isRecord(value)) return null;
+  const documentStatus = parseDocumentStatus(value.documentStatus);
+  if (typeof value.intervalMinutes !== 'number' || !Number.isFinite(value.intervalMinutes) || documentStatus === null) return null;
+  const settings: AddCheckpointSettings = { intervalMinutes: value.intervalMinutes, documentStatus };
+  for (const [key, entry] of Object.entries(value)) {
+    if (key === 'intervalMinutes' || key === 'documentStatus') continue;
+    if (typeof entry !== 'string' && typeof entry !== 'number') return null;
+    settings[key] = entry;
+  }
+  return settings;
+}
+
+function parseJobCheckpoint(value: unknown): JobCheckpoint | null {
+  if (!isRecord(value)) return null;
+  if (value.kind === 'item') {
+    return typeof value.savedDocumentId === 'string' ? { kind: 'item', savedDocumentId: value.savedDocumentId } : null;
+  }
+  if (value.kind === 'add') {
+    const settings = parseAddSettings(value.settings);
+    if (!settings) return null;
+    if (value.target === null) return { kind: 'add', settings, target: null };
+    if (!isRecord(value.target) || typeof value.target.id !== 'string' || typeof value.target.title !== 'string' || typeof value.target.url !== 'string') {
+      return null;
+    }
+    return { kind: 'add', settings, target: { id: value.target.id, title: value.target.title, url: value.target.url } };
+  }
+  return null;
+}
+
+function parseJobItem(value: unknown): JobItem | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.sourceId !== 'string' || typeof value.title !== 'string' || typeof value.url !== 'string') return null;
+  const jobId = parseNullableString(value.jobId);
+  const state = oneOf(value.state, JOB_STATES);
+  const error = parseNullable(value.error, parseJobError);
+  const retry = parseNullable(value.retry, parseJobRetry);
+  const wait = parseNullable(value.wait, parseJobWait);
+  if (jobId === undefined || state === null || error === undefined || retry === undefined || wait === undefined) return null;
+  const base = { sourceId: value.sourceId, title: value.title, url: value.url, jobId, state, error, retry, wait };
+  if (value.outcome === 'skipped') {
+    const skipReason = oneOf(value.skipReason, SKIP_REASONS);
+    return skipReason ? { ...base, outcome: 'skipped', skipReason } : null;
+  }
+  if ((value.outcome === null || value.outcome === 'created' || value.outcome === 'existing') && !('skipReason' in value)) {
+    return { ...base, outcome: value.outcome };
+  }
+  return null;
+}
+
+function parseJobItems(value: unknown): JobItem[] | null {
+  if (!Array.isArray(value)) return null;
+  const items: JobItem[] = [];
+  for (const entry of value) {
+    const item = parseJobItem(entry);
+    if (item === null) return null;
+    items.push(item);
+  }
+  return items;
+}
+
+function parseJobResult(value: unknown): JobResult | null {
+  if (!isRecord(value)) return null;
+  const { outcome } = value;
+  if (outcome === 'failed') return { outcome: 'failed' };
+  if (outcome === 'skipped') {
+    const skipReason = oneOf(value.skipReason, SKIP_REASONS);
+    return skipReason ? { outcome: 'skipped', skipReason } : null;
+  }
+  if ('documentId' in value) {
+    if ((outcome !== 'created' && outcome !== 'existing') || typeof value.documentId !== 'string') return null;
+    if (value.indexed === true) return { outcome, documentId: value.documentId, indexed: true };
+    if (value.indexed === false && typeof value.indexMessage === 'string') {
+      return { outcome, documentId: value.documentId, indexed: false, indexMessage: value.indexMessage };
+    }
+    return null;
+  }
+  if ('subscriptionId' in value) {
+    if (typeof value.subscriptionId !== 'string') return null;
+    if (outcome === 'created' && typeof value.followUpJobId === 'string') {
+      return { outcome: 'created', subscriptionId: value.subscriptionId, followUpJobId: value.followUpJobId };
+    }
+    if (outcome === 'existing') return { outcome: 'existing', subscriptionId: value.subscriptionId };
+    return null;
+  }
+  if (outcome === 'created' || outcome === 'existing' || outcome === 'partial' || outcome === 'empty') {
+    return { outcome };
+  }
+  return null;
+}
+
+function parseJobSource(value: unknown): CollectionJob['source'] | null {
+  if (!isRecord(value) || typeof value.type !== 'string' || value.type.length === 0 || typeof value.url !== 'string') return null;
+  const id = parseNullableString(value.id);
+  const title = parseNullableString(value.title);
+  const publisher = parseNullableString(value.publisher);
+  if (id === undefined || title === undefined || publisher === undefined) return null;
+  return { type: value.type, id, url: value.url, title, publisher };
+}
+
+function parseNullableDocumentStatus(value: unknown): DocumentStatus | null | undefined {
+  if (value === null) return null;
+  return parseDocumentStatus(value) ?? undefined;
+}
+
+function parseStoredJob(value: unknown): CollectionJob | null {
+  if (!isRecord(value)) return null;
+  if (
+    typeof value.id !== 'string' || value.id.length === 0
+    || typeof value.kind !== 'string' || value.kind.length === 0
+    || typeof value.vaultPath !== 'string' || value.vaultPath.length === 0
+    || typeof value.vaultId !== 'string' || value.vaultId.length === 0
+    || typeof value.createdAt !== 'string' || value.createdAt.length === 0
+    || typeof value.updatedAt !== 'string' || value.updatedAt.length === 0
+  ) {
+    return null;
+  }
+  const state = oneOf(value.state, JOB_STATES);
+  const phase = parseNullable(value.phase, (entry) => oneOf(entry, JOB_PHASES));
+  const parentId = parseNullableString(value.parentId);
+  const source = parseJobSource(value.source);
+  const startedAt = parseNullableString(value.startedAt);
+  const finishedAt = parseNullableString(value.finishedAt);
+  const progress = parseNullable(value.progress, parseJobProgress);
+  const scope = parseNullable(value.scope, parseChannelJobScope);
+  const publishedNotBefore = parseNullableString(value.publishedNotBefore);
+  const documentStatus = parseNullableDocumentStatus(value.documentStatus);
+  const items = parseNullable(value.items, parseJobItems);
+  const result = parseNullable(value.result, parseJobResult);
+  const error = parseNullable(value.error, parseJobError);
+  const retry = parseNullable(value.retry, parseJobRetry);
+  const wait = parseNullable(value.wait, parseJobWait);
+  const recovery = parseNullable(value.recovery, parseJobRecovery);
+  const checkpoint = parseNullable(value.checkpoint, parseJobCheckpoint);
+  const retryOf = parseNullableString(value.retryOf);
+  const dismissedAt = parseNullableString(value.dismissedAt);
+  const retriedBy = parseNullableString(value.retriedBy);
+  if (
+    state === null || phase === undefined || parentId === undefined || source === null
+    || startedAt === undefined || finishedAt === undefined || progress === undefined
+    || scope === undefined || publishedNotBefore === undefined || documentStatus === undefined
+    || items === undefined || result === undefined || error === undefined
+    || retry === undefined || wait === undefined || recovery === undefined
+    || checkpoint === undefined || retryOf === undefined || dismissedAt === undefined
+    || retriedBy === undefined
+  ) {
+    return null;
+  }
+  return {
+    id: value.id,
+    kind: value.kind,
+    state,
+    phase,
+    vaultPath: value.vaultPath,
+    vaultId: value.vaultId,
+    parentId,
+    source,
+    createdAt: value.createdAt,
+    startedAt,
+    finishedAt,
+    updatedAt: value.updatedAt,
+    progress,
+    scope,
+    publishedNotBefore,
+    documentStatus,
+    items,
+    result,
+    error,
+    retry,
+    wait,
+    recovery,
+    checkpoint,
+    retryOf,
+    dismissedAt,
+    retriedBy,
+  };
 }
 
 function parseJobs(contents: string): CollectionJob[] | null {
@@ -233,7 +464,13 @@ function parseJobs(contents: string): CollectionJob[] | null {
     return null;
   }
   if (!isRecord(parsed) || parsed.version !== FILE_VERSION || !Array.isArray(parsed.jobs)) return null;
-  return parsed.jobs.every(isStoredJob) ? parsed.jobs as CollectionJob[] : null;
+  const jobs: CollectionJob[] = [];
+  for (const entry of parsed.jobs) {
+    const job = parseStoredJob(entry);
+    if (job === null) return null;
+    jobs.push(job);
+  }
+  return jobs;
 }
 
 function byCreatedAtDescending(a: CollectionJob, b: CollectionJob): number {

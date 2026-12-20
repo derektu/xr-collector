@@ -1,6 +1,6 @@
 # 文件格式
 
-本文件描述 `src/domain/vault/documents/markdown-vault.ts` 寫出與讀取的文件檔。共用欄位由它寫入，來源專屬的欄位由各來源類型的 frontmatter codec（plugin 定義的 `frontmatter.write`／`read`）寫入與讀出。
+本文件描述 `src/domain/vault/documents/document-file.ts` 寫出與讀取的文件檔（由 `markdown-vault.ts` 使用）。共用欄位由它寫入，來源專屬的欄位由各來源類型的 frontmatter codec（plugin 定義的 `frontmatter.write`／`read`）寫入與讀出。
 
 ## 身分與保存
 
@@ -37,6 +37,8 @@
 | `collector.file` | 只有本機檔案：`file_name`（原始檔名）、`original_format`（原始副檔名）與 `size_bytes`（原始檔案位元組數） |
 | `collector.source_tags` | 初始為空陣列 |
 
+寫出 frontmatter 時，`collector` 下的核心保留鍵（`id`、`source`、`source_id`、`publisher`、`publisher_id`、`published_at`、`collected_at`、`updated_at`、`content_extent`、`source_tags`、`deleted_at`）由核心產生與維護，來源 codec 回傳的同名鍵一律略過，不覆寫也不混入。
+
 YouTube 的正文是整理過空白與段落的字幕文字，保留原文，不做摘要或改寫，不含逐句 timestamp。字幕是純文字，寫入時跳脫 Markdown 語法字元（例如 `28\*28`、行首的 `\#`），以 Markdown 呈現時仍顯示原字；列表節錄與搜尋片段會還原這些跳脫。RSS 的正文是文章 HTML 轉成的 Markdown。網頁的正文是擷取出的文章主體（去掉導覽、廣告、留言等區塊）轉成的 Markdown，轉換方式與 RSS 相同；擷取不到夠長的正文時，改用頁面 JSON-LD 宣告的 `articleBody`，每行一段。轉換時去掉圖片與只包著圖片的連結：Reader 不載入外部圖片，留下的圖片標籤只會顯示成破圖，使用者在所見即所得的編輯器裡也刪不乾淨；新聞圖片的說明通常另有一段圖說文字。
 
 ## 網頁
@@ -57,7 +59,7 @@ YouTube 的正文是整理過空白與段落的字幕文字，保留原文，不
 
 ## 讀取
 
-reader 接受 `collector.source` 是已登錄的來源類型、且 `type` 等於該類型文件類型的檔案；它不是完整的 schema 驗證器。匯出檔還原另有語意驗證，見 [儲存與搜尋](storage-and-search.md#匯出檔)。
+reader 接受 YAML 物件且 `collector.source` 是已登錄來源類型、`type` 等於該類型文件類型的檔案，並驗證 `title` 為字串，`collector.id`、`collector.source_id` 與 `collector.collected_at` 為非空字串，其餘選填欄位型別不符時略過；匯出檔還原另有語意驗證，見 [儲存與搜尋](storage-and-search.md#匯出檔)。
 
 對外的文件是固定欄位投影：`id`、`type`、`sourceType`、`sourceId`、`sourceUrl`、`title`、`publisher`、`publishedAt`、`collectedAt`、`status`、`details`，單份讀取另有 `updatedAt`（`collector.updated_at`，沒有時是 `collector.collected_at`）、`contentExtent` 與正文。`details` 承載由各來源類型的 frontmatter codec 讀出的來源專屬資訊，無細節時為 null：YouTube 為字幕語言與種類（`languageCode`、`languageName`、`subtitleKind`），本機檔案為原始檔案資訊（`fileName`、`originalFormat`、`sizeBytes`）。沒有 `publisher_id` 的文件以 `publisher.id: null` 呈現；沒有 `resource` 的文件 `sourceUrl` 是 null，沒有 `collector.publisher` 的文件 `publisher` 是 null。未知的 frontmatter 不透過 API 呈現；讀取不改寫檔案，未知欄位保留在 Vault。
 

@@ -17,7 +17,7 @@ import { matchesBearerToken } from './bearer-auth.js';
 export interface AgentConnectionAccess {
   status(): AgentConnectionStatus;
   connection(): AgentConnection;
-  configure(setting: AgentPortSetting): Promise<AgentConnectionStatus>;
+  configure(setting: unknown): Promise<AgentConnectionStatus>;
   resetKey(): Promise<AgentConnection>;
   download(): Promise<Buffer>;
   authorize(header: string | undefined): boolean;
@@ -120,7 +120,7 @@ class AgentConnectionService implements AgentConnectionHandle, AgentListenerCont
     if (!this.server) throw new CollectorError('agent_connection_unavailable', this.unavailableMessage);
     return { url: this.server.url, token: this.token };
   }
-  configure(setting: AgentPortSetting): Promise<AgentConnectionStatus> {
+  configure(setting: unknown): Promise<AgentConnectionStatus> {
     const validated = validatePortSetting(setting);
     return this.writes.run(async () => {
       if (!this.token) throw new CollectorError('agent_connection_unavailable', this.unavailableMessage);

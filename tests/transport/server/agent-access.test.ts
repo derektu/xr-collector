@@ -240,11 +240,15 @@ describe('Agent authenticated HTTP access', () => {
     expect(movedPort).toBeLessThan(taken + 10);
     expect(new URL(moved.connection().url).port).toBe(String(movedPort));
     const originalToken = moved.connection().token;
-    for (const port of [0, 65_536]) {
+    for (const payload of [
+      { mode: 'fixed', port: 0 }, { mode: 'fixed', port: 65_536 }, { mode: 'fixed', port: '8080' },
+      null, 'auto', [], {}, { mode: 'auto', '': 1 }, { '': 1, bogus: 2 },
+    ]) {
       const invalid = await fetch(`${moved.connection().url}/api/device/agent/port`, { method: 'PUT',
         headers: { authorization: `Bearer ${originalToken}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ mode: 'fixed', port }) });
-      expect(invalid.status).toBe(400);
+        body: JSON.stringify(payload) });
+      expect(invalid.status, JSON.stringify(payload)).toBe(400);
+      expect(await invalid.json()).toMatchObject({ error: { code: 'invalid_request' } });
     }
     expect(moved.status()).toMatchObject({ configured: { mode: 'auto' }, restartRequired: false });
     const configured = await fetch(`${moved.connection().url}/api/device/agent/port`, { method: 'PUT',

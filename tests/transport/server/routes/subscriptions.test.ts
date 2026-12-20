@@ -638,4 +638,30 @@ describe('without a network (#128)', () => {
     expect((await w.send('PUT', '/api/schedule', { enabled: false })).body.schedule).toMatchObject({ enabled: false, connectivity: { state: 'offline' } });
     await w.close();
   });
+
+  it('rejects empty-string unknown keys even when paired with another unknown key across subscription and schedule routes', async () => {
+    const w = await world();
+    const target = caseOf('youtube')(w).addTarget('emptykey');
+    await w.subscribe(target.url);
+
+    for (const payload of [{ '': 1 }, { '': 1, bogus: 2 }]) {
+      expect(await w.send('PATCH', `/api/subscriptions/youtube/${target.id}`, payload))
+        .toMatchObject({ status: 400, body: { error: { code: 'invalid_request', message: '不支援的欄位：""' } } });
+      expect(await w.send('POST', '/api/subscription-checks', payload))
+        .toMatchObject({ status: 400, body: { error: { code: 'invalid_request', message: '不支援的欄位：""' } } });
+      expect(await w.send('PUT', '/api/schedule', payload))
+        .toMatchObject({ status: 400, body: { error: { code: 'invalid_request', message: '不支援的設定欄位：""' } } });
+      expect(await w.send('PATCH', `/api/subscriptions/youtube/${target.id}`, { settings: payload }))
+        .toMatchObject({ status: 400, body: { error: { code: 'invalid_request', message: '不支援的設定欄位：""' } } });
+    }
+    expect(await w.send('PATCH', `/api/subscriptions/youtube/${target.id}`, { '': 1, enabled: false }))
+      .toMatchObject({ status: 400, body: { error: { code: 'invalid_request', message: '不支援的欄位：""' } } });
+    expect(await w.send('PUT', '/api/schedule', { '': 1, enabled: false }))
+      .toMatchObject({ status: 400, body: { error: { code: 'invalid_request', message: '不支援的設定欄位：""' } } });
+    for (const query of ['=1', '=1&bogus=2']) {
+      expect(await w.send('GET', `/api/subscriptions?${query}`))
+        .toMatchObject({ status: 400, body: { error: { code: 'invalid_request', message: '不支援的查詢參數：""' } } });
+    }
+    await w.close();
+  });
 });

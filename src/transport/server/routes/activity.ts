@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { API_ROUTES } from '../../../shared/api/api-routes.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
+import { findUnknownKey } from '../../../shared/lib/records.js';
 import type { ActivityAccess, ActivityQuery, EventSeverity } from '../../../shared/activity/activity-types.js';
 import { serve } from '../api-route.js';
 import { isInstant, pagination, singleValues } from './query-params.js';
@@ -13,8 +14,8 @@ export function registerActivityRoutes(app: FastifyInstance, activity: ActivityA
   });
   serve(app, API_ROUTES.activityGroup, async (request: FastifyRequest<{ Params: { groupId: string }; Querystring: Record<string, unknown> }>) => {
     const query = singleValues(request.query);
-    const unknown = Object.keys(query).find((key) => key !== 'limit' && key !== 'cursor' && key !== 'severity');
-    if (unknown) throw new CollectorError('invalid_request', `不支援的查詢參數：${unknown}`);
+    const unknown = findUnknownKey(query, ACTIVITY_GROUP_PARAMETERS);
+    if (unknown !== null) throw new CollectorError('invalid_request', `不支援的查詢參數：${unknown || '""'}`);
     const { limit } = pagination({ limit: query.limit ?? '50' });
     const severity = parseSeverity(query.severity);
     return activity.group(request.params.groupId, limit, query.cursor, severity);
@@ -23,6 +24,7 @@ export function registerActivityRoutes(app: FastifyInstance, activity: ActivityA
 
 const SEVERITIES: ReadonlySet<string> = new Set<EventSeverity>(['debug', 'info', 'warning', 'error']);
 const ACTIVITY_PARAMETERS = new Set(['view', 'severity', 'eventType', 'jobId', 'subscriptionId', 'sourceType', 'since', 'until', 'limit', 'cursor']);
+const ACTIVITY_GROUP_PARAMETERS = new Set(['limit', 'cursor', 'severity']);
 
 function isEventSeverity(value: string): value is EventSeverity {
   return SEVERITIES.has(value);
@@ -42,8 +44,8 @@ function parseSeverity(value: string | undefined): EventSeverity[] | undefined {
 }
 
 function activityQuery(query: Record<string, string | undefined>): ActivityQuery {
-  const unknown = Object.keys(query).find((key) => !ACTIVITY_PARAMETERS.has(key));
-  if (unknown) throw new CollectorError('invalid_request', `不支援的查詢參數：${unknown}`);
+  const unknown = findUnknownKey(query, ACTIVITY_PARAMETERS);
+  if (unknown !== null) throw new CollectorError('invalid_request', `不支援的查詢參數：${unknown || '""'}`);
   const view = query.view;
   if (view !== undefined && view !== 'raw' && view !== 'summary') {
     throw new CollectorError('invalid_request', 'view 只能是 raw 或 summary。');

@@ -66,9 +66,17 @@ export function assertNever(value: never): never {
   throw new Error(`Unexpected value: ${String(value)}`);
 }
 
+function normalizeHttpAddress(address: string): string {
+  try {
+    return new URL(address).href;
+  } catch {
+    return address;
+  }
+}
+
 /** The key that makes two submissions the same work. */
 export function workKey(type: string, role: JobRole, target: string): string {
-  return `${type}:${role}:${role === 'add' ? target.toLowerCase() : target}`;
+  return `${type}:${role}:${target}`;
 }
 
 export function jobKey(sources: SourceDeclarations, job: RoleJob): string {
@@ -77,7 +85,11 @@ export function jobKey(sources: SourceDeclarations, job: RoleJob): string {
   switch (view.role) {
     case 'item': return workKey(view.type, 'item', view.key ?? '');
     case 'check': return workKey(view.type, 'check', view.subscriptionId ?? '');
-    case 'add': return workKey(view.type, 'add', view.address);
+    case 'add': {
+      const normalized = sources.subscription(view.type)?.normalizeAddress?.(view.address)
+        ?? normalizeHttpAddress(view.address);
+      return workKey(view.type, 'add', normalized);
+    }
     default: return assertNever(view);
   }
 }

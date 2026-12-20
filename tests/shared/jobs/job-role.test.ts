@@ -2,7 +2,7 @@
 // one channel address in another letter case starts a second request, or two videos whose IDs differ only in case are
 // collected as one.
 import { describe, expect, it } from 'vitest';
-import { inOwnStep, workKey, type RoleJob } from '../../../src/shared/jobs/job-role.js';
+import { inOwnStep, jobKey, workKey, type RoleJob } from '../../../src/shared/jobs/job-role.js';
 import type { CollectionJob, JobPhase } from '../../../src/shared/jobs/job-types.js';
 import { PRODUCT_DECLARATIONS } from '../../support/product-sources.js';
 
@@ -10,6 +10,14 @@ function running(kind: string, phase: JobPhase | null): RoleJob & Pick<Collectio
   return {
     kind, state: 'running', phase, parentId: null, scope: null, progress: null, result: null,
     source: { type: kind.slice(0, kind.indexOf('.')), id: 'UC1', url: 'https://www.youtube.com/@one', title: null, publisher: null },
+  };
+}
+
+function addJob(type: 'youtube' | 'rss', url: string): RoleJob {
+  return {
+    kind: type === 'youtube' ? 'youtube.channel-add' : 'rss.feed-add',
+    parentId: null, scope: null, progress: null, result: null,
+    source: { type, id: null, url, title: null, publisher: null },
   };
 }
 
@@ -27,10 +35,32 @@ describe('inOwnStep', () => {
   });
 });
 
-describe('workKey', () => {
-  it('treats subscription addresses differing only in letter case as the same request, while item keys and subscription IDs keep their case since source IDs can differ by case alone', () => {
-    expect(workKey('youtube', 'add', 'https://www.YouTube.com/@One')).toBe(workKey('youtube', 'add', 'https://www.youtube.com/@one'));
+describe('workKey and jobKey', () => {
+  it('keeps target letter case in workKey so callers decide address normalization per source type', () => {
+    expect(workKey('rss', 'add', 'https://example.test/Feed')).not.toBe(workKey('rss', 'add', 'https://example.test/feed'));
     expect(workKey('youtube', 'item', 'AbCdEfGhIjK')).not.toBe(workKey('youtube', 'item', 'abcdefghijk'));
     expect(workKey('youtube', 'check', 'UCAbC')).not.toBe(workKey('youtube', 'check', 'UCabc'));
+  });
+
+  it('normalizes scheme and host case for RSS additions while preserving path and query case', () => {
+    expect(jobKey(PRODUCT_DECLARATIONS, addJob('rss', 'HTTPS://EXAMPLE.TEST:443/Feed?Key=Val')))
+      .toBe(jobKey(PRODUCT_DECLARATIONS, addJob('rss', 'https://example.test/Feed?Key=Val')));
+    expect(jobKey(PRODUCT_DECLARATIONS, addJob('rss', 'https://example.test/Feed')))
+      .not.toBe(jobKey(PRODUCT_DECLARATIONS, addJob('rss', 'https://example.test/feed')));
+    expect(jobKey(PRODUCT_DECLARATIONS, addJob('rss', 'https://example.test/feed?Key=Val')))
+      .not.toBe(jobKey(PRODUCT_DECLARATIONS, addJob('rss', 'https://example.test/feed?key=val')));
+  });
+
+  it('treats YouTube handle, /c/ and /user/ paths case-insensitively while preserving /channel/<id> case', () => {
+    expect(jobKey(PRODUCT_DECLARATIONS, addJob('youtube', 'https://www.YouTube.com/@One')))
+      .toBe(jobKey(PRODUCT_DECLARATIONS, addJob('youtube', 'https://www.youtube.com/@one')));
+    expect(jobKey(PRODUCT_DECLARATIONS, addJob('youtube', 'https://www.youtube.com/c/MyChannel')))
+      .toBe(jobKey(PRODUCT_DECLARATIONS, addJob('youtube', 'https://www.youtube.com/c/mychannel')));
+    expect(jobKey(PRODUCT_DECLARATIONS, addJob('youtube', 'https://www.youtube.com/user/MyUser')))
+      .toBe(jobKey(PRODUCT_DECLARATIONS, addJob('youtube', 'https://www.youtube.com/user/myuser')));
+    expect(jobKey(PRODUCT_DECLARATIONS, addJob('youtube', 'https://www.YouTube.com/channel/UCAbC123')))
+      .toBe(jobKey(PRODUCT_DECLARATIONS, addJob('youtube', 'https://www.youtube.com/channel/UCAbC123')));
+    expect(jobKey(PRODUCT_DECLARATIONS, addJob('youtube', 'https://www.youtube.com/channel/UCAbC123')))
+      .not.toBe(jobKey(PRODUCT_DECLARATIONS, addJob('youtube', 'https://www.youtube.com/channel/UCabc123')));
   });
 });
