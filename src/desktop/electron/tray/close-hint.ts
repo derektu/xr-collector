@@ -1,4 +1,5 @@
 import { readJsonFile, writeJsonFile } from '../../../shared/lib/json-file.js';
+import { isRecord } from '../../../shared/lib/records.js';
 import type { LogWriter } from '../../../shared/log/log-types.js';
 
 export interface StillRunningHint {
@@ -19,7 +20,7 @@ const STILL_RUNNING_HINT: StillRunningHint = {
 };
 
 function recordsHintShown(value: unknown): value is { closeHintShown: true } {
-  return typeof value === 'object' && value !== null && 'closeHintShown' in value && value.closeHintShown === true;
+  return isRecord(value) && value.closeHintShown === true;
 }
 
 export class CloseHintRecord {

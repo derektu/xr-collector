@@ -4,12 +4,14 @@ import { canonicalJson } from '../../../shared/lib/canonical-json.js';
 import type { SourceRegistry } from '../../../shared/sources/source-registry.js';
 import type { ExchangedSubscriptions, SubscriptionFileExchange } from '../../../shared/subscriptions/subscription-exchange.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
+import { isRecord } from '../../../shared/lib/records.js';
 import type { ChangeCounts, ImportMode } from '../../../shared/vault/vault-types.js';
 import type { PurgedRecord } from '../../../shared/documents/document-types.js';
 import { documentId } from '../../../shared/documents/document-id.js';
 import { PURGED_FILE, purgedFromJson, purgedToJson } from '../documents/purged-documents.js';
 import { documentIdFromPath, documentKeyFromId, documentPath, trashPath } from '../documents/document-paths.js';
 import { editDocumentText } from '../documents/document-edit.js';
+import { splitFrontmatter } from '../documents/frontmatter.js';
 
 export interface FileSource extends LocalFiles {
   paths(): Iterable<string>;
@@ -33,12 +35,11 @@ export interface ItemState {
 export type ItemStates = Map<string, ItemState>;
 
 function documentState(bytes: Buffer, file: string): ItemState {
-  const match = bytes.toString().replace(/\r\n/g, '\n').match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/u);
-  if (!match) throw new CollectorError('invalid_request', `文件格式無效：${file}`);
-  const parsed = parse(match[1]!) as unknown;
-  const metadata = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? { ...parsed as Record<string, unknown> } : {};
-  const section = metadata.collector && typeof metadata.collector === 'object' && !Array.isArray(metadata.collector)
-    ? { ...metadata.collector as Record<string, unknown> } : null;
+  const parts = splitFrontmatter(bytes.toString());
+  if (!parts) throw new CollectorError('invalid_request', `文件格式無效：${file}`);
+  const parsed = parse(parts.frontmatter) as unknown;
+  const metadata = isRecord(parsed) ? { ...parsed } : {};
+  const section = isRecord(metadata.collector) ? { ...metadata.collector } : null;
   let at: string | null = null;
   if (section) {
     const stamp = section.updated_at ?? section.collected_at;
@@ -48,7 +49,7 @@ function documentState(bytes: Buffer, file: string): ItemState {
     metadata.collector = section;
   }
   // External: V8 keeps a whole file's text alive while a substring sliced from it lives: https://crbug.com/v8/2869
-  return { state: 'present', digest: digest(`${canonicalJson(metadata)}\n${match[2]!.trim()}`), at: at === null ? null : structuredClone(at) };
+  return { state: 'present', digest: digest(`${canonicalJson(metadata)}\n${parts.body.trim()}`), at: at === null ? null : structuredClone(at) };
 }
 
 async function json(files: LocalFiles, file: string): Promise<unknown> {
@@ -66,7 +67,7 @@ interface Settings {
   purgedTop: Record<string, unknown>;
 }
 
-const top = (value: unknown) => (value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {});
+const top = (value: unknown) => (isRecord(value) ? value : {});
 
 async function settingsOf(sources: SourceRegistry, files: LocalFiles): Promise<Settings> {
   const subscriptions = new Map<string, TypeSubscriptions>();

@@ -1,6 +1,7 @@
 import { Notification } from 'electron';
 import type { SystemNotificationAdapter } from '../../../domain/notifications/index.js';
 import type { AutoPauseNotification, NotificationAvailability } from '../../../shared/api/device-types.js';
+import { isRecord } from '../../../shared/lib/records.js';
 import { limitText, redact } from '../../../shared/lib/redact.js';
 import type { NotificationTarget } from './notification-navigation.js';
 
@@ -89,8 +90,8 @@ function xml(value: string): string {
 function launchTarget(argument: string): NotificationTarget | null {
   if (!argument.startsWith(LAUNCH_PREFIX)) return null;
   try {
-    const value = JSON.parse(decodeURIComponent(argument.slice(LAUNCH_PREFIX.length))) as Partial<NotificationTarget>;
-    return typeof value.vaultId === 'string' && typeof value.sourceType === 'string' && typeof value.subscriptionId === 'string'
+    const value: unknown = JSON.parse(decodeURIComponent(argument.slice(LAUNCH_PREFIX.length)));
+    return isRecord(value) && typeof value.vaultId === 'string' && typeof value.sourceType === 'string' && typeof value.subscriptionId === 'string'
       ? { vaultId: value.vaultId, sourceType: value.sourceType, subscriptionId: value.subscriptionId } : null;
   } catch {
     return null;

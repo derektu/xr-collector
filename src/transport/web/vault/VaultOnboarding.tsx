@@ -1,4 +1,5 @@
 import { useState, type ReactElement } from 'react';
+import { errorText } from '../../../shared/lib/errors.js';
 import type { NotReadyVaultSetupStatus, PackageDescription, VaultSetupRequest, VaultSetupResult, VaultSetupStatus } from '../../../shared/vault/vault-types.js';
 import { BuildInfoCard } from '../settings/BuildInfoCard.js';
 import { api } from '../api/api-client.js';
@@ -7,9 +8,7 @@ import { useChangeRead, useChanges } from '../infra/use-changes.js';
 import { failureNotInPreview, NewVaultFields, useNewVaultCheck } from './NewVaultFields.js';
 import { OnboardingHome, OnboardingStep, PackageRow } from './Onboarding.js';
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : '發生未預期的錯誤，請重試。';
-}
+const UNEXPECTED_ERROR = '發生未預期的錯誤，請重試。';
 
 export function VaultOnboarding({ status, onStatus, onReady }: {
   status: NotReadyVaultSetupStatus;
@@ -41,7 +40,7 @@ export function VaultOnboarding({ status, onStatus, onReady }: {
         onStatus(await api.getVaultSetup());
         return;
       }
-      setError(errorMessage(failure));
+      setError(errorText(failure, UNEXPECTED_ERROR));
     } finally {
       setBusy(false);
     }
@@ -53,7 +52,7 @@ export function VaultOnboarding({ status, onStatus, onReady }: {
     try {
       chosen = await desktop?.chooseVault(status.newVault.location);
     } catch (failure) {
-      setError(`無法開啟資料夾選擇視窗：${errorMessage(failure)}`);
+      setError(`無法開啟資料夾選擇視窗：${errorText(failure, UNEXPECTED_ERROR)}`);
       return;
     }
     if (chosen) await run({ action: 'open', path: chosen });
@@ -64,7 +63,7 @@ export function VaultOnboarding({ status, onStatus, onReady }: {
       const chosen = await desktop?.chooseVaultLocation(location);
       if (chosen) setLocation(chosen);
     } catch (failure) {
-      setError(`無法開啟資料夾選擇視窗：${errorMessage(failure)}`);
+      setError(`無法開啟資料夾選擇視窗：${errorText(failure, UNEXPECTED_ERROR)}`);
     }
   }
 
@@ -76,7 +75,7 @@ export function VaultOnboarding({ status, onStatus, onReady }: {
       setName(next.folderName);
       return true;
     } catch (failure) {
-      setError(errorMessage(failure));
+      setError(errorText(failure, UNEXPECTED_ERROR));
       return false;
     }
   }
@@ -87,7 +86,7 @@ export function VaultOnboarding({ status, onStatus, onReady }: {
     try {
       file = await desktop?.chooseImportFile();
     } catch (failure) {
-      setError(errorMessage(failure));
+      setError(errorText(failure, UNEXPECTED_ERROR));
       return false;
     }
     return file ? readPackage(file) : false;

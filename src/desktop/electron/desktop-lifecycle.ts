@@ -1,3 +1,4 @@
+import { throwFirstRejection } from '../../shared/lib/serial.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
 
 export interface Closable {
@@ -111,9 +112,7 @@ export class DesktopLifecycle<R extends Closable = Closable> {
     this.runtimeValue = null;
     const updateResult = activeUpdateService ? await Promise.allSettled([activeUpdateService.close()]) : [];
     const runtimeResult = activeRuntime ? await Promise.allSettled([activeRuntime.close()]) : [];
-    const failed = [...updateResult, ...runtimeResult]
-      .find((result): result is PromiseRejectedResult => result.status === 'rejected');
-    if (failed) throw failed.reason;
+    throwFirstRejection([...updateResult, ...runtimeResult]);
   }
 
   private async quitCleanly(): Promise<void> {

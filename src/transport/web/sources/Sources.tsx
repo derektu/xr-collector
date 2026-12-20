@@ -1,4 +1,5 @@
-import { useRef, useState, type MouseEvent } from 'react';
+import { useRef, useState } from 'react';
+import { errorText } from '../../../shared/lib/errors.js';
 import type {
   CollectionSchedule,
   SubscriptionEntry,
@@ -12,6 +13,7 @@ import { useDismiss } from '../infra/dismiss.js';
 import { menuPlace, useFloatingPosition } from '../infra/floating-position.js';
 import { useLiveRead } from '../infra/use-changes.js';
 import { ConfirmRemove } from './ConfirmRemove.js';
+import { openInApp } from '../shell/history-navigation.js';
 import { Icon, SourceIcon, SourceTypeBadge } from '../shell/icons.js';
 import {
   checkTimesLine,
@@ -41,7 +43,7 @@ export function Sources({ state, onState, sourceTypes, schedule, offline, onAdd,
   const today = new Date();
   const read = useLiveRead(['subscriptions'], (signal) => api.listSubscriptions(signal), []);
   const list: SubscriptionList | null = read.value;
-  const loadError = read.error ? (read.error instanceof Error ? read.error.message : '無法讀取訂閱。') : null;
+  const loadError = read.error ? errorText(read.error, '無法讀取訂閱。') : null;
   const [checking, setChecking] = useState(false);
   const [switching, setSwitching] = useState(false);
 
@@ -51,7 +53,7 @@ export function Sources({ state, onState, sourceTypes, schedule, offline, onAdd,
       const submissions = await api.checkAllSubscriptions();
       onNotice(`已開始檢查 ${submissions.length} 個訂閱。`);
     } catch (error) {
-      onNotice(error instanceof Error ? error.message : '無法開始檢查。', 'error');
+      onNotice(errorText(error, '無法開始檢查。'), 'error');
     } finally {
       setChecking(false);
     }
@@ -63,7 +65,7 @@ export function Sources({ state, onState, sourceTypes, schedule, offline, onAdd,
       await api.setAutoCollection(enabled);
       onNotice(enabled ? '已開啟自動檢查。' : '已關閉自動檢查。');
     } catch (error) {
-      onNotice(error instanceof Error ? error.message : '無法變更自動檢查。', 'error');
+      onNotice(errorText(error, '無法變更自動檢查。'), 'error');
     } finally {
       setSwitching(false);
     }
@@ -154,16 +156,10 @@ function SourceRow({ source, icon, today, onOpen, onNotice }: { source: Subscrip
     try {
       onNotice(await work());
     } catch (error) {
-      onNotice(error instanceof Error ? error.message : '操作失敗，請稍後再試。', 'error');
+      onNotice(errorText(error, '操作失敗，請稍後再試。'), 'error');
     } finally {
       setBusy(false);
     }
-  }
-
-  function open(event: MouseEvent<HTMLAnchorElement>): void {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
-    event.preventDefault();
-    onOpen();
   }
 
   const toggle = () => void run(async () => {
@@ -174,7 +170,7 @@ function SourceRow({ source, icon, today, onOpen, onNotice }: { source: Subscrip
   return <div className={`source-row ${source.status}`} role="row" data-testid={`source-row-${source.id}`}>
     <span role="cell" className="source-name">
       <SourceTypeBadge icon={icon} />
-      <a href={sourcePath(source.type, source.id)} onClick={open}><span className="name">{source.title}</span><span className="kind">{source.kindLabel}</span></a>
+      <a href={sourcePath(source.type, source.id)} onClick={(event) => openInApp(event, onOpen)}><span className="name">{source.title}</span><span className="kind">{source.kindLabel}</span></a>
     </span>
     <span role="cell" className="numeric">{source.documentCount}</span>
     <span role="cell" className="muted">{source.lastCollectedAt ? shortTimeLabel(source.lastCollectedAt, today) : '—'}</span>

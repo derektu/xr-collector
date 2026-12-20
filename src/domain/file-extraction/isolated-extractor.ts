@@ -4,6 +4,7 @@ import { stat as statFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { MAX_FILE_BYTES, MAX_OUTPUT_CHARS, MAX_PDF_PAGES } from '../../shared/files/file-limits.js';
+import { errorMessage } from '../../shared/lib/errors.js';
 import { backgroundTimers, type Timers } from '../../shared/lib/time.js';
 import type { WorkerProcess, WorkerSpawner } from '../../shared/lib/worker-process-types.js';
 import { extractionFailure } from './failure.js';
@@ -145,7 +146,7 @@ class PerFileSlot {
         child = this.spawnChild();
       } catch (error) {
         this.crashes += 1;
-        const detail = error instanceof Error ? error.message : String(error);
+        const detail = errorMessage(error);
         this.settleActiveJob(job, extractionFailure('extraction_failed', `轉換程序無法啟動（${detail}）。`, {
           elapsedMs: elapsedSince(startedAt),
         }));
@@ -192,7 +193,7 @@ class PerFileSlot {
       } catch (error) {
         this.crashes += 1;
         this.terminateChild(true);
-        const detail = error instanceof Error ? error.message : String(error);
+        const detail = errorMessage(error);
         this.settleActiveJob(job, extractionFailure('extraction_failed', `送出轉換工作失敗（${detail}）。`, {
           elapsedMs: elapsedSince(startedAt),
         }));
@@ -382,7 +383,7 @@ export function createFileExtractor(options: FileExtractorOptions = {}): FileExt
       slot.run(item.id, item.filePath, item.options, item.timeoutMs, item.signal, drain)
         .then(item.resolve)
         .catch((error: unknown) => {
-          const detail = error instanceof Error ? error.message : String(error);
+          const detail = errorMessage(error);
           item.resolve(extractionFailure('extraction_failed', detail));
         });
     }
@@ -407,7 +408,7 @@ export function createFileExtractor(options: FileExtractorOptions = {}): FileExt
     try {
       fileStat = await statFile(filePath);
     } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
+      const detail = errorMessage(error);
       return extractionFailure('extraction_failed', `無法存取檔案（${detail}）。`);
     }
     if (closed) return closedResult();

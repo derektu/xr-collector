@@ -3,8 +3,10 @@ import { appendFile, mkdir, open, readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { eventSpec, isEventType } from '../../shared/activity/event-catalog.js';
 import type { ActivityLogHealth, EventPayload, EventRecorder, EventSeverity, JobEvent, NewJobEvent } from '../../shared/activity/activity-types.js';
+import { errorCode, errorMessage } from '../../shared/lib/errors.js';
 import { isRecord } from '../../shared/lib/records.js';
 import { limitText, redact } from '../../shared/lib/redact.js';
+import { SerialQueue } from '../../shared/lib/serial.js';
 import { backgroundTimers, type Timers } from '../../shared/lib/time.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
 
@@ -53,7 +55,7 @@ export class ActivityLog implements EventRecorder {
   private readonly append: (file: string, data: string) => Promise<void>;
   private readonly memory: JobEvent[] = [];
   private pending: JobEvent[] = [];
-  private writeTail: Promise<void> = Promise.resolve();
+  private readonly writes = new SerialQueue();
   private readonly cache = new Map<string, CachedFile>();
   private cancelPurge: (() => void) | null = null;
   private cancelFlush: (() => void) | null = null;
@@ -104,7 +106,7 @@ export class ActivityLog implements EventRecorder {
 
   async flush(): Promise<void> {
     if (this.directory) this.kick(this.directory);
-    await this.writeTail;
+    await this.writes.idle();
   }
 
   health(): ActivityLogHealth {
@@ -137,7 +139,7 @@ export class ActivityLog implements EventRecorder {
     try {
       names = await readdir(segments);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      if (errorCode(error) !== 'ENOENT') throw error;
     }
     for (const name of names) {
       const day = SEGMENT_NAME.exec(name)?.[1];
@@ -173,7 +175,7 @@ export class ActivityLog implements EventRecorder {
   }
 
   private kick(directory: string): void {
-    this.writeTail = this.writeTail.then(() => this.drain(directory));
+    void this.writes.run(() => this.drain(directory));
   }
 
   private async drain(baseDirectory: string): Promise<void> {
@@ -192,7 +194,7 @@ export class ActivityLog implements EventRecorder {
         this.healthValue = {
           dropped: this.healthValue.dropped + batch.length,
           lastFailureAt: this.now().toISOString(),
-          lastError: redact(error instanceof Error ? error.message : String(error)),
+          lastError: redact(errorMessage(error)),
         };
         this.options.log.write({ level: 'error', source: 'activity', message: 'Activity log write failed; its events are dropped', error });
       }
@@ -208,7 +210,7 @@ export class ActivityLog implements EventRecorder {
       const names = (await readdir(path.join(directory, SEGMENT_DIRECTORY))).filter((name) => SEGMENT_NAME.test(name)).sort();
       files.push(...names.map((name) => path.join(directory, SEGMENT_DIRECTORY, name)));
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      if (errorCode(error) !== 'ENOENT') throw error;
     }
     const seen = new Set<string>();
     const events: JobEvent[] = [];
@@ -227,7 +229,7 @@ export class ActivityLog implements EventRecorder {
     try {
       size = (await stat(file)).size;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      if (errorCode(error) !== 'ENOENT') throw error;
       this.cache.delete(file);
       return [];
     }
@@ -302,7 +304,7 @@ async function endsMidLine(file: string): Promise<boolean> {
   try {
     handle = await open(file, 'r');
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    if (errorCode(error) === 'ENOENT') return false;
     throw error;
   }
   try {

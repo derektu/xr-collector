@@ -1,6 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { API_ROUTES } from '../../../shared/api/api-routes.js';
-import type { DocumentStatus } from '../../../shared/documents/document-types.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
 import { isRecord } from '../../../shared/lib/records.js';
 import type { ProvidedHtmlCapturer, SourceTypeDeclaration } from '../../../domain/sources/index.js';
@@ -26,7 +25,7 @@ export function registerPageRoutes(app: FastifyInstance, options: PageRouteOptio
     const url = requiredUrl(body.url, '請提供網頁網址。');
     if (typeof body.html !== 'string') throw new CollectorError('invalid_request', 'html 必須是文字。');
     if (body.title !== undefined && typeof body.title !== 'string') throw new CollectorError('invalid_request', 'title 必須是文字。');
-    const status: DocumentStatus = body.status === undefined ? 'published' : requestedStatus(body.status);
+    const status = requestedStatus(body.status, 'published');
     const { type, input } = ownedAddress(recognizers, url, 'collect');
     const captured = options.providedHtml
       ? await options.providedHtml(type, { url: input, html: body.html, ...(body.title !== undefined ? { title: body.title } : {}) })

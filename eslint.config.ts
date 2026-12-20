@@ -4,6 +4,8 @@ import { commentPolicy } from './tooling/eslint/comment-policy.js';
 import { noDefiniteAssignment } from './tooling/eslint/no-definite-assignment.js';
 import { noDoubleAssertion } from './tooling/eslint/no-double-assertion.js';
 import { noEffectHooks } from './tooling/eslint/no-effect-hooks.js';
+import { noErrnoAssertion } from './tooling/eslint/no-errno-assertion.js';
+import { noRawObjectGuard } from './tooling/eslint/no-raw-object-guard.js';
 import { noElapsedTimeAssertions, noStringTimers, noTestTicks } from './tooling/eslint/no-test-time-bets.js';
 import { noTimers } from './tooling/eslint/no-timers.js';
 
@@ -15,6 +17,13 @@ const TIMER_EXCEPTIONS = ['src/shared/lib/time.ts', 'src/transport/web/infra/**'
 const TEST_TIME_FILES = ['tests/**', '.claude/skills/verify/tests/**'];
 const UI_INFRA_FILES = ['src/transport/web/infra/**'];
 const LOG_MODULE_FILES = ['src/domain/log/**'];
+const RAW_OBJECT_GUARD_EXCEPTIONS = [
+  'src/shared/lib/records.ts',
+  'src/shared/lib/errors.ts',
+  'src/shared/lib/canonical-json.ts',
+  'src/shared/lib/time.ts',
+  'src/transport/extension/**',
+];
 const CONSOLE_MESSAGE =
   'Write through the log, not the console: take a `LogWriter` (src/shared/log/log-types.ts) from the caller and call `write`. The log module (src/domain/log) prints every record to the console and keeps it in <profile>/logs; the web UI writes through `logPageProblem` (src/transport/web/api/page-log.ts). See docs/code-guidelines.md, section Log.';
 const CONSOLE_PROPERTIES = ['globalThis', 'window', 'global', 'self'].map((object) => ({ object, property: 'console', message: CONSOLE_MESSAGE }));
@@ -34,6 +43,8 @@ export default [
           'no-definite-assignment': noDefiniteAssignment,
           'no-double-assertion': noDoubleAssertion,
           'no-effect-hooks': noEffectHooks,
+          'no-errno-assertion': noErrnoAssertion,
+          'no-raw-object-guard': noRawObjectGuard,
           'no-timers': noTimers,
           'no-string-timers': noStringTimers,
           'no-test-ticks': noTestTicks,
@@ -74,6 +85,14 @@ export default [
     rules: {
       'xr-collector/no-double-assertion': 'error',
       'xr-collector/no-definite-assignment': 'error',
+      'xr-collector/no-errno-assertion': 'error',
+    },
+  },
+  {
+    files: ['src/**'],
+    ignores: RAW_OBJECT_GUARD_EXCEPTIONS,
+    rules: {
+      'xr-collector/no-raw-object-guard': 'error',
     },
   },
   {

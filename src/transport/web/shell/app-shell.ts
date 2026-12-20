@@ -1,4 +1,6 @@
 import type { ElectronThemeBridge, ThemePreference } from '../../../shared/api/desktop-types.js';
+import { localClock, localMonthDay, sameLocalDay } from '../../../shared/lib/date-format.js';
+import { SerialQueue } from '../../../shared/lib/serial.js';
 import type { BuiltinIconName } from './icons.js';
 
 export type Theme = 'dark' | 'light';
@@ -25,9 +27,8 @@ export const OFFLINE_UNAVAILABLE = '沒有網路時無法使用';
 
 export function offlineCheckedLabel(checkedAt: string, today: Date): string {
   const date = new Date(checkedAt);
-  const two = (value: number) => String(value).padStart(2, '0');
-  const time = `${two(date.getHours())}:${two(date.getMinutes())}`;
-  return date.toDateString() === today.toDateString() ? time : `${two(date.getMonth() + 1)}-${two(date.getDate())} ${time}`;
+  const time = localClock(date);
+  return sameLocalDay(date, today) ? time : `${localMonthDay(date)} ${time}`;
 }
 
 export function jobsBadge(unfinished: number): string | null {
@@ -69,13 +70,9 @@ export function createElectronThemeStore(bridge: ElectronThemeBridge): ThemeStor
   return { read: async () => themePreferenceFromValue(await bridge.read()), write: (preference) => bridge.write(preference) };
 }
 export function serializeThemeWrites(store: ThemeStore): ThemeStore {
-  let writes: Promise<void> = Promise.resolve();
+  const queue = new SerialQueue();
   return {
     read: () => store.read(),
-    write: (preference) => {
-      const write = writes.then(() => store.write(preference));
-      writes = write.catch(() => undefined);
-      return write;
-    },
+    write: (preference) => queue.run(() => store.write(preference)),
   };
 }

@@ -1,4 +1,5 @@
 import type { JobView } from '../../../shared/jobs/job-types.js';
+import { isRecord } from '../../../shared/lib/records.js';
 
 interface SentJob { id: string; kind: string }
 
@@ -8,10 +9,9 @@ export interface SubscriptionRequests {
 }
 
 function sentJob(response: unknown): SentJob | null {
-  if (typeof response !== 'object' || response === null || !('job' in response)) return null;
-  const job = response.job;
-  if (typeof job !== 'object' || job === null || !('id' in job) || !('kind' in job)) return null;
-  return typeof job.id === 'string' && typeof job.kind === 'string' ? { id: job.id, kind: job.kind } : null;
+  if (!isRecord(response) || !isRecord(response.job)) return null;
+  const { id, kind } = response.job;
+  return typeof id === 'string' && typeof kind === 'string' ? { id, kind } : null;
 }
 
 export function trackSubscriptionRequests(): SubscriptionRequests {

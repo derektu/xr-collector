@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { CollectorError } from '../../shared/lib/collector-error.js';
+import { isRecord } from '../../shared/lib/records.js';
 import { isLogLevel, isLogSource } from '../../shared/log/log-fields.js';
 import type { LogPage, LogQuery, LogRecord } from '../../shared/log/log-types.js';
 import { CURRENT_FILE, PREVIOUS_FILE } from './log-files.js';
@@ -54,8 +55,8 @@ function parsed(line: string): LogRecord | null {
   } catch {
     return null;
   }
-  if (typeof value !== 'object' || value === null) return null;
-  const [time, level, source, message, stack]: unknown[] = ['time', 'level', 'source', 'message', 'stack'].map((key) => Reflect.get(value, key));
+  if (!isRecord(value)) return null;
+  const { time, level, source, message, stack } = value;
   if (typeof time !== 'string' || Number.isNaN(Date.parse(time)) || !isLogLevel(level) || !isLogSource(source)
     || typeof message !== 'string' || (stack !== undefined && typeof stack !== 'string')) return null;
   return { time, level, source, message, ...(stack === undefined ? {} : { stack }) };
@@ -81,7 +82,7 @@ function decodeCursor(cursor: string): Cursor {
   } catch {
     throw invalid();
   }
-  if (typeof value !== 'object' || value === null || !('t' in value) || !('n' in value)) throw invalid();
+  if (!isRecord(value)) throw invalid();
   const { t, n } = value;
   if (typeof t !== 'number' || typeof n !== 'number' || !Number.isSafeInteger(t) || !Number.isSafeInteger(n) || n < 0) throw invalid();
   return { time: t, skip: n };

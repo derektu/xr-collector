@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { CollectionScheduler } from '../../../domain/subscriptions/index.js';
 import { API_ROUTES } from '../../../shared/api/api-routes.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
+import { isRecord } from '../../../shared/lib/records.js';
 import type { CollectionSchedule, CollectionScheduleView } from '../../../shared/subscriptions/subscription-types.js';
 import { serve } from '../api-route.js';
 import type { NetworkGuard } from './network.js';
@@ -16,9 +17,9 @@ export function registerScheduleRoutes(app: FastifyInstance, schedule: ScheduleM
     schedule: scheduleView(await schedule.getSchedule()),
   }));
 
-  serve(app, API_ROUTES.setSchedule, async (request: FastifyRequest<{ Body: Record<string, unknown> | null }>) => {
+  serve(app, API_ROUTES.setSchedule, async (request: FastifyRequest<{ Body: unknown }>) => {
     const body = request.body;
-    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    if (!isRecord(body)) {
       throw new CollectorError('invalid_request', '自動檢查設定必須是 JSON 物件。');
     }
     const keys = Object.keys(body);

@@ -1,35 +1,17 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
+import { errorText } from '../../../shared/lib/errors.js';
 import type { ExportResult, ExportSuggestion, ImportMode, ImportPreview, ImportResult, TransferStatus } from '../../../shared/vault/vault-types.js';
 import { api } from '../api/api-client.js';
 import { ApiError } from '../api/api-error.js';
 import { readUntil } from '../api/read-until.js';
 import { showModalOnMount } from '../infra/dialog.js';
-import { useUnmountSignal } from '../infra/lifecycle.js';
+import { useDialogSignal } from '../infra/lifecycle.js';
 import { changeHub, useLiveRead } from '../infra/use-changes.js';
 import { useRead } from '../infra/use-read.js';
 import {
   changeText, hasChanges, importApplyOutcome, localNewerText, progressText, revealLabel, sourceText, transferRunning,
   type ImportApplyOutcome,
 } from './transfer-presentation.js';
-
-export const errorText = (error: unknown, fallback: string) => error instanceof Error && error.message ? error.message : fallback;
-
-export function useDialogSignal(): { begin: () => AbortSignal; stop: () => void } {
-  const untilUnmount = useUnmountSignal();
-  const active = useRef<AbortController | null>(null);
-  return {
-    begin: () => {
-      active.current?.abort();
-      const controller = new AbortController();
-      active.current = controller;
-      return AbortSignal.any([controller.signal, untilUnmount()]);
-    },
-    stop: () => {
-      active.current?.abort();
-      active.current = null;
-    },
-  };
-}
 
 export function ExchangeActions({ onNotice }: { onNotice: (message: string) => void }) {
   const exportFlow = useExportFlow();

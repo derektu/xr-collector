@@ -1,5 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import type { BuildInfo } from '../../shared/api/update-types.js';
+import { errorCode } from '../../shared/lib/errors.js';
+import { isRecord } from '../../shared/lib/records.js';
 
 const manifestUrl = new URL('../../build-info.json', import.meta.url);
 let developmentInfo: Promise<BuildInfo> | undefined;
@@ -10,14 +12,13 @@ export async function loadBuildInfo(options: { packaged?: boolean } = {}): Promi
     value = JSON.parse(await readFile(manifestUrl, 'utf8'));
   } catch (error) {
     if (options.packaged || new URL('../../', import.meta.url).pathname.endsWith('/dist/node/')
-      || (error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      || errorCode(error) !== 'ENOENT') {
       throw new Error('Build information is missing or invalid; rebuild the application.', { cause: error });
     }
     developmentInfo ??= sourceBuildInfo();
     return developmentInfo;
   }
-  if (!options.packaged && value !== null && typeof value === 'object'
-    && (value as { kind?: unknown }).kind === 'packaged') {
+  if (!options.packaged && isRecord(value) && value.kind === 'packaged') {
     throw new Error('Packaged build information cannot identify a development launch. Run npm run build before launching the development application.');
   }
   return validateBuildInfo(value, { requirePackaged: options.packaged ?? false });
@@ -33,8 +34,8 @@ export function validateBuildInfo(
   options: { requirePackaged?: boolean; platform?: NodeJS.Platform; arch?: string } = {},
 ): BuildInfo {
   const fail = (): never => { throw new Error('Build information does not describe a valid application artifact.'); };
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return fail();
-  const info = value as Record<string, unknown>;
+  if (!isRecord(value)) return fail();
+  const info = value;
   if (info.schemaVersion !== 1 || !['development', 'packaged'].includes(String(info.kind))
     || typeof info.version !== 'string' || !/^\d+\.\d+\.\d+(?:-[\da-z.-]+)?(?:\+[\da-z.-]+)?$/iu.test(info.version)
     || typeof info.builtAt !== 'string' || !Number.isFinite(Date.parse(info.builtAt))

@@ -1,7 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { JobManager } from '../../../domain/jobs/index.js';
 import { API_ROUTES } from '../../../shared/api/api-routes.js';
-import type { DocumentStatus } from '../../../shared/documents/document-types.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
 import type { SourceRegistry } from '../../../shared/sources/source-registry.js';
 import type { SourceTypeDeclaration } from '../../../domain/sources/index.js';
@@ -26,7 +25,7 @@ export function registerJobRoutes(app: FastifyInstance, options: JobRouteOptions
 
   serve(app, API_ROUTES.submitAddress, async (request: FastifyRequest<{ Body: { url?: unknown; status?: unknown } }>) => {
     const { type, input } = ownedAddress(recognizers, requiredUrl(request.body?.url, '請貼上要加入的網址。'));
-    const status = itemStatus(request.body?.status);
+    const status = requestedStatus(request.body?.status, 'published');
     network.requireOnline();
     const collection = sources.urlCollectionDefinition(type);
     if (!collection) throw new CollectorError('unsupported_url', '目前還不支援這個網站的網址。');
@@ -39,7 +38,7 @@ export function registerJobRoutes(app: FastifyInstance, options: JobRouteOptions
 
   serve(app, API_ROUTES.collectItem, async (request: FastifyRequest<{ Body: { url?: unknown; status?: unknown } }>) => {
     const { type, input } = ownedAddress(recognizers, requiredUrl(request.body?.url, '請貼上要收集的網址。'), 'collect');
-    const status = itemStatus(request.body?.status);
+    const status = requestedStatus(request.body?.status, 'published');
     network.requireOnline();
     return await jobs.submitItem(type, input, status);
   });
@@ -77,8 +76,4 @@ export function registerJobRoutes(app: FastifyInstance, options: JobRouteOptions
   serve(app, API_ROUTES.dismissJob, async (request: FastifyRequest<{ Params: { id: string } }>) => ({
     job: await jobs.dismiss(request.params.id),
   }));
-}
-
-function itemStatus(value: unknown): DocumentStatus {
-  return value === undefined ? 'published' : requestedStatus(value);
 }

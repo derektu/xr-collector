@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { TRASH_RETENTION_DAYS, isTrashRetentionDays, type TrashRetentionDays } from '../../../shared/documents/trash-retention.js';
+import { errorText } from '../../../shared/lib/errors.js';
 import { api } from '../api/api-client.js';
 import { useRead } from '../infra/use-read.js';
 
@@ -25,7 +26,7 @@ export function TrashRetention({ vaultPath }: { vaultPath: string }) {
     }, (error: unknown) => {
       setChosen((current) => (current?.vaultPath === requestedVault ? previous : current));
       setSavingVault((current) => (current === requestedVault ? null : current));
-      setFailure({ vaultPath: requestedVault, message: error instanceof Error ? error.message : '無法儲存，請稍後再試。' });
+      setFailure({ vaultPath: requestedVault, message: errorText(error, '無法儲存，請稍後再試。') });
     });
   }
 
@@ -40,6 +41,6 @@ export function TrashRetention({ vaultPath }: { vaultPath: string }) {
         </select>
       </span>
     </div>
-    {activeFailure || readError ? <p className="setting-message error" role="alert">{activeFailure ?? (readError instanceof Error ? readError.message : '無法讀取。')}</p> : null}
+    {activeFailure || readError ? <p className="setting-message error" role="alert">{activeFailure ?? errorText(readError, '無法讀取。')}</p> : null}
   </>;
 }

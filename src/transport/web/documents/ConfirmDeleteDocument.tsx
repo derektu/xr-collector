@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { DocumentMetadata } from '../../../shared/documents/document-types.js';
+import { errorText } from '../../../shared/lib/errors.js';
 import { api } from '../api/api-client.js';
 import { showModalOnMount } from '../infra/dialog.js';
 import { ApiError } from '../api/api-error.js';
@@ -23,7 +24,7 @@ export function ConfirmDeleteDocument({ document, onCancel, onDeleted }: {
         onDeleted(`已刪除「${document.title}」。`);
         return;
       }
-      setFailure(error instanceof Error ? error.message : '無法刪除，請稍後再試。');
+      setFailure(errorText(error, '無法刪除，請稍後再試。'));
       setBusy(false);
     }
   }

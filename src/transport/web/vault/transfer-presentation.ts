@@ -1,14 +1,9 @@
 import type { DesktopPlatform } from '../../../shared/api/device-types.js';
+import { localDate, localDateTime } from '../../../shared/lib/date-format.js';
 import type {
   ChangeCounts, ImportResult, ItemCounts, PackageDescription, RelocationResult, TransferOperationStatus, TransferRunningState,
   TransferStatus,
 } from '../../../shared/vault/vault-types.js';
-
-const pad = (value: number) => String(value).padStart(2, '0');
-const day = (date: Date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-
-const time = (date: Date) => `${pad(date.getHours())}:${pad(date.getMinutes())}`;
-const clock = (date: Date) => `${day(date)} ${time(date)}`;
 
 export function fileName(filePath: string): string {
   return filePath.split(/[\\/]/u).filter(Boolean).pop() ?? filePath;
@@ -100,7 +95,7 @@ export function localNewerText(count: number): string {
 }
 
 export function exportTime(source: { exportedAt: string | null }): string | null {
-  return source.exportedAt ? clock(new Date(source.exportedAt)) : null;
+  return source.exportedAt ? localDateTime(new Date(source.exportedAt)) : null;
 }
 
 export function sourceText(source: { exportedAt: string | null }): string | null {
@@ -110,6 +105,6 @@ export function sourceText(source: { exportedAt: string | null }): string | null
 
 export function packageSummary(described: PackageDescription): string {
   const exported = described.exportedAt ? new Date(described.exportedAt) : null;
-  const date = exported && !Number.isNaN(exported.getTime()) ? day(exported) : '';
+  const date = exported && !Number.isNaN(exported.getTime()) ? localDate(exported) : '';
   return `${date ? `${date} 匯出，` : ''}${described.documents} 份文件、${described.subscriptions} 個訂閱`;
 }

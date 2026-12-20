@@ -116,6 +116,18 @@ describe('a status change in the document file', () => {
       collector: { id: 'youtube:x', collected_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-11-01T00:00:00.000Z' },
     });
   });
+
+  it('reads and updates files saved with CRLF line endings', async () => {
+    const clock = { now: new Date('2026-11-06T08:00:00.000Z') };
+    const { root, vault } = await vaultAt(clock);
+    const file = path.join(root, 'documents', 'youtube', 'crlf0000001.md');
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, FOREIGN.replaceAll('youtube:foreign0001', 'youtube:crlf0000001').replaceAll('\n', '\r\n'));
+
+    expect(await vault.read('youtube:crlf0000001')).toMatchObject({ status: 'published', title: 'It\'s "quoted"' });
+    expect((await vault.writeEdit('youtube:crlf0000001', { status: 'draft' })).status).toBe('draft');
+    expect(await vault.read('youtube:crlf0000001')).toMatchObject({ status: 'draft', title: 'It\'s "quoted"' });
+  });
 });
 
 describe('an edit of the title and body in the document file', () => {

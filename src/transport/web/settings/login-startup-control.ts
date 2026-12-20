@@ -1,4 +1,5 @@
 import type { LoginStartupStatus } from '../../../shared/api/device-types.js';
+import { errorText } from '../../../shared/lib/errors.js';
 import { createLatestRequest } from '../api/latest-request.js';
 
 export interface LoginStartupState {
@@ -36,7 +37,7 @@ export class LoginStartupControl {
       this.set({ ...this.state, status: result.value, ...(keepError ? {} : { error: null }) });
     } catch (caught) {
       if (this.open && !(caught instanceof Error && caught.name === 'AbortError')) {
-        this.set({ ...this.state, error: caught instanceof Error ? caught.message : '無法讀取登入自啟狀態。' });
+        this.set({ ...this.state, error: errorText(caught, '無法讀取登入自啟狀態。') });
       }
     }
   }
@@ -56,7 +57,7 @@ export class LoginStartupControl {
       return true;
     } catch (caught) {
       if (!this.open) return false;
-      this.set({ ...this.state, error: caught instanceof Error ? caught.message : '無法更新登入自啟。' });
+      this.set({ ...this.state, error: errorText(caught, '無法更新登入自啟。') });
       await this.refresh({ keepError: true });
       return false;
     } finally {

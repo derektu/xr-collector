@@ -1,12 +1,16 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { chmod, cp, mkdir, readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import type { EventType } from '../../shared/activity/event-catalog.js';
 import type { ExtensionConnection, ExtensionKeyPrefix, ExtensionStatus } from '../../shared/api/device-types.js';
+import { errorCode, errorMessage } from '../../shared/lib/errors.js';
 import { readJsonFile, writeJsonFile } from '../../shared/lib/json-file.js';
+import { isRecord } from '../../shared/lib/records.js';
 import { protectSecret } from '../../shared/lib/redact.js';
+import { SerialQueue } from '../../shared/lib/serial.js';
 import type { AgentConnectionAccess } from './agent-connection.js';
+import { matchesBearerToken } from './bearer-auth.js';
 
 /** The browser extension's connection: its key, and the folder the App keeps the extension in for browsers to load. */
 export interface ExtensionConnectionAccess {
@@ -40,7 +44,7 @@ const LISTENER_DOWN = 'AI 助理連線未啟動，Extension 無法連線。';
 class ExtensionConnectionService implements ExtensionConnectionAccess {
   private token: ExtensionKey | null = null;
   private placed = false;
-  private writes: Promise<void> = Promise.resolve();
+  private readonly writes = new SerialQueue();
 
   constructor(private readonly options: ExtensionConnectionOptions) {}
 
@@ -58,7 +62,7 @@ class ExtensionConnectionService implements ExtensionConnectionAccess {
       if (!await holdsPackage(folder, packageFolder)) await copyPackage(packageFolder, folder);
       this.placed = true;
     } catch (error) {
-      this.options.event?.('warning', 'device.extension_install_failed', `無法把 Extension 放進 ${folder}：${errorText(error)}`, 'extension_install_failed');
+      this.options.event?.('warning', 'device.extension_install_failed', `無法把 Extension 放進 ${folder}：${errorMessage(error)}`, 'extension_install_failed');
     }
   }
 
@@ -81,7 +85,7 @@ class ExtensionConnectionService implements ExtensionConnectionAccess {
   }
 
   resetKey(): Promise<ExtensionConnection> {
-    return this.serial(async () => {
+    return this.writes.run(async () => {
       this.connection();
       const token = newKey();
       await this.save(token);
@@ -92,10 +96,7 @@ class ExtensionConnectionService implements ExtensionConnectionAccess {
   }
 
   authorize(header: string | undefined): boolean {
-    if (!this.token) return false;
-    const supplied = Buffer.from(header ?? '');
-    const expected = Buffer.from(`Bearer ${this.token}`);
-    return supplied.length === expected.length && timingSafeEqual(supplied, expected);
+    return matchesBearerToken(header, this.token);
   }
 
   fail(): void { this.token = null; }
@@ -104,7 +105,7 @@ class ExtensionConnectionService implements ExtensionConnectionAccess {
     let value: unknown;
     try { value = await readJsonFile(this.options.settingsFile); }
     catch (error) {
-      if ((error as NodeJS.ErrnoException).code) throw error;
+      if (errorCode(error)) throw error;
       return null;
     }
     return parseSettings(value);
@@ -115,12 +116,6 @@ class ExtensionConnectionService implements ExtensionConnectionAccess {
   private save(token: ExtensionKey): Promise<void> {
     const settings: SavedExtensionSettings = { schemaVersion: 1, token };
     return writeJsonFile(this.options.settingsFile, settings, { mode: 0o600 });
-  }
-
-  private serial<T>(work: () => Promise<T>): Promise<T> {
-    const result = this.writes.then(work, work);
-    this.writes = result.then(() => undefined, () => undefined);
-    return result;
   }
 }
 
@@ -143,10 +138,9 @@ export async function openExtensionConnection(options: ExtensionConnectionOption
 function newKey(): ExtensionKey { return `${KEY_PREFIX}${randomBytes(32).toString('hex')}`; }
 
 function parseSettings(value: unknown): SavedExtensionSettings | null {
-  if (!value || typeof value !== 'object') return null;
-  const saved = value as Partial<Record<keyof SavedExtensionSettings, unknown>>;
-  const token = saved.token;
-  if (saved.schemaVersion !== 1 || typeof token !== 'string' || !KEY_PATTERN.test(token)) return null;
+  if (!isRecord(value)) return null;
+  const token = value.token;
+  if (value.schemaVersion !== 1 || typeof token !== 'string' || !KEY_PATTERN.test(token)) return null;
   return { schemaVersion: 1, token: token as ExtensionKey };
 }
 
@@ -169,5 +163,3 @@ async function sameContents(shipped: string, installed: string): Promise<boolean
   const expected = await readFile(shipped);
   try { return expected.equals(await readFile(installed)); } catch { return false; }
 }
-
-function errorText(error: unknown): string { return error instanceof Error ? error.message : String(error); }

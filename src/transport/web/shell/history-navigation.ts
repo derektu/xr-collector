@@ -1,11 +1,20 @@
+import type { MouseEvent } from 'react';
+import { isRecord } from '../../../shared/lib/records.js';
+
 export interface AppHistoryState { returnable?: boolean; from?: 'source' | 'trash' }
 
 export type BackTarget = { kind: 'history' } | { kind: 'go'; path: string; replace: boolean };
 
+export function openInApp(event: MouseEvent, action: () => void): void {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+  event.preventDefault();
+  action();
+}
+
 export function isAppHistoryState(value: unknown): value is AppHistoryState {
-  if (typeof value !== 'object' || value === null) return false;
-  const returnable = 'returnable' in value ? value.returnable : undefined;
-  const from = 'from' in value ? value.from : undefined;
+  if (!isRecord(value)) return false;
+  const returnable = value.returnable;
+  const from = value.from;
   return (returnable === undefined || typeof returnable === 'boolean') && (from === undefined || from === 'source' || from === 'trash');
 }
 

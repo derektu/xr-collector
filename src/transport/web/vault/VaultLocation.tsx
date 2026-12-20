@@ -1,8 +1,9 @@
 import { useState } from 'react';
+import { errorText } from '../../../shared/lib/errors.js';
 import type { RelocationResult, TransferStatus } from '../../../shared/vault/vault-types.js';
 import { api } from '../api/api-client.js';
-import { errorText, ExchangeActions, followTransfer, Modal, PathField, Progress, useDialogSignal, useTransferProgress } from './VaultExchange.js';
-import { useUnmountSignal } from '../infra/lifecycle.js';
+import { ExchangeActions, followTransfer, Modal, PathField, Progress, useTransferProgress } from './VaultExchange.js';
+import { useDialogSignal, useUnmountSignal } from '../infra/lifecycle.js';
 import { useLiveRead } from '../infra/use-changes.js';
 import { useRead } from '../infra/use-read.js';
 import { fileName, relocationOutcome, revealLabel, switchesVault, transferRunning } from './transfer-presentation.js';

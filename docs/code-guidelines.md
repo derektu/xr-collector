@@ -64,7 +64,8 @@ lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](buildin
 | `useDebouncedValue`、`useTimeout`（`timing.ts`） | 停止輸入後才用的值；延遲執行，`ms` 為 `null` 時不計時，`restartKey` 改變時重新計時 |
 | `useDismiss`（`dismiss.ts`） | 開啟中的選單或說明卡在外面按下指標或按 Esc 時關閉 |
 | `useFloatingPosition`、`menuPlace`（`floating-position.ts`） | 以視窗座標放置浮動元素，捲動或縮放視窗時跟著錨點移動 |
-| `useController`、`useWindowEvent`、`useDesktopNavigation`、`useUnmountSignal`、`useFocusAfterChange`（`lifecycle.ts`） | 具對稱 `start`／`close` 的命令式控制器生命週期（資料讀取一律用上方的 `useRead`／`useLiveRead`／`useChangeRead`，使用者觸發的操作一律在 event handler 啟動）、視窗事件、桌面端導覽通知、卸載時中止 event handler 啟動的工作、換頁後移動焦點 |
+| `useController`、`useWindowEvent`、`useDesktopNavigation`、`useUnmountSignal`、`useDialogSignal`、`useFocusAfterChange`（`lifecycle.ts`） | 具對稱 `start`／`close` 的命令式控制器生命週期（資料讀取一律用上方的 `useRead`／`useLiveRead`／`useChangeRead`，使用者觸發的操作一律在 event handler 啟動）、視窗事件、桌面端導覽通知、卸載時中止 event handler 啟動的工作、重開／關閉／卸載皆自動中止的對話框訊號、換頁後移動焦點 |
+| `openInApp`（`shell/history-navigation.ts`） | 攔截 `<a>` 一般左鍵點擊走 SPA 導覽，保留修飾鍵與中鍵開新分頁 |
 
 ## Log
 
@@ -102,12 +103,34 @@ lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](buildin
 | `strict` 與 `noUncheckedIndexedAccess` 在 Node／測試（`tsconfig.node.json`、`tsconfig.tests.json`）與 Web／Extension（`tsconfig.web.json`）皆開啟；`exactOptionalPropertyTypes` 在 `tsconfig.node.json`（含繼承它的 `tsconfig.tests.json`）開啟 | tsconfig |
 | 不用 `any`；用 `unknown` 加型別判斷，或寫出實際型別。範圍是所有 lint 的檔案 | lint（`no-restricted-syntax`） |
 | 不用 `@ts-ignore`、`@ts-expect-error`、`@ts-nocheck`。範圍是 `src/` 與 `tests/` | lint（`xr-collector/comment-policy`） |
-| 禁用鏈式雙重轉型（如 `x as unknown as T`、`(x as unknown) as T`）；外部或 `unknown` 資料以 type guard 或 parser 函式驗證，或調整型別讓兩端自然相容。範例：`isRecord`（`src/domain/vault/documents/purged-documents.ts`）、`subscriptionsFromJson`（`src/domain/subscriptions/subscription-files.ts`）。範圍是 `src/**` | lint（`xr-collector/no-double-assertion`） |
+| 禁用鏈式雙重轉型（如 `x as unknown as T`、`(x as unknown) as T`）；外部或 `unknown` 資料以 type guard 或 parser 函式驗證，或調整型別讓兩端自然相容。範例：`isRecord`（`src/shared/lib/records.ts`）、`subscriptionsFromJson`（`src/domain/subscriptions/subscription-files.ts`）。範圍是 `src/**` | lint（`xr-collector/no-double-assertion`） |
+| 讀取未知錯誤碼使用 `errorCode(error)`（`src/shared/lib/errors.ts`），禁用 `as NodeJS.ErrnoException` 轉型；範圍是 `src/**` | lint（`xr-collector/no-errno-assertion`） |
+| 檢查 `unknown` 是否為純物件一律用 `isRecord(value)`（`src/shared/lib/records.ts`），不手寫 `typeof x === 'object'`（例外清單見 `eslint.config.ts`） | lint（`xr-collector/no-raw-object-guard`） |
+| `src/domain/sources/**` 不以 `declare module` 擴充核心型別；`src/**` 不重複宣告與 `src/shared/lib/` 公開函式同名的函式；原子覆寫走 `replaceFile`／`writeTextFile`／`writeJsonFile`，不繞過直接呼叫 `rename`／`renameSync`（白名單見 `tests/tooling/code-hygiene.test.ts` 的 `RENAME_ALLOWLIST`） | `tests/tooling/code-hygiene.test.ts` |
 | 避免以非空斷言 `!` 繞過檢查；以條件縮窄或提取 helper 讓型別系統證明非空。範例：`SourceRegistry.requireSubscribing`（`src/shared/sources/source-registry.ts`）、`isNonEmpty`（`src/shared/jobs/work-status.ts`） | review |
 | 型別由小到大正向擴充（範例：`Subscription extends SubscriptionBase`、`SubscriptionRecord extends SubscriptionBase`，見 `src/shared/subscriptions/subscription-types.ts`；`SourceDefinition extends SourceDefinitionBase`，見 `src/shared/sources/source-contract.ts`）；允許以 `Omit`／`Pick` 窄化介面，不用 `Omit<Big, 'k'> & { k: Other }` 逆向挖補覆寫契約層級的同名欄位（泛型 helper 依執行期改寫單一欄位而轉換該欄位型別者不在此限，例如 `WithCommonSubscription`） | review |
 | 互斥或成對出現的狀態以帶 tag 的判別聯集表示，不用多個可空欄位袋讓非法組合存在。範例：`CheckEnd`（`src/domain/subscriptions/subscription-work.ts`）、`JobSettlement`（`src/domain/jobs/job-runner.ts`）、`JobExecutionResult`（`src/domain/jobs/job-executor.ts`）、`ItemCaptureOutcome`（`src/domain/sources/item-capture.ts`） | review |
 | 持久層與 API 契約的單值空值統一採必填 `T | null`（可空清單欄位可省略代表空清單），不混用省略／`undefined` 與 `null`，也不留舊格式相容層。範例：`SubscriptionRecord` 的 `lastCheckedAt`、`lastDispatchedAt`、`nextCheckAt`、`checkFailures`、`autoPausedAt`（`src/shared/subscriptions/subscription-types.ts`） | review |
 | 跨層或 Web／server 共用型別只定義在擁有它的 `src/shared/<domain>/*-types.ts`（範例：`WorkStatus`、`RetryCause` 在 `src/shared/jobs/job-types.ts`）；同層模組依架構表經模組入口只取型別者只定義於擁有該契約的模組（範例：`JobExecutor`、`JobSettlement` 在 `src/domain/jobs/index.ts`）。呼叫端直接引用，不留多層 `export type` 轉出鏈 | `tests/tooling/shared-type-files.test.ts`；review |
+
+## 共用工具索引
+
+寫新的私有 helper 之前，先查下表確認是否已有共用實作（前端 hook 與 SPA 導覽工具見上方 [React](#react) 段落；`src/transport/extension/` 受 `import-layers` 邊界限制，不引入外部執行期值）：
+
+| 檔案 | 環境 | 用途 |
+| --- | --- | --- |
+| `src/shared/lib/records.ts` | Browser-safe | `isRecord(value)`：判斷非 `null`、非陣列的純物件 |
+| `src/shared/lib/errors.ts` | Browser-safe | `errorCode`（安全取錯誤碼）、`errorMessage`（日誌用訊息）、`errorText`（UI 預設退回文案） |
+| `src/shared/lib/serial.ts` | Browser-safe | `SerialQueue`（FIFO 單線非同步寫入鏈，含 `idle()`）與 `throwFirstRejection`（`Promise.allSettled` 重拋首錯） |
+| `src/shared/lib/date-format.ts` | Browser-safe | 本地日期時間原語：`pad2`、`localDate`、`localMonthDay`、`localClock`、`localDateTime`、`sameLocalDay` |
+| `src/shared/lib/url.ts` | Browser-safe | `isHttpUrl` 與 `resolveUrl`（去除空白後解析相對網址並可限協定） |
+| `src/shared/lib/canonical-json.ts` | Browser-safe | `canonicalJson`：依 key 排序產生穩定 JSON 字串 |
+| `src/shared/lib/collector-error.ts` | Browser-safe | `CollectorError` 與核心錯誤碼型別 `CoreErrorCode`／`CollectorErrorCode` |
+| `src/shared/lib/redact.ts` | Browser-safe | `protectSecret`、`maskSecrets`、`redact`、`maskSecretsJson`、`limitText`：機密遮罩與截斷 |
+| `src/shared/lib/time.ts` | Browser-safe | `Timers`、`systemTimers`、`backgroundTimers`、`deadline`、`waitUntil` |
+| `src/shared/lib/json-file.ts` | Node-only | `readJsonFile`、`writeJsonFile`、`writeTextFile`、`replaceFile`（含 Windows `EPERM` 重試） |
+| `src/shared/lib/sqlite-rows.ts` | Node-only | `requireSqlRow`、`sqlString`、`sqlNullableString`、`sqlNumber`、`sqlOneOf`：SQLite 列驗證 |
+| `src/shared/lib/worker-process-types.ts` | 型別專用 | 隔離子程序契約 `WorkerProcess`、`WorkerSpawner` |
 
 ## 既有違規的基準線
 

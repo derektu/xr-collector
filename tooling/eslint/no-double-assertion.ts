@@ -1,12 +1,5 @@
 import type { Rule } from 'eslint';
-
-interface AstLike {
-  type: string;
-}
-
-function isAstLike(value: unknown): value is AstLike {
-  return typeof value === 'object' && value !== null && 'type' in value && typeof value.type === 'string';
-}
+import { isAstLike, type AstLike } from './ast-utils.js';
 
 function isConstAssertion(node: AstLike): boolean {
   if (

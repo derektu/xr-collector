@@ -4,10 +4,12 @@ import { access, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promi
 import path from 'node:path';
 import type { SourceRegistry } from '../../shared/sources/source-registry.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
+import { localDate, pad2 } from '../../shared/lib/date-format.js';
+import { errorCode } from '../../shared/lib/errors.js';
+import { isRecord } from '../../shared/lib/records.js';
 import type { VaultInspection } from '../../shared/vault/vault-types.js';
 import { PURGED_FILE, purgedFromJson } from './documents/purged-documents.js';
 import { TRASH_SETTINGS_FILE, retentionFromJson } from './documents/trash-settings.js';
-import { errorCode } from './errno.js';
 
 export const VAULT_MARKER = 'xr-collector-vault.json';
 export const VAULT_FORMAT = 'xr-collector-vault';
@@ -47,21 +49,20 @@ function unreadableReason(error: unknown, subject: string): string {
 function localTimestamp(date: Date): string {
   const offset = -date.getTimezoneOffset();
   const sign = offset >= 0 ? '+' : '-';
-  const pad = (value: number) => String(Math.trunc(Math.abs(value))).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:`
-    + `${pad(date.getMinutes())}:${pad(date.getSeconds())}${sign}${pad(offset / 60)}:${pad(offset % 60)}`;
+  const absOffset = Math.abs(offset);
+  return `${localDate(date)}T${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`
+    + `${sign}${pad2(Math.trunc(absOffset / 60))}:${pad2(absOffset % 60)}`;
 }
 
 function markerProblem(value: unknown): string | null {
-  if (!value || typeof value !== 'object') return '知識庫標記檔格式錯誤。';
-  const marker = value as Partial<VaultMarker>;
-  if (marker.format !== VAULT_FORMAT || !Number.isInteger(marker.formatVersion) || (marker.formatVersion ?? 0) < 1) {
+  if (!isRecord(value)) return '知識庫標記檔格式錯誤。';
+  if (value.format !== VAULT_FORMAT || typeof value.formatVersion !== 'number' || !Number.isInteger(value.formatVersion) || value.formatVersion < 1) {
     return '知識庫標記檔格式錯誤。';
   }
-  if ((marker.formatVersion ?? 0) > FORMAT_VERSION) {
-    return `此知識庫由較新版本的 XR Collector 建立（格式版本 ${marker.formatVersion}），請更新程式後再開啟。`;
+  if (value.formatVersion > FORMAT_VERSION) {
+    return `此知識庫由較新版本的 XR Collector 建立（格式版本 ${value.formatVersion}），請更新程式後再開啟。`;
   }
-  if (typeof marker.id !== 'string' || !VAULT_ID.test(marker.id)) {
+  if (typeof value.id !== 'string' || !VAULT_ID.test(value.id)) {
     return '知識庫標記檔沒有識別碼，不是目前支援的知識庫格式，無法開啟。';
   }
   return null;
@@ -173,8 +174,8 @@ export async function createVaultDirectory(input: string, createdBy: string, sou
 
 export async function readVaultId(root: string): Promise<string | null> {
   try {
-    const marker = JSON.parse(await readFile(path.join(root, VAULT_MARKER), 'utf8')) as Partial<VaultMarker> | null;
-    return marker && typeof marker.id === 'string' && VAULT_ID.test(marker.id) ? marker.id : null;
+    const marker: unknown = JSON.parse(await readFile(path.join(root, VAULT_MARKER), 'utf8'));
+    return isRecord(marker) && typeof marker.id === 'string' && VAULT_ID.test(marker.id) ? marker.id : null;
   } catch {
     return null;
   }

@@ -1,4 +1,5 @@
-import { useState, type MouseEvent, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
+import { errorText } from '../../../shared/lib/errors.js';
 import type {
   ActivityGroupPage,
   ActivityLogHealth,
@@ -31,6 +32,7 @@ import {
 } from './activity-presentation.js';
 import { api } from '../api/api-client.js';
 import type { SourceDeclarations } from '../../../shared/sources/source-registry.js';
+import { openInApp } from '../shell/history-navigation.js';
 import { Icon, SourceIcon } from '../shell/icons.js';
 import { useChangeRead, useChanges } from '../infra/use-changes.js';
 import { useController } from '../infra/lifecycle.js';
@@ -89,7 +91,7 @@ export function Activity({ search, onState, onOpenDocument, onOpenSource, onRetu
     return { filter, page };
   }, (outcome) => {
     if (!('value' in outcome)) {
-      setLogError({ filter, message: outcome.error instanceof Error ? outcome.error.message : '無法讀取記錄。' });
+      setLogError({ filter, message: errorText(outcome.error, '無法讀取記錄。') });
       return;
     }
     const { filter: requested, page } = outcome.value;
@@ -136,7 +138,7 @@ export function Activity({ search, onState, onOpenDocument, onOpenSource, onRetu
         return previous;
       });
     } catch (error) {
-      setLogError({ filter: requestedFilter, message: error instanceof Error ? error.message : '無法讀取更早的記錄。' });
+      setLogError({ filter: requestedFilter, message: errorText(error, '無法讀取更早的記錄。') });
     } finally {
       setLoadingOlder((current) => (current === requestedFilter ? null : current));
     }
@@ -252,12 +254,6 @@ function EventLink({ event, text, fallback, onOpenDocument, onOpenSource }: { ev
     return <a href={sourcePath(sourceType, subscriptionId)} onClick={(click) => openInApp(click, () => onOpenSource(sourceType, subscriptionId))}>{text}</a>;
   }
   return <>{fallback}</>;
-}
-
-function openInApp(event: MouseEvent, action: () => void): void {
-  if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
-  event.preventDefault();
-  action();
 }
 
 function summaryCheckTitle(declarations: SourceDeclarations, entry: Extract<ActivitySummaryEntry, { kind: 'check' }>): string {

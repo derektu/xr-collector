@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { SearchStatusReport } from '../../../shared/api/search-types.js';
+import { errorText } from '../../../shared/lib/errors.js';
 import { api } from '../api/api-client.js';
 import { dateTimeLabel } from '../documents/document-presentation.js';
 import { useLiveRead } from '../infra/use-changes.js';
@@ -13,7 +14,7 @@ export function SearchIndexCard() {
   const [rebuilding, setRebuilding] = useState(false);
   const [rebuildError, setRebuildError] = useState<string | null>(null);
   const status: SearchStatusReport | null = read.value;
-  const loadError = read.error ? (read.error instanceof Error ? read.error.message : '無法讀取搜尋索引狀態。') : null;
+  const loadError = read.error ? errorText(read.error, '無法讀取搜尋索引狀態。') : null;
   const busy = rebuilding || (status !== null && status.state !== 'ready' && status.state !== 'error');
 
   async function rebuild(): Promise<void> {
@@ -22,7 +23,7 @@ export function SearchIndexCard() {
     try {
       await api.rebuildSearch();
     } catch (error) {
-      setRebuildError(error instanceof Error ? error.message : '重建搜尋索引失敗。');
+      setRebuildError(errorText(error, '重建搜尋索引失敗。'));
     } finally {
       setRebuilding(false);
     }

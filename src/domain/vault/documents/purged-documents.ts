@@ -1,5 +1,7 @@
 import path from 'node:path';
 import { readJsonFile } from '../../../shared/lib/json-file.js';
+import { isRecord } from '../../../shared/lib/records.js';
+import { SerialQueue } from '../../../shared/lib/serial.js';
 import { documentId } from '../../../shared/documents/document-id.js';
 import type { DocumentKey, PurgedRecord } from '../../../shared/documents/document-types.js';
 import type { SourceDeclarations } from '../../../shared/sources/source-registry.js';
@@ -18,18 +20,17 @@ export class InvalidPurgedFile extends Error {}
 
 export function purgedFromJson(value: unknown, sources: SourceDeclarations): PurgedRecord[] {
   if (value === undefined) return [];
-  const file = value as Partial<PurgedFile> | null;
-  if (!file || typeof file !== 'object' || file.version !== PURGED_VERSION || !Array.isArray(file.purged)
-    || !file.purged.every((record) => isRecord(record, sources))) {
+  if (!isRecord(value) || value.version !== PURGED_VERSION || !Array.isArray(value.purged)
+    || !value.purged.every((record): record is PurgedRecord => isPurgedRecord(record, sources))) {
     throw new InvalidPurgedFile('Invalid purged documents file');
   }
   const ids = new Set<string>();
-  for (const record of file.purged) {
+  for (const record of value.purged) {
     const id = documentId(record);
     if (ids.has(id)) throw new InvalidPurgedFile(`Duplicate purged document ${id}`);
     ids.add(id);
   }
-  return file.purged.map(({ sourceType, sourceId, purgedAt }) => ({ sourceType, sourceId, purgedAt }));
+  return value.purged.map(({ sourceType, sourceId, purgedAt }) => ({ sourceType, sourceId, purgedAt }));
 }
 
 export function purgedToJson(records: PurgedRecord[]): PurgedFile {
@@ -38,7 +39,7 @@ export function purgedToJson(records: PurgedRecord[]): PurgedFile {
 
 export class PurgedLedger {
   private readonly filePath: string;
-  private writeTail: Promise<void> = Promise.resolve();
+  private readonly writes = new SerialQueue();
 
   constructor(private readonly files: VaultFiles) {
     this.filePath = path.join(files.root, ...PURGED_FILE.split('/'));
@@ -62,21 +63,18 @@ export class PurgedLedger {
   }
 
   private write(change: (records: PurgedRecord[]) => PurgedRecord[]): Promise<void> {
-    const run = this.writeTail.then(async () => {
+    return this.writes.run(async () => {
       const records = await this.list();
       const next = change(records);
       if (next.length === records.length && next.every((record, index) => record === records[index])) return;
       await this.files.writeJson(PURGED_FILE, purgedToJson(next));
     });
-    this.writeTail = run.catch(() => undefined);
-    return run;
   }
 }
 
-function isRecord(value: unknown, sources: SourceDeclarations): value is PurgedRecord {
-  if (!value || typeof value !== 'object') return false;
-  const record = value as Partial<PurgedRecord>;
-  return typeof record.sourceType === 'string' && isSourceType(sources, record.sourceType)
-    && typeof record.sourceId === 'string' && isSourceId(sources, record.sourceType, record.sourceId)
-    && typeof record.purgedAt === 'string' && !Number.isNaN(Date.parse(record.purgedAt));
+function isPurgedRecord(value: unknown, sources: SourceDeclarations): value is PurgedRecord {
+  if (!isRecord(value)) return false;
+  return typeof value.sourceType === 'string' && isSourceType(sources, value.sourceType)
+    && typeof value.sourceId === 'string' && isSourceId(sources, value.sourceType, value.sourceId)
+    && typeof value.purgedAt === 'string' && !Number.isNaN(Date.parse(value.purgedAt));
 }

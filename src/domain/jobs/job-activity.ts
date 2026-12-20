@@ -1,5 +1,6 @@
 import type { NewJobEvent, VaultEvent } from '../../shared/activity/activity-types.js';
 import type { CollectionJob, JobError, JobPhase, JobResult, JobRole, JobStopKind, SkipReason } from '../../shared/jobs/job-types.js';
+import { localClock } from '../../shared/lib/date-format.js';
 import type { PacingEvent } from '../pacing/index.js';
 import { resumeMessage } from './job-recovery.js';
 
@@ -28,7 +29,7 @@ const SKIP_MESSAGES: Record<SkipReason, string> = {
 export function rateLimitedEvent(group: string, label: string, event: Extract<PacingEvent, { type: 'rate_limited' }>): VaultEvent {
   return {
     severity: 'warning', eventType: `${group}.rate_limited`,
-    message: `${label} 暫時限制連線，${clockTime(event.until)} 前暫停所有 ${label} 請求。`,
+    message: `${label} 暫時限制連線，${localClock(new Date(event.until))} 前暫停所有 ${label} 請求。`,
     until: event.until, level: event.level, ...(event.detail ? { detail: event.detail } : {}),
   };
 }
@@ -40,7 +41,7 @@ export function cooldownEndedEvent(group: string, label: string): VaultEvent {
 export function deferredEvent(label: string, until: string, phase: JobPhase | null): JobEventEntry {
   return {
     eventType: 'job.deferred',
-    message: `${label} 暫時限制連線，約 ${clockTime(until)} 自動繼續。`,
+    message: `${label} 暫時限制連線，約 ${localClock(new Date(until))} 自動繼續。`,
     until, ...(phase ? { phase } : {}),
   };
 }
@@ -125,9 +126,4 @@ function completionMessage(job: Pick<CollectionJob, 'progress'>, role: JobRole |
   if (progress.failed) parts.push(`失敗 ${count(progress.failed)}`);
   if (parts.length === 0) return '收集完成。';
   return `收集完成：${parts.join('・')}。`;
-}
-
-function clockTime(value: string): string {
-  const date = new Date(value);
-  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 }

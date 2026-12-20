@@ -94,7 +94,7 @@ export async function createHttpApp(options: HttpAppOptions): Promise<FastifyIns
     const names = options.allowedHosts;
     app.addHook('onRequest', async (request, reply) => {
       const address = app.server.address();
-      const port = address && typeof address === 'object' ? address.port : null;
+      const port = address && typeof address !== 'string' ? address.port : null;
       const host = (request.headers.host ?? '').toLowerCase();
       if (port === null || !names.some((name) => host === `${name}:${port}`)) {
         return reply.code(403).send({ error: { code: 'forbidden_host', message: '請以 127.0.0.1 或 localhost 加上服務的埠號連線。' } });

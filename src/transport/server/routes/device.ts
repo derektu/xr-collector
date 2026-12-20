@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { API_ROUTES } from '../../../shared/api/api-routes.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
+import { isRecord } from '../../../shared/lib/records.js';
 import type { ActivityLogHealth } from '../../../shared/activity/activity-types.js';
 import type { CollectorRuntimeStatus, NotificationAccess, NotificationState } from '../../../shared/api/device-types.js';
 import { unavailableLoginStartup, type LoginStartupAccess } from '../../../shared/api/login-startup.js';
@@ -44,11 +45,12 @@ export function registerDeviceRoutes(app: FastifyInstance, options: DeviceRouteO
   const loginStartup = options.loginStartup ?? unavailableLoginStartup;
   serve(app, API_ROUTES.buildInfo, async () => ({ buildInfo }));
   serve(app, API_ROUTES.notifications, async () => ({ notifications: await notifications.read() }));
-  serve(app, API_ROUTES.setNotifications, async (request: FastifyRequest<{ Body: { enabled?: unknown } }>) => {
-    if (!request.body || typeof request.body.enabled !== 'boolean' || Object.keys(request.body).some((key) => key !== 'enabled')) {
+  serve(app, API_ROUTES.setNotifications, async (request: FastifyRequest<{ Body: unknown }>) => {
+    const body = request.body;
+    if (!isRecord(body) || typeof body.enabled !== 'boolean' || Object.keys(body).some((key) => key !== 'enabled')) {
       throw new CollectorError('invalid_request', '系統通知設定必須提供 enabled。');
     }
-    return { notifications: await notifications.update(request.body.enabled) };
+    return { notifications: await notifications.update(body.enabled) };
   });
 
   const unavailableUpdate = (): DeviceUpdateStatus => ({
@@ -67,9 +69,9 @@ export function registerDeviceRoutes(app: FastifyInstance, options: DeviceRouteO
   serve(app, API_ROUTES.cancelUpdate, async () => ({ update: await updates.cancel() }));
 
   serve(app, API_ROUTES.loginStartup, async () => ({ loginStartup: await loginStartup.status() }));
-  serve(app, API_ROUTES.setLoginStartup, async (request: FastifyRequest<{ Body: { enabled?: unknown } }>) => {
-    const body = request.body ?? {};
-    if (typeof body.enabled !== 'boolean' || Object.keys(body).some((field) => field !== 'enabled')) {
+  serve(app, API_ROUTES.setLoginStartup, async (request: FastifyRequest<{ Body: unknown }>) => {
+    const body = request.body;
+    if (!isRecord(body) || typeof body.enabled !== 'boolean' || Object.keys(body).some((field) => field !== 'enabled')) {
       throw new CollectorError('invalid_request', '請只提供 enabled，值必須是布林值。');
     }
     return { loginStartup: await loginStartup.update(body.enabled) };
@@ -81,10 +83,9 @@ export function registerDeviceRoutes(app: FastifyInstance, options: DeviceRouteO
 }
 
 function updateSelection(body: unknown): UpdateSelection {
-  const value = body && typeof body === 'object' ? body as Record<string, unknown> : {};
-  if (typeof value.version !== 'string' || Object.keys(value).some((key) => key !== 'version')) {
+  if (!isRecord(body) || typeof body.version !== 'string' || Object.keys(body).some((key) => key !== 'version')) {
     throw new CollectorError('invalid_request', '請只提供 version。');
   }
-  return { version: value.version };
+  return { version: body.version };
 }
 

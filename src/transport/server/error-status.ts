@@ -1,4 +1,6 @@
 import type { CoreErrorCode } from '../../shared/lib/collector-error.js';
+import { errorCode } from '../../shared/lib/errors.js';
+import { isRecord } from '../../shared/lib/records.js';
 import type { SourceRegistry } from '../../shared/sources/source-registry.js';
 
 const ERROR_STATUS: Record<CoreErrorCode, number> = {
@@ -59,14 +61,14 @@ export function errorStatus(sources: SourceRegistry, code: string): number {
 }
 
 export function requestErrorStatus(error: unknown): number | null {
-  if (!error || typeof error !== 'object' || !('statusCode' in error) || typeof error.statusCode !== 'number') return null;
+  if (!isRecord(error) || typeof error.statusCode !== 'number') return null;
   return error.statusCode >= 400 && error.statusCode < 500 ? error.statusCode : null;
 }
 
 export function requestErrorMessage(status: number, error: unknown): string {
   if (status === 413) return '請求內容過大。';
   if (status === 415) return '請以 JSON 送出請求；檔案以本機的完整路徑指定。';
-  const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+  const code = errorCode(error);
   if (code === 'FST_ERR_CTP_EMPTY_JSON_BODY') return '請求宣告為 JSON，但內容是空的。';
   if (code === 'FST_ERR_CTP_INVALID_JSON_BODY') return '請求內容不是有效的 JSON。';
   return '請求格式不正確。';

@@ -40,7 +40,8 @@ export function isCalendarDate(value: string): boolean {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().startsWith(value);
 }
 
-export function requestedStatus(value: unknown): DocumentStatus {
+export function requestedStatus(value: unknown, fallback?: DocumentStatus): DocumentStatus {
+  if (value === undefined && fallback !== undefined) return fallback;
   const status = parseDocumentStatus(value);
   if (!status) throw new CollectorError('invalid_request', 'status 只接受 draft 或 published。');
   return status;
@@ -78,7 +79,7 @@ export function requestedNote(body: unknown): NewNote {
   const { title, bodyMarkdown, status } = bodyFields(body);
   const noteTitle = requestedTitle(title);
   if (typeof bodyMarkdown !== 'string') throw new CollectorError('invalid_request', 'bodyMarkdown 必須是文字。');
-  return { title: noteTitle, bodyMarkdown, status: status === undefined ? 'draft' : requestedStatus(status) };
+  return { title: noteTitle, bodyMarkdown, status: requestedStatus(status, 'draft') };
 }
 
 export function documentFilter(sources: SourceRegistry, query: Record<string, string | undefined>): DocumentFilter {

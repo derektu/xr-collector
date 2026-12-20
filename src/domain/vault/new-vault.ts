@@ -3,11 +3,11 @@ import { access, lstat, mkdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { SourceRegistry } from '../../shared/sources/source-registry.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
+import { errorCode } from '../../shared/lib/errors.js';
 import type { NewVaultCheck, PackageDescription } from '../../shared/vault/vault-types.js';
 import { checkPackageFile, isWithin } from './exchange/transfer-files.js';
 import { writeVaultMarker } from './vault-directory.js';
 import { openPackage } from './exchange/vault-package.js';
-import { errorCode } from './errno.js';
 
 export const DEFAULT_VAULT_NAME = 'XR Collector';
 

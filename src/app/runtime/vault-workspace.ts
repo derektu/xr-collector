@@ -24,6 +24,7 @@ import { assembleJobManager } from './job-executors.js';
 import type { Pacing } from '../../domain/pacing/index.js';
 import type { CollectionPause } from '../../shared/jobs/collection-pause.js';
 import type { SourcePlugin } from '../../shared/sources/source-contract.js';
+import { throwFirstRejection } from '../../shared/lib/serial.js';
 import { backgroundTimers, type Timers } from '../../shared/lib/time.js';
 import { ActivityLog, vaultEventRecorder } from '../../domain/activity/index.js';
 import { startSearchRuntime, type SearchRuntime } from '../../domain/search/index.js';
@@ -195,8 +196,7 @@ export class VaultWorkspace {
     ]);
     const search = await Promise.allSettled([this.current.runtime.close()]);
     this.current.vault.close();
-    const failed = [...drained, ...search].find((result): result is PromiseRejectedResult => result.status === 'rejected');
-    if (failed) throw failed.reason;
+    throwFirstRejection([...drained, ...search]);
   }
 }
 

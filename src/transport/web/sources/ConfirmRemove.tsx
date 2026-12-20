@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { errorText } from '../../../shared/lib/errors.js';
 import type { SubscriptionEntry } from '../../../shared/subscriptions/subscription-types.js';
 import { api } from '../api/api-client.js';
 import { showModalOnMount } from '../infra/dialog.js';
@@ -20,7 +21,7 @@ export function ConfirmRemove({ source, onCancel, onRemoved }: {
       const result = await api.removeSubscription(source.type, source.id, documents);
       onRemoved(removedMessage(source.title, documents === 'delete' ? result : null));
     } catch (error) {
-      setFailure(error instanceof Error ? error.message : '無法移除，請稍後再試。');
+      setFailure(errorText(error, '無法移除，請稍後再試。'));
       setBusy(false);
     }
   }

@@ -1,6 +1,7 @@
 import path from 'node:path';
 import type { NoteChange } from '../../shared/api/changes.js';
 import { readJsonFile } from '../../shared/lib/json-file.js';
+import { SerialQueue } from '../../shared/lib/serial.js';
 import type { SubscriptionRecord } from '../../shared/subscriptions/subscription-types.js';
 import type { VaultFiles } from '../../shared/vault/vault-files.js';
 import {
@@ -30,7 +31,7 @@ export interface JsonSubscriptionStoreOptions {
 }
 
 export class JsonSubscriptionStore implements SubscriptionStore {
-  private mutation: Promise<void> = Promise.resolve();
+  private readonly mutations = new SerialQueue();
   private readonly spec: SubscriptionFileSpec;
   private readonly file: string;
   private readonly filePath: string;
@@ -46,7 +47,7 @@ export class JsonSubscriptionStore implements SubscriptionStore {
   }
 
   async list(): Promise<SubscriptionRecord[]> {
-    await this.mutation;
+    await this.mutations.idle();
     return this.readSubscriptions();
   }
 
@@ -55,12 +56,12 @@ export class JsonSubscriptionStore implements SubscriptionStore {
   }
 
   async removals(): Promise<SubscriptionRemoval[]> {
-    await this.mutation;
+    await this.mutations.idle();
     return removalsFromJson(this.spec, await this.readFile());
   }
 
   add(subscription: SubscriptionRecord): Promise<SubscriptionRecord> {
-    return this.mutate(async () => {
+    return this.mutations.run(async () => {
       const subscriptions = await this.readSubscriptions();
       const existing = subscriptions.find((candidate) => candidate.id === subscription.id);
       if (existing) return existing;
@@ -72,7 +73,7 @@ export class JsonSubscriptionStore implements SubscriptionStore {
   }
 
   remove(id: string): Promise<boolean> {
-    return this.mutate(async () => {
+    return this.mutations.run(async () => {
       const subscriptions = await this.readSubscriptions();
       const subscription = subscriptions.find((candidate) => candidate.id === id);
       if (!subscription) return false;
@@ -84,7 +85,7 @@ export class JsonSubscriptionStore implements SubscriptionStore {
   }
 
   update(id: string, patch: SubscriptionPatch): Promise<SubscriptionRecord | null> {
-    return this.mutate(async () => {
+    return this.mutations.run(async () => {
       const subscriptions = await this.readSubscriptions();
       const index = subscriptions.findIndex((subscription) => subscription.id === id);
       if (index < 0) return null;
@@ -98,7 +99,7 @@ export class JsonSubscriptionStore implements SubscriptionStore {
   }
 
   updateWith(change: (subscriptions: readonly SubscriptionRecord[]) => Map<string, SubscriptionPatch>): Promise<SubscriptionRecord[]> {
-    return this.mutate(async () => {
+    return this.mutations.run(async () => {
       const subscriptions = await this.readSubscriptions();
       const patches = change(subscriptions);
       const updated: SubscriptionRecord[] = [];
@@ -112,12 +113,6 @@ export class JsonSubscriptionStore implements SubscriptionStore {
       if (updated.length > 0) await this.write(updated.map((subscription) => subscription.id), next);
       return updated;
     });
-  }
-
-  private mutate<T>(operation: () => Promise<T>): Promise<T> {
-    const result = this.mutation.then(operation, operation);
-    this.mutation = result.then(() => undefined, () => undefined);
-    return result;
   }
 
   private readFile(): Promise<unknown> {

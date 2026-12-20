@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { chmod, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { buffer } from 'node:stream/consumers';
@@ -6,9 +6,13 @@ import yazl from 'yazl';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import type { AgentConnection, AgentConnectionStatus, AgentPortSetting } from '../../shared/api/device-types.js';
 import type { EventType } from '../../shared/activity/event-catalog.js';
-import { writeJsonFile } from '../../shared/lib/json-file.js';
+import { errorCode } from '../../shared/lib/errors.js';
+import { readJsonFile, writeJsonFile } from '../../shared/lib/json-file.js';
+import { isRecord } from '../../shared/lib/records.js';
 import { protectSecret } from '../../shared/lib/redact.js';
+import { SerialQueue } from '../../shared/lib/serial.js';
 import { AGENT_PORT_RANGE } from './agent-connection-defaults.js';
+import { matchesBearerToken } from './bearer-auth.js';
 
 export interface AgentConnectionAccess {
   status(): AgentConnectionStatus;
@@ -53,18 +57,19 @@ class AgentConnectionService implements AgentConnectionHandle, AgentListenerCont
   private token = '';
   private server: AgentListener | null = null;
   private unavailableMessage = 'AI 助理連線尚未啟動。';
-  private writes: Promise<void> = Promise.resolve();
+  private readonly writes = new SerialQueue();
 
   constructor(private readonly settingsFile: string, private readonly skillPath: string, private readonly autoStartPort: number,
     private readonly event?: AgentEvent) {}
 
   async open(): Promise<void> {
     let saved: SavedAgentSettings | null = null;
-    try { saved = parseSettings(await readFile(this.settingsFile, 'utf8')); }
-    catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code && code !== 'ENOENT') throw error;
-      if (!code) await rm(this.settingsFile, { force: true });
+    try {
+      const value = await readJsonFile(this.settingsFile);
+      if (value !== undefined) saved = parseSettings(value);
+    } catch (error) {
+      if (errorCode(error)) throw error;
+      await rm(this.settingsFile, { force: true });
     }
     this.configured = saved?.port ?? { mode: 'auto' };
     this.activeConfigured = clonePort(this.configured);
@@ -117,7 +122,7 @@ class AgentConnectionService implements AgentConnectionHandle, AgentListenerCont
   }
   configure(setting: AgentPortSetting): Promise<AgentConnectionStatus> {
     const validated = validatePortSetting(setting);
-    return this.serial(async () => {
+    return this.writes.run(async () => {
       if (!this.token) throw new CollectorError('agent_connection_unavailable', this.unavailableMessage);
       await this.save({ schemaVersion: 1, token: this.token, port: validated });
       this.configured = clonePort(validated);
@@ -126,7 +131,7 @@ class AgentConnectionService implements AgentConnectionHandle, AgentListenerCont
       return this.status();
     });
   }
-  resetKey(): Promise<AgentConnection> { return this.serial(async () => {
+  resetKey(): Promise<AgentConnection> { return this.writes.run(async () => {
     if (!this.server) throw new CollectorError('agent_connection_unavailable', this.unavailableMessage);
     const next = randomBytes(32).toString('hex');
     await this.save({ schemaVersion: 1, token: next, port: this.configured });
@@ -134,7 +139,7 @@ class AgentConnectionService implements AgentConnectionHandle, AgentListenerCont
     this.event?.('warning', 'device.agent_connection_key_reset', 'AI 助理連線金鑰已重設，既有連線資料已失效。');
     return this.connection();
   }); }
-  authorize(header: string | undefined): boolean { if (!this.token) return false; const supplied = Buffer.from(header ?? ''); const expected = Buffer.from(`Bearer ${this.token}`); return supplied.length === expected.length && timingSafeEqual(supplied, expected); }
+  authorize(header: string | undefined): boolean { return matchesBearerToken(header, this.token); }
   async download(): Promise<Buffer> {
     const skill = await readFile(path.join(this.skillPath, 'SKILL.md'));
     return zipFiles([{ name: 'xr-collector-agent/SKILL.md', data: skill },
@@ -142,7 +147,6 @@ class AgentConnectionService implements AgentConnectionHandle, AgentListenerCont
   }
   async close(): Promise<void> { await this.server?.close(); this.server = null; }
   fail(message: string): void { this.unavailableMessage = message; this.token = ''; }
-  private serial<T>(work: () => Promise<T>): Promise<T> { const result = this.writes.then(work, work); this.writes = result.then(() => undefined, () => undefined); return result; }
   private save(settings: SavedAgentSettings): Promise<void> {
     return writeJsonFile(this.settingsFile, settings, { mode: 0o600 });
   }
@@ -166,19 +170,17 @@ export async function openAgentConnection(options: AgentSettingsOptions): Promis
   }
 }
 
-function parseSettings(text: string): SavedAgentSettings {
-  const value = JSON.parse(text) as Partial<SavedAgentSettings>;
-  if (value.schemaVersion !== 1 || typeof value.token !== 'string' || !value.token || JSON.stringify(value.token) !== `"${value.token}"`) {
+function parseSettings(value: unknown): SavedAgentSettings {
+  if (!isRecord(value) || value.schemaVersion !== 1 || typeof value.token !== 'string' || !value.token || JSON.stringify(value.token) !== `"${value.token}"`) {
     throw new Error('Invalid Agent settings');
   }
   return { schemaVersion: 1, token: value.token, port: validatePortSetting(value.port) };
 }
 function validatePortSetting(value: unknown): AgentPortSetting {
-  if (!value || typeof value !== 'object') throw new CollectorError('invalid_request', '請選擇自動或指定連線埠。');
-  const setting = value as { mode?: unknown; port?: unknown };
-  if (setting.mode === 'auto' && Object.keys(setting).every((key) => key === 'mode')) return { mode: 'auto' };
-  if (setting.mode === 'fixed' && Number.isInteger(setting.port) && Number(setting.port) >= 1 && Number(setting.port) <= 65535
-    && Object.keys(setting).every((key) => key === 'mode' || key === 'port')) return { mode: 'fixed', port: Number(setting.port) };
+  if (!isRecord(value)) throw new CollectorError('invalid_request', '請選擇自動或指定連線埠。');
+  if (value.mode === 'auto' && Object.keys(value).every((key) => key === 'mode')) return { mode: 'auto' };
+  if (value.mode === 'fixed' && typeof value.port === 'number' && Number.isInteger(value.port) && value.port >= 1 && value.port <= 65535
+    && Object.keys(value).every((key) => key === 'mode' || key === 'port')) return { mode: 'fixed', port: value.port };
   throw new CollectorError('invalid_request', '指定連線埠必須是 1 到 65535 的整數。');
 }
 function clonePort(value: AgentPortSetting): AgentPortSetting { return value.mode === 'auto' ? { mode: 'auto' } : { mode: 'fixed', port: value.port }; }

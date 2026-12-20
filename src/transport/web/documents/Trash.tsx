@@ -1,11 +1,13 @@
 import { useRef, useState, type MouseEvent } from 'react';
 import { useChangeRead, useChanges } from '../infra/use-changes.js';
 import type { TrashedDocumentMetadata } from '../../../shared/documents/document-types.js';
+import { errorText } from '../../../shared/lib/errors.js';
 import { api } from '../api/api-client.js';
 import { ConfirmPurge } from './ConfirmPurge.js';
 import { deletedShortLabel, readerPath, sourceTag } from './document-presentation.js';
 import { useDismiss } from '../infra/dismiss.js';
 import { menuPlace, useFloatingPosition } from '../infra/floating-position.js';
+import { openInApp } from '../shell/history-navigation.js';
 import { Icon } from '../shell/icons.js';
 import { useSourceDeclarations } from '../sources/source-declarations.js';
 
@@ -19,7 +21,7 @@ export function TrashPage({ onOpen, onNotice }: {
   const changes = useChanges(['documents']);
   useChangeRead(changes, [edits], (signal) => api.listTrash(signal), (outcome) => {
     if ('value' in outcome) { setDocuments(outcome.value); setFailure(null); return; }
-    setFailure(outcome.error instanceof Error ? outcome.error.message : '無法讀取垃圾桶。');
+    setFailure(errorText(outcome.error, '無法讀取垃圾桶。'));
   });
 
   function changed(message: string): void {
@@ -28,9 +30,7 @@ export function TrashPage({ onOpen, onNotice }: {
   }
 
   function open(event: MouseEvent<HTMLAnchorElement>, id: string): void {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
-    event.preventDefault();
-    onOpen(id);
+    openInApp(event, () => onOpen(id));
   }
 
   return <>
@@ -93,7 +93,7 @@ function TrashActions({ document: item, onChanged, onFailed }: {
     setRestoring(true);
     api.restoreDocument(item.id).then(() => onChanged(`已還原「${item.title}」。`), (error: unknown) => {
       setRestoring(false);
-      onFailed(error instanceof Error ? error.message : '無法還原，請稍後再試。');
+      onFailed(errorText(error, '無法還原，請稍後再試。'));
     });
   }
 
