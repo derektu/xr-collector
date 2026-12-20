@@ -1,6 +1,6 @@
 // Broken, the Subscriptions pages show wrong times, filters or names, or act on a recognition of another address.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { CollectionJob } from '../../../../src/shared/jobs/job-types.js';
+import type { JobView } from '../../../../src/shared/jobs/job-types.js';
 import type { PendingSubscription, ScheduledCheck, SubscriptionEntry } from '../../../../src/shared/subscriptions/subscription-types.js';
 import type { SingleUrlRecognition, UnsupportedUrlRecognition } from '../../../../src/shared/sources/source-info-types.js';
 import { rssDeclaration } from '../../../../src/domain/sources/rss/shared.js';
@@ -42,12 +42,13 @@ function source(overrides: Partial<SubscriptionEntry>): SubscriptionEntry {
   };
 }
 
-function job(overrides: Partial<CollectionJob>): CollectionJob {
+function job(overrides: Partial<JobView>): JobView {
   return {
     id: 'job', kind: 'youtube.channel', state: 'running', phase: 'capture', vaultPath: '/vault', vaultId: 'vault-id', parentId: null,
-    source: { type: 'youtube', id: 'UC1', url: 'https://www.youtube.com/@one', title: '頻道一' },
+    source: { type: 'youtube', id: 'UC1', url: 'https://www.youtube.com/@one', title: '頻道一', publisher: null },
     createdAt: '2026-10-15T00:00:00.000Z', startedAt: null, finishedAt: null, updatedAt: '2026-10-15T00:00:00.000Z',
-    progress: null, items: null, result: null, error: null, ...overrides,
+    progress: null, scope: null, publishedNotBefore: null, documentStatus: null, items: null, result: null, error: null,
+    retry: null, wait: null, recovery: null, retryOf: null, dismissedAt: null, retriedBy: null, ...overrides,
   };
 }
 
@@ -119,7 +120,7 @@ describe('source presentation (T-09)', () => {
   it('counts each active top-level job once', () => {
     const jobs = [
       job({ id: 'a', progress: { total: 10, done: 4, created: 4, existing: 0, failed: 0, skipped: 0 } }),
-      job({ id: 'b', state: 'queued', source: { type: 'youtube', id: null, url: 'https://youtu.be/x', title: null } }),
+      job({ id: 'b', state: 'queued', source: { type: 'youtube', id: null, url: 'https://youtu.be/x', title: null, publisher: null } }),
       job({ id: 'c', state: 'completed' }),
       job({ id: 'd', kind: 'youtube.video', parentId: 'a' }),
     ];

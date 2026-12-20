@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
 import { DocumentService } from '../../../src/domain/vault/documents/document-service.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
-import type { CollectionJob } from '../../../src/shared/jobs/job-types.js';
+import type { JobView } from '../../../src/shared/jobs/job-types.js';
 import type { SubscriptionRecord } from '../../../src/shared/subscriptions/subscription-types.js';
 import type { JobManager } from '../../../src/domain/jobs/job-manager.js';
 import { createdSubscription, createJobManager } from '../../support/job-manager.js';
@@ -139,7 +139,7 @@ async function world(options: { retry?: { maxAttempts: number; delaysMs: number[
     fire() {
       for (const timer of timers.splice(0)) if (!timer.cancelled) timer.run();
     },
-    async subscribe(type: 'fake' | 'fake2', id: string, settings: Partial<FakeSettings> = {}): Promise<CollectionJob> {
+    async subscribe(type: 'fake' | 'fake2', id: string, settings: Partial<FakeSettings> = {}): Promise<JobView> {
       const added = await current.jobs.whenSettled((await current.services[type].add(feedUrl(type, id), settings)).job.id);
       expect(added.result).toMatchObject({ outcome: 'created' });
       return current.jobs.whenSettled(createdSubscription(added).followUpJobId);
@@ -170,7 +170,7 @@ async function world(options: { retry?: { maxAttempts: number; delaysMs: number[
   return w;
 }
 
-const itemsOf = (job: CollectionJob) => job.items!.map((item) => [item.sourceId, item.skipReason ?? item.outcome]);
+const itemsOf = (job: JobView) => job.items!.map((item) => [item.sourceId, item.outcome === 'skipped' ? item.skipReason : item.outcome]);
 
 describe('single items of a type the core does not name (P-T2)', () => {
   it('collects one item into its type\'s folder with the type\'s own frontmatter, and deduplicates a repeated request', async () => {
@@ -246,7 +246,7 @@ describe('subscriptions of a type the core does not name (P-T2)', () => {
     w.sources.fake.fail(other!, new CollectorError('capture_failed', '擷取失敗。'));
     const failed = await w.jobs.whenSettled((await w.jobs.submitItem('fake', itemUrl('fake', other!))).job.id);
     expect(failed).toMatchObject({ state: 'failed', error: { code: 'capture_failed' } });
-    expect(failed.retry).toBeUndefined();
+    expect(failed.retry).toBeNull();
     await w.close();
   });
 
@@ -474,7 +474,7 @@ describe('exchanging a Vault that holds several source types (P-T2)', () => {
     const a = await machine('A', root);
     const b = await machine('B', root);
     await seed(a.vault);
-    const failed = (key: string, attempts: number) => ({ itemKey: key, title: key, attempts, errorCode: 'no_subtitles', failedAt: at(1), skipped: attempts >= 3 });
+    const failed = (key: string, attempts: number) => ({ key, title: key, attempts, errorCode: 'no_subtitles', failedAt: at(1), skipped: attempts >= 3, url: null });
     await new JsonSubscriptionStore(new VaultFileWriter(a.vault, SOURCES), 'fake').add({ ...feed('fake', 'news'), failures: [failed('news-a', 1)] });
     const first = await exportFrom(a, 'a-1');
     const created = await importNewVault({ log: recordingLog(), sources: SOURCES, packageFile: first, folder: b.vault, createdBy: 'XR Collector test' });
@@ -530,7 +530,7 @@ describe('failed items of a type the core does not name (N69-T5–T7)', () => {
     return w.jobs.whenSettled(submission!.job.id);
   };
   const failuresOf = async (w: Awaited<ReturnType<typeof world>>, id: string) =>
-    [...(await w.subscription('fake', id))?.failures ?? []].sort((left, right) => String(left.itemKey).localeCompare(String(right.itemKey)));
+    [...(await w.subscription('fake', id))?.failures ?? []].sort((left, right) => left.key.localeCompare(right.key));
 
   it('lists running, queued and failed work for the jobs page, in the order it starts (N69-T5)', async () => {
     const w = await world({ capture: 1, retry: { maxAttempts: 3, delaysMs: [MINUTE] } });

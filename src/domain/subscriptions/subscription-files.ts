@@ -16,7 +16,7 @@ export function subscriptionsFromJson(spec: SubscriptionFileSpec, value: unknown
   const stored = value[storage.listKey];
   const list = Array.isArray(stored) ? stored.map(withDocumentStatus) : null;
   if (value.version !== storage.version || !list
-    || !list.every((entry) => isSubscriptionRecord(entry, storage.outOfRangeKeyField, (settings) => spec.isValidSettings(settings)))) {
+    || !list.every((entry) => isSubscriptionRecord(entry, (settings) => spec.isValidSettings(settings)))) {
     throw new InvalidSubscriptionFile(`Invalid ${storage.description} settings`);
   }
   return list as SubscriptionRecord[];
@@ -63,7 +63,7 @@ export function scheduleEnabledFromJson(value: unknown, description: string): bo
   return value.enabled;
 }
 
-function isSubscriptionRecord(value: unknown, keyField: string, isValidSettings: (value: unknown) => boolean): boolean {
+function isSubscriptionRecord(value: unknown, isValidSettings: (value: unknown) => boolean): boolean {
   if (!isRecord(value)) return false;
   return typeof value.id === 'string'
     && typeof value.title === 'string'
@@ -76,8 +76,8 @@ function isSubscriptionRecord(value: unknown, keyField: string, isValidSettings:
     && isNullableTime(value.autoPausedAt)
     && isValidSettings(value.settings) && isNullableTime(value.nextCheckAt) && isNullableTime(value.lastDispatchedAt)
     && (value.outOfRange === undefined || (Array.isArray(value.outOfRange)
-      && value.outOfRange.every((entry) => isRecord(entry) && typeof entry[keyField] === 'string' && typeof entry.before === 'string')))
-    && (value.failures === undefined || (Array.isArray(value.failures) && value.failures.every((entry) => isFailure(entry, keyField))));
+      && value.outOfRange.every((entry) => isRecord(entry) && typeof entry.key === 'string' && typeof entry.before === 'string')))
+    && (value.failures === undefined || (Array.isArray(value.failures) && value.failures.every(isFailure)));
 }
 
 function isCheckFailures(value: unknown): boolean {
@@ -87,12 +87,12 @@ function isCheckFailures(value: unknown): boolean {
     && isRecord(value.error) && typeof value.error.code === 'string' && typeof value.error.message === 'string';
 }
 
-function isFailure(value: unknown, keyField: string): boolean {
+function isFailure(value: unknown): boolean {
   if (!isRecord(value)) return false;
-  return typeof value[keyField] === 'string' && typeof value.title === 'string'
+  return typeof value.key === 'string' && typeof value.title === 'string'
     && typeof value.attempts === 'number' && Number.isInteger(value.attempts) && value.attempts >= 1
     && typeof value.errorCode === 'string' && typeof value.failedAt === 'string' && typeof value.skipped === 'boolean'
-    && (value.url === undefined || typeof value.url === 'string');
+    && (value.url === null || typeof value.url === 'string');
 }
 
 function isNullableTime(value: unknown): boolean {

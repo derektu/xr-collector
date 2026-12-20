@@ -25,11 +25,7 @@ export class CheckItems {
   }
 
   waitChanged(child: CollectionJob): void {
-    this.updateItem(child, (item) => {
-      const next = { ...item };
-      delete next.wait;
-      return child.wait ? { ...next, wait: child.wait } : next;
-    });
+    this.updateItem(child, (item) => ({ ...item, wait: child.wait }));
   }
 
   retryChanged(child: CollectionJob): void {
@@ -81,21 +77,26 @@ function checkResult(items: JobItem[]): JobResult {
   if (progress.failed > 0) return { outcome: 'partial' };
   if (progress.created > 0) return { outcome: 'created' };
   if (progress.existing > 0) return { outcome: 'existing' };
-  const skipReason = items.find((item) => item.skipReason !== undefined)?.skipReason;
-  return skipReason ? { outcome: 'skipped', skipReason } : { outcome: 'empty' };
+  const skipped = items.find((item) => item.outcome === 'skipped');
+  return skipped ? { outcome: 'skipped', skipReason: skipped.skipReason } : { outcome: 'empty' };
 }
 
 function settledItem(item: JobItem, child: CollectionJob): JobItem {
-  const { wait: _wait, ...rest } = item;
-  return {
-    ...rest,
+  const base = {
+    sourceId: item.sourceId,
+    title: item.title,
+    url: item.url,
+    jobId: item.jobId,
     state: child.state,
-    outcome: child.result?.outcome === 'created' || child.result?.outcome === 'existing' || child.result?.outcome === 'skipped'
-      ? child.result.outcome : null,
-    ...(child.result?.outcome === 'skipped' ? { skipReason: child.result.skipReason } : {}),
     error: child.error,
-    ...(child.retry ? { retry: child.retry } : {}),
+    retry: child.retry,
+    wait: null,
   };
+  if (child.result?.outcome === 'skipped') {
+    return { ...base, outcome: 'skipped', skipReason: child.result.skipReason };
+  }
+  const outcome = child.result?.outcome === 'created' || child.result?.outcome === 'existing' ? child.result.outcome : null;
+  return { ...base, outcome };
 }
 
 function progressOf(items: JobItem[]): JobProgress {

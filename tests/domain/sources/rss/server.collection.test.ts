@@ -9,6 +9,7 @@ import { parse } from 'yaml';
 import { memoryJobRecords } from '../../../../src/app/runtime/job-records.js';
 import { PacingGate, type PacingEvent } from '../../../../src/domain/pacing/pacing-gate.js';
 import { createRssPlugin, FEED_CACHE_MS, fetchFeed, rssDefinition, rssPlugin, subscriptionId } from '../../../../src/domain/sources/rss/server.js';
+import { collectionRecord } from '../../../../src/domain/sources/source-catalog.js';
 import type { PluginRuntime } from '../../../../src/shared/sources/source-contract.js';
 import type { SourcePlugin } from '../../../../src/shared/sources/source-contract.js';
 import { importNewVault } from '../../../../src/domain/vault/exchange/vault-import.js';
@@ -170,7 +171,7 @@ describe('a site that limits requests', () => {
     const [checkA, checkB] = await service.startRun({ trigger: 'manual', subscriptionIds: [idA, idB] });
     const [endedA, endedB] = await Promise.all([workspace.jobs.whenSettled(checkA!.job.id), workspace.jobs.whenSettled(checkB!.job.id)]);
     expect(endedA).toMatchObject({ state: 'failed', error: { code: 'rate_limited' } });
-    expect(endedA).not.toHaveProperty('retry');
+    expect(endedA.retry).toBeNull();
     expect(endedB).toMatchObject({ state: 'completed', progress: { created: 1 } });
     expect(await stored(idA)).toMatchObject({ checkFailures: { count: 1, since: endedA.finishedAt, error: { code: 'rate_limited' } } });
     expect((await stored(idB)).checkFailures).toBeNull();
@@ -233,9 +234,9 @@ describe('a site that limits requests', () => {
       const ended = await workspace.jobs.whenSettled(check!.job.id);
       expect(ended).toMatchObject({ state: 'completed', result: { outcome: 'partial' }, progress: { total: 1, failed: 1 } });
       expect(ended.items![0]).toMatchObject({ state: 'failed', error: { code: 'rate_limited' } });
-      expect(ended.items![0]).not.toHaveProperty('retry');
+      expect(ended.items![0]!.retry).toBeNull();
       const record = await stored();
-      expect(record.failures).toEqual([expect.objectContaining({ attempts, errorCode: 'rate_limited', skipped: attempts === 3 })]);
+      expect(record.failures).toEqual([expect.objectContaining({ key: expect.any(String), url: expect.any(String), attempts, errorCode: 'rate_limited', skipped: attempts === 3 })]);
       expect(record.checkFailures).toBeNull();
     }
     expect(reads).toBe(6);
@@ -243,6 +244,16 @@ describe('a site that limits requests', () => {
     const [after] = await service.startRun({ trigger: 'manual', subscriptionIds: [id] });
     expect(await workspace.jobs.whenSettled(after!.job.id)).toMatchObject({ state: 'completed', result: { outcome: 'empty' } });
     expect(reads).toBe(7);
+
+    const record = await stored();
+    const rows = collectionRecord(PRODUCT_SOURCES, 'rss', await service.itemFailures(id), [], []);
+    expect(rows).toEqual([expect.objectContaining({
+      kind: 'skipped',
+      key: (record.failures as Array<{ key: string }>)[0]!.key,
+      url: feeds.url('/a.xml'),
+      attempts: 3,
+      skippedBy: 'limit',
+    })]);
   });
 });
 

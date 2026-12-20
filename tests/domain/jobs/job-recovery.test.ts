@@ -321,6 +321,7 @@ describe('subscription requests across restarts start over (R-T3)', () => {
     const adding = await w.subs.submitAdd('youtube', 'https://www.youtube.com/@chosen', chosen);
     expect(adding.job.scope).toEqual({ trigger: 'subscribe' });
     await eventually(() => expect(g1.manager.get(adding.job.id).phase).toBe('resolve'));
+    expect(g1.store.get(adding.job.id)?.checkpoint).toEqual({ kind: 'add', settings: chosen, target: null });
 
     const g2 = await w.crash(g1);
     const done = await g2.manager.whenSettled(adding.job.id);
@@ -472,14 +473,14 @@ describe('system sleep (#97)', () => {
     g.source.release(id);
     await eventually(() => expect(g.manager.get(accepted.job.id).state).toBe('queued'));
     await g.quiet();
-    expect(g.manager.get(accepted.job.id)).not.toHaveProperty('retry');
+    expect(g.manager.get(accepted.job.id).retry).toBeNull();
     expect(g.timers).toEqual([]);
     expect(w.script.captures).toEqual([id]);
 
     pause.set('sleep', false);
     const done = await g.manager.whenSettled(accepted.job.id);
     expect(done).toMatchObject({ state: 'completed', result: { outcome: 'created' } });
-    expect(done).not.toHaveProperty('retry');
+    expect(done.retry).toBeNull();
     expect(w.script.captures).toEqual([id, id]);
     expect((await w.events()).map((event) => event.eventType)).not.toContain('job.retry_scheduled');
   });
@@ -528,14 +529,14 @@ describe('lost network (#128)', () => {
     await eventually(() => expect(net.pause.has('offline')).toBe(true));
     await g.quiet();
     expect(net.state.probes).toBe(1);
-    expect(g.manager.get(accepted.job.id)).not.toHaveProperty('retry');
+    expect(g.manager.get(accepted.job.id).retry).toBeNull();
     expect(g.timers).toEqual([]);
 
     net.state.online = true;
     expect(await net.connectivity.check()).toBe('online');
     const done = await g.manager.whenSettled(accepted.job.id);
     expect(done).toMatchObject({ state: 'completed', result: { outcome: 'created' } });
-    expect(done).not.toHaveProperty('retry');
+    expect(done.retry).toBeNull();
     expect(w.script.captures).toEqual([id, id]);
     const types = (await w.events()).map((event) => event.eventType);
     expect(types).not.toContain('job.retry_scheduled');
@@ -641,7 +642,7 @@ describe('automatic retries (R-T6, R-T7)', () => {
     const done = await g.manager.whenSettled((await g.manager.submitItem('youtube', watchUrl(videoId(5)))).job.id);
 
     expect(done).toMatchObject({ state: 'failed', error: { code, message } });
-    expect(done.retry).toBeUndefined();
+    expect(done.retry).toBeNull();
     expect(w.script.captures).toEqual([videoId(5)]);
   });
 
@@ -756,8 +757,10 @@ describe('interrupted work in its subscription\'s activity (#255)', () => {
       const at = new Date(T0.getTime() + 86_400_000 + index).toISOString();
       g2.store.put({
         id: `later-${index}`, kind: 'youtube.video', state: 'completed', phase: null, vaultPath: VAULT, vaultId: VAULT_ID, parentId: null,
-        source: { type: 'youtube', id: `later-${index}`, url: watchUrl(`later-${index}`), title: null },
-        createdAt: at, startedAt: at, finishedAt: at, updatedAt: at, progress: null, items: null, result: { outcome: 'existing' }, error: null,
+        source: { type: 'youtube', id: `later-${index}`, url: watchUrl(`later-${index}`), title: null, publisher: null },
+        createdAt: at, startedAt: at, finishedAt: at, updatedAt: at, progress: null, scope: null, publishedNotBefore: null,
+        documentStatus: null, items: null, result: { outcome: 'existing' }, error: null, retry: null, wait: null,
+        recovery: null, checkpoint: null, retryOf: null, dismissedAt: null, retriedBy: null,
       });
     }
     expect(g2.store.get(itemId)).toBeUndefined();
@@ -772,10 +775,12 @@ describe('the order interrupted jobs are restored in', () => {
     const at = new Date(T0.getTime() + minute * 60_000).toISOString();
     return {
       id, kind: 'youtube.video', state: 'interrupted', phase: 'capture', vaultPath: VAULT, vaultId: VAULT_ID, parentId: null,
-      source: { type: 'youtube', id: videoKey, url: watchUrl(videoKey), title: null },
-      createdAt: at, startedAt: at, finishedAt: at, updatedAt: at, progress: null, items: null, result: null,
-      error: { code: 'interrupted', message: '中斷' },
+      source: { type: 'youtube', id: videoKey, url: watchUrl(videoKey), title: null, publisher: null },
+      createdAt: at, startedAt: at, finishedAt: at, updatedAt: at, progress: null, scope: null, publishedNotBefore: null,
+      documentStatus: null, items: null, result: null, error: { code: 'interrupted', message: '中斷' },
+      retry: null, wait: null,
       recovery: { resumedCount: 0, uncleanStops: 0, lastInterruptedAt: at, lastResumedAt: null, lastStop: 'shutdown' },
+      checkpoint: null, retryOf: null, dismissedAt: null, retriedBy: null,
     };
   };
 

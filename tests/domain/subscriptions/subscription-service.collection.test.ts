@@ -9,7 +9,7 @@ import { DEFAULT_POLICY, type CollectionPolicy } from '../../../src/domain/sourc
 import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
 import { DocumentService } from '../../../src/domain/vault/documents/document-service.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
-import type { CollectionJob } from '../../../src/shared/jobs/job-types.js';
+import type { JobView } from '../../../src/shared/jobs/job-types.js';
 import type { JobManager } from '../../../src/domain/jobs/job-manager.js';
 import { createdSubscription, createJobManager } from '../../support/job-manager.js';
 import { vaultEventRecorder } from '../../../src/domain/activity/vault-events.js';
@@ -94,13 +94,13 @@ async function world(options: { capture?: number; discovery?: number; maxQueued?
 
 type World = Awaited<ReturnType<typeof world>>;
 
-async function subscribe(w: World, name: string): Promise<CollectionJob> {
+async function subscribe(w: World, name: string): Promise<JobView> {
   const added = await w.jobs.whenSettled((await w.channels.add(`@${name}`, { ...w.policy })).job.id);
   expect(added.result).toMatchObject({ outcome: 'created' });
   return w.jobs.whenSettled(createdSubscription(added).followUpJobId);
 }
 
-async function settleAll(w: World, submissions: { job: CollectionJob }[]): Promise<CollectionJob[]> {
+async function settleAll(w: World, submissions: { job: JobView }[]): Promise<JobView[]> {
   return Promise.all(submissions.map(({ job }) => w.jobs.whenSettled(job.id)));
 }
 
@@ -142,7 +142,7 @@ describe('first subscription (S-T3)', () => {
     expect((await w.records.views.query({ jobId: skippedJobId, eventType: ['job.completed'] }, { vaultPath: w.root })).events[0])
       .toMatchObject({ severity: 'debug', outcome: 'skipped' });
 
-    expect((await w.channelStore.list())[0]!.outOfRange).toEqual([{ videoId: borderline, before: '2026-09-15T04:00:00.000Z' }]);
+    expect((await w.channelStore.list())[0]!.outOfRange).toEqual([{ key: borderline, before: '2026-09-15T04:00:00.000Z' }]);
     w.advance(HOUR);
     const [next] = await settleAll(w, await w.channels.startRun({ trigger: 'scheduled' }));
     expect(next).toMatchObject({ state: 'completed', result: { outcome: 'empty' }, items: [] });
@@ -152,12 +152,12 @@ describe('first subscription (S-T3)', () => {
     w.advance(HOUR);
     const [wider] = await settleAll(w, await w.channels.startRun({ trigger: 'scheduled' }));
     expect(wider!.items).toEqual([expect.objectContaining({ sourceId: borderline, outcome: 'created' })]);
-    expect((await w.channelStore.list())[0]!.outOfRange).toEqual([{ videoId: borderline, before: '2026-09-15T04:00:00.000Z' }]);
+    expect((await w.channelStore.list())[0]!.outOfRange).toEqual([{ key: borderline, before: '2026-09-15T04:00:00.000Z' }]);
 
     w.source.channels.get(id)!.videos.splice(1, 1);
     w.advance(HOUR);
     await settleAll(w, await w.channels.startRun({ trigger: 'scheduled' }));
-    expect((await w.channelStore.list())[0]!.outOfRange).toEqual([]);
+    expect((await w.channelStore.list())[0]!.outOfRange).toBeUndefined();
   });
 
   it('leaves an existing subscription as it is and starts no collection', async () => {
@@ -251,7 +251,7 @@ describe('full queue', () => {
 });
 
 describe('every check follows the same rule (R-05)', () => {
-  type Check = (w: World, id: string) => Promise<CollectionJob>;
+  type Check = (w: World, id: string) => Promise<JobView>;
   const scheduled: Check = async (w) => (await settleAll(w, await w.channels.startRun({ trigger: 'scheduled' })))[0]!;
   const checks: Array<[string, Check]> = [
     ['a scheduled check', scheduled],
@@ -377,7 +377,7 @@ describe('pause, resume and remove (S-T8, S-T9)', () => {
     await w.channels.setEnabled(id, false);
     w.source.release(ids[0]!);
     const paused = await w.jobs.whenSettled(jobId);
-    expect(paused.items!.map((item) => [item.sourceId, item.outcome, item.skipReason])).toEqual([
+    expect(paused.items!.map((item) => [item.sourceId, item.outcome, item.outcome === 'skipped' ? item.skipReason : undefined])).toEqual([
       [ids[0], 'created', undefined],
       [ids[1], 'skipped', 'subscription_paused'],
       [ids[2], 'skipped', 'subscription_paused'],
@@ -484,7 +484,7 @@ describe('pause, resume and remove (S-T8, S-T9)', () => {
     expect(await w.channels.remove(id)).toEqual({ documentsKept: 1, documentsDeleted: 0, documentsFailed: 0 });
     w.source.release(ids[1]!);
     const removed = await w.jobs.whenSettled(createdSubscription(added).followUpJobId);
-    expect(removed.items!.map((item) => item.skipReason ?? item.outcome)).toEqual(['created', 'subscription_removed', 'subscription_removed']);
+    expect(removed.items!.map((item) => item.outcome === 'skipped' ? item.skipReason : item.outcome)).toEqual(['created', 'subscription_removed', 'subscription_removed']);
     expect(collectedIds(w)).toEqual([ids[0]]);
     expect(await w.channelStore.list()).toEqual([]);
     await expect(w.channels.remove(id)).rejects.toMatchObject({ code: 'subscription_not_found' });

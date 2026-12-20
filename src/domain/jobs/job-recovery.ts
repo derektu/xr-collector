@@ -7,7 +7,7 @@ export const MAX_UNCLEAN_STOPS = 3;
 export type InterruptedJob = CollectionJob & { state: 'interrupted'; recovery: JobRecovery };
 
 function isInterrupted(job: CollectionJob): job is InterruptedJob {
-  return job.state === 'interrupted' && job.recovery !== undefined;
+  return job.state === 'interrupted' && job.recovery !== null;
 }
 
 export interface RecoveryHost {

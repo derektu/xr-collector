@@ -239,12 +239,19 @@ export class JobRunner {
 
   enqueue(request: EnqueueJobRequest): JobSubmission {
     if (this.closed) throw new CollectorError('vault_busy', '服務正在停止，無法接受新的收集工作。');
-    const source: CollectionJob['source'] = { type: request.type, ...request.source };
+    const source: CollectionJob['source'] = {
+      type: request.type,
+      id: request.source.id,
+      url: request.source.url,
+      title: request.source.title,
+      publisher: request.source.publisher ?? null,
+    };
+    const scope = request.scope ?? null;
     const key = this.keyOf({
       kind: request.kind,
       source,
       parentId: request.parentId,
-      ...(request.scope !== undefined ? { scope: request.scope } : {}),
+      scope,
       progress: null,
       result: null,
     });
@@ -268,14 +275,19 @@ export class JobRunner {
       finishedAt: null,
       updatedAt: timestamp,
       progress: null,
-      ...(request.scope !== undefined ? { scope: request.scope } : {}),
-      ...(request.publishedNotBefore !== undefined ? { publishedNotBefore: request.publishedNotBefore } : {}),
-      ...(request.documentStatus !== undefined ? { documentStatus: request.documentStatus } : {}),
-      ...(request.checkpoint !== undefined ? { checkpoint: request.checkpoint } : {}),
-      ...(request.retryOf !== undefined ? { retryOf: request.retryOf } : {}),
+      scope,
+      publishedNotBefore: request.publishedNotBefore ?? null,
+      documentStatus: request.documentStatus ?? null,
       items: null,
       result: null,
       error: null,
+      retry: null,
+      wait: null,
+      recovery: null,
+      checkpoint: request.checkpoint ?? null,
+      retryOf: request.retryOf ?? null,
+      dismissedAt: null,
+      retriedBy: null,
     };
     this.jobs.set(job.id, job);
     this.keys.take(job.id, key);
@@ -472,8 +484,7 @@ export class JobRunner {
 
   private clearWait(job: CollectionJob): void {
     if (!job.wait) return;
-    delete job.wait;
-    this.update(job, {});
+    this.update(job, { wait: null });
     this.checkItems.waitChanged(job);
   }
 
@@ -506,7 +517,7 @@ export class JobRunner {
     const group = this.groupOf(job);
     if (job.wait) {
       if (group && waits.cooldown) this.enterCooldown(group, waits.cooldown.until);
-      else delete job.wait;
+      else job.wait = null;
     }
     this.options.store.put(job);
     this.emitEvent(job, resumedEvent(job.parentId, job.recovery.lastStop));
@@ -615,8 +626,8 @@ export class JobRunner {
       updateSource: (patch) => {
         this.update(job, { source: { ...job.source, ...patch } });
       },
-      setCheckpoint: (patch) => {
-        this.update(job, { checkpoint: { ...job.checkpoint, ...patch } });
+      setCheckpoint: (checkpoint) => {
+        this.update(job, { checkpoint });
       },
       flush: () => this.options.store.flush(),
       emitEvent: (entry) => this.emitEvent(job, entry),
@@ -637,26 +648,20 @@ export class JobRunner {
         state: 'queued',
         outcome: null,
         error: null,
+        retry: null,
+        wait: null,
       };
       try {
+        const { source: { type, ...source }, ...rest } = request;
         const submission = this.enqueue({
-          kind: request.kind,
-          type: request.source.type,
-          source: {
-            id: request.source.id,
-            url: request.source.url,
-            title: request.source.title,
-            ...(request.source.publisher !== undefined ? { publisher: request.source.publisher } : {}),
-          },
+          ...rest,
+          type,
+          source,
           parentId: parent.id,
-          ...(request.documentStatus !== undefined ? { documentStatus: request.documentStatus } : {}),
-          ...(request.publishedNotBefore !== undefined ? { publishedNotBefore: request.publishedNotBefore } : {}),
-          ...(request.scope !== undefined ? { scope: request.scope } : {}),
-          ...(request.checkpoint !== undefined ? { checkpoint: request.checkpoint } : {}),
         });
         item.jobId = submission.job.id;
         item.state = submission.job.state;
-        if (submission.job.wait) item.wait = submission.job.wait;
+        item.wait = submission.job.wait;
       } catch (error) {
         item.state = 'failed';
         item.error = redactedJobError(error);
@@ -738,10 +743,12 @@ export class JobRunner {
   private start(job: CollectionJob, phase: JobPhase): void {
     const timestamp = this.nowFn().toISOString();
     const firstStart = job.startedAt === null;
-    if (job.wait) delete job.wait;
     this.update(job, {
-      state: 'running', phase, startedAt: job.startedAt ?? timestamp,
-      ...(job.retry ? { retry: { ...job.retry, nextAttemptAt: null } } : {}),
+      state: 'running',
+      phase,
+      startedAt: job.startedAt ?? timestamp,
+      wait: null,
+      retry: job.retry ? { ...job.retry, nextAttemptAt: null } : null,
     });
     this.checkItems.retryChanged(job);
     this.checkItems.waitChanged(job);

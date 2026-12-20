@@ -1,4 +1,4 @@
-import type { DocumentStatus } from '../../shared/documents/document-types.js';
+import type { DocumentSourceType, DocumentStatus } from '../../shared/documents/document-types.js';
 import type { RoleJob } from '../../shared/jobs/job-role.js';
 import type {
   ChannelJobScope,
@@ -15,9 +15,16 @@ import type { JobEventEntry } from './job-activity.js';
 
 export type JobLane = 'discovery' | 'capture';
 
+export interface JobSourceInput {
+  id: string | null;
+  url: string;
+  title: string | null;
+  publisher?: string;
+}
+
 export interface ChildJobRequest {
   kind: string;
-  source: CollectionJob['source'];
+  source: JobSourceInput & { type: DocumentSourceType };
   documentStatus?: DocumentStatus;
   publishedNotBefore?: string;
   scope?: ChannelJobScope;
@@ -39,7 +46,7 @@ export interface JobExecutionContext {
   readonly previousPhase: JobPhase | null;
   setPhase(phase: JobPhase): void;
   updateSource(patch: Partial<CollectionJob['source']>): void;
-  setCheckpoint(patch: Partial<JobCheckpoint>): void;
+  setCheckpoint(checkpoint: JobCheckpoint): void;
   flush(): Promise<void>;
   emitEvent(entry: JobEventEntry): void;
   stopReason(): SkipReason | undefined;
@@ -49,8 +56,8 @@ export interface JobExecutionContext {
 
 export interface EnqueueJobRequest {
   kind: string;
-  type: string;
-  source: Omit<CollectionJob['source'], 'type'>;
+  type: DocumentSourceType;
+  source: JobSourceInput;
   parentId: string | null;
   scope?: ChannelJobScope;
   publishedNotBefore?: string;

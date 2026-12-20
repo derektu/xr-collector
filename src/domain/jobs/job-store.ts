@@ -184,6 +184,47 @@ function belongsTo(job: CollectionJob, vaultPath: string, vaultId: string): bool
   return job.vaultPath === vaultPath && job.vaultId === vaultId;
 }
 
+function isJobCheckpoint(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  if (value.kind === 'item') return typeof value.savedDocumentId === 'string';
+  if (value.kind === 'add') {
+    return isRecord(value.settings)
+      && (value.target === null || (isRecord(value.target)
+        && typeof value.target.id === 'string' && typeof value.target.title === 'string' && typeof value.target.url === 'string'));
+  }
+  return false;
+}
+
+function isJobItem(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  const base = typeof value.sourceId === 'string' && typeof value.title === 'string' && typeof value.url === 'string'
+    && (value.jobId === null || typeof value.jobId === 'string') && typeof value.state === 'string'
+    && (value.error === null || isRecord(value.error))
+    && (value.retry === null || isRecord(value.retry))
+    && (value.wait === null || isRecord(value.wait));
+  if (!base) return false;
+  if (value.outcome === 'skipped') return typeof value.skipReason === 'string';
+  return (value.outcome === null || value.outcome === 'created' || value.outcome === 'existing') && !('skipReason' in value);
+}
+
+function isStoredJob(value: unknown): boolean {
+  if (!isRecord(value) || !isRecord(value.source)) return false;
+  return typeof value.id === 'string' && typeof value.kind === 'string' && typeof value.state === 'string'
+    && typeof value.vaultPath === 'string' && typeof value.vaultId === 'string'
+    && (value.source.publisher === null || typeof value.source.publisher === 'string')
+    && (value.scope === null || isRecord(value.scope))
+    && (value.publishedNotBefore === null || typeof value.publishedNotBefore === 'string')
+    && (value.documentStatus === null || typeof value.documentStatus === 'string')
+    && (value.retry === null || isRecord(value.retry))
+    && (value.wait === null || isRecord(value.wait))
+    && (value.recovery === null || isRecord(value.recovery))
+    && (value.checkpoint === null || isJobCheckpoint(value.checkpoint))
+    && (value.retryOf === null || typeof value.retryOf === 'string')
+    && (value.dismissedAt === null || typeof value.dismissedAt === 'string')
+    && (value.retriedBy === null || typeof value.retriedBy === 'string')
+    && (value.items === null || (Array.isArray(value.items) && value.items.every(isJobItem)));
+}
+
 function parseJobs(contents: string): CollectionJob[] | null {
   let parsed: unknown;
   try {
@@ -192,9 +233,7 @@ function parseJobs(contents: string): CollectionJob[] | null {
     return null;
   }
   if (!isRecord(parsed) || parsed.version !== FILE_VERSION || !Array.isArray(parsed.jobs)) return null;
-  const valid = parsed.jobs.every((job) => isRecord(job) && typeof job.id === 'string'
-    && typeof job.vaultPath === 'string' && typeof job.state === 'string');
-  return valid ? parsed.jobs as CollectionJob[] : null;
+  return parsed.jobs.every(isStoredJob) ? parsed.jobs as CollectionJob[] : null;
 }
 
 function byCreatedAtDescending(a: CollectionJob, b: CollectionJob): number {

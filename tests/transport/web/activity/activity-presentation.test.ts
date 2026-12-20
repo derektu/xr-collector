@@ -1,7 +1,7 @@
 // Broken, the Activity page mislabels log lines, loses its filters or loaded pages, or a bug report
 // lacks the job's diagnostics.
 import { describe, expect, it } from 'vitest';
-import type { CollectionJob } from '../../../../src/shared/jobs/job-types.js';
+import type { JobView } from '../../../../src/shared/jobs/job-types.js';
 import type { ActivitySummaryEntry, JobEvent } from '../../../../src/shared/activity/activity-types.js';
 import {
   activityQuery,
@@ -19,12 +19,13 @@ import {
 
 const base = { eventId: 'e1', timestamp: '2026-10-15T06:00:00.000Z', vaultPath: '/v', jobId: 'j1', message: 'message' } as const;
 
-function job(overrides: Partial<CollectionJob>): CollectionJob {
+function job(overrides: Partial<JobView>): JobView {
   return {
     id: 'job-1', kind: 'youtube.video', state: 'completed', phase: null, vaultPath: '/v', vaultId: 'vault-id', parentId: null,
-    source: { type: 'youtube', id: 'abc', url: 'https://www.youtube.com/watch?v=abc', title: 'Me at the zoo' },
+    source: { type: 'youtube', id: 'abc', url: 'https://www.youtube.com/watch?v=abc', title: 'Me at the zoo', publisher: null },
     createdAt: '2026-10-15T05:00:00.000Z', startedAt: '2026-10-15T05:00:01.000Z', finishedAt: '2026-10-15T05:00:09.000Z',
-    updatedAt: '2026-10-15T05:00:09.000Z', progress: null, items: null, result: null, error: null, ...overrides,
+    updatedAt: '2026-10-15T05:00:09.000Z', progress: null, scope: null, publishedNotBefore: null, documentStatus: null,
+    items: null, result: null, error: null, retry: null, wait: null, recovery: null, retryOf: null, dismissedAt: null, retriedBy: null, ...overrides,
   };
 }
 

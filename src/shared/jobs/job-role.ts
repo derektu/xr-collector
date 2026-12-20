@@ -48,7 +48,7 @@ export function roleView(sources: SourceDeclarations, job: RoleJob): RoleView | 
   const type = job.source.type;
   switch (role) {
     case 'item':
-      return { role, type, key: job.source.id, parentId: job.parentId, publisher: job.source.publisher ?? null };
+      return { role, type, key: job.source.id, parentId: job.parentId, publisher: job.source.publisher };
     case 'check':
       return { role, type, subscriptionId: job.source.id, trigger: job.scope?.trigger ?? null, progress: job.progress };
     case 'add':

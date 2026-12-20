@@ -223,7 +223,7 @@ describe('SubscriptionJobCoordinator', () => {
     release();
     await itemSettledPromise;
     expect((await store.get('f'))?.failures).toEqual([
-      expect.objectContaining({ itemKey: key, attempts: 1, errorCode: 'capture_failed', skipped: false }),
+      expect.objectContaining({ key, attempts: 1, errorCode: 'capture_failed', skipped: false, url: null }),
     ]);
 
     await manager.whenSettled(checkSubmission.job.id);

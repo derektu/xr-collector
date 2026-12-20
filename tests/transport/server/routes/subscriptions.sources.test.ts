@@ -219,10 +219,10 @@ describe('source detail (T-07, T-08)', () => {
     await w.subscribe('alpha');
 
     const stored = (await w.channels.list()).find((record) => record.id === id)!;
-    expect(stored.outOfRange).toEqual([expect.objectContaining({ videoId: old })]);
+    expect(stored.outOfRange).toEqual([expect.objectContaining({ key: old })]);
     expect(stored.failures).toEqual(expect.arrayContaining([
-      expect.objectContaining({ videoId: failed, skipped: false }),
-      expect.objectContaining({ videoId: skipped, skipped: true }),
+      expect.objectContaining({ key: failed, skipped: false, url: null }),
+      expect.objectContaining({ key: skipped, skipped: true, url: null }),
     ]));
 
     const listed = (await w.get('/api/subscriptions')).body.subscriptions[0] as Record<string, unknown>;

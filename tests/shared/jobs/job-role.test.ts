@@ -8,8 +8,8 @@ import { PRODUCT_DECLARATIONS } from '../../support/product-sources.js';
 
 function running(kind: string, phase: JobPhase | null): RoleJob & Pick<CollectionJob, 'state' | 'phase'> {
   return {
-    kind, state: 'running', phase, parentId: null, progress: null, result: null,
-    source: { type: kind.slice(0, kind.indexOf('.')), id: 'UC1', url: 'https://www.youtube.com/@one', title: null },
+    kind, state: 'running', phase, parentId: null, scope: null, progress: null, result: null,
+    source: { type: kind.slice(0, kind.indexOf('.')), id: 'UC1', url: 'https://www.youtube.com/@one', title: null, publisher: null },
   };
 }
 

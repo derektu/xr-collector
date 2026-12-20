@@ -43,8 +43,8 @@ export const SOURCES: readonly SourceEntry[] = serverSources(SOURCE_DECLARATIONS
 
 export const SOURCE_DEFINITIONS: readonly SourceDefinition[] = SOURCES.map((entry) => entry.definition);
 
-export const SCHEDULE_FILE = 'settings/youtube-schedule.json';
-const SCHEDULE_DESCRIPTION = 'YouTube channel schedule';
+export const SCHEDULE_FILE = 'settings/schedule.json';
+const SCHEDULE_DESCRIPTION = 'collection schedule';
 
 /** The registry of `definitions` with the product's schedule file and subscription files. */
 export function sourceRegistry(definitions: readonly SourceDefinition[] = SOURCE_DEFINITIONS): SourceRegistry {

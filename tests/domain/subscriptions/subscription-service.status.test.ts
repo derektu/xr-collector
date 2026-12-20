@@ -9,7 +9,7 @@ import { SubscriptionService } from '../../../src/domain/subscriptions/subscript
 import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
 import { DocumentService } from '../../../src/domain/vault/documents/document-service.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
-import type { CollectionJob, PacingStatus } from '../../../src/shared/jobs/job-types.js';
+import type { JobView, PacingStatus } from '../../../src/shared/jobs/job-types.js';
 import { workStatus } from '../../../src/shared/jobs/work-status.js';
 import type { JobManager } from '../../../src/domain/jobs/job-manager.js';
 import { createdSubscription, createJobManager } from '../../support/job-manager.js';
@@ -89,7 +89,7 @@ async function world(options: { maxAttempts?: number; capture?: number } = {}) {
     recordEvent,
     autoCollection: async () => autoCheck, resolveTarget: (url) => source.resolveChannel(url), documents: documentService, now,
   });
-  const subscribe = async (name: string): Promise<{ id: string; first: CollectionJob }> => {
+  const subscribe = async (name: string): Promise<{ id: string; first: JobView }> => {
     const added = await jobs.whenSettled((await channels.add(`@${name}`)).job.id);
     const { subscriptionId, followUpJobId } = createdSubscription(added);
     return { id: subscriptionId, first: await jobs.whenSettled(followUpJobId) };
@@ -241,10 +241,11 @@ describe('subscription check status computed by the service (N75-T5)', () => {
 
   it('keeps a started job that waits in line again, such as after a restart, out of queued, and reads its own wait as retrying', () => {
     const at = '2026-10-15T04:00:00.000Z';
-    const requeued: CollectionJob = {
+    const requeued: JobView = {
       id: 'j', kind: 'youtube.channel', state: 'queued', phase: 'discover', vaultPath: '/vault', vaultId: 'vault-id', parentId: null,
-      source: { type: 'youtube', id: 'UC1', url: 'https://www.youtube.com/channel/UC1', title: 'A' },
-      createdAt: at, startedAt: at, finishedAt: null, updatedAt: at, progress: null, items: null, result: null, error: null,
+      source: { type: 'youtube', id: 'UC1', url: 'https://www.youtube.com/channel/UC1', title: 'A', publisher: null },
+      createdAt: at, startedAt: at, finishedAt: null, updatedAt: at, progress: null, scope: null, publishedNotBefore: null, documentStatus: null,
+      items: null, result: null, error: null, retry: null, wait: null, recovery: null, retryOf: null, dismissedAt: null, retriedBy: null,
     };
     expect(workStatus(PRODUCT_SOURCES, requeued)).toEqual({ state: 'checking' });
     expect(workStatus(PRODUCT_SOURCES, { ...requeued, startedAt: null })).toEqual({ state: 'queued' });
