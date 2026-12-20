@@ -2,14 +2,14 @@ import { sanitizeTitle } from '../../../shared/documents/document-text.js';
 import { titleFromFileName } from '../../../shared/files/file-limits.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
 import { isRecord } from '../../../shared/lib/records.js';
+import { defineSource } from '../../../shared/sources/define-source.js';
 import type {
   FileImportingPlugin,
   PluginRuntime,
   ProvidedFile,
-  SourceDefinition,
 } from '../../../shared/sources/source-contract.js';
 import { createFileExtractor, type FileExtractionErrorCode, type FileExtractor } from '../../file-extraction/index.js';
-import { fileDeclaration, fileDetails, fileImportDeclaration, type FileDocumentMetadata } from './shared.js';
+import { fileDeclaration, fileDetails, type FileDocumentMetadata } from './shared.js';
 
 interface StoredFileMetadata {
   file_name: string;
@@ -30,40 +30,42 @@ const FILE_ERROR_STATUS: Readonly<Record<FileExtractionErrorCode, number>> = {
   extraction_failed: 500,
 };
 
-export const fileDefinition = {
+const INVALID_FILE_METADATA = 'Invalid file document metadata';
+
+const fileSource = defineSource({
   ...fileDeclaration,
   errorStatus: FILE_ERROR_STATUS,
-  frontmatter: {
+  details: {
+    allowNull: true,
+    parse: fileDetails,
+    errorMessage: INVALID_FILE_METADATA,
     write(details) {
-      if (details === null) return {};
-      const file = fileDetails(details);
-      if (!file) throw new Error('Invalid file document metadata');
       const stored: StoredFileMetadata = {
-        file_name: file.fileName,
-        original_format: file.originalFormat,
-        size_bytes: file.sizeBytes,
+        file_name: details.fileName,
+        original_format: details.originalFormat,
+        size_bytes: details.sizeBytes,
       };
       return { file: stored };
     },
     read(collector) {
       const raw = Object.hasOwn(collector, 'file') ? collector.file : undefined;
       if (raw === undefined || raw === null) return null;
-      if (!isRecord(raw)) throw new Error('Invalid file document metadata');
+      if (!isRecord(raw)) throw new Error(INVALID_FILE_METADATA);
       const fileName = Object.hasOwn(raw, 'file_name') ? raw.file_name : undefined;
       const originalFormat = Object.hasOwn(raw, 'original_format') ? raw.original_format : undefined;
       const sizeBytes = Object.hasOwn(raw, 'size_bytes') ? raw.size_bytes : undefined;
       const details = fileDetails({ fileName, originalFormat, sizeBytes });
-      if (!details) throw new Error('Invalid file document metadata');
+      if (!details) throw new Error(INVALID_FILE_METADATA);
       return details;
     },
   },
-} satisfies SourceDefinition;
+});
+
+export const fileDefinition = fileSource.definition;
 
 export function filePlugin(extractor: FileExtractor): FileImportingPlugin {
-  return {
-    ...fileDefinition,
+  return fileSource.plugin({
     fileImport: {
-      ...fileImportDeclaration,
       async captureFile(file: ProvidedFile, signal?: AbortSignal) {
         const result = await extractor.extract(file.filePath, {
           fileName: file.fileName,
@@ -92,7 +94,7 @@ export function filePlugin(extractor: FileExtractor): FileImportingPlugin {
       },
       close: () => extractor.close(),
     },
-  };
+  });
 }
 
 export function createFilePlugin(runtime: PluginRuntime): FileImportingPlugin {

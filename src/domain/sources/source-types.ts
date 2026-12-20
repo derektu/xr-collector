@@ -11,7 +11,7 @@ import type {
   UrlRecognition,
 } from '../../shared/sources/source-info-types.js';
 import type { SubscriptionPreview, SubscriptionSettings } from '../../shared/subscriptions/subscription-types.js';
-import type { ItemPreview, ItemRef, SourceDefinition, SourcePluginDeclaration, UrlCollectionDefinition } from '../../shared/sources/source-contract.js';
+import type { ItemPreview, ItemRef, SourcePluginDeclaration, UrlCollectingDefinition } from '../../shared/sources/source-contract.js';
 
 const BARE_HOST_ADDRESS = /^[^\s/@:]+\.[^\s/]+(\/\S*)?$/u;
 
@@ -34,9 +34,7 @@ export interface SourceTypeDeclaration extends SourceTypeInfo {
   recognize(input: string, context: RecognitionContext, subscriber: Subscriber | null): Promise<UrlRecognition>;
 }
 
-type UrlCollectingDefinition = SourceDefinition<SubscriptionSettings> & { urlCollection: UrlCollectionDefinition<SubscriptionSettings> };
-
-export function recognizingSourceType(declaration: UrlCollectingDefinition): SourceTypeDeclaration {
+export function recognizingSourceType(declaration: UrlCollectingDefinition<SubscriptionSettings>): SourceTypeDeclaration {
   const type = declaration.id;
   const collection = declaration.urlCollection;
   const single = collection.kinds.find((kind) => kind.capability === 'single');

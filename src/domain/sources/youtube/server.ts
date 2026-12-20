@@ -1,4 +1,5 @@
 import { isRecord } from '../../../shared/lib/records.js';
+import { defineSource } from '../../../shared/sources/define-source.js';
 import type {
   CapturedDocument,
   CapturedItem,
@@ -72,21 +73,23 @@ const YOUTUBE_COLLECTION: UrlCollectionDefinition<CollectionPolicy> & { subscrip
   subscription: YOUTUBE_SUBSCRIPTION,
 };
 
-export const youtubeDefinition: SubscribingDefinition<CollectionPolicy> = {
+const INVALID_YOUTUBE_METADATA = 'Invalid YouTube document metadata';
+
+const youtube = defineSource({
   ...youtubeDeclaration,
   errorStatus: { no_subtitles: 422, video_unavailable: 422 },
   urlCollection: YOUTUBE_COLLECTION,
-  frontmatter: {
+  details: {
+    parse: youtubeDetails,
+    errorMessage: INVALID_YOUTUBE_METADATA,
     write(details) {
-      const youtube = youtubeDetails(details);
-      if (!youtube) throw new Error('Invalid YouTube document metadata');
-      const subtitle: StoredSubtitle = { language_code: youtube.languageCode, kind: youtube.subtitleKind };
-      if (youtube.languageName) subtitle.language_name = youtube.languageName;
+      const subtitle: StoredSubtitle = { language_code: details.languageCode, kind: details.subtitleKind };
+      if (details.languageName) subtitle.language_name = details.languageName;
       return { subtitle };
     },
     read(collector) {
       const raw = Object.hasOwn(collector, 'subtitle') ? collector.subtitle : undefined;
-      if (!isRecord(raw)) throw new Error('Invalid YouTube document metadata');
+      if (!isRecord(raw)) throw new Error(INVALID_YOUTUBE_METADATA);
       const languageCode = Object.hasOwn(raw, 'language_code') ? raw.language_code : undefined;
       const languageName = Object.hasOwn(raw, 'language_name') ? raw.language_name : null;
       const subtitleKind = Object.hasOwn(raw, 'kind') ? raw.kind : undefined;
@@ -95,13 +98,15 @@ export const youtubeDefinition: SubscribingDefinition<CollectionPolicy> = {
         languageName,
         subtitleKind,
       });
-      if (!details) throw new Error('Invalid YouTube document metadata');
+      if (!details) throw new Error(INVALID_YOUTUBE_METADATA);
       return details;
     },
   },
-};
+});
 
-export function transcriptItem(transcript: CapturedTranscript): CapturedItem {
+export const youtubeDefinition: SubscribingDefinition<CollectionPolicy> = youtube.definition;
+
+export function transcriptItem(transcript: CapturedTranscript): CapturedItem<YouTubeDocumentMetadata> {
   const details: YouTubeDocumentMetadata = {
     languageCode: transcript.languageCode,
     languageName: transcript.languageName,
@@ -119,7 +124,7 @@ export function transcriptItem(transcript: CapturedTranscript): CapturedItem {
   };
 }
 
-export function transcriptDocument(transcript: CapturedTranscript): CapturedDocument {
+export function transcriptDocument(transcript: CapturedTranscript): CapturedDocument<YouTubeDocumentMetadata> {
   return { sourceType: youtubeDefinition.id, ...transcriptItem(transcript) };
 }
 
@@ -140,20 +145,17 @@ export async function* channelItems(source: Pick<YouTubeSource, 'discover'>, cha
 }
 
 export function youtubePlugin(source: YouTubeSource): SubscribingPlugin<CollectionPolicy> {
-  return {
-    ...youtubeDefinition,
+  return youtube.plugin({
     urlCollection: {
-      ...YOUTUBE_COLLECTION,
       async captureItem(ref, context: RequestContext) {
         return transcriptItem(await source.capture({ videoId: ref.key, canonicalUrl: ref.url }, context));
       },
       subscription: {
-        ...YOUTUBE_SUBSCRIPTION,
         resolveTarget: (url, context) => source.resolveChannel(url, context),
         listSubscriptionItems: (target, context) => channelItems(source, target, context),
       },
     },
-  };
+  });
 }
 
 export function createYouTubePlugin(runtime: PluginRuntime): SubscribingPlugin<CollectionPolicy> {

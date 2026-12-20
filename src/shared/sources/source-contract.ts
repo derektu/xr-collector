@@ -23,7 +23,7 @@ export interface ListedItem extends ItemRef {
   eligible: boolean;
 }
 
-export interface CapturedItem {
+export interface CapturedItem<D extends object | null = object | null> {
   key: string;
   sourceUrl: string;
   title: string;
@@ -32,10 +32,10 @@ export interface CapturedItem {
   publishedAt: string | null;
   bodyMarkdown: string;
   contentExtent: ContentExtent;
-  details: object | null;
+  details: D;
 }
 
-export interface CapturedDocument extends CapturedItem {
+export interface CapturedDocument<D extends object | null = object | null> extends CapturedItem<D> {
   sourceType: string;
 }
 
@@ -224,9 +224,19 @@ export interface SourceDefinition<S extends SourceSettings = SourceSettings> ext
   fileImport?: FileImportDeclaration;
 }
 
+/** A server definition of a type that collects by address. */
+export interface UrlCollectingDefinition<S extends SourceSettings = SourceSettings> extends SourceDefinitionBase {
+  urlCollection: UrlCollectionDefinition<S>;
+}
+
 /** A server definition of a type with subscriptions. */
 export interface SubscribingDefinition<S extends SourceSettings = SourceSettings> extends SourceDefinitionBase {
   urlCollection: UrlCollectionDefinition<S> & { subscription: SubscriptionDefinition<S> };
+}
+
+/** A server definition of a type that imports local files. */
+export interface FileImportingDefinition extends SourceDefinitionBase {
+  fileImport: FileImportDeclaration;
 }
 
 export interface SourceLogin {
@@ -259,23 +269,26 @@ export interface ProvidedFile {
   sizeBytes: number;
 }
 
-export interface CapturedFile {
+export interface CapturedFile<D extends object | null = object | null> {
   key: string;
   title: string;
   bodyMarkdown: string;
-  details: object | null;
+  details: D;
   warnings: string[];
 }
 
-export interface FileImportPlugin extends FileImportDeclaration {
-  captureFile(file: ProvidedFile, signal?: AbortSignal): Promise<CapturedFile>;
+export interface FileImportPlugin<D extends object | null = object | null> extends FileImportDeclaration {
+  captureFile(file: ProvidedFile, signal?: AbortSignal): Promise<CapturedFile<D>>;
   close?(): Promise<void>;
 }
 
-export interface UrlCollectionPlugin<S extends SourceSettings = SourceSettings> extends UrlCollectionDefinitionBase {
-  captureItem(ref: ItemRef, context: RequestContext): Promise<CapturedItem>;
+export interface UrlCollectionPlugin<
+  S extends SourceSettings = SourceSettings,
+  D extends object | null = object | null,
+> extends UrlCollectionDefinitionBase {
+  captureItem(ref: ItemRef, context: RequestContext): Promise<CapturedItem<D>>;
   /** Captures an item from page HTML a client already loaded; absent for types that always fetch it themselves. */
-  captureProvidedHtml?(page: ProvidedPage): Promise<CapturedItem>;
+  captureProvidedHtml?(page: ProvidedPage): Promise<CapturedItem<D>>;
   /** Reads an item's address once before it is collected; a type without it is recognized from the address alone. */
   previewItem?(ref: ItemRef, context: RequestContext): Promise<ItemPreview>;
   login?: SourceLogin;

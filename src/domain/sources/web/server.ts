@@ -1,5 +1,6 @@
 import { sanitizeTitle } from '../../../shared/documents/document-text.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
+import { defineSource } from '../../../shared/sources/define-source.js';
 import type {
   FailureClass,
   InputClass,
@@ -8,7 +9,6 @@ import type {
   PluginRuntime,
   ProvidedPage,
   RequestContext,
-  SourceDefinition,
   UrlCollectingPlugin,
   UrlCollectionDefinition,
 } from '../../../shared/sources/source-contract.js';
@@ -48,15 +48,13 @@ const WEB_COLLECTION = {
   pacing: WEB_PACING,
 } satisfies UrlCollectionDefinition;
 
-export const webDefinition = {
+const web = defineSource({
   ...webDeclaration,
   urlCollection: WEB_COLLECTION,
   errorStatus: { page_not_found: 422, page_refused: 502, page_too_large: 422, not_web_page: 422, no_content: 422 },
-  frontmatter: {
-    write: () => ({}),
-    read: () => null,
-  },
-} satisfies SourceDefinition;
+});
+
+export const webDefinition = web.definition;
 
 export type PageFetcher = (url: string, context: RequestContext) => Promise<FetchedText>;
 
@@ -84,11 +82,8 @@ function isPage(fetched: FetchedText): boolean {
 }
 
 export function webPlugin(fetcher: PageFetcher): UrlCollectingPlugin {
-  return {
-    ...webDefinition,
+  return web.plugin({
     urlCollection: {
-      ...WEB_COLLECTION,
-
       async previewItem(ref, context) {
         const fetched = await fetcher(ref.url, context);
         if (looksLikeFeed(fetched.text)) return { kind: 'subscription' };
@@ -134,7 +129,7 @@ export function webPlugin(fetcher: PageFetcher): UrlCollectingPlugin {
         };
       },
     },
-  };
+  });
 }
 
 export function createWebPlugin(runtime: PluginRuntime): UrlCollectingPlugin {
