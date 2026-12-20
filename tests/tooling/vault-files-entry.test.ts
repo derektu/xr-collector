@@ -7,6 +7,8 @@ const VAULT_FILE_STORES = [
   'src/domain/subscriptions/subscription-store.ts',
   'src/domain/subscriptions/schedule-store.ts',
   'src/domain/vault/documents/markdown-vault.ts',
+  'src/domain/vault/documents/document-file.ts',
+  'src/domain/vault/documents/document-trash.ts',
   'src/domain/vault/documents/purged-documents.ts',
   'src/domain/vault/documents/trash-settings.ts',
 ];

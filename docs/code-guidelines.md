@@ -119,7 +119,7 @@ lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](buildin
 
 | 檔案 | 環境 | 用途 |
 | --- | --- | --- |
-| `src/shared/lib/records.ts` | Browser-safe | `isRecord(value)`：判斷非 `null`、非陣列的純物件 |
+| `src/shared/lib/records.ts` | Browser-safe | `isRecord(value)`（判斷非 `null`、非陣列的純物件）與 `findUnknownKey(record, allowed)`（找出第一個不在允許集合或述詞內的自有鍵，包含空字串鍵；全部合法時回傳 `null`） |
 | `src/shared/lib/errors.ts` | Browser-safe | `errorCode`（安全取錯誤碼）、`errorMessage`（日誌用訊息）、`errorText`（UI 預設退回文案） |
 | `src/shared/lib/serial.ts` | Browser-safe | `SerialQueue`（FIFO 單線非同步寫入鏈，含 `idle()`）與 `throwFirstRejection`（`Promise.allSettled` 重拋首錯） |
 | `src/shared/lib/date-format.ts` | Browser-safe | 本地日期時間原語：`pad2`、`localDate`、`localMonthDay`、`localClock`、`localDateTime`、`sameLocalDay` |

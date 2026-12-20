@@ -4,7 +4,7 @@ import { API_ROUTES } from '../../../shared/api/api-routes.js';
 import type { PublisherCounts } from '../../../shared/documents/document-vault.js';
 import type { JobSubmission } from '../../../shared/jobs/job-types.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
-import { isRecord } from '../../../shared/lib/records.js';
+import { findUnknownKey, isRecord } from '../../../shared/lib/records.js';
 import type { ItemPreview, ItemRef, SubscriptionDeclaration } from '../../../shared/sources/source-contract.js';
 import type { SourceRegistry } from '../../../shared/sources/source-registry.js';
 import type { SubscriptionPreview } from '../../../shared/subscriptions/subscription-types.js';
@@ -80,8 +80,8 @@ export function registerSubscriptionRoutes(app: FastifyInstance, options: Subscr
     const { collection, subscription, targetNoun } = collectionOf(request.params.type);
     const body = request.body;
     if (!isRecord(body)) throw new CollectorError('invalid_request', `${targetNoun}設定必須是 JSON 物件。`);
-    const unknown = Object.keys(body).find((key) => key !== 'enabled' && key !== 'settings');
-    if (unknown) throw new CollectorError('invalid_request', `不支援的欄位：${unknown}`);
+    const unknown = findUnknownKey(body, (key) => key === 'enabled' || key === 'settings');
+    if (unknown !== null) throw new CollectorError('invalid_request', `不支援的欄位：${unknown || '""'}`);
     if (body.enabled === undefined && body.settings === undefined) throw new CollectorError('invalid_request', '請提供 enabled 或 settings。');
     if (body.enabled !== undefined && typeof body.enabled !== 'boolean') throw new CollectorError('invalid_request', `${targetNoun}啟用設定無效。`);
     if (typeof body.enabled !== 'boolean') {
@@ -106,8 +106,8 @@ export function registerSubscriptionRoutes(app: FastifyInstance, options: Subscr
   serve(app, API_ROUTES.checkSubscriptions, async (request: FastifyRequest<{ Body?: unknown }>) => {
     const body = request.body ?? {};
     if (!isRecord(body)) throw new CollectorError('invalid_request', '檢查範圍必須是 JSON 物件。');
-    const unknown = Object.keys(body).find((key) => key !== 'subscriptions');
-    if (unknown) throw new CollectorError('invalid_request', `不支援的欄位：${unknown}`);
+    const unknown = findUnknownKey(body, (key) => key === 'subscriptions');
+    if (unknown !== null) throw new CollectorError('invalid_request', `不支援的欄位：${unknown || '""'}`);
     const listed = body.subscriptions;
     if (listed !== undefined && (!Array.isArray(listed) || listed.length === 0 || !listed.every(isSubscriptionKey))) {
       throw new CollectorError('invalid_request', 'subscriptions 必須是非空的 {type, id} 清單。');
@@ -152,8 +152,8 @@ export function registerSubscriptionRoutes(app: FastifyInstance, options: Subscr
 
   serve(app, API_ROUTES.subscriptions, async (request: FastifyRequest<{ Querystring: Record<string, unknown> }>) => {
     const query = singleValues(request.query);
-    const unknown = Object.keys(query).find((key) => key !== 'type');
-    if (unknown) throw new CollectorError('invalid_request', `不支援的查詢參數：${unknown}`);
+    const unknown = findUnknownKey(query, (key) => key === 'type');
+    if (unknown !== null) throw new CollectorError('invalid_request', `不支援的查詢參數：${unknown || '""'}`);
     if (query.type !== undefined && !subscriptions.of(query.type)) {
       throw new CollectorError('invalid_request', '不支援的 type。');
     }
@@ -167,6 +167,6 @@ export function registerSubscriptionRoutes(app: FastifyInstance, options: Subscr
 function isSubscriptionKey(value: unknown): value is { type: string; id: string } {
   if (!isRecord(value)) return false;
   const { type, id } = value;
-  return Object.keys(value).every((key) => key === 'type' || key === 'id')
+  return findUnknownKey(value, (key) => key === 'type' || key === 'id') === null
     && typeof type === 'string' && type.length > 0 && typeof id === 'string' && id.length > 0;
 }

@@ -47,6 +47,8 @@ describe('range settings fields', () => {
     expect(rejection(() => parseSettingsPatch(fields, { backfillDays: 61 }))).toEqual({ code: 'invalid_request', message: '時間範圍必須是 1–60 的整數。' });
     expect(rejection(() => parseSettingsPatch(fields, { backfillMaxItems: 0 }))).toEqual({ code: 'invalid_request', message: '數量上限必須是 1–100 的整數。' });
     expect(rejection(() => parseSettingsPatch(fields, { backfillWindow: '1m' }))).toEqual({ code: 'invalid_request', message: '不支援的設定欄位：backfillWindow' });
+    expect(rejection(() => parseSettingsPatch(fields, { '': 1 }))).toEqual({ code: 'invalid_request', message: '不支援的設定欄位：""' });
+    expect(rejection(() => parseSettingsPatch(fields, { '': 1, bogus: 2 }))).toEqual({ code: 'invalid_request', message: '不支援的設定欄位：""' });
     expect(rejection(() => parseSettingsPatch(fields, {})).code).toBe('invalid_request');
     expect(rejection(() => parseSettingsPatch(fields, [])).code).toBe('invalid_request');
   });

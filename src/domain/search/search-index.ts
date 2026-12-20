@@ -1,8 +1,9 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
-import type { DocumentMetadata, DocumentStatus, DocumentStatusCounts, SavedDocument } from '../../shared/documents/document-types.js';
+import type { DocumentStatus, DocumentStatusCounts, SavedDocument } from '../../shared/documents/document-types.js';
 import type { SearchHit, SearchQuery, SearchResponse } from '../../shared/api/search-types.js';
 import { NO_PUBLISHER_ID, type DocumentVersion } from '../../shared/documents/document-vault.js';
 import { documentHash, documentMetadata } from '../../shared/documents/document-hash.js';
+import { parseDocumentMetadata } from '../../shared/documents/document-metadata.js';
 import { DOCUMENT_STATUSES } from '../../shared/documents/document-status.js';
 import { requireSqlRow, sqlNumber, sqlOneOf, sqlString } from '../../shared/lib/sqlite-rows.js';
 import { planFragmentQuery } from './fragment-query.js';
@@ -182,7 +183,7 @@ export class SearchIndex {
 
   private hit(id: string, matches: { fragments: string[]; terms: MarkedTerm[] }): SearchHit {
     const row = parseHitRow(requireSqlRow(this.statements.hitOf.get(id), `docs hit "${id}"`));
-    return { ...JSON.parse(row.metadata) as DocumentMetadata, snippet: searchSnippet(row.body, row.searchBody, matches) };
+    return { ...parseDocumentMetadata(row.metadata), snippet: searchSnippet(row.body, row.searchBody, matches) };
   }
 
   private insertRow(document: SavedDocument, order: number): void {

@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { API_ROUTES } from '../../../shared/api/api-routes.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
-import { isRecord } from '../../../shared/lib/records.js';
+import { findUnknownKey, isRecord } from '../../../shared/lib/records.js';
 import { isLogLevel } from '../../../shared/log/log-fields.js';
 import type { LogLevel, LogQuery, LogReader, LogWriter } from '../../../shared/log/log-types.js';
 import { serve } from '../api-route.js';
@@ -17,7 +17,7 @@ export function registerLogRoutes(app: FastifyInstance, log: LogReader): void {
 export function registerPageLogRoute(app: FastifyInstance, log: LogWriter): void {
   serve(app, API_ROUTES.writePageLog, async (request: FastifyRequest<{ Body: unknown }>) => {
     const body: unknown = request.body;
-    if (!isRecord(body) || Object.keys(body).some((key) => !PAGE_LOG_FIELDS.has(key))) {
+    if (!isRecord(body) || findUnknownKey(body, PAGE_LOG_FIELDS) !== null) {
       throw new CollectorError('invalid_request', '請只提供 level、message 與 stack。');
     }
     const { level, message, stack } = body;
@@ -37,8 +37,8 @@ function levels(value: string | undefined): LogLevel[] | undefined {
 }
 
 function logQuery(query: Record<string, string | undefined>): LogQuery {
-  const unknown = Object.keys(query).find((key) => !LOG_PARAMETERS.has(key));
-  if (unknown) throw new CollectorError('invalid_request', `不支援的查詢參數：${unknown}`);
+  const unknown = findUnknownKey(query, LOG_PARAMETERS);
+  if (unknown !== null) throw new CollectorError('invalid_request', `不支援的查詢參數：${unknown || '""'}`);
   const level = levels(query.level);
   for (const key of ['since', 'until'] as const) {
     const value = query[key];

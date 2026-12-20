@@ -124,6 +124,26 @@ export function classifyYouTubeInput(input: string): YouTubeInput {
   throw new CollectorError('invalid_url', '這個網址不包含可辨識的 YouTube 影片或頻道。');
 }
 
+export function normalizeYouTubeAddress(address: string): string {
+  let url: URL;
+  try {
+    url = new URL(address);
+  } catch {
+    return address;
+  }
+  const parts = url.pathname.split('/').filter(Boolean);
+  const first = parts[0] ?? '';
+  const decodedFirst = decodeSegment(first);
+  if (decodedFirst && HANDLE_PATTERN.test(decodedFirst)) {
+    parts[0] = decodedFirst.toLowerCase();
+    url.pathname = `/${parts.join('/')}`;
+  } else if ((first === 'c' || first === 'user') && parts[1] !== undefined) {
+    parts[1] = (decodeSegment(parts[1]) ?? parts[1]).toLowerCase();
+    url.pathname = `/${parts.join('/')}`;
+  }
+  return url.href;
+}
+
 export function channelVideosUrl(input: string): string {
   const trimmed = input.trim();
   const candidate = trimmed.startsWith('@')

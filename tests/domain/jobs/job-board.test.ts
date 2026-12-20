@@ -121,4 +121,55 @@ describe('jobOverview', () => {
 
     expect(await failedJobs([missingError, missingFinishedAt], context)).toEqual([]);
   });
+
+  it('keeps RSS failed additions with different path case separate while merging same-path host case and YouTube handles', async () => {
+    const rssUpper = job({
+      id: 'rss-upper',
+      kind: 'rss.feed-add',
+      state: 'failed',
+      source: { type: 'rss', id: null, url: 'https://example.test/Feed', title: null, publisher: null },
+      createdAt: '2026-10-20T07:01:00.000Z',
+      finishedAt: '2026-10-20T07:02:00.000Z',
+      error: { code: 'feed_not_found', message: '找不到。' },
+    });
+    const rssUpperHost = job({
+      id: 'rss-upper-host',
+      kind: 'rss.feed-add',
+      state: 'failed',
+      source: { type: 'rss', id: null, url: 'HTTPS://EXAMPLE.TEST/Feed', title: null, publisher: null },
+      createdAt: '2026-10-20T07:05:00.000Z',
+      finishedAt: '2026-10-20T07:06:00.000Z',
+      error: { code: 'feed_not_found', message: '找不到。' },
+    });
+    const rssLower = job({
+      id: 'rss-lower',
+      kind: 'rss.feed-add',
+      state: 'failed',
+      source: { type: 'rss', id: null, url: 'https://example.test/feed', title: null, publisher: null },
+      createdAt: '2026-10-20T07:03:00.000Z',
+      finishedAt: '2026-10-20T07:04:00.000Z',
+      error: { code: 'feed_not_found', message: '找不到。' },
+    });
+    const ytUpper = job({
+      id: 'yt-upper',
+      kind: 'youtube.channel-add',
+      state: 'failed',
+      source: { type: 'youtube', id: null, url: 'https://www.youtube.com/@One', title: null, publisher: null },
+      createdAt: '2026-10-20T07:01:00.000Z',
+      finishedAt: '2026-10-20T07:02:00.000Z',
+      error: { code: 'invalid_subscription', message: '找不到頻道。' },
+    });
+    const ytLower = job({
+      id: 'yt-lower',
+      kind: 'youtube.channel-add',
+      state: 'failed',
+      source: { type: 'youtube', id: null, url: 'https://www.youtube.com/@one', title: null, publisher: null },
+      createdAt: '2026-10-20T07:07:00.000Z',
+      finishedAt: '2026-10-20T07:08:00.000Z',
+      error: { code: 'invalid_subscription', message: '找不到頻道。' },
+    });
+
+    const listed = await failedJobs([rssUpper, rssUpperHost, rssLower, ytUpper, ytLower], context);
+    expect(listed.map((entry) => entry.jobId)).toEqual(['yt-lower', 'rss-upper-host', 'rss-lower']);
+  });
 });

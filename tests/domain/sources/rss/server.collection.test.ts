@@ -6,7 +6,7 @@ import { mkdir, readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
-import { memoryJobRecords } from '../../../../src/app/runtime/job-records.js';
+import { memoryJobRecords, openJobRecords } from '../../../../src/app/runtime/job-records.js';
 import { PacingGate, type PacingEvent } from '../../../../src/domain/pacing/pacing-gate.js';
 import { createRssPlugin, FEED_CACHE_MS, fetchFeed, rssDefinition, rssPlugin, subscriptionId } from '../../../../src/domain/sources/rss/server.js';
 import { collectionRecord } from '../../../../src/domain/sources/source-catalog.js';
@@ -289,5 +289,54 @@ describe('exchanging a Vault with YouTube and RSS (R11-T7)', () => {
     const fresh = await workspaceOf(replacing);
     await importFile(fresh, file, 'replace');
     expect(await ids(replacing.vault)).toEqual(await ids(a.vault));
+  });
+
+  it('queues, restores and shows RSS additions with different path case independently while deduplicating host case and YouTube handles', async () => {
+    const rssHeld = rssPlugin(async (url, context) => {
+      await new Promise<void>((_resolve, reject) => {
+        if (context.signal?.aborted) { reject(context.signal.reason); return; }
+        context.signal?.addEventListener('abort', () => reject(context.signal!.reason), { once: true });
+      });
+      return fetchFeed(url, context.signal);
+    });
+    const a = await machine('A', await temp());
+    await seed(a.vault);
+    const jobsDir = path.join(a.profile, 'jobs');
+    const firstRecords = await openJobRecords(jobsDir, PRODUCT_SOURCES, { log: recordingLog() });
+    const first = await open(a, { jobStore: firstRecords.jobs, plugins: [...youtubePlugins(), rssHeld] });
+    const rss = first.subscriptions.of('rss')!;
+
+    const upper = await rss.add(feeds.url('/Feed'));
+    const lower = await rss.add(feeds.url('/feed'));
+    const sameUpperHost = await rss.add(feeds.url('/Feed').replace(/^http:\/\/127\.0\.0\.1/u, 'HTTP://127.0.0.1'));
+    expect(upper.deduplicated).toBe(false);
+    expect(lower.deduplicated).toBe(false);
+    expect(lower.job.id).not.toBe(upper.job.id);
+    expect(sameUpperHost.deduplicated).toBe(true);
+    expect(sameUpperHost.job.id).toBe(upper.job.id);
+
+    const yt = first.subscriptions.of('youtube')!;
+    const ytUpper = await yt.add('https://www.YouTube.com/@One');
+    const ytLower = await yt.add('https://www.youtube.com/@one');
+    expect(ytLower.deduplicated).toBe(true);
+    expect(ytLower.job.id).toBe(ytUpper.job.id);
+
+    await first.close();
+    await firstRecords.close();
+
+    feeds.set('/Feed', { status: 404, body: '' });
+    feeds.set('/feed', { status: 404, body: '' });
+    const secondRecords = await openJobRecords(jobsDir, PRODUCT_SOURCES, { log: recordingLog() });
+    const restarted = await open(a, { jobStore: secondRecords.jobs, plugins: plugins() });
+    await restarted.jobs.resume();
+    const settledUpper = await restarted.jobs.whenSettled(upper.job.id);
+    const settledLower = await restarted.jobs.whenSettled(lower.job.id);
+    expect(settledUpper.state).toBe('failed');
+    expect(settledLower.state).toBe('failed');
+    const overview = await restarted.jobs.overview();
+    const failedUrls = overview.failed.filter((entry) => entry.type === 'rss').map((entry) => entry.url).sort();
+    expect(failedUrls).toEqual([feeds.url('/Feed'), feeds.url('/feed')].sort());
+    await restarted.close();
+    await secondRecords.close();
   });
 });

@@ -96,11 +96,11 @@ describe('JsonSubscriptionStore', () => {
     expect((await new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube').list()).map((channel) => channel.id)).toEqual(['UCb']);
   });
 
-  it('reads a subscription saved without documentStatus as published, the same rule as a document without status', async () => {
+  it('rejects a subscription whose settings omit documentStatus', async () => {
     const { documentStatus: _documentStatus, ...withoutStatus } = { intervalMinutes: 30, backfillDays: 30, backfillMaxItems: 10, documentStatus: 'published' };
     const root = await vault({ channels: { version: 3, channels: [{ ...row('UCa'), settings: withoutStatus }] } });
-    expect((await new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube').list())[0]!.settings)
-      .toEqual({ ...withoutStatus, documentStatus: 'published' });
+    await expect(new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube').list())
+      .rejects.toThrow('Invalid YouTube channel settings');
   });
 
   it('rejects records missing any nullable progress/schedule field or holding invalid values', async () => {

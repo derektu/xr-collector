@@ -26,8 +26,10 @@ describe('parseJson3Transcript', () => {
     expect(result).toEqual(['今天 來看市場']);
   });
 
-  it('reports invalid subtitle JSON as capture failure', () => {
-    expect(() => parseJson3Transcript('{')).toThrowError(
+  it.each([
+    '{', '[]', '"text"', 'null', '{"events":{}}', '{"events":[null]}', '{"events":[{"segs":"bad"}]}', '{"events":[{"segs":[{"utf8":123}]}]}',
+  ])('reports invalid subtitle JSON %s as capture failure without throwing TypeError', (input) => {
+    expect(() => parseJson3Transcript(input)).toThrowError(
       expect.objectContaining<Partial<CollectorError>>({ code: 'capture_failed' }),
     );
   });
@@ -145,5 +147,21 @@ describe('YtDlpCapture subtitle track (P-T1)', () => {
       { signal: abort.signal },
     );
     expect(gateSignals).toEqual([abort.signal, abort.signal]);
+  });
+
+  it.each([
+    ['[]'],
+    ['"text"'],
+    ['null'],
+    [JSON.stringify({ subtitles: 'bad' })],
+    [JSON.stringify({ automatic_captions: { en: 'not-an-array' } })],
+    [JSON.stringify({ automatic_captions: { en: [42] } })],
+  ])('reports malformed --dump-single-json payload %s as capture_failed', async (stdout) => {
+    const capture = new YtDlpCapture(new YtDlpRunner({
+      gate: { run: (_priority, request) => request() },
+      run: async () => stdout,
+    }));
+    await expect(capture.capture({ videoId: 'JHo-aiePjoM', canonicalUrl: 'https://www.youtube.com/watch?v=JHo-aiePjoM' }))
+      .rejects.toMatchObject({ code: 'capture_failed' });
   });
 });

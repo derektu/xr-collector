@@ -13,18 +13,12 @@ export function subscriptionsFromJson(spec: SubscriptionFileSpec, value: unknown
   if (value === undefined) return [];
   const { storage } = spec;
   if (!isRecord(value)) throw new InvalidSubscriptionFile(`Invalid ${storage.description} settings`);
-  const stored = value[storage.listKey];
-  const list = Array.isArray(stored) ? stored.map(withDocumentStatus) : null;
-  if (value.version !== storage.version || !list
-    || !list.every((entry) => isSubscriptionRecord(entry, (settings) => spec.isValidSettings(settings)))) {
+  const list = value[storage.listKey];
+  if (value.version !== storage.version || !Array.isArray(list)
+    || !list.every((entry): entry is SubscriptionRecord => isSubscriptionRecord(entry, (settings) => spec.isValidSettings(settings)))) {
     throw new InvalidSubscriptionFile(`Invalid ${storage.description} settings`);
   }
-  return list as SubscriptionRecord[];
-}
-
-function withDocumentStatus(entry: unknown): unknown {
-  if (!isRecord(entry) || !isRecord(entry.settings) || 'documentStatus' in entry.settings) return entry;
-  return { ...entry, settings: { ...entry.settings, documentStatus: 'published' } };
+  return list;
 }
 
 export function removalsFromJson(spec: SubscriptionFileSpec, value: unknown): SubscriptionRemoval[] {
@@ -63,7 +57,7 @@ export function scheduleEnabledFromJson(value: unknown, description: string): bo
   return value.enabled;
 }
 
-function isSubscriptionRecord(value: unknown, isValidSettings: (value: unknown) => boolean): boolean {
+function isSubscriptionRecord(value: unknown, isValidSettings: (value: unknown) => boolean): value is SubscriptionRecord {
   if (!isRecord(value)) return false;
   return typeof value.id === 'string'
     && typeof value.title === 'string'

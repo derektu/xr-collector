@@ -175,8 +175,13 @@ describe('activity and job routes (A-T8, A-T10)', () => {
     const summary = (await app.inject({ method: 'GET', url: '/api/jobs/summary?since=2000-01-01T00:00:00Z', headers })).json();
     expect(summary.summary).toMatchObject({ active: 0, completed: 1, failed: 0 });
 
-    for (const query of ['severity=fatal', 'severity=', 'eventType=Bad-Type', 'since=2026-10-15', 'until=yesterday', 'limit=0', 'limit=101', 'unknown=1', 'cursor=garbage', `jobId=${'x'.repeat(201)}`, 'severity=info&severity=error']) {
+    for (const query of ['severity=fatal', 'severity=', 'eventType=Bad-Type', 'since=2026-10-15', 'until=yesterday', 'limit=0', 'limit=101', 'unknown=1', '=1', '=1&bogus=2', 'cursor=garbage', `jobId=${'x'.repeat(201)}`, 'severity=info&severity=error']) {
       const response = await app.inject({ method: 'GET', url: `/api/activity?${query}`, headers });
+      expect(response.statusCode, query).toBe(400);
+      expect(response.json().error.code).toBe('invalid_request');
+    }
+    for (const query of ['=1', '=1&bogus=2']) {
+      const response = await app.inject({ method: 'GET', url: `/api/activity/groups/any?${query}`, headers });
       expect(response.statusCode, query).toBe(400);
       expect(response.json().error.code).toBe('invalid_request');
     }

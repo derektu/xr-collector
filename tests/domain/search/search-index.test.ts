@@ -63,4 +63,25 @@ describe('SearchIndex with malformed SQLite rows', () => {
     expect(() => index.search({ query: '森林觀測' }, [])).toThrow(/status.*bogus/u);
     expect(() => index.search({ query: 'forest' }, [])).toThrow(/status.*bogus/u);
   });
+
+  it.each([
+    ['broken JSON', '{'],
+    ['missing required fields', JSON.stringify({ id: 'youtube:aaaaaaaaaa1' })],
+  ])('rejects corrupt metadata JSON (%s) when returning search hits', async (_label, broken) => {
+    const root = await mkdtemp(path.join(tmpdir(), 'xr-search-index-'));
+    cleanup.push(() => rm(root, { recursive: true, force: true }));
+    const file = path.join(root, 'search.sqlite');
+    const index = SearchIndex.open(file, simpleLexicon);
+    cleanup.push(() => index.close());
+    index.insert([sampleDocument('aaaaaaaaaa1')]);
+
+    const raw = new DatabaseSync(file);
+    try {
+      raw.prepare('update docs set metadata = ? where id = ?').run(broken, 'youtube:aaaaaaaaaa1');
+    } finally {
+      raw.close();
+    }
+
+    expect(() => index.search({ query: 'forest' }, [])).toThrow(/Invalid document metadata/u);
+  });
 });
