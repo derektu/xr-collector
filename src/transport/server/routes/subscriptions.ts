@@ -60,15 +60,15 @@ export function registerSubscriptionRoutes(app: FastifyInstance, options: Subscr
     return { type, input, ...collectionOf(type) };
   };
 
-  serve(app, API_ROUTES.previewSubscription, async (request: FastifyRequest<{ Body: { url?: unknown } }>) => {
+  serve(app, API_ROUTES.previewSubscription, async (request: FastifyRequest<{ Body: { url?: unknown } | undefined }>) => {
     const { collection, input } = subscriptionAddress(request.body?.url);
     network.requireOnline();
     return { preview: await network.confirmingNetwork(() => collection.preview(input, closing)) };
   });
 
-  serve(app, API_ROUTES.subscribe, async (request: FastifyRequest<{ Body: { url?: unknown; settings?: unknown } }>) => {
+  serve(app, API_ROUTES.subscribe, async (request: FastifyRequest<{ Body: { url?: unknown; settings?: unknown } | undefined }>) => {
     const { collection, subscription, input } = subscriptionAddress(request.body?.url);
-    const settings = request.body.settings === undefined ? {} : subscription.parseSettingsPatch(request.body.settings, { allowEmpty: true });
+    const settings = request.body?.settings === undefined ? {} : subscription.parseSettingsPatch(request.body.settings, { allowEmpty: true });
     network.requireOnline();
     return await collection.add(input, settings);
   });
@@ -143,7 +143,7 @@ export function registerSubscriptionRoutes(app: FastifyInstance, options: Subscr
     return preview ? network.confirmingNetwork(() => preview(type, ref, closing)) : null;
   };
 
-  serve(app, API_ROUTES.recognizeUrl, async (request: FastifyRequest<{ Body: { url?: unknown; intent?: unknown } }>) => {
+  serve(app, API_ROUTES.recognizeUrl, async (request: FastifyRequest<{ Body: { url?: unknown; intent?: unknown } | undefined }>) => {
     const url = requiredUrl(request.body?.url, '請貼上要加入的網址。');
     const intent = requestedIntent(request.body?.intent);
     network.requireOnline();

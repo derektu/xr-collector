@@ -19,10 +19,11 @@ export function startUpdateCheckScheduler(options: UpdateCheckSchedulerOptions):
   let running: Promise<unknown> | null = null;
   let cancelTimer: (() => void) | null = null;
 
+  const isStopped = () => stopped;
   const attempt = async (): Promise<boolean> => {
-    if (stopped || !options.available() || running) return false;
+    if (isStopped() || !options.available() || running) return false;
     running = options.check();
-    try { await running; } finally { running = null; if (!stopped) arm(CHECK_INTERVAL_MS); }
+    try { await running; } finally { running = null; if (!isStopped()) arm(CHECK_INTERVAL_MS); }
     return true;
   };
   const arm = (delay: number, startup = false) => {

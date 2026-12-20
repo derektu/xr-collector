@@ -2,9 +2,9 @@ import { useRef, useState, type FormEvent } from 'react';
 import { errorText } from '../../../shared/lib/errors.js';
 import { DOCUMENT_STATUS_OPTIONS, settingsErrors } from '../../../shared/sources/collection-settings.js';
 import type { DocumentStatus } from '../../../shared/documents/document-types.js';
-import { lastDocumentStatus, rememberDocumentStatus, settingsFor, subscriptionSettingsFor, subscribeWaitsForSettings, type ChosenSettings } from './add-content.js';
+import { lastDocumentStatus, parseSubscriptionSettings, rememberDocumentStatus, settingsFor, subscriptionSettingsFor, subscribeWaitsForSettings, type ChosenSettings } from './add-content.js';
 import type { RecognitionAction, SourceSettingField, SourceTypeInfo, SubscriptionUrlRecognition, UrlRecognition } from '../../../shared/sources/source-info-types.js';
-import type { SubscriptionSettings } from '../../../shared/subscriptions/subscription-types.js';
+import type { SettingsDraft } from '../sources/settings-form.js';
 import { addAlternative, addDialogTitles, addMismatch, addPlaceholder, isUnsupportedUrl, recognitionIntent, UNSUPPORTED_URL, type AddAlternative, type AddMode } from './add-menu.js';
 import { api } from '../api/api-client.js';
 import { CollectionSettingsFields } from '../sources/CollectionSettingsFields.js';
@@ -45,7 +45,9 @@ export function AddContent({ mode: initialMode, sourceTypes, onClose, onDone, on
     setBusy(true);
     setFailure(null);
     try {
-      const settings = settingsFor(chosen, found);
+      const settings = found.status === 'ready' && found.capability === 'subscription'
+        ? parseSubscriptionSettings(declarations, found, subscriptionSettingsFor(chosen, found))
+        : null;
       if (action.id === 'subscribe' && settings) rememberDocumentStatus('subscribe', settings.documentStatus);
       if (action.id === 'collect') rememberDocumentStatus('collect', collectStatus);
       const extra = action.id === 'subscribe' && settings ? { settings } : action.id === 'collect' ? { status: collectStatus } : {};
@@ -98,7 +100,7 @@ export function AddContent({ mode: initialMode, sourceTypes, onClose, onDone, on
       {unsupported ? <p className="add-problem" role="alert" data-testid="add-unsupported">{UNSUPPORTED_URL}</p> : null}
       {found && !mismatch && !unsupported ? <RecognitionCard recognition={found} fields={fields} chosen={chosen} collectStatus={collectStatus} disabled={busy}
         alternative={alternative} onSwitch={switchMode}
-        onSettings={(recognition, patch) => setChosen({ recognition, settings: { ...subscriptionSettingsFor(chosen, recognition), ...patch } as SubscriptionSettings })}
+        onSettings={(recognition, patch) => setChosen({ recognition, settings: { ...subscriptionSettingsFor(chosen, recognition), ...patch } })}
         onCollectStatus={setCollectStatus} onOpenSource={onOpenSource} /> : null}
       {failure ? <p className="add-problem" role="alert">{failure}</p> : null}
 
@@ -118,7 +120,7 @@ function RecognitionCard({ recognition, fields, chosen, collectStatus, disabled,
   chosen: ChosenSettings | null;
   collectStatus: DocumentStatus;
   disabled: boolean;
-  onSettings: (recognition: SubscriptionUrlRecognition, patch: Partial<SubscriptionSettings>) => void;
+  onSettings: (recognition: SubscriptionUrlRecognition, patch: SettingsDraft) => void;
   onCollectStatus: (status: DocumentStatus) => void;
   onOpenSource: (type: string, id: string) => void;
 }) {
@@ -168,14 +170,17 @@ function RecognitionCard({ recognition, fields, chosen, collectStatus, disabled,
   }
   const subscription = recognition.subscription;
   const settings = subscriptionSettingsFor(chosen, recognition);
+  const validSettings = !subscription && settingsErrors(fields, settings).length === 0
+    ? parseSubscriptionSettings(declarations, recognition, settings)
+    : null;
   return <div className="recognition-card" data-testid="recognition-card">
     <span className="avatar" aria-hidden="true">{initials(target.title ?? '')}</span>
     <div className="card-main">
       <p className="card-kind"><SourceIcon name={declaration?.icon ?? 'file'} size={14} />{recognition.kindLabel}</p>
       <p className="card-title">{target.title}{subscription ? <span className={`status-chip ${subscription.enabled ? 'tracking' : 'paused'}`}>{subscription.enabled ? '已訂閱' : '已暫停'}</span> : null}</p>
       {!subscription ? <>
-        {settingsErrors(fields, settings).length === 0
-          ? <p data-testid="subscribe-summary">{subscribeSummary(declarations, settings, recognition.autoCollection, recognition.sourceType)}</p> : null}
+        {validSettings
+          ? <p data-testid="subscribe-summary">{subscribeSummary(declarations, validSettings, recognition.autoCollection, recognition.sourceType)}</p> : null}
         <div className="card-settings">
           <CollectionSettingsFields idPrefix="add-settings" type={recognition.sourceType} fields={fields} value={settings}
             onChange={(patch) => onSettings(recognition, patch)} disabled={disabled} />

@@ -137,11 +137,16 @@ export async function openExtensionConnection(options: ExtensionConnectionOption
 
 function newKey(): ExtensionKey { return `${KEY_PREFIX}${randomBytes(32).toString('hex')}`; }
 
+function parseExtensionKey(value: unknown): ExtensionKey | null {
+  if (typeof value !== 'string' || !KEY_PATTERN.test(value)) return null;
+  return `${KEY_PREFIX}${value.slice(KEY_PREFIX.length)}`;
+}
+
 function parseSettings(value: unknown): SavedExtensionSettings | null {
   if (!isRecord(value)) return null;
-  const token = value.token;
-  if (value.schemaVersion !== 1 || typeof token !== 'string' || !KEY_PATTERN.test(token)) return null;
-  return { schemaVersion: 1, token: token as ExtensionKey };
+  const token = parseExtensionKey(value.token);
+  if (value.schemaVersion !== 1 || !token) return null;
+  return { schemaVersion: 1, token };
 }
 
 async function copyPackage(from: string, to: string): Promise<void> {

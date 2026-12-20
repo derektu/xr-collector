@@ -4,7 +4,6 @@ import { settingsErrors } from '../../../shared/sources/collection-settings.js';
 import type {
   CollectionSchedule,
   SubscriptionDetail as Detail,
-  SubscriptionSettings,
 } from '../../../shared/subscriptions/subscription-types.js';
 import type { SourceTypeInfo } from '../../../shared/sources/source-info-types.js';
 import { api } from '../api/api-client.js';
@@ -27,7 +26,7 @@ import {
 } from './source-presentation.js';
 import { subscriptionStatusData, subscriptionStatusText, subscriptionStatusTone } from './subscription-presentation.js';
 import { useSourceDeclarations } from './source-declarations.js';
-import { editSettingsForm, openSettingsForm, takeUnsent, type SettingsForm } from './settings-form.js';
+import { editSettingsForm, openSettingsForm, takeUnsent, type SettingsDraft, type SettingsForm } from './settings-form.js';
 
 type State = { kind: 'loading' } | { kind: 'ready'; detail: Detail } | { kind: 'missing' } | { kind: 'error'; message: string };
 
@@ -94,7 +93,7 @@ export function SourceDetail({ type, id, sourceTypes, schedule, onBack, onOpenDo
   const settingsForm = form ?? openSettingsForm(source.id, source.settings);
   const typedKeys = fields.filter((field) => field.input === 'number').map((field) => field.key);
 
-  function editSettings(patch: Partial<SubscriptionSettings>): void {
+  function editSettings(patch: SettingsDraft): void {
     const next = editSettingsForm(settingsForm, patch);
     setForm(next);
     const typed = Object.keys(patch).some((key) => typedKeys.includes(key));
@@ -104,8 +103,11 @@ export function SourceDetail({ type, id, sourceTypes, schedule, onBack, onOpenDo
 
   function commitSettings(current: SettingsForm = settingsForm): void {
     if (settingsErrors(fields, current.shown).length > 0) return;
-    const { form: sent, patch } = takeUnsent(current);
-    if (Object.keys(patch).length === 0) return;
+    const { form: sent, patch: draft } = takeUnsent(current);
+    if (Object.keys(draft).length === 0) return;
+    const declaration = declarations.subscription(source.type);
+    if (!declaration) return;
+    const patch = declaration.parseSettingsPatch(draft, { allowEmpty: true });
     setForm(sent);
     setSaving({ kind: 'saving' });
     const send = async () => {

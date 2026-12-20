@@ -6,11 +6,32 @@ import { updateMessageTone } from './update-presentation.js';
 
 function downloadTarget(status: DeviceUpdateStatus | null): { offer: UpdateOffer; newer: boolean } | null {
   if (!status?.installerAvailable) return null;
-  if (status.phase === 'available') return { offer: status.offer, newer: false };
-  if (status.phase === 'ready' && status.offer && status.offer.version !== status.ready.version) return { offer: status.offer, newer: true };
-  if (status.phase === 'error' && status.offer) return { offer: status.offer, newer: false };
-  return null;
+  switch (status.phase) {
+    case 'available':
+      return { offer: status.offer, newer: false };
+    case 'ready':
+      return status.offer && status.offer.version !== status.ready.version ? { offer: status.offer, newer: true } : null;
+    case 'error':
+      return status.offer ? { offer: status.offer, newer: false } : null;
+    case 'idle':
+    case 'up_to_date':
+    case 'checking':
+    case 'downloading':
+    case 'installing':
+      return null;
+  }
 }
+
+const CHECK_BUTTON_LABEL: Readonly<Record<DeviceUpdateStatus['phase'], string | null>> = {
+  idle: '檢查更新',
+  up_to_date: '檢查更新',
+  ready: '檢查更新',
+  error: '重新檢查',
+  checking: null,
+  available: null,
+  downloading: null,
+  installing: null,
+};
 
 export function SoftwareUpdate({ status, onStatus }: { status: DeviceUpdateStatus | null; onStatus: (status: DeviceUpdateStatus) => void }) {
   const [busy, setBusy] = useState(false);
@@ -25,6 +46,7 @@ export function SoftwareUpdate({ status, onStatus }: { status: DeviceUpdateStatu
   const applyReady = status?.installerAvailable && status.phase === 'ready' ? status.ready : null;
   const progress = status?.phase === 'downloading' && status.progress.total > 0 ? status.progress : null;
   const attemptProblem = status?.lastAttempt?.outcome === 'incomplete' ? status.lastAttempt : null;
+  const checkLabel = status ? CHECK_BUTTON_LABEL[status.phase] : null;
   return <div className="software-update" id="software-update" data-testid="software-update">
     <div className="software-update-line">
       <span className={`update-state ${status ? updateMessageTone(status) : 'plain'}`} data-testid="update-message" data-phase={status?.phase}>{status?.message ?? '正在讀取更新狀態…'}</span>
@@ -36,8 +58,8 @@ export function SoftwareUpdate({ status, onStatus }: { status: DeviceUpdateStatu
           onClick={() => void action(() => api.cancelUpdate())}>取消下載</button> : null}
         {applyReady ? <button type="button" className="button primary" data-testid="update-apply" disabled={busy}
           onClick={() => void action(() => api.applyUpdate(applyReady.version))}>重新啟動以安裝</button> : null}
-        {status && (status.phase === 'idle' || status.phase === 'up_to_date' || status.phase === 'error' || status.phase === 'ready') ? <button type="button" className="button" data-testid="update-check"
-          disabled={busy} onClick={() => void action(() => api.checkForUpdate())}>{status.phase === 'error' ? '重新檢查' : '檢查更新'}</button> : null}
+        {checkLabel ? <button type="button" className="button" data-testid="update-check"
+          disabled={busy} onClick={() => void action(() => api.checkForUpdate())}>{checkLabel}</button> : null}
       </div>
     </div>
     {progress ? <progress max={progress.total} value={progress.transferred} aria-label="更新下載進度" /> : null}

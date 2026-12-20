@@ -1,5 +1,6 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import { errorMessage } from '../../shared/lib/errors.js';
+import { isRecord } from '../../shared/lib/records.js';
 import { SearchIndex } from './search-index.js';
 import { loadSearchLexicon } from './search-lexicon.js';
 
@@ -14,9 +15,16 @@ export type SearchWorkerRequest = { [M in SearchMethod]: { id: number; method: M
 export type SearchWorkerReply = { id: number; value: unknown } | { id: number; error: string };
 export type SearchWorkerStart = { ready: true } | { ready: false; error: string };
 
+function parseWorkerData(value: unknown): SearchWorkerData {
+  if (!isRecord(value) || typeof value.databasePath !== 'string' || typeof value.lexiconPath !== 'string') {
+    throw new Error('The search worker requires databasePath and lexiconPath in workerData.');
+  }
+  return { databasePath: value.databasePath, lexiconPath: value.lexiconPath };
+}
+
 if (!parentPort) throw new Error('The search worker must run in a worker thread with a parentPort.');
 const port = parentPort;
-const { databasePath, lexiconPath } = workerData as SearchWorkerData;
+const { databasePath, lexiconPath } = parseWorkerData(workerData);
 const index = await openIndex();
 
 if (index) {

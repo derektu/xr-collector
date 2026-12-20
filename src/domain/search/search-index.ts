@@ -187,8 +187,16 @@ export class SearchIndex {
   }
 
   private insertRow(document: SavedDocument, order: number): void {
-    const fields = [document.title, document.publisher?.name ?? '', document.bodyMarkdown].map(normalizeSearchText) as [string, string, string];
-    const words = fields.map((field) => this.wordTokens(field).join(' ')) as [string, string, string];
+    const fields: [string, string, string] = [
+      normalizeSearchText(document.title),
+      normalizeSearchText(document.publisher?.name ?? ''),
+      normalizeSearchText(document.bodyMarkdown),
+    ];
+    const words: [string, string, string] = [
+      this.wordTokens(fields[0]).join(' '),
+      this.wordTokens(fields[1]).join(' '),
+      this.wordTokens(fields[2]).join(' '),
+    ];
     const terms = [...typoCandidateTerms(words)];
     const inserted = requireSqlRow(
       this.statements.insertDoc.get(

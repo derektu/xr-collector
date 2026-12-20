@@ -41,7 +41,7 @@ type Saving = { kind: 'idle' } | { kind: 'running'; button: SaveButton } | { kin
 
 export function Reader({ id, initial, backLabel, guard, leaving, onBack, onTrashed, onOpenSource, onLeft, onCreated }: {
   id: string | null;
-  initial?: SavedDocument;
+  initial: SavedDocument | null;
   backLabel: string;
   guard: LeaveGuard;
   leaving: boolean;
@@ -60,7 +60,7 @@ export function Reader({ id, initial, backLabel, guard, leaving, onBack, onTrash
   const [restoring, setRestoring] = useState<{ kind: 'idle' } | { kind: 'running' } | { kind: 'failed'; message: string }>({ kind: 'idle' });
   const [recollect, setRecollect] = useState<Recollect>({ kind: 'idle' });
   const [statusChange, setStatusChange] = useState<StatusChange>({ kind: 'idle' });
-  const [base, setBase] = useState<SavedDocument | null>(initial ?? null);
+  const [base, setBase] = useState<SavedDocument | null>(initial);
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState<Saving>({ kind: 'idle' });
   const editor = useRef<MarkdownEditor | null>(null);

@@ -107,6 +107,12 @@ function changeKey(change: Change): string {
     case 'subscription': return `subscription:${change.type}:${change.id}`;
     case 'pacing': return `pacing:${change.group}`;
     case 'vault': return `vault:${change.scope}`;
-    default: return change.kind;
+    case 'activity':
+    case 'connectivity':
+    case 'notifications':
+    case 'schedule':
+    case 'search':
+    case 'update':
+      return change.kind;
   }
 }

@@ -79,12 +79,14 @@ export function startedEvent(role: JobRole | null, parentId: string | null, firs
 
 export function settledEvent({ job, role, words, state, result, error, detail }: SettledJob): JobEventEntry {
   const progress = job.progress ?? { total: 0, done: 0, created: 0, existing: 0, failed: 0, skipped: 0 };
+  const checkResult: 'empty' | 'network_error' | 'other' = state === 'failed' && error?.code === 'network_error'
+    ? 'network_error'
+    : state === 'completed' && result.outcome !== 'skipped'
+      && progress.created === 0 && progress.failed === 0 && progress.skipped === 0
+      ? 'empty' : 'other';
   const check = role === 'check' && job.scope ? {
     trigger: job.scope.trigger,
-    result: (state === 'failed' && error?.code === 'network_error' ? 'network_error'
-      : state === 'completed' && result.outcome !== 'skipped'
-        && progress.created === 0 && progress.failed === 0 && progress.skipped === 0
-        ? 'empty' : 'other') as 'empty' | 'network_error' | 'other',
+    result: checkResult,
     created: progress.created, existing: progress.existing, failed: progress.failed, skipped: progress.skipped,
   } : undefined;
   if (state === 'failed') {

@@ -102,7 +102,7 @@ export class CollectionScheduler {
   }
 
   async updateSchedule(input: UpdateSchedule): Promise<CollectionSchedule> {
-    if (typeof input?.enabled !== 'boolean') {
+    if (typeof input.enabled !== 'boolean') {
       throw new CollectorError('invalid_request', '自動檢查開關必須是 true 或 false。');
     }
     const current = await this.ensureLoaded();
@@ -120,7 +120,7 @@ export class CollectionScheduler {
   async runNow(): Promise<JobSubmission[]> {
     if (this.suspended) throw new CollectorError('vault_busy', '正在進行知識庫操作，請稍後再檢查。');
     const lists = await Promise.all(this.runners.map((runner) => runner.list()));
-    const runners = this.runners.filter((_runner, index) => lists[index]!.some((subscription) => subscription.enabled));
+    const runners = this.runners.filter((_runner, index) => (lists[index] ?? []).some((subscription) => subscription.enabled));
     if (runners.length === 0) throw new CollectorError('invalid_request', '沒有可檢查的訂閱。');
     const submissions: JobSubmission[] = [];
     for (const runner of runners) submissions.push(...await runner.startRun({ trigger: 'manual' }));

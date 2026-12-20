@@ -39,12 +39,13 @@ const parser = new XMLParser({
 });
 
 export function parseFeed(xml: string, feedUrl: string): Feed {
-  let document: XmlNode;
+  let parsed: unknown;
   try {
-    document = parser.parse(xml) as XmlNode;
+    parsed = parser.parse(xml);
   } catch (error) {
     throw new CollectorError('feed_invalid', '這個網址的 feed 格式無法讀取。', { cause: error });
   }
+  const document = node(parsed) ?? {};
   const rss = node(document.rss);
   const rdf = node(document['rdf:RDF']);
   const atom = node(document.feed);

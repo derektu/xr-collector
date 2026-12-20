@@ -51,6 +51,10 @@ export class AppTray {
 
   get reading(): boolean { return this.pending !== null; }
 
+  private isStopped(): boolean { return this.stopped; }
+
+  private needsAgain(): boolean { return this.again; }
+
   refresh(): Promise<void> {
     if (this.pending) { this.again = true; return this.pending; }
     this.pending = (async () => {
@@ -58,14 +62,14 @@ export class AppTray {
         do {
           const wait = this.lastRead + READ_GAP_MS - Date.now();
           if (wait > 0) await new Promise<void>((resolve) => { systemTimers.after(wait, resolve); });
-          if (this.stopped) return;
+          if (this.isStopped()) return;
           this.again = false;
           this.lastRead = Date.now();
           const state = await this.read();
-          if (this.stopped) return;
+          if (this.isStopped()) return;
           this.state = state;
           this.show(trayModel(state));
-        } while (this.again);
+        } while (this.needsAgain());
       } finally {
         this.pending = null;
       }

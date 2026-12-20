@@ -1,3 +1,5 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import reactHooks from 'eslint-plugin-react-hooks';
 import tseslint from 'typescript-eslint';
 import { commentPolicy } from './tooling/eslint/comment-policy.js';
@@ -9,6 +11,25 @@ import { noRawObjectGuard } from './tooling/eslint/no-raw-object-guard.js';
 import { noElapsedTimeAssertions, noStringTimers, noTestTicks } from './tooling/eslint/no-test-time-bets.js';
 import { noTimers } from './tooling/eslint/no-timers.js';
 
+const REPO_ROOT = path.dirname(fileURLToPath(import.meta.url));
+const NODE_TYPE_AWARE_FILES = [
+  'src/shared/**/*.ts',
+  'src/domain/**/*.ts',
+  'src/app/**/*.ts',
+  'src/transport/server/**/*.ts',
+  'src/desktop/**/*.{ts,cts}',
+];
+const WEB_TYPE_AWARE_FILES = [
+  'src/transport/web/**/*.{ts,tsx}',
+  'src/transport/extension/**/*.ts',
+];
+const TYPE_AWARE_RULES = {
+  '@typescript-eslint/switch-exhaustiveness-check': 'error',
+  '@typescript-eslint/no-unnecessary-condition': 'error',
+  '@typescript-eslint/no-unsafe-type-assertion': 'error',
+  '@typescript-eslint/no-unnecessary-type-assertion': 'error',
+  '@typescript-eslint/no-non-null-assertion': 'error',
+} as const;
 const ANY_MESSAGE =
   '`any` turns type checking off. Use `unknown` and narrow it with a type guard, or write the actual type. See docs/code-guidelines.md, section 型別.';
 
@@ -102,6 +123,30 @@ export default [
       'no-restricted-globals': ['error', { name: 'console', message: CONSOLE_MESSAGE }],
       'no-restricted-properties': ['error', ...CONSOLE_PROPERTIES],
     },
+  },
+  {
+    files: NODE_TYPE_AWARE_FILES,
+    languageOptions: {
+      parser: tseslint.parser,
+      parserOptions: {
+        project: './tsconfig.node.json',
+        tsconfigRootDir: REPO_ROOT,
+      },
+    },
+    plugins: { '@typescript-eslint': tseslint.plugin },
+    rules: TYPE_AWARE_RULES,
+  },
+  {
+    files: WEB_TYPE_AWARE_FILES,
+    languageOptions: {
+      parser: tseslint.parser,
+      parserOptions: {
+        project: './tsconfig.web.json',
+        tsconfigRootDir: REPO_ROOT,
+      },
+    },
+    plugins: { '@typescript-eslint': tseslint.plugin },
+    rules: TYPE_AWARE_RULES,
   },
   {
     files: UI_INFRA_FILES,

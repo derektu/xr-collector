@@ -1,5 +1,5 @@
 import { Converter, Locale, Trie } from 'opencc-js';
-import type { DictGroup, DictLike } from 'opencc-js';
+import type { DictGroup } from 'opencc-js';
 
 interface Unit { text: string; rawStart: number; rawEnd: number }
 
@@ -78,10 +78,12 @@ function applyOpenCcConfig(units: Unit[], name: 's2t' | 't2tw'): Unit[] {
 function buildOpenCcStages(name: 's2t' | 't2tw'): Trie[] {
   const config = Locale.configs[name];
   if (!config) throw new Error(`OpenCC configuration ${name} is unavailable.`);
-  const normalizationChain = (config as typeof config & { normalizationChain?: readonly DictGroup[] }).normalizationChain ?? [];
+  const normalizationChain: readonly DictGroup[] = 'normalizationChain' in config && Array.isArray(config.normalizationChain)
+    ? config.normalizationChain
+    : [];
   return [...normalizationChain, ...config.conversionChain].map((group) => {
     const trie = new Trie();
-    trie.loadDictGroup(group as readonly DictLike[]);
+    trie.loadDictGroup(group);
     return trie;
   });
 }

@@ -70,7 +70,7 @@ export function DocumentEditor({ markdown, editor, onEdited }: {
 
   return <div className="reader-sheet">
     <div className="editor-toolbar" role="toolbar" aria-label="內文格式" data-testid="editor-toolbar">
-      {TOOLBAR.map((group, index) => <span key={group[0]!.action} className="toolbar-group">
+      {TOOLBAR.map((group, index) => <span key={group[0]?.action ?? index} className="toolbar-group">
         {index > 0 ? <span className="toolbar-separator" aria-hidden="true" /> : null}
         {group.map((button) => {
           const on = pressed(active, button.action);

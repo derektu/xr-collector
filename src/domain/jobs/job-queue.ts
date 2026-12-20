@@ -34,9 +34,11 @@ export class JobQueue {
 
   nextCapture(ready: (id: string) => boolean): string | undefined {
     for (let position = 0; position < this.laneOrder.length; position += 1) {
-      const lane = this.laneOrder[position]!;
-      const queue = this.lanes.get(lane)!;
-      if (!ready(queue[0]!)) continue;
+      const lane = this.laneOrder[position];
+      if (lane === undefined) continue;
+      const queue = this.lanes.get(lane);
+      const first = queue?.[0];
+      if (!queue || first === undefined || !ready(first)) continue;
       this.laneOrder.splice(position, 1);
       const id = queue.shift();
       if (queue.length > 0) this.laneOrder.push(lane);

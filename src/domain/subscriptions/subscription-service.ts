@@ -10,6 +10,7 @@ import type {
   SubscriptionTarget,
   UrlCollectionDefinition,
 } from '../../shared/sources/source-contract.js';
+import { applySettingsPatch } from '../../shared/sources/collection-settings.js';
 import type { SourceRegistry } from '../../shared/sources/source-registry.js';
 import type {
   ItemFailureEntry,
@@ -142,7 +143,7 @@ export class SubscriptionService {
 
   async add(inputUrl: string, settings: Partial<SubscriptionSettings> = {}): Promise<JobSubmission> {
     this.subscription.parseSettingsPatch(settings, { allowEmpty: true });
-    return this.coordinator.submitAdd(inputUrl, { ...this.subscription.defaults, ...settings } as SubscriptionSettings);
+    return this.coordinator.submitAdd(inputUrl, applySettingsPatch(this.subscription.defaults, settings));
   }
 
   async updateSettings(id: string, patch: Partial<SubscriptionSettings>): Promise<SubscriptionBase> {
@@ -150,7 +151,7 @@ export class SubscriptionService {
     const now = this.now();
     const [record] = await this.store.updateWith((records) => {
       const current = records.find((candidate) => candidate.id === id);
-      return new Map(current ? [[id, settingsPatch(current, { ...current.settings, ...patch } as SubscriptionSettings, now)]] : []);
+      return new Map(current ? [[id, settingsPatch(current, applySettingsPatch(current.settings, patch), now)]] : []);
     });
     if (!record) throw subscriptionNotFound(this.options.sources, this.type);
     this.options.recordEvent({

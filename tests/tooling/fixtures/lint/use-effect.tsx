@@ -5,5 +5,5 @@ export function Title({ text }: { text: string }) {
   useLayoutEffect(() => undefined, []);
   React.useEffect(() => undefined, []);
   React.useLayoutEffect(() => undefined, []);
-  return <h1>{text}</h1>;
+  return text;
 }

@@ -8,7 +8,7 @@ const HTTP_PROTOCOLS = ['http:', 'https:'];
 export const FEED_TYPES: ReadonlySet<string> = new Set(['application/rss+xml', 'application/atom+xml', 'application/rdf+xml', 'application/xml', 'text/xml']);
 
 export function findFeedLinks(html: string, pageUrl: string): string[] {
-  const tree = unified().use(rehypeParse).parse(html) as Root;
+  const tree = unified().use(rehypeParse).parse(html);
   const links: Element[] = [];
   let base = pageUrl;
   const visit = (node: Root | Element) => {
@@ -26,7 +26,7 @@ export function findFeedLinks(html: string, pageUrl: string): string[] {
   for (const link of links) {
     const rel = link.properties.rel;
     const rels = (Array.isArray(rel) ? rel : [rel]).map((value) => String(value).toLowerCase());
-    const type = String(link.properties.type ?? '').toLowerCase().split(';')[0]!.trim();
+    const type = (String(link.properties.type ?? '').toLowerCase().split(';')[0] ?? '').trim();
     if (!rels.includes('alternate') || !FEED_TYPES.has(type)) continue;
     const href = resolveUrl(link.properties.href, base, HTTP_PROTOCOLS);
     if (href && !found.includes(href)) found.push(href);

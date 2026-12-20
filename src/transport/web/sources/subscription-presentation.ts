@@ -25,8 +25,8 @@ export function itemCount(declarations: SourceDeclarations, type: string | null 
   return `${count}${item ? ` ${item.measureWord}${item.noun}` : ''}`;
 }
 
-export function backfillPhrase(declarations: SourceDeclarations, settings: Partial<SubscriptionSettings>, type: string | null | undefined): string {
-  return subscriptionOf(declarations, type)?.describeSettings(settings as SubscriptionSettings) ?? '';
+export function backfillPhrase(declarations: SourceDeclarations, settings: SubscriptionSettings, type: string | null | undefined): string {
+  return subscriptionOf(declarations, type)?.describeSettings(settings) ?? '';
 }
 
 export type SubscribePlan = { autoCheck: true; intervalMinutes: number } | { autoCheck: false };
@@ -107,7 +107,13 @@ export function subscriptionStatus(status: SubscriptionCheckStatus, now: Date = 
     case 'scheduled': return { state: 'scheduled', next: upcomingTime(status.nextCheckAt, now) };
     case 'failing': return { state: 'failing', streak: status.failures, retryAt: status.nextCheckAt ? upcomingTime(status.nextCheckAt, now) : null };
     case 'auto_paused': return { state: 'auto_paused', streak: status.failures };
-    default: return { state: status.state };
+    case 'queued':
+    case 'adding':
+    case 'checking':
+    case 'paused':
+    case 'auto_check_off':
+    case 'login_required':
+      return { state: status.state };
   }
 }
 
@@ -146,7 +152,7 @@ export function subscriptionStatusTone(status: SubscriptionCheckStatus): 'queued
     case 'retrying': return 'retrying';
     case 'scheduled': return 'tracking';
     case 'failing': case 'auto_paused': case 'login_required': return 'error';
-    default: return 'paused';
+    case 'paused': case 'auto_check_off': return 'paused';
   }
 }
 

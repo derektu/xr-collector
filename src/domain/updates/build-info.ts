@@ -36,7 +36,8 @@ export function validateBuildInfo(
   const fail = (): never => { throw new Error('Build information does not describe a valid application artifact.'); };
   if (!isRecord(value)) return fail();
   const info = value;
-  if (info.schemaVersion !== 1 || !['development', 'packaged'].includes(String(info.kind))
+  const kind = info.kind === 'development' || info.kind === 'packaged' ? info.kind : null;
+  if (info.schemaVersion !== 1 || !kind
     || typeof info.version !== 'string' || !/^\d+\.\d+\.\d+(?:-[\da-z.-]+)?(?:\+[\da-z.-]+)?$/iu.test(info.version)
     || typeof info.builtAt !== 'string' || !Number.isFinite(Date.parse(info.builtAt))
     || new Date(info.builtAt).toISOString() !== info.builtAt
@@ -45,14 +46,14 @@ export function validateBuildInfo(
     || typeof info.target !== 'string' || !/^[a-z\d]+-[a-z\d]+$/u.test(info.target)
     || (info.sourceDirty !== null && typeof info.sourceDirty !== 'boolean')
     || (info.commit === null) !== (info.sourceDirty === null)) return fail();
-  if (options.requirePackaged && info.kind !== 'packaged') return fail();
-  if (info.kind === 'packaged') {
+  if (options.requirePackaged && kind !== 'packaged') return fail();
+  if (kind === 'packaged') {
     const target = `${options.platform ?? process.platform}-${options.arch ?? process.arch}`;
-    if (!['darwin-arm64', 'win32-x64'].includes(String(info.target)) || info.target !== target
+    if (!['darwin-arm64', 'win32-x64'].includes(info.target) || info.target !== target
       || info.commit === null || info.sourceDirty !== false) return fail();
   }
-  return Object.freeze({
-    schemaVersion: 1, kind: info.kind, version: info.version, builtAt: info.builtAt,
+  return Object.freeze<BuildInfo>({
+    schemaVersion: 1, kind, version: info.version, builtAt: info.builtAt,
     commit: info.commit, buildId: info.buildId, target: info.target, sourceDirty: info.sourceDirty,
-  }) as BuildInfo;
+  });
 }

@@ -37,14 +37,14 @@ function pausedItself(record: SubscriptionRecord): boolean {
   return !record.enabled && record.autoPausedAt !== null;
 }
 
-function personValue<K extends keyof SubscriptionRecord>(record: SubscriptionRecord, field: K): SubscriptionRecord[K] {
-  return (field === 'enabled' ? record.enabled || pausedItself(record) : record[field]) as SubscriptionRecord[K];
+function personEnabled(record: SubscriptionRecord): boolean {
+  return record.enabled || pausedItself(record);
 }
 
 const IMPORTED_SCHEDULE: { [K in FieldsOf<'schedule'>]: (local: SubscriptionRecord | undefined, incoming: SubscriptionRecord) => SubscriptionRecord[K] } = {
   nextCheckAt: () => null,
   lastDispatchedAt: () => null,
-  autoPausedAt: (local, incoming) => (local && pausedItself(local) && personValue(incoming, 'enabled') ? local.autoPausedAt : null),
+  autoPausedAt: (local, incoming) => (local && pausedItself(local) && personEnabled(incoming) ? local.autoPausedAt : null),
 };
 
 function copyField<K extends keyof SubscriptionRecord>(target: SubscriptionRecord, source: SubscriptionRecord, field: K): void {
@@ -64,11 +64,11 @@ function applyScheduleField<K extends FieldsOf<'schedule'>>(
 }
 
 export function subscriptionContent(record: SubscriptionRecord): string {
-  return canonicalJson(Object.fromEntries(CONTENT_FIELDS.map((field) => [field, personValue(record, field)])));
+  return canonicalJson(Object.fromEntries(CONTENT_FIELDS.map((field) => [field, field === 'enabled' ? personEnabled(record) : record[field]])));
 }
 
 export function importedSubscription(local: SubscriptionRecord | undefined, incoming: SubscriptionRecord): SubscriptionRecord {
-  const merged: SubscriptionRecord = { ...incoming, enabled: personValue(incoming, 'enabled') };
+  const merged: SubscriptionRecord = { ...incoming, enabled: personEnabled(incoming) };
   if (local) {
     for (const field of LOCAL_FIELDS) copyField(merged, local, field);
   } else if (pausedItself(incoming)) {

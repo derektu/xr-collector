@@ -64,7 +64,8 @@ export async function registeredFiles(root: string, sources: SourceRegistry): Pr
   const deletions = await portableDeletions(root, sources, new Set(documents.map((document) => document.id)));
   const files: RegisteredFile[] = [];
   for (const document of documents) {
-    const file = documentPathFromId(sources, document.id)!;
+    const file = documentPathFromId(sources, document.id);
+    if (!file) continue;
     const absolute = await regularFile(root, file);
     if (absolute) files.push({ path: file, absolute });
   }

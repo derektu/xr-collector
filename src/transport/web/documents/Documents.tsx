@@ -277,9 +277,10 @@ function StatusFilter({ status, counts, onChange }: {
   const current = STATUS_FILTERS.findIndex((filter) => filter.status === status);
   return <div className="segmented" role="radiogroup" aria-label="文件狀態" data-testid="documents-status" onKeyDown={(event) => {
     const next = radioIndexForKey(event.key, current, STATUS_FILTERS.length);
-    if (next === null) return;
+    const nextFilter = next === null ? undefined : STATUS_FILTERS[next];
+    if (!nextFilter || next === null) return;
     event.preventDefault();
-    onChange(STATUS_FILTERS[next]!.status);
+    onChange(nextFilter.status);
     options.current[next]?.focus();
   }}>
     {STATUS_FILTERS.map((filter, index) => <button key={filter.label} ref={(element) => { options.current[index] = element; }} type="button" role="radio"

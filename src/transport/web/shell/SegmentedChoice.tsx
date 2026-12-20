@@ -14,9 +14,10 @@ export function SegmentedChoice<V extends string | number>({ options, value, onC
   const current = options.findIndex((option) => option.value === value);
   return <div className="segmented" role="radiogroup" aria-label={label} aria-labelledby={labelledBy} data-testid={testId} data-value={String(value)} onKeyDown={(event) => {
     const next = radioIndexForKey(event.key, current, options.length);
-    if (next === null || disabled) return;
+    const nextOption = next === null ? undefined : options[next];
+    if (!nextOption || next === null || disabled) return;
     event.preventDefault();
-    onChange(options[next]!.value);
+    onChange(nextOption.value);
     buttons.current[next]?.focus();
   }}>
     {options.map((option, index) => <button key={String(option.value)} ref={(element) => { buttons.current[index] = element; }} type="button" role="radio"

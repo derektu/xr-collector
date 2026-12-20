@@ -23,7 +23,7 @@ function setupRequest(body: Record<string, unknown>): VaultSetupRequest {
 
 export function registerVaultSetupRoutes(app: FastifyInstance, vaultSetup: VaultSetup): void {
   serve(app, API_ROUTES.vaultSetup, async () => ({ vault: vaultSetup.status() }));
-  serve(app, API_ROUTES.inspectVault, async (request: FastifyRequest<{ Body: { path?: unknown } }>) => {
+  serve(app, API_ROUTES.inspectVault, async (request: FastifyRequest<{ Body: { path?: unknown } | undefined }>) => {
     if (typeof request.body?.path !== 'string' || request.body.path.trim() === '') {
       throw new CollectorError('invalid_request', '請提供要檢查的目錄路徑。');
     }

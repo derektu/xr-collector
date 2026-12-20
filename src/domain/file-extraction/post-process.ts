@@ -108,7 +108,7 @@ export function normalizeMarkdown(markdown: string): string {
   for (const rawLine of lines) {
     const fenceMatch = /^\s*(`{3,}|~{3,})/u.exec(rawLine);
     if (fenceMatch?.[1]) {
-      const marker = fenceMatch[1][0]!;
+      const marker = fenceMatch[1].charAt(0);
       if (!activeFence) {
         activeFence = { marker, len: fenceMatch[1].length };
       } else if (activeFence.marker === marker && fenceMatch[1].length >= activeFence.len) {
