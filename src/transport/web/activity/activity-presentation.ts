@@ -130,19 +130,17 @@ function collected(event: LineEvent): Collected | null {
 export function eventLine(event: LineEvent): EventLine {
   const source = event.sourceTitle || null;
   const subscriptionRequest = event.jobRole === 'add';
-  switch (event.eventType) {
-    case 'job.accepted': return { line: 'accepted', source, subscriptionRequest };
-    case 'job.started': return { line: 'started', source, subscriptionRequest };
-    case 'document.saved': return { line: 'document_saved', source };
-    case 'subscription.added': return { line: 'subscription_added', source };
-    case 'job.failed': return { line: 'failed', source, message: event.message };
-    case 'job.completed': {
-      if (subscriptionRequest) return { line: 'subscribed', source };
-      const result = collected(event);
-      return result ? { line: 'collected', source, collected: result } : { line: 'completed', source, message: event.message };
-    }
-    default: return { line: 'message', source: event.namesSource ? null : source, message: event.message };
+  if (event.eventType === 'job.accepted') return { line: 'accepted', source, subscriptionRequest };
+  if (event.eventType === 'job.started') return { line: 'started', source, subscriptionRequest };
+  if (event.eventType === 'document.saved') return { line: 'document_saved', source };
+  if (event.eventType === 'subscription.added') return { line: 'subscription_added', source };
+  if (event.eventType === 'job.failed') return { line: 'failed', source, message: event.message };
+  if (event.eventType === 'job.completed') {
+    if (subscriptionRequest) return { line: 'subscribed', source };
+    const result = collected(event);
+    return result ? { line: 'collected', source, collected: result } : { line: 'completed', source, message: event.message };
   }
+  return { line: 'message', source: event.namesSource ? null : source, message: event.message };
 }
 
 function collectedText(declarations: SourceDeclarations, sourceType: string | undefined, result: Collected): string {

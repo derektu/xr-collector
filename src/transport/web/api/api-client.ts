@@ -50,16 +50,9 @@ import {
   type ActivityParameters, type ApiRoute, type BodyOf, type FileSubmissionResponse, type PathParams, type QueryOf, type ResponseOf, type SubscriptionKey,
 } from '../../../shared/api/api-routes.js';
 import type { PageLogEntry } from '../../../shared/log/log-types.js';
+import { isRecord } from '../../../shared/lib/records.js';
 import { pageOfView } from './activity-view.js';
 import { ApiError } from './api-error.js';
-
-interface ErrorResponse {
-  error?: {
-    code?: string;
-    message?: string;
-  };
-}
-
 
 async function request(path: string, init?: RequestInit): Promise<unknown> {
   // External: Fastify rejects a request labelled application/json whose body is empty.
@@ -76,8 +69,14 @@ async function request(path: string, init?: RequestInit): Promise<unknown> {
 }
 
 async function apiError(response: Response): Promise<ApiError> {
-  const body = (await response.json().catch(() => ({}))) as ErrorResponse;
-  return new ApiError(body.error?.message ?? `HTTP ${response.status}`, body.error?.code ?? 'unknown_error');
+  const raw: unknown = await response.json().catch(() => ({}));
+  const error = isRecord(raw) && isRecord(raw.error) ? raw.error : null;
+  const message = error ? error.message : undefined;
+  const code = error ? error.code : undefined;
+  return new ApiError(
+    typeof message === 'string' ? message : `HTTP ${response.status}`,
+    typeof code === 'string' ? code : 'unknown_error',
+  );
 }
 
 type NullableOptionals<T> = { [K in keyof T]: T[K] | (Record<string, never> extends Pick<T, K> ? undefined : never) };

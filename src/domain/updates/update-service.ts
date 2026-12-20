@@ -99,10 +99,8 @@ export class UpdateService implements UpdateAccess {
     const ready = readyOf(this.state);
     if (!ready) throw new CollectorError('update_not_ready', '請先下載更新。');
     if (ready.version !== selection.version) throw new CollectorError('update_offer_changed', '可下載的更新已改變，請重新確認版本後再操作。');
-    let wrote = false;
-    await this.persist((current) => {
+    const wrote = await this.persist((current) => {
       if (this.isStopped() || current.installing) return null;
-      wrote = true;
       return { ...current, installing: { version: ready.version, failure: null } };
     });
     if (!wrote || this.state.phase === 'installing') return this.status();
@@ -298,12 +296,13 @@ export class UpdateService implements UpdateAccess {
     }
   }
 
-  private persist(update: (current: SavedUpdateState) => SavedUpdateState | null): Promise<void> {
+  private persist(update: (current: SavedUpdateState) => SavedUpdateState | null): Promise<boolean> {
     return this.saves.run(async () => {
       const candidate = update(this.saved);
-      if (!candidate) return;
+      if (!candidate) return false;
       await writeJsonFile(this.stateFile, structuredClone(candidate));
       this.saved = candidate;
+      return true;
     });
   }
 }

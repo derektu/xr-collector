@@ -23,7 +23,7 @@ export interface JobRouteOptions {
 export function registerJobRoutes(app: FastifyInstance, options: JobRouteOptions): void {
   const { jobs, sources, recognizers, network, subscriptions } = options;
 
-  serve(app, API_ROUTES.submitAddress, async (request: FastifyRequest<{ Body: { url?: unknown; status?: unknown } }>) => {
+  serve(app, API_ROUTES.submitAddress, async (request: FastifyRequest<{ Body: { url?: unknown; status?: unknown } | undefined }>) => {
     const { type, input } = ownedAddress(recognizers, requiredUrl(request.body?.url, '請貼上要加入的網址。'));
     const status = requestedStatus(request.body?.status, 'published');
     network.requireOnline();
@@ -36,7 +36,7 @@ export function registerJobRoutes(app: FastifyInstance, options: JobRouteOptions
     return await service.add(classified.url);
   });
 
-  serve(app, API_ROUTES.collectItem, async (request: FastifyRequest<{ Body: { url?: unknown; status?: unknown } }>) => {
+  serve(app, API_ROUTES.collectItem, async (request: FastifyRequest<{ Body: { url?: unknown; status?: unknown } | undefined }>) => {
     const { type, input } = ownedAddress(recognizers, requiredUrl(request.body?.url, '請貼上要收集的網址。'), 'collect');
     const status = requestedStatus(request.body?.status, 'published');
     network.requireOnline();

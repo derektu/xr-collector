@@ -6,6 +6,7 @@ import type {
   YouTubeChannelSource,
 } from './adapter.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
+import { isRecord } from '../../../shared/lib/records.js';
 import type { SubscriptionTarget } from '../../../shared/sources/source-contract.js';
 import { channelVideosUrl, VIDEO_ID_PATTERN, videoUrl } from './url.js';
 import type { YtDlpRunner } from './ytdlp-runner.js';
@@ -96,7 +97,7 @@ export class YtDlpChannelSource implements YouTubeChannelSource {
       throw error;
     }
     try {
-      return JSON.parse(output) as YtDlpChannelInfo;
+      return parseChannelInfo(JSON.parse(output));
     } catch (error) {
       throw new CollectorError(
         resolvingChannel ? 'invalid_subscription' : 'capture_failed',
@@ -105,6 +106,54 @@ export class YtDlpChannelSource implements YouTubeChannelSource {
       );
     }
   }
+}
+
+function optionalString(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
+
+function optionalNumber(value: unknown): number | undefined {
+  return typeof value === 'number' ? value : undefined;
+}
+
+function parseChannelEntry(value: unknown): YtDlpChannelEntry | null {
+  if (!isRecord(value)) return null;
+  const id = optionalString(value.id);
+  const title = optionalString(value.title);
+  const channelId = optionalString(value.channel_id);
+  const timestamp = optionalNumber(value.timestamp);
+  const releaseTimestamp = optionalNumber(value.release_timestamp);
+  const liveStatus = optionalString(value.live_status);
+  return {
+    ...(id !== undefined ? { id } : {}),
+    ...(title !== undefined ? { title } : {}),
+    ...(channelId !== undefined ? { channel_id: channelId } : {}),
+    ...(timestamp !== undefined ? { timestamp } : {}),
+    ...(releaseTimestamp !== undefined ? { release_timestamp: releaseTimestamp } : {}),
+    ...(liveStatus !== undefined ? { live_status: liveStatus } : {}),
+  };
+}
+
+function parseChannelInfo(value: unknown): YtDlpChannelInfo {
+  if (!isRecord(value)) throw new Error('Expected JSON object from yt-dlp.');
+  const id = optionalString(value.id);
+  const title = optionalString(value.title);
+  const channel = optionalString(value.channel);
+  const channelId = optionalString(value.channel_id);
+  const uploader = optionalString(value.uploader);
+  const uploaderId = optionalString(value.uploader_id);
+  const entries = Array.isArray(value.entries)
+    ? value.entries.map(parseChannelEntry).filter((entry): entry is YtDlpChannelEntry => entry !== null)
+    : undefined;
+  return {
+    ...(id !== undefined ? { id } : {}),
+    ...(title !== undefined ? { title } : {}),
+    ...(channel !== undefined ? { channel } : {}),
+    ...(channelId !== undefined ? { channel_id: channelId } : {}),
+    ...(uploader !== undefined ? { uploader } : {}),
+    ...(uploaderId !== undefined ? { uploader_id: uploaderId } : {}),
+    ...(entries !== undefined ? { entries } : {}),
+  };
 }
 
 function channelIdFromInfo(info: YtDlpChannelInfo): string | null {

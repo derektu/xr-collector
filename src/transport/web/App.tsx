@@ -231,7 +231,7 @@ export default function App() {
 
   let body;
   if (editing && origin) {
-    body = <Reader key={editing} id={readerId} initial={createdNote?.id === readerId ? createdNote : undefined}
+    body = <Reader key={editing} id={readerId} initial={createdNote?.id === readerId ? createdNote : null}
       backLabel={READER_BACK_LABELS[origin]} guard={leaveGuard} leaving={leaving} onCreated={noteCreated}
       onBack={() => leaveReader(origin === 'trash')} onTrashed={(trashed) => setTrashedReader(trashed ? readerId : null)} onOpenSource={openSource}
       onLeft={(message, toTrash) => { announce(message); leaveReader(toTrash, true); }} />;

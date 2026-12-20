@@ -72,6 +72,20 @@ export function parseSettingsPatch(
   return value as Partial<SubscriptionSettings>;
 }
 
+/** Merges a validated settings patch onto a complete subscription settings object. */
+export function applySettingsPatch(base: SubscriptionSettings, patch: Partial<SubscriptionSettings>): SubscriptionSettings {
+  const merged: SubscriptionSettings = {
+    ...base,
+    intervalMinutes: patch.intervalMinutes ?? base.intervalMinutes,
+    documentStatus: patch.documentStatus ?? base.documentStatus,
+  };
+  for (const [key, value] of Object.entries(patch)) {
+    if (key === 'intervalMinutes' || key === 'documentStatus' || value === undefined) continue;
+    merged[key] = value;
+  }
+  return merged;
+}
+
 export function rangeSettings(defaults: RangeSettings, item: { noun: string; measureWord: string }):
   Pick<SubscriptionDeclaration<RangeSettings>, 'fields' | 'defaults' | 'isValidSettings' | 'parseSettingsPatch' | 'describeSettings' | 'checkRange' | 'sentence'> {
   const fields: SourceSettingField[] = [
@@ -89,7 +103,7 @@ export function rangeSettings(defaults: RangeSettings, item: { noun: string; mea
     fields,
     defaults,
     isValidSettings: (value) => isValidSettings(fields, value),
-    parseSettingsPatch: (value, options) => parseSettingsPatch(fields, value, options) as Partial<RangeSettings>,
+    parseSettingsPatch: (value, options) => parseSettingsPatch(fields, value, options),
     describeSettings: (settings) => `最近 ${settings.backfillDays} 天內最新的 ${settings.backfillMaxItems} ${item.measureWord}${item.noun}`,
     checkRange: (settings, now) => ({ since: new Date(now.getTime() - settings.backfillDays * DAY_MS), maxItems: settings.backfillMaxItems }),
     sentence: ['收集最近', { field: 'backfillDays' }, '內最新的', { field: 'backfillMaxItems' }],

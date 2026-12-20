@@ -1,7 +1,7 @@
 import { Fragment } from 'react';
 import { settingFieldError, settingsErrors } from '../../../shared/sources/collection-settings.js';
 import type { SourceSettingField } from '../../../shared/sources/source-info-types.js';
-import type { SubscriptionSettings } from '../../../shared/subscriptions/subscription-types.js';
+import type { SettingsDraft } from './settings-form.js';
 import { useSourceDeclarations } from './source-declarations.js';
 import { typedNumber } from './source-presentation.js';
 import { SegmentedChoice } from '../shell/SegmentedChoice.js';
@@ -10,8 +10,8 @@ export function CollectionSettingsFields({ idPrefix, type, fields, value, onChan
   idPrefix: string;
   type: string | null;
   fields: SourceSettingField[];
-  value: SubscriptionSettings;
-  onChange: (patch: Partial<SubscriptionSettings>) => void;
+  value: SettingsDraft;
+  onChange: (patch: SettingsDraft) => void;
   onCommitNumber?: () => void;
   disabled?: boolean;
 }) {
@@ -26,7 +26,7 @@ export function CollectionSettingsFields({ idPrefix, type, fields, value, onChan
       return <span className="setting-number">
         <input {...attributes} type="text" inputMode="numeric" autoComplete="off" value={String(value[key] ?? '')} disabled={disabled}
           aria-invalid={invalid || undefined} aria-describedby={invalid ? errorId(key) : undefined} data-testid={`${idPrefix}-${key}`}
-          onChange={(event) => onChange({ [key]: typedNumber(event.target.value) } as Partial<SubscriptionSettings>)}
+          onChange={(event) => onChange({ [key]: typedNumber(event.target.value) })}
           onBlur={onCommitNumber} onKeyDown={(event) => { if (event.key === 'Enter') onCommitNumber?.(); }} />
         <span>{declared.unit}</span>
       </span>;
@@ -34,7 +34,7 @@ export function CollectionSettingsFields({ idPrefix, type, fields, value, onChan
     return <select {...attributes} value={String(value[key])} disabled={disabled} data-testid={`${idPrefix}-${key}`}
       onChange={(event) => {
         const option = declared.options.find((candidate) => String(candidate.value) === event.target.value);
-        if (option) onChange({ [key]: option.value } as Partial<SubscriptionSettings>);
+        if (option) onChange({ [key]: option.value });
       }}>
       {declared.options.map((option) => <option key={String(option.value)} value={String(option.value)}>{option.label}</option>)}
     </select>;
@@ -62,8 +62,8 @@ export function CollectionSettingsFields({ idPrefix, type, fields, value, onChan
     </div>)}
     {status?.input === 'choice' ? <div className="policy-row">
       <span id={`${idPrefix}-documentStatus-label`}>{status.label}</span>
-      <SegmentedChoice options={status.options} value={value.documentStatus} labelledBy={`${idPrefix}-documentStatus-label`} disabled={disabled}
-        testId={`${idPrefix}-documentStatus`} onChange={(next) => onChange({ documentStatus: next } as Partial<SubscriptionSettings>)} />
+      <SegmentedChoice options={status.options} value={value.documentStatus ?? status.default} labelledBy={`${idPrefix}-documentStatus-label`} disabled={disabled}
+        testId={`${idPrefix}-documentStatus`} onChange={(next) => onChange({ documentStatus: next })} />
     </div> : null}
     {errors.map((error) => <p key={error.key} id={errorId(error.key)} className="setting-error" role="alert"
       data-testid={`${idPrefix}-${error.key}-error`}>{error.message}</p>)}

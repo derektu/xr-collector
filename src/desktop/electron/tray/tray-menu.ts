@@ -184,11 +184,23 @@ function actionableItems(actionable: AutoPauseNotification[]): Array<MenuItem<Tr
     items: actionable.map((event) => ({ action: `subscription:${event.id}` as const, label: { text: 'subscription', title: event.title } })) }];
 }
 
+function updateMenuVersion(update: DeviceUpdateStatus): string | null {
+  switch (update.phase) {
+    case 'available': return update.offer.version;
+    case 'ready': return update.ready.version;
+    case 'idle':
+    case 'up_to_date':
+    case 'checking':
+    case 'downloading':
+    case 'installing':
+    case 'error':
+      return null;
+  }
+}
+
 function updateItems(update: DeviceUpdateStatus | undefined): Array<MenuItem<TrayLabel>> {
   if (!update) return [];
-  const version = update.phase === 'available' ? update.offer.version
-    : update.phase === 'ready' ? update.ready.version
-      : null;
+  const version = updateMenuVersion(update);
   const percent = update.phase === 'downloading' ? downloadPercent(update.progress) : null;
   return [
     { kind: 'status', label: { text: 'app_version', version: update.currentVersion } },
@@ -221,10 +233,18 @@ function progressText(progress: { done: number; total: number } | null): string 
 
 function updatePhaseText(phase: DeviceUpdateStatus['phase'], percent: number | null): string {
   switch (phase) {
-    case 'idle': case 'up_to_date': return '檢查 App 更新';
-    case 'checking': return 'App 更新：正在檢查';
-    case 'error': return 'App 更新：錯誤';
-    default: return `App 更新：${updateStepText(phase, percent)}`;
+    case 'idle':
+    case 'up_to_date':
+      return '檢查 App 更新';
+    case 'checking':
+      return 'App 更新：正在檢查';
+    case 'error':
+      return 'App 更新：錯誤';
+    case 'available':
+    case 'downloading':
+    case 'ready':
+    case 'installing':
+      return `App 更新：${updateStepText(phase, percent)}`;
   }
 }
 

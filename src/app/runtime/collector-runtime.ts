@@ -435,7 +435,7 @@ class RuntimeState {
       const { workspace, documentCount } = await this.vaults.setUp(request, (root) => VaultWorkspace.open({
         ...services, root, selection: this.vaults.selection, createdBy: this.createdBy,
       }));
-      if (this.closingValue) {
+      if (this.isClosing()) {
         await workspace.close().catch(() => undefined);
         throw new CollectorError('vault_busy', '服務正在停止。');
       }
@@ -448,6 +448,10 @@ class RuntimeState {
     } finally {
       this.settingUp = false;
     }
+  }
+
+  private isClosing(): boolean {
+    return this.closingValue;
   }
 
   status(): CollectorRuntimeStatus {

@@ -97,7 +97,8 @@ function readFileBounded(filePath: string, maxFileBytes: number): BoundedReadRes
       }
       chunks.push(n === toRead ? buf : buf.subarray(0, n));
     }
-    const bytes = chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, totalRead);
+    const [single] = chunks;
+    const bytes = chunks.length === 1 && single ? single : Buffer.concat(chunks, totalRead);
     return { ok: true, bytes, sizeBytes: totalRead };
   } catch (error) {
     const detail = errorMessage(error);
@@ -317,7 +318,7 @@ export async function convertDocument(filePath: string, options: FileExtractionO
       const extracted = await extractLocalHtml(decoded.text);
       extractedTitle = extracted.title;
       rawMarkdown = extracted.markdown;
-    } else if (detected.kind === 'text') {
+    } else {
       engineUsed = 'plain-text';
       const decoded = decodeTextBytes(bytes);
       if (!decoded.ok) {

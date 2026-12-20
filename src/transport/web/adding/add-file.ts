@@ -96,14 +96,14 @@ export async function runWithConcurrency<T>(
   worker: (item: T) => Promise<void>,
   signal?: AbortSignal,
 ): Promise<void> {
-  let cursor = 0;
+  const iterator = items.values();
   const count = Math.min(Math.max(1, limit), items.length);
   const runners = Array.from({ length: count }, async () => {
-    while (cursor < items.length) {
+    for (;;) {
       if (signal?.aborted) return;
-      const index = cursor;
-      cursor += 1;
-      await worker(items[index]!);
+      const next = iterator.next();
+      if (next.done) return;
+      await worker(next.value);
     }
   });
   await Promise.all(runners);

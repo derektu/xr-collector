@@ -166,14 +166,15 @@ class PerFileSlot {
         job.cancelAbort = () => signal.removeEventListener('abort', onAbort);
       }
 
+      const isSettled = () => job.settled;
       job.cancelTimer = this.timers.after(timeoutMs, () => {
-        if (job.settled) return;
+        if (isSettled()) return;
         job.timedOut = true;
         this.timeouts += 1;
         child.kill();
-        if (job.settled) return;
+        if (isSettled()) return;
         job.cancelKillFallback = this.timers.after(KILL_FALLBACK_MS, () => {
-          if (job.settled) return;
+          if (isSettled()) return;
           if (this.child === child) {
             this.child = null;
             if (!child.hasExited()) this.terminating.add(child);
@@ -397,10 +398,12 @@ export function createFileExtractor(options: FileExtractorOptions = {}): FileExt
     return extractionFailure('extraction_failed', '檔案擷取已取消。');
   }
 
+  const isClosed = () => closed;
+
   function extract(filePath: string, callOptions: FileExtractionOptions & { returnMarkdown: false }): Promise<FileExtractionMetricsOnly | FileExtractionFailure>;
   function extract(filePath: string, callOptions?: FileExtractionOptions & { returnMarkdown?: true }): Promise<FileExtractionResult>;
   async function extract(filePath: string, callOptions: FileExtractionOptions = {}): Promise<FileExtractionOutcome> {
-    if (closed) return closedResult();
+    if (isClosed()) return closedResult();
     if (callOptions.signal?.aborted) return canceledResult();
 
     const maxFileBytes = callOptions.maxFileBytes ?? defaultMaxFileBytes;
@@ -411,7 +414,7 @@ export function createFileExtractor(options: FileExtractorOptions = {}): FileExt
       const detail = errorMessage(error);
       return extractionFailure('extraction_failed', `無法存取檔案（${detail}）。`);
     }
-    if (closed) return closedResult();
+    if (isClosed()) return closedResult();
     if (callOptions.signal?.aborted) return canceledResult();
     if (!fileStat.isFile()) {
       return extractionFailure('extraction_failed', '指定路徑不是一般檔案。');

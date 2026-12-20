@@ -16,7 +16,9 @@ export async function readLog(folder: string, query: LogQuery): Promise<LogPage>
   let sameTimeSeen = 0;
   let hasMore = false;
   for (let index = lines.length - 1; index >= 0; index -= 1) {
-    const record = parsed(lines[index]!);
+    const line = lines[index];
+    if (line === undefined) continue;
+    const record = parsed(line);
     if (!record) continue;
     const time = Date.parse(record.time);
     if (levels && !levels.has(record.level)) continue;

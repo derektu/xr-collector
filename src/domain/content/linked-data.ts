@@ -13,7 +13,7 @@ const ARTICLE_TYPES: ReadonlySet<string> = new Set(['Article', 'NewsArticle', 'B
 export function linkedArticle(document: Document): LinkedArticle {
   const articles: Record<string, unknown>[] = [];
   for (const script of document.querySelectorAll('script[type="application/ld+json"]')) {
-    const data = parsed(script.textContent ?? '');
+    const data = parsed(script.textContent);
     if (data !== undefined) collectArticles(data, articles);
   }
   const longest = articles

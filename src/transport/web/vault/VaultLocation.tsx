@@ -68,7 +68,7 @@ export function VaultLocationSection({ vaultPath, counts, onNotice }: {
       </div>
     </div>
     {unavailable ? <p className="hint" data-testid="vault-relocation-unavailable">{unavailable.message}</p> : null}
-    {running && !dialogOpen && status ? <p className="transfer-progress vault-switching" role="status" data-testid="vault-switching">
+    {running && !dialogOpen ? <p className="transfer-progress vault-switching" role="status" data-testid="vault-switching">
       <span className="spinner" aria-hidden="true" />{status.message}</p> : null}
     {problem ? <p className="add-problem" role="alert">{problem}</p> : null}
     {current ? <TrashRetention vaultPath={current} /> : null}
@@ -85,15 +85,16 @@ type RelocationOutcome =
   | { phase: 'input'; failure: string };
 
 async function runRelocation(request: () => Promise<TransferStatus>, signal: AbortSignal): Promise<RelocationOutcome | null> {
+  const aborted = () => signal.aborted;
   try {
     await request();
-    if (signal.aborted) return null;
+    if (aborted()) return null;
     const settled = relocationOutcome(await followTransfer(signal));
-    if (signal.aborted) return null;
+    if (aborted()) return null;
     if (settled.phase === 'done') return { phase: 'done', outcome: { vaultPath: settled.vaultPath, result: settled.result } };
     return { phase: 'failed', failure: settled.message };
   } catch (error) {
-    if (signal.aborted) return null;
+    if (aborted()) return null;
     return { phase: 'input', failure: errorText(error, '操作失敗，請稍後再試。') };
   }
 }

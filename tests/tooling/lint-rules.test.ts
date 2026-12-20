@@ -11,7 +11,24 @@ import { isPublicFile } from '../../tooling/eslint/comment-policy.js';
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 const fixtures = path.join(repoRoot, 'tests', 'tooling', 'fixtures', 'lint');
-const eslint = new ESLint({ cwd: repoRoot });
+// External: @typescript-eslint/typescript-estree (v8.73.0) infers singleRun=true when CI=true and reads project files from disk instead of the text passed to ESLint.lintText().
+function createTestEslint(cwd: string): ESLint {
+  return new ESLint({
+    cwd,
+    overrideConfig: [
+      {
+        files: ['**/*.{ts,tsx,cts}'],
+        languageOptions: {
+          parserOptions: {
+            disallowAutomaticSingleRunInference: true,
+          },
+        },
+      },
+    ],
+  });
+}
+
+const eslint = createTestEslint(repoRoot);
 
 interface Finding {
   rule: string | null;
@@ -36,10 +53,20 @@ const DOUBLE_ASSERTION = 'xr-collector/no-double-assertion';
 const DEFINITE_ASSIGNMENT = 'xr-collector/no-definite-assignment';
 const ERRNO_ASSERTION = 'xr-collector/no-errno-assertion';
 const RAW_OBJECT_GUARD = 'xr-collector/no-raw-object-guard';
+const SWITCH_EXHAUSTIVE = '@typescript-eslint/switch-exhaustiveness-check';
+const UNNECESSARY_CONDITION = '@typescript-eslint/no-unnecessary-condition';
+const UNSAFE_TYPE_ASSERTION = '@typescript-eslint/no-unsafe-type-assertion';
+const UNNECESSARY_TYPE_ASSERTION = '@typescript-eslint/no-unnecessary-type-assertion';
+const NON_NULL_ASSERTION = '@typescript-eslint/no-non-null-assertion';
+
+async function lintSnippet(code: string, lintedAs: string): Promise<Finding[]> {
+  const [result] = await eslint.lintText(code, { filePath: path.join(repoRoot, lintedAs) });
+  return (result?.messages ?? []).map((message) => ({ rule: message.ruleId, line: message.line, message: message.message }));
+}
 
 describe('timer rules', () => {
   it('report timer globals, timers reached through global objects and the timers modules, pointing at state waits', async () => {
-    const findings = await lintFixture('timers.ts', 'src/domain/jobs/poll.ts');
+    const findings = await lintFixture('timers.ts', 'src/domain/jobs/job-runner.ts');
     expect(located(findings)).toEqual([`${TIMERS}:1`, `${TIMERS}:2`, `${TIMERS}:4`, `${TIMERS}:5`, `${TIMERS}:6`, `${TIMERS}:7`]);
     expect(findings.every((finding) => finding.message.includes('Wait on a state, not on time'))).toBe(true);
     expect(findings[0]?.message).toContain('takes `Timers` from its caller');
@@ -61,11 +88,11 @@ describe('timer rules', () => {
   });
 
   it('leave a timer type named through typeof alone', async () => {
-    expect(await lintFixture('timer-type.ts', 'src/domain/jobs/poll.ts')).toEqual([]);
+    expect(await lintFixture('timer-type.ts', 'src/domain/jobs/job-runner.ts')).toEqual([]);
   });
 
   it('leave the time module, the UI infra folder, held-captures, the two wait helpers and the verify skill\'s simulated latency alone', async () => {
-    for (const lintedAs of ['src/shared/lib/time.ts', 'src/transport/web/infra/use-timeout.ts', 'tests/support/held-captures.ts', 'scripts/lib/wait.mjs', '.claude/skills/verify/scripts/lib/wait.mjs', '.claude/skills/verify/scripts/lib/simulated-latency.mjs', 'vite.config.ts']) {
+    for (const lintedAs of ['src/shared/lib/time.ts', 'src/transport/web/infra/timing.ts', 'tests/support/held-captures.ts', 'scripts/lib/wait.mjs', '.claude/skills/verify/scripts/lib/wait.mjs', '.claude/skills/verify/scripts/lib/simulated-latency.mjs', 'vite.config.ts']) {
       expect(await lintFixture('timers.ts', lintedAs), lintedAs).toEqual([]);
       expect(await lintFixture('deadlines.ts', lintedAs), lintedAs).toEqual([]);
     }
@@ -114,19 +141,19 @@ describe('timer rules', () => {
 
 describe('effect hook rules', () => {
   it('report useEffect and useLayoutEffect as named imports and as properties, pointing at useSyncExternalStore', async () => {
-    const findings = await lintFixture('use-effect.tsx', 'src/transport/web/Title.tsx');
+    const findings = await lintFixture('use-effect.tsx', 'src/transport/web/App.tsx');
     expect(located(findings)).toEqual([`${EFFECTS}:1`, `${EFFECTS}:1`, `${EFFECTS}:6`, `${EFFECTS}:7`]);
     expect(findings.every((finding) => finding.message.includes('useSyncExternalStore'))).toBe(true);
     expect(findings.every((finding) => finding.message.includes('docs/code-guidelines.md, section React'))).toBe(true);
   });
 
   it('leave a namespace import of React and its other hooks alone', async () => {
-    expect(await lintFixture('react-namespace.tsx', 'src/transport/web/Title.tsx')).toEqual([]);
+    expect(await lintFixture('react-namespace.tsx', 'src/transport/web/App.tsx')).toEqual([]);
   });
 
   it('let the UI infra folder use them under the rules of hooks', async () => {
-    expect(await lintFixture('use-effect.tsx', 'src/transport/web/infra/Title.tsx')).toEqual([]);
-    expect(located(await lintFixture('hooks-misuse.tsx', 'src/transport/web/infra/use-title.ts'))).toEqual([
+    expect(await lintFixture('use-effect.tsx', 'src/transport/web/infra/timing.ts')).toEqual([]);
+    expect(located(await lintFixture('hooks-misuse.tsx', 'src/transport/web/infra/timing.ts'))).toEqual([
       'react-hooks/rules-of-hooks:4',
       'react-hooks/exhaustive-deps:4',
     ]);
@@ -135,7 +162,7 @@ describe('effect hook rules', () => {
 
 describe('console rule', () => {
   it('reports console, also through global objects, everywhere in src but the log module, pointing at LogWriter', async () => {
-    for (const lintedAs of ['src/domain/jobs/report.ts', 'src/transport/web/App.tsx', 'src/desktop/electron/main.ts']) {
+    for (const lintedAs of ['src/domain/jobs/job-runner.ts', 'src/transport/web/App.tsx', 'src/desktop/electron/main.ts']) {
       const findings = await lintFixture('console.ts', lintedAs);
       expect(located(findings), lintedAs).toEqual([
         'no-restricted-globals:1', 'no-restricted-properties:2', 'no-restricted-properties:3', 'no-restricted-globals:4',
@@ -154,22 +181,23 @@ describe('console rule', () => {
 
 describe('type rules', () => {
   it('report any everywhere, pointing at unknown', async () => {
-    for (const lintedAs of ['src/domain/jobs/parse.ts', 'tests/domain/jobs/parse.test.ts', 'vite.config.ts']) {
-      const findings = await lintFixture('any.ts', lintedAs);
+    for (const lintedAs of ['src/domain/jobs/job-runner.ts', 'tests/domain/jobs/parse.test.ts', 'vite.config.ts']) {
+      const findings = (await lintFixture('any.ts', lintedAs)).filter((finding) => finding.rule === 'no-restricted-syntax');
       expect(located(findings), lintedAs).toEqual(['no-restricted-syntax:1', 'no-restricted-syntax:1']);
       expect(findings[0]?.message).toContain('Use `unknown`');
     }
   });
 
   it('report @ts-nocheck, @ts-ignore and @ts-expect-error, pointing at fixing the type', async () => {
-    const findings = await lintFixture('ts-directives.ts', 'src/domain/jobs/values.ts');
+    const findings = await lintFixture('ts-directives.ts', 'src/domain/jobs/job-runner.ts');
     expect(located(findings)).toEqual([`${COMMENT_RULE}:1`, `${COMMENT_RULE}:3`, `${COMMENT_RULE}:5`]);
     expect(findings.every((finding) => finding.message.includes('Fix the type instead'))).toBe(true);
     expect(findings[0]?.message).toContain('docs/code-guidelines.md, section 型別');
   });
 
   it('report chained type assertions in src, leaving single assertions, as const and non-src files alone', async () => {
-    const findings = await lintFixture('double-assertion.ts', 'src/domain/jobs/values.ts');
+    const findings = (await lintFixture('double-assertion.ts', 'src/domain/jobs/job-runner.ts'))
+      .filter((finding) => finding.rule === DOUBLE_ASSERTION);
     expect(located(findings)).toEqual([
       `${DOUBLE_ASSERTION}:2`,
       `${DOUBLE_ASSERTION}:3`,
@@ -179,14 +207,15 @@ describe('type rules', () => {
     ]);
     expect(findings.every((finding) => finding.message.includes('type guard or parser function'))).toBe(true);
     expect(findings.every((finding) => finding.message.includes('docs/code-guidelines.md, section 型別'))).toBe(true);
-    expect(await lintFixture('double-assertion-ok.ts', 'src/domain/jobs/values.ts')).toEqual([]);
+    expect((await lintFixture('double-assertion-ok.ts', 'src/domain/jobs/job-runner.ts')).filter((finding) => finding.rule === DOUBLE_ASSERTION)).toEqual([]);
     for (const lintedAs of ['tests/domain/jobs/values.test.ts', 'tooling/sample.ts', 'vite.config.ts']) {
       expect(await lintFixture('double-assertion.ts', lintedAs), lintedAs).toEqual([]);
     }
   });
 
   it('report definite assignment assertions in src, leaving normal negation, non-null access, initialized fields and non-src files alone', async () => {
-    const findings = await lintFixture('definite-assignment.ts', 'src/app/runtime/sample.ts');
+    const findings = (await lintFixture('definite-assignment.ts', 'src/app/runtime/bearer-auth.ts'))
+      .filter((finding) => finding.rule === DEFINITE_ASSIGNMENT);
     expect(located(findings)).toEqual([
       `${DEFINITE_ASSIGNMENT}:2`,
       `${DEFINITE_ASSIGNMENT}:8`,
@@ -194,7 +223,7 @@ describe('type rules', () => {
     ]);
     expect(findings.every((finding) => finding.message.includes('Initialize the value'))).toBe(true);
     expect(findings.every((finding) => finding.message.includes('docs/code-guidelines.md, section 模組與依賴'))).toBe(true);
-    expect(await lintFixture('definite-assignment-ok.ts', 'src/app/runtime/sample.ts')).toEqual([]);
+    expect((await lintFixture('definite-assignment-ok.ts', 'src/app/runtime/bearer-auth.ts')).filter((finding) => finding.rule === DEFINITE_ASSIGNMENT)).toEqual([]);
     for (const lintedAs of ['tests/app/runtime/sample.test.ts', 'tooling/sample.ts', 'vite.config.ts']) {
       expect(await lintFixture('definite-assignment.ts', lintedAs), lintedAs).toEqual([]);
     }
@@ -203,7 +232,7 @@ describe('type rules', () => {
 
 describe('inline configuration', () => {
   it('has no effect: the rules an inline directive switches off still report, and so does the directive', async () => {
-    const findings = await lintFixture('lint-directives.ts', 'src/domain/jobs/poll.ts');
+    const findings = await lintFixture('lint-directives.ts', 'src/domain/jobs/job-runner.ts');
     expect(located(findings.filter((finding) => finding.rule !== null))).toEqual([
       `${COMMENT_RULE}:1`,
       `${TIMERS}:2`,
@@ -216,7 +245,7 @@ describe('inline configuration', () => {
 
 describe('comment rule', () => {
   it('reports explaining comments, and accepts an External: comment with its continuation lines', async () => {
-    const findings = await lintFixture('comments.ts', 'src/domain/jobs/orders.ts');
+    const findings = await lintFixture('comments.ts', 'src/domain/jobs/job-runner.ts');
     expect(located(findings)).toEqual([`${COMMENT_RULE}:1`, `${COMMENT_RULE}:3`, `${COMMENT_RULE}:10`, `${COMMENT_RULE}:12`]);
     expect(findings[0]?.message).toContain('renaming, extracting a function, adding a type or writing a test');
     expect(findings[0]?.message).toContain('`// External:`');
@@ -224,22 +253,22 @@ describe('comment rule', () => {
   });
 
   it('takes only an SPDX-License-Identifier line before the code as a license header', async () => {
-    expect(located(await lintFixture('license-mention.ts', 'src/domain/jobs/orders.ts'))).toEqual([`${COMMENT_RULE}:1`]);
+    expect(located(await lintFixture('license-mention.ts', 'src/domain/jobs/job-runner.ts'))).toEqual([`${COMMENT_RULE}:1`]);
   });
 
   it('accepts license headers, references, External: comments and tool directives', async () => {
-    expect(await lintFixture('compliant.ts', 'src/domain/jobs/orders.ts')).toEqual([]);
+    expect(await lintFixture('compliant.ts', 'src/domain/jobs/job-runner.ts')).toEqual([]);
   });
 
   it('accepts doc comments on exported declarations of a public file and their public members only', async () => {
-    const findings = await lintFixture('doc-comments.ts', 'src/shared/jobs/reader.ts');
+    const findings = await lintFixture('doc-comments.ts', 'src/shared/jobs/job-role.ts');
     expect(located(findings)).toEqual([`${COMMENT_RULE}:20`, `${COMMENT_RULE}:22`, `${COMMENT_RULE}:24`, `${COMMENT_RULE}:29`, `${COMMENT_RULE}:47`]);
     expect(findings[0]?.message).toContain('only on an exported declaration of a public file');
     expect(findings[0]?.message).toContain('docs/code-guidelines.md, section Comment');
   });
 
   it('reports every doc comment in a file no entry re-exports', async () => {
-    const findings = await lintFixture('doc-comments.ts', 'src/domain/jobs/reader.ts');
+    const findings = await lintFixture('doc-comments.ts', 'src/domain/jobs/job-board.ts');
     expect(findings).toHaveLength(17);
     expect(new Set(findings.map((finding) => finding.rule))).toEqual(new Set([COMMENT_RULE]));
   });
@@ -249,7 +278,7 @@ describe('comment rule', () => {
   });
 
   it('finds the public files whatever folder ESLint runs from', async () => {
-    const fromSrc = new ESLint({ cwd: path.join(repoRoot, 'src') });
+    const fromSrc = createTestEslint(path.join(repoRoot, 'src'));
     const code = readFileSync(path.join(fixtures, 'doc-comments.ts'), 'utf8');
     const [result] = await fromSrc.lintText(code, { filePath: path.join(repoRoot, 'src/domain/jobs/job-executor.ts') });
     expect(result?.messages).toHaveLength(5);
@@ -321,11 +350,6 @@ describe('bulk suppressions', () => {
 });
 
 describe('errno and raw object guard rules', () => {
-  async function lintSnippet(code: string, lintedAs: string): Promise<Finding[]> {
-    const [result] = await eslint.lintText(code, { filePath: path.join(repoRoot, lintedAs) });
-    return (result?.messages ?? []).map((message) => ({ rule: message.ruleId, line: message.line, message: message.message }));
-  }
-
   it('rejects casting errors to NodeJS.ErrnoException (including unions and generic wrappers) in src and points to errorCode', async () => {
     const code = [
       'export function read(error: unknown): string | undefined {',
@@ -335,7 +359,8 @@ describe('errno and raw object guard rules', () => {
       '  return a ?? b ?? c;',
       '}',
     ].join('\n');
-    const findings = await lintSnippet(code, 'src/domain/jobs/sample.ts');
+    const findings = (await lintSnippet(code, 'src/domain/jobs/job-runner.ts'))
+      .filter((finding) => finding.rule === ERRNO_ASSERTION);
     expect(located(findings)).toEqual([`${ERRNO_ASSERTION}:2`, `${ERRNO_ASSERTION}:3`, `${ERRNO_ASSERTION}:4`]);
     expect(findings.every((finding) => finding.message.includes('errorCode(error)'))).toBe(true);
   });
@@ -346,7 +371,7 @@ describe('errno and raw object guard rules', () => {
       '  return typeof value === "object" && value !== null;',
       '}',
     ].join('\n');
-    const findings = await lintSnippet(code, 'src/domain/jobs/sample.ts');
+    const findings = await lintSnippet(code, 'src/domain/jobs/job-runner.ts');
     expect(located(findings)).toEqual([`${RAW_OBJECT_GUARD}:2`]);
     expect(findings[0]?.message).toContain('isRecord(value)');
 
@@ -355,5 +380,107 @@ describe('errno and raw object guard rules', () => {
 
     const extensionAllowed = await lintSnippet(code, 'src/transport/extension/connection.ts');
     expect(extensionAllowed.filter((finding) => finding.rule === RAW_OBJECT_GUARD)).toEqual([]);
+  });
+});
+
+describe('type-aware rules', () => {
+  it('rejects non-exhaustive switches on union types (including default catch-alls) and accepts exhaustive switches', async () => {
+    const bad = [
+      'type Phase = "idle" | "running" | "done";',
+      'export function label(phase: Phase): string {',
+      '  switch (phase) {',
+      '    case "idle": return "idle";',
+      '    default: return "other";',
+      '  }',
+      '}',
+    ].join('\n');
+    for (const lintedAs of ['src/domain/jobs/job-runner.ts', 'src/transport/web/App.tsx']) {
+      expect(located(await lintSnippet(bad, lintedAs)), lintedAs).toEqual([`${SWITCH_EXHAUSTIVE}:3`]);
+    }
+
+    const ok = [
+      'type Phase = "idle" | "running" | "done";',
+      'export function label(phase: Phase): string {',
+      '  switch (phase) {',
+      '    case "idle": return "idle";',
+      '    case "running": return "running";',
+      '    case "done": return "done";',
+      '  }',
+      '}',
+    ].join('\n');
+    for (const lintedAs of ['src/domain/jobs/job-runner.ts', 'src/transport/web/App.tsx']) {
+      expect(await lintSnippet(ok, lintedAs), lintedAs).toEqual([]);
+    }
+  });
+
+  it('rejects unnecessary conditionals and optional chains, and accepts narrowing checks', async () => {
+    const bad = [
+      'export function read(value: { name: string }): string {',
+      '  if (value) return value?.name ?? "fallback";',
+      '  return "";',
+      '}',
+    ].join('\n');
+    const findings = await lintSnippet(bad, 'src/domain/jobs/job-runner.ts');
+    expect(located(findings)).toEqual([
+      `${UNNECESSARY_CONDITION}:2`,
+      `${UNNECESSARY_CONDITION}:2`,
+      `${UNNECESSARY_CONDITION}:2`,
+    ]);
+
+    const ok = [
+      'export function read(value: { name?: string } | null): string {',
+      '  if (!value) return "";',
+      '  return value.name ?? "fallback";',
+      '}',
+    ].join('\n');
+    expect(await lintSnippet(ok, 'src/domain/jobs/job-runner.ts')).toEqual([]);
+  });
+
+  it('rejects unsafe type assertions across JSON.parse, yaml.parse, response.json and workerData boundaries, and accepts guarded parsing', async () => {
+    const bad = [
+      'import { parse as parseYaml } from "yaml";',
+      'import { workerData } from "node:worker_threads";',
+      'interface Payload { id: string }',
+      'export function fromJson(raw: string): Payload { return JSON.parse(raw) as Payload; }',
+      'export function fromYaml(raw: string): Payload { return parseYaml(raw) as Payload; }',
+      'export async function fromResponse(response: Response): Promise<Payload> { return await response.json() as Payload; }',
+      'export function fromWorker(): Payload { return workerData as Payload; }',
+      'export function fromUnknown(value: unknown): Payload { return value as Payload; }',
+    ].join('\n');
+    expect(located(await lintSnippet(bad, 'src/domain/jobs/job-runner.ts'))).toEqual([
+      `${UNSAFE_TYPE_ASSERTION}:4`,
+      `${UNSAFE_TYPE_ASSERTION}:5`,
+      `${UNSAFE_TYPE_ASSERTION}:6`,
+      `${UNSAFE_TYPE_ASSERTION}:7`,
+      `${UNSAFE_TYPE_ASSERTION}:8`,
+    ]);
+
+    const ok = [
+      'import { isRecord } from "../../shared/lib/records.js";',
+      'interface Payload { id: string }',
+      'export function parsePayload(raw: string): Payload | null {',
+      '  const value: unknown = JSON.parse(raw);',
+      '  if (!isRecord(value) || typeof value.id !== "string") return null;',
+      '  return { id: value.id };',
+      '}',
+      'export const MODES = ["a", "b"] as const;',
+    ].join('\n');
+    expect(await lintSnippet(ok, 'src/domain/jobs/job-runner.ts')).toEqual([]);
+  });
+
+  it('rejects unnecessary type assertions and non-null assertions in both Node and Web src, leaving tests alone', async () => {
+    const bad = [
+      'export function read(name: string, list: string[]): string {',
+      '  const redundant = name as string;',
+      '  return redundant + list[0]!;',
+      '}',
+    ].join('\n');
+    for (const lintedAs of ['src/domain/jobs/job-runner.ts', 'src/transport/web/App.tsx', 'src/transport/extension/connection.ts']) {
+      expect(located(await lintSnippet(bad, lintedAs)), lintedAs).toEqual([
+        `${UNNECESSARY_TYPE_ASSERTION}:2`,
+        `${NON_NULL_ASSERTION}:3`,
+      ]);
+    }
+    expect(await lintSnippet(bad, 'tests/domain/jobs/sample.test.ts')).toEqual([]);
   });
 });

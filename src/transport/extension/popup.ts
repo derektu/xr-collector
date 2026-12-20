@@ -39,7 +39,9 @@ type View =
 
 const STORAGE_KEY = 'connection';
 const STATUS_STORAGE_KEY = 'documentStatus';
-const root = document.getElementById('popup')!;
+const popupRoot = document.getElementById('popup');
+if (!popupRoot) throw new Error('Missing #popup container');
+const root = popupRoot;
 document.documentElement.dataset.theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'duskblue' : 'silverblue';
 
 function element<K extends keyof HTMLElementTagNameMap>(
@@ -272,7 +274,7 @@ async function readTabHtml(tabId: number): Promise<{ html: string; title: string
   try {
     const results = await chrome.scripting.executeScript({
       target: { tabId },
-      func: () => ({ html: document.documentElement?.outerHTML ?? '', title: document.title || '' }),
+      func: () => ({ html: document.documentElement.outerHTML, title: document.title || '' }),
     });
     const result = results[0]?.result;
     if (!result || typeof result.html !== 'string') return null;

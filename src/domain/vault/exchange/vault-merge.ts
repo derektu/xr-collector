@@ -227,8 +227,10 @@ export async function planChanges(
     if (!local.has(file) || !(await local.read(file)).equals(bytes)) changes.set(file, { bytes });
   };
   for (const [type, ids] of subscriptionsTaken) {
-    const { exchange, value } = mine.subscriptions.get(type)!;
-    await rewrite(exchange.file, exchange.take(value, theirs.subscriptions.get(type)!.value, ids));
+    const mineEntry = mine.subscriptions.get(type);
+    const theirEntry = theirs.subscriptions.get(type);
+    if (!mineEntry || !theirEntry) throw new Error(`Missing subscription entry for type: ${type}`);
+    await rewrite(mineEntry.exchange.file, mineEntry.exchange.take(mineEntry.value, theirEntry.value, ids));
   }
   if (purgedChanged) await rewrite(PURGED_FILE, { ...mine.purgedTop, ...purgedToJson([...mine.purged.values()]) });
   return changes;

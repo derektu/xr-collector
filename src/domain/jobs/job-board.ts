@@ -29,7 +29,8 @@ export function jobPage(stored: readonly CollectionJob[], query: JobListQuery, l
     jobs = jobs.slice(index + 1);
   }
   const page = jobs.slice(0, limit).map((job) => live(jobView(job)));
-  return { jobs: page, nextCursor: jobs.length > limit ? page[page.length - 1]!.id : null };
+  const last = page.at(-1);
+  return { jobs: page, nextCursor: jobs.length > limit && last ? last.id : null };
 }
 
 export function jobSummary(stored: readonly CollectionJob[], since: string): JobSummary {

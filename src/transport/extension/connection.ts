@@ -35,16 +35,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function parseExtensionToken(value: unknown): ExtensionConnection['token'] | null {
+  if (typeof value !== 'string' || !value.startsWith(KEY_PREFIX) || value.length === KEY_PREFIX.length) return null;
+  return `${KEY_PREFIX}${value.slice(KEY_PREFIX.length)}`;
+}
+
 export function parseConnection(text: string): ExtensionConnection | null {
   let value: unknown;
   try { value = JSON.parse(text); } catch { return null; }
   if (!isRecord(value)) return null;
-  const { url, token } = value;
-  if (typeof url !== 'string' || typeof token !== 'string' || !token.startsWith(KEY_PREFIX) || token.length === KEY_PREFIX.length) return null;
+  const { url, token: rawToken } = value;
+  const token = parseExtensionToken(rawToken);
+  if (typeof url !== 'string' || !token) return null;
   let address: URL;
   try { address = new URL(url); } catch { return null; }
   if (address.protocol !== 'http:' || address.hostname !== '127.0.0.1' || !address.port || address.pathname !== '/' || address.search) return null;
-  return { url: address.origin, token: token as ExtensionConnection['token'] };
+  return { url: address.origin, token };
 }
 
 export function isSupportedPageUrl(url: string | undefined): url is string {

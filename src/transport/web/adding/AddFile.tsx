@@ -60,7 +60,7 @@ export function AddFile({ onClose, onOpenDocument }: {
   }
 
   function handleDragLeave(event: DragEvent<HTMLDivElement>): void {
-    if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+    if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
     setDragging(false);
   }
 
@@ -68,7 +68,7 @@ export function AddFile({ onClose, onOpenDocument }: {
     event.preventDefault();
     setDragging(false);
     if (phase === 'processing' || phase === 'done') return;
-    if (event.dataTransfer.files) appendFiles(event.dataTransfer.files);
+    appendFiles(event.dataTransfer.files);
   }
 
   function removeEntry(id: number): void {
@@ -102,20 +102,21 @@ export function AddFile({ onClose, onOpenDocument }: {
     setPhase('processing');
 
     const signal = dialogSignal.begin();
+    const aborted = () => signal.aborted;
 
     await runWithConcurrency(queued, UPLOAD_CONCURRENCY, async (entry) => {
-      if (signal.aborted) return;
+      if (aborted()) return;
       transitionEntry(entry.id, (base) => ({ ...base, status: 'running' }));
       try {
         const result = await api.uploadFile(entry.file, saveStatus, signal);
-        if (signal.aborted) return;
+        if (aborted()) return;
         transitionEntry(entry.id, (base) => ({
           ...base,
           status: result.outcome === 'created' ? 'created' : 'existing',
           documentId: result.document.id,
         }));
       } catch (error) {
-        if (signal.aborted) return;
+        if (aborted()) return;
         const code = error instanceof ApiError ? error.code : 'extraction_failed';
         const reason = errorText(error, '檔案擷取失敗。');
         transitionEntry(entry.id, (base) => ({
@@ -127,7 +128,7 @@ export function AddFile({ onClose, onOpenDocument }: {
       }
     }, signal);
 
-    if (!signal.aborted) setPhase('done');
+    if (!aborted()) setPhase('done');
   }
 
   const validCount = entries.filter((entry) => entry.status === 'ready').length;

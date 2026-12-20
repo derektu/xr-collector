@@ -8,6 +8,8 @@ export const themePreferences: readonly ThemePreference[] = ['system', 'dark', '
 export const defaultThemePreference: ThemePreference = 'system';
 export type ShellPage = 'sources' | 'documents' | 'jobs' | 'settings' | 'activity' | 'trash';
 
+const SHELL_PAGES: readonly ShellPage[] = ['sources', 'documents', 'jobs', 'settings', 'activity', 'trash'];
+
 const pagePaths: Record<ShellPage, string> = {
   sources: '/', documents: '/documents', jobs: '/jobs', settings: '/settings', activity: '/activity', trash: '/trash',
 };
@@ -39,7 +41,7 @@ export function routeForPath(pathname: string): ShellPage {
   const normalized = pathname.replace(/\/+$/, '') || '/';
   if (normalized.startsWith('/documents/')) return 'documents';
   if (normalized.startsWith('/sources/')) return 'sources';
-  return (Object.entries(pagePaths).find(([, path]) => path === normalized)?.[0] as ShellPage | undefined) ?? 'sources';
+  return SHELL_PAGES.find((page) => pagePaths[page] === normalized) ?? 'sources';
 }
 export function pathForRoute(page: ShellPage): string { return pagePaths[page]; }
 export function isThemePreference(value: unknown): value is ThemePreference {

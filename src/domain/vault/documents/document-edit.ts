@@ -1,5 +1,6 @@
 import { isMap, isNode, isScalar, parseDocument, stringify, type Pair, type YAMLMap } from 'yaml';
 import type { DocumentStatus } from '../../../shared/documents/document-types.js';
+import { isRecord } from '../../../shared/lib/records.js';
 import { splitFrontmatter } from './frontmatter.js';
 import { keepUneditedBlocks } from './markdown-blocks.js';
 
@@ -56,10 +57,11 @@ export function editFrontmatter(frontmatter: string, edit: DocumentEdit): string
           `deleted_at: ${scalar(edit.deletedAt)}`));
     }
   }
-  if (edits.some((textEdit) => textEdit === null)) return rewritten(frontmatter, edit);
+  const validEdits = edits.filter((textEdit): textEdit is TextEdit => textEdit !== null);
+  if (validEdits.length !== edits.length) return rewritten(frontmatter, edit);
 
   let text = frontmatter;
-  for (const textEdit of (edits as TextEdit[]).sort((left, right) => right.start - left.start)) {
+  for (const textEdit of validEdits.sort((left, right) => right.start - left.start)) {
     text = `${text.slice(0, textEdit.start)}${textEdit.text}${text.slice(textEdit.end)}`;
   }
   return holds(text, edit) ? text : rewritten(frontmatter, edit);
@@ -78,12 +80,14 @@ function rewritten(frontmatter: string, edit: DocumentEdit): string {
 function holds(text: string, edit: DocumentEdit): boolean {
   const document = parseDocument(text);
   if (document.errors.length > 0) return false;
-  const value = document.toJS() as { title?: unknown; status?: unknown; collector?: { updated_at?: unknown; deleted_at?: unknown } } | null;
+  const raw: unknown = document.toJS();
+  const value = isRecord(raw) ? raw : null;
+  const collector = value && isRecord(value.collector) ? value.collector : null;
   if (edit.title !== undefined && value?.title !== edit.title) return false;
   if (edit.status !== undefined && value?.status !== edit.status) return false;
-  if (edit.updatedAt !== undefined && value?.collector?.updated_at !== edit.updatedAt) return false;
-  if (edit.deletedAt === null) return value?.collector !== undefined && !('deleted_at' in value.collector);
-  return edit.deletedAt === undefined || value?.collector?.deleted_at === edit.deletedAt;
+  if (edit.updatedAt !== undefined && collector?.updated_at !== edit.updatedAt) return false;
+  if (edit.deletedAt === null) return collector !== null && !('deleted_at' in collector);
+  return edit.deletedAt === undefined || collector?.deleted_at === edit.deletedAt;
 }
 
 function pairOf(map: YAMLMap, key: string): Pair | undefined {

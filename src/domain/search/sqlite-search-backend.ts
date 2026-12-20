@@ -100,8 +100,8 @@ export class SqliteSearchBackend implements SearchBackend {
     if (this.failure) return Promise.reject(this.failure);
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject });
-      this.worker.postMessage({ id, method, args } as SearchWorkerRequest);
+      this.pending.set(id, { resolve, reject });
+      this.worker.postMessage({ id, method, args });
     });
   }
 

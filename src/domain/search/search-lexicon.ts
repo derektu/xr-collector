@@ -99,7 +99,7 @@ function cutMatchedBlock(block: string, base: number, dictionary: Dictionary): L
     let best: { score: number; next: number } | null = null;
     const maxEnd = Math.min(starts.length - 1, startIndex + dictionary.maxWordLength);
     for (let endIndex = startIndex + 1; endIndex <= maxEnd; endIndex += 1) {
-      const word = block.slice(starts[startIndex]!, starts[endIndex]!);
+      const word = block.slice(starts[startIndex], starts[endIndex]);
       const frequency = dictionary.frequencies.get(word);
       if (frequency === undefined) continue;
       const score = Math.log(frequency) - logTotal + routes[endIndex]!.score;
@@ -116,7 +116,7 @@ function cutMatchedBlock(block: string, base: number, dictionary: Dictionary): L
   const raw: LexiconToken[] = [];
   for (let index = 0; index < starts.length - 1;) {
     const next = routes[index]!.next;
-    raw.push({ word: block.slice(starts[index]!, starts[next]!), start: base + starts[index]!, end: base + starts[next]! });
+    raw.push({ word: block.slice(starts[index], starts[next]), start: base + starts[index]!, end: base + starts[next]! });
     index = next;
   }
   const output: LexiconToken[] = [];
