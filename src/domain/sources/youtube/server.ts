@@ -51,7 +51,6 @@ const YOUTUBE_SUBSCRIPTION: SubscriptionDefinition<CollectionPolicy> = {
     subscriptionsFile: 'settings/youtube-channels.json',
     version: 3,
     listKey: 'channels',
-    outOfRangeKeyField: 'videoId',
     description: 'YouTube channel',
   },
 };

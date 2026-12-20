@@ -42,7 +42,6 @@ const RSS_SUBSCRIPTION: SubscriptionDefinition<RssSettings> = {
     subscriptionsFile: 'settings/rss-subscriptions.json',
     version: 2,
     listKey: 'subscriptions',
-    outOfRangeKeyField: 'articleKey',
     description: 'RSS subscription',
   },
 };

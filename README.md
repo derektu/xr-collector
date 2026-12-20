@@ -37,7 +37,7 @@ App 以 Mac（Apple Silicon）與 Windows x64 的桌面程式發布，常駐在�
 <vault>/documents/<type>/<id>.md           每份文件，例如 documents/youtube/<video-id>.md
 <vault>/settings/youtube-channels.json     YouTube 訂閱
 <vault>/settings/rss-subscriptions.json    RSS 訂閱
-<vault>/settings/youtube-schedule.json     自動檢查總開關
+<vault>/settings/schedule.json             自動檢查總開關
 <vault>/settings/purged-documents.json     已清除紀錄
 <vault>/settings/trash.json                垃圾桶保留天數
 <vault>/.trash/<type>/<id>.md              垃圾桶裡的文件

@@ -198,7 +198,7 @@ describe('jobs during a YouTube cooldown (P-T5)', () => {
     const first = await p.manager.submitItem('youtube', watchUrl('aaaaaaaaaaa'));
     const until = new Date(T0 + 5 * MINUTE).toISOString();
     await eventually(() => expect(p.manager.get(first.job.id)).toMatchObject({ state: 'queued', wait: { reason: 'rate_limited', until } }));
-    expect(p.manager.get(first.job.id).retry).toBeUndefined();
+    expect(p.manager.get(first.job.id).retry).toBeNull();
     expect(p.gate.status()).toMatchObject({ state: 'cooldown', cooldownUntil: until, level: 1 });
 
     const second = await p.manager.submitItem('youtube', watchUrl('bbbbbbbbbbb'));
@@ -209,8 +209,8 @@ describe('jobs during a YouTube cooldown (P-T5)', () => {
     w.advance(1);
     const done = await p.manager.whenSettled(first.job.id);
     expect(done).toMatchObject({ state: 'completed', result: { outcome: 'created' } });
-    expect(done.wait).toBeUndefined();
-    expect(done.retry).toBeUndefined();
+    expect(done.wait).toBeNull();
+    expect(done.retry).toBeNull();
     expect(await p.manager.whenSettled(second.job.id)).toMatchObject({ state: 'completed' });
     expect(p.source.requests).toEqual([
       'info:aaaaaaaaaaa', 'info:aaaaaaaaaaa', 'subtitles:aaaaaaaaaaa', 'info:bbbbbbbbbbb', 'subtitles:bbbbbbbbbbb',
@@ -234,7 +234,7 @@ describe('jobs during a YouTube cooldown (P-T5)', () => {
     const limitedJob = await p.manager.submitItem('youtube', watchUrl('jjjjjjjjjjj'));
     const queuedJob = await p.manager.submitItem('youtube', watchUrl('kkkkkkkkkkk'));
     const until = new Date(T0 + 5 * MINUTE).toISOString();
-    await eventually(() => expect(p.manager.get(limitedJob.job.id).wait).toBeDefined());
+    await eventually(() => expect(p.manager.get(limitedJob.job.id).wait).not.toBeNull());
     expect(p.manager.get(queuedJob.job.id)).toMatchObject({ state: 'queued', wait: { reason: 'rate_limited', until } });
     const lateJob = await p.manager.submitItem('youtube', watchUrl('lllllllllll'));
     expect(p.manager.get(lateJob.job.id)).toMatchObject({ state: 'queued', wait: { reason: 'rate_limited', until } });
@@ -244,11 +244,11 @@ describe('jobs during a YouTube cooldown (P-T5)', () => {
     for (const id of [limitedJob.job.id, queuedJob.job.id, lateJob.job.id]) {
       const done = await p.manager.whenSettled(id);
       expect(done).toMatchObject({ state: 'completed' });
-      expect(done.wait).toBeUndefined();
+      expect(done.wait).toBeNull();
     }
     p.source.holdNext = true;
     const after = await p.manager.submitItem('youtube', watchUrl('mmmmmmmmmmm'));
-    expect(p.manager.get(after.job.id).wait).toBeUndefined();
+    expect(p.manager.get(after.job.id).wait).toBeNull();
     await p.source.holds.count(1);
     p.source.releaseHeld();
   });
@@ -267,7 +267,7 @@ describe('jobs during a YouTube cooldown (P-T5)', () => {
     w.advance(5 * MINUTE);
     const done = await p.manager.whenSettled(accepted.job.id);
     expect(done).toMatchObject({ state: 'completed', progress: { created: 1 } });
-    expect(done.items![0]!.wait).toBeUndefined();
+    expect(done.items![0]!.wait).toBeNull();
     expect(w.subs.get('youtube', channel.id)?.failures).toBeUndefined();
     expect(w.vault.documents.has('ccccccccccc')).toBe(true);
   });
@@ -306,7 +306,7 @@ describe('jobs during a YouTube cooldown (P-T5)', () => {
     const p = await w.boot();
     p.source.failures.set('info:fffffffffff', [limited()]);
     const job = await p.manager.submitItem('youtube', watchUrl('fffffffffff'));
-    await eventually(() => expect(p.manager.get(job.job.id).wait).toBeDefined());
+    await eventually(() => expect(p.manager.get(job.job.id).wait).not.toBeNull());
     const release = await p.manager.hold();
     release();
     await p.manager.close();
@@ -325,7 +325,7 @@ describe('jobs during a YouTube cooldown (P-T5)', () => {
     expect(p.source.requests).toEqual(['info:ggggggggggg']);
     const release = await p.manager.hold();
     expect(p.manager.get(first.job.id)).toMatchObject({ state: 'queued' });
-    expect(p.manager.get(first.job.id).retry).toBeUndefined();
+    expect(p.manager.get(first.job.id).retry).toBeNull();
     release();
     await w.advanceUntil(60_000, () => p.manager.get(first.job.id).state === 'completed');
     expect(await p.manager.whenSettled(first.job.id)).toMatchObject({ state: 'completed' });
@@ -338,7 +338,7 @@ describe('cooldown across restarts (P-T6)', () => {
     const first = await w.boot();
     first.source.failures.set('info:hhhhhhhhhhh', [limited()]);
     const job = await first.manager.submitItem('youtube', watchUrl('hhhhhhhhhhh'));
-    await eventually(() => expect(first.manager.get(job.job.id).wait).toBeDefined());
+    await eventually(() => expect(first.manager.get(job.job.id).wait).not.toBeNull());
     await first.gate.close();
     await first.manager.close();
     await first.records.close();
@@ -360,7 +360,7 @@ describe('cooldown across restarts (P-T6)', () => {
     const first = await w.boot();
     first.source.failures.set('info:iiiiiiiiiii', [limited()]);
     const job = await first.manager.submitItem('youtube', watchUrl('iiiiiiiiiii'));
-    await eventually(() => expect(first.manager.get(job.job.id).wait).toBeDefined());
+    await eventually(() => expect(first.manager.get(job.job.id).wait).not.toBeNull());
     await first.gate.close();
     await first.manager.close();
     await first.records.close();
@@ -371,7 +371,7 @@ describe('cooldown across restarts (P-T6)', () => {
     await second.manager.resume();
     const done = await second.manager.whenSettled(job.job.id);
     expect(done).toMatchObject({ state: 'completed' });
-    expect(done.wait).toBeUndefined();
+    expect(done.wait).toBeNull();
     await second.manager.close();
     await second.records.close();
   });

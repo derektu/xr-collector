@@ -417,7 +417,7 @@ describe('JobManager', () => {
         return enqueue({
           kind: 'youtube.channel',
           type: 'youtube',
-          source: job.source,
+          source: { id: job.source.id, url: job.source.url, title: job.source.title },
           parentId: null,
           scope: { trigger: 'manual' },
           retryOf: job.id,
@@ -529,10 +529,11 @@ describe('JobStore', () => {
     const store = memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog() }).jobs;
     const record = (id: string, state: 'completed' | 'interrupted', minute: number): CollectionJob => ({
       id, kind: 'youtube.video', state, phase: 'capture', vaultPath: VAULT, vaultId: VAULT_ID, parentId: null,
-      source: { type: 'youtube', id: null, url: watchUrl(videoId(minute)), title: null },
+      source: { type: 'youtube', id: null, url: watchUrl(videoId(minute)), title: null, publisher: null },
       createdAt: new Date(Date.UTC(2026, 9, 1, 0, minute)).toISOString(), startedAt: null, finishedAt: null,
       updatedAt: new Date(Date.UTC(2026, 9, 1, 0, minute)).toISOString(),
-      progress: null, items: null, result: null, error: null,
+      progress: null, scope: null, publishedNotBefore: null, documentStatus: null, items: null, result: null, error: null,
+      retry: null, wait: null, recovery: null, checkpoint: null, retryOf: null, dismissedAt: null, retriedBy: null,
     });
     store.put(record('oldest-interrupted', 'interrupted', 0));
     store.put(record('oldest-completed', 'completed', 1));
@@ -582,7 +583,41 @@ describe('JobStore', () => {
     });
   });
 
-  it.each(['', '{"version":1,"jobs":"broken"}', '{"version":99,"jobs":[]}'])(
+  it.each([
+    '',
+    '{"version":1,"jobs":"broken"}',
+    '{"version":99,"jobs":[]}',
+    JSON.stringify({
+      version: 1,
+      jobs: [{
+        id: 'missing-null-fields', kind: 'youtube.video', state: 'completed', phase: null, vaultPath: VAULT, vaultId: VAULT_ID, parentId: null,
+        source: { type: 'youtube', id: 'v1', url: watchUrl(videoId(1)), title: null },
+        createdAt: '2026-10-15T00:00:00.000Z', startedAt: null, finishedAt: null, updatedAt: '2026-10-15T00:00:00.000Z',
+        progress: null, items: null, result: null, error: null,
+      }],
+    }),
+    JSON.stringify({
+      version: 1,
+      jobs: [{
+        id: 'checkpoint-without-kind', kind: 'youtube.video', state: 'interrupted', phase: 'save', vaultPath: VAULT, vaultId: VAULT_ID, parentId: null,
+        source: { type: 'youtube', id: 'v1', url: watchUrl(videoId(1)), title: null, publisher: null },
+        createdAt: '2026-10-15T00:00:00.000Z', startedAt: null, finishedAt: null, updatedAt: '2026-10-15T00:00:00.000Z',
+        progress: null, scope: null, publishedNotBefore: null, documentStatus: null, items: null, result: null, error: null,
+        retry: null, wait: null, recovery: null, checkpoint: { savedDocumentId: 'youtube:v1' }, retryOf: null, dismissedAt: null, retriedBy: null,
+      }],
+    }),
+    JSON.stringify({
+      version: 1,
+      jobs: [{
+        id: 'illegal-item-skip', kind: 'youtube.channel', state: 'completed', phase: 'capture', vaultPath: VAULT, vaultId: VAULT_ID, parentId: null,
+        source: { type: 'youtube', id: 'UC1', url: 'https://www.youtube.com/channel/UC1', title: 'C', publisher: null },
+        createdAt: '2026-10-15T00:00:00.000Z', startedAt: null, finishedAt: null, updatedAt: '2026-10-15T00:00:00.000Z',
+        progress: null, scope: null, publishedNotBefore: null, documentStatus: null,
+        items: [{ sourceId: 'v1', title: 'V', url: watchUrl(videoId(1)), jobId: 'j1', state: 'completed', outcome: 'created', skipReason: 'deleted', error: null, retry: null, wait: null }],
+        result: null, error: null, retry: null, wait: null, recovery: null, checkpoint: null, retryOf: null, dismissedAt: null, retriedBy: null,
+      }],
+    }),
+  ])(
     'sets aside an unreadable jobs file %j and starts with no history',
     async (contents) => {
       directory = await mkdtemp(path.join(tmpdir(), 'xr-jobs-corrupt-'));
@@ -597,9 +632,24 @@ describe('JobStore', () => {
 
       const { manager, source } = setup({ records });
       source.holdCaptures = false;
-      await manager.whenSettled((await manager.submitItem('youtube', watchUrl(videoId(9)))).job.id);
+      const done = await manager.whenSettled((await manager.submitItem('youtube', watchUrl(videoId(9)))).job.id);
       await store.flush();
-      expect(JSON.parse(await readFile(path.join(directory, 'jobs.json'), 'utf8')).jobs).toHaveLength(1);
+      const persisted = JSON.parse(await readFile(path.join(directory, 'jobs.json'), 'utf8')).jobs as Array<Record<string, unknown>>;
+      expect(persisted).toHaveLength(1);
+      expect(persisted[0]).toMatchObject({
+        id: done.id,
+        scope: null,
+        publishedNotBefore: null,
+        documentStatus: 'published',
+        retry: null,
+        wait: null,
+        recovery: null,
+        checkpoint: { kind: 'item', savedDocumentId: `youtube:${videoId(9)}` },
+        retryOf: null,
+        dismissedAt: null,
+        retriedBy: null,
+      });
+      expect(done).not.toHaveProperty('checkpoint');
     },
   );
 });

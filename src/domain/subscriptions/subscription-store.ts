@@ -15,6 +15,13 @@ import { subscriptionContent } from './subscription-fields.js';
 
 export type SubscriptionPatch = Partial<Omit<SubscriptionRecord, 'id' | 'addedAt'>>;
 
+export function applySubscriptionPatch(current: SubscriptionRecord, patch: SubscriptionPatch): SubscriptionRecord {
+  const next: SubscriptionRecord = { ...current, ...patch };
+  if (next.outOfRange?.length === 0) delete next.outOfRange;
+  if (next.failures?.length === 0) delete next.failures;
+  return next;
+}
+
 export interface SubscriptionStore {
   list(): Promise<SubscriptionRecord[]>;
   get(id: string): Promise<SubscriptionRecord | null>;
@@ -91,7 +98,7 @@ export class JsonSubscriptionStore implements SubscriptionStore {
       if (index < 0) return null;
       const current = subscriptions[index];
       if (!current) return null;
-      const updated = this.stamped(current, { ...current, ...patch });
+      const updated = this.stamped(current, applySubscriptionPatch(current, patch));
       subscriptions[index] = updated;
       await this.write([id], subscriptions);
       return updated;
@@ -106,7 +113,7 @@ export class JsonSubscriptionStore implements SubscriptionStore {
       const next = subscriptions.map((subscription) => {
         const patch = patches.get(subscription.id);
         if (!patch) return subscription;
-        const changed = this.stamped(subscription, { ...subscription, ...patch });
+        const changed = this.stamped(subscription, applySubscriptionPatch(subscription, patch));
         updated.push(changed);
         return changed;
       });

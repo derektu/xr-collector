@@ -103,13 +103,12 @@ export function collectionRecord(
 ): SubscriptionCollectionEntry[] {
   const definition = sources.requireSubscribing(type);
   const collection = definition.urlCollection;
-  const keyField = collection.subscription.storage.outOfRangeKeyField;
   const entries: SubscriptionCollectionEntry[] = documents.map((document) => ({
     kind: 'collected', at: document.collectedAt, key: document.sourceId, title: document.title, documentId: document.id,
   }));
   const collected = new Set(documents.map((document) => document.sourceId));
   for (const failure of failures) {
-    const key = String(failure[keyField]);
+    const key = failure.key;
     if (collected.has(key)) continue;
     const reason = definition.failureLabels?.[failure.errorCode] ?? '收集失敗';
     const common = {

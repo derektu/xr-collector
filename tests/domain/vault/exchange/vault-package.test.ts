@@ -47,13 +47,13 @@ async function seed(root: string) {
   await documents.trash.setRetentionDays(7);
   await new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube').add({
     id: 'UC123', title: '測試頻道', url: 'https://www.youtube.com/channel/UC123', enabled: true, addedAt: '2026-09-18T00:00:00.000Z', updatedAt: '2026-09-18T00:00:00.000Z',
-    settings, nextCheckAt: null, lastDispatchedAt: null, lastCheckedAt: null, checkFailures: null, autoPausedAt: null, outOfRange: [{ videoId: 'old00000001', before: '2026-09-01T00:00:00.000Z' }],
+    settings, nextCheckAt: null, lastDispatchedAt: null, lastCheckedAt: null, checkFailures: null, autoPausedAt: null, outOfRange: [{ key: 'old00000001', before: '2026-09-01T00:00:00.000Z' }],
   });
   await new JsonScheduleStore(new VaultFileWriter(root, PRODUCT_SOURCES)).save({ enabled: true });
 }
 const REGISTERED = [
   'documents/youtube/abcdefghijk.md', 'documents/youtube/dQw4w9WgXcQ.md',
-  'settings/purged-documents.json', 'settings/youtube-channels.json', 'settings/youtube-schedule.json',
+  'settings/purged-documents.json', 'settings/schedule.json', 'settings/youtube-channels.json',
 ];
 async function addPersonalFiles(root: string): Promise<void> {
   const files: [string, string | Buffer][] = [
@@ -98,7 +98,7 @@ describe('package format (PKG-01)', () => {
     expect(JSON.parse(files.get(PURGED_FILE)!.toString())).toEqual({
       version: 1, purged: [{ sourceType: 'youtube', sourceId: deletedId, purgedAt: trashed[0]!.deletedAt }],
     });
-    expect(JSON.parse(files.get('settings/youtube-channels.json')!.toString()).channels[0].outOfRange).toEqual([{ videoId: 'old00000001', before: '2026-09-01T00:00:00.000Z' }]);
+    expect(JSON.parse(files.get('settings/youtube-channels.json')!.toString()).channels[0].outOfRange).toEqual([{ key: 'old00000001', before: '2026-09-01T00:00:00.000Z' }]);
   });
 });
 
@@ -152,7 +152,7 @@ describe('refusing packages (PKG-03)', () => {
     ['a document of a type the source does not have', async () => packageOf([{ path: DOCUMENT, data: markdown.replace('type: Transcript', 'type: Article') }]), '格式無效'],
     ['a subscription file of an earlier version', async () => packageOf([{ path: 'settings/youtube-channels.json', data: oldChannels }]), '訂閱或排程設定格式無效'],
     ['a malformed subscription file', async () => packageOf([{ path: 'settings/youtube-channels.json', data: '{}' }]), '訂閱或排程設定格式無效'],
-    ['a schedule file of an earlier version', async () => packageOf([{ path: 'settings/youtube-schedule.json', data: JSON.stringify({ version: 1, enabled: true, intervalMinutes: 60 }) }]), '訂閱或排程設定格式無效'],
+    ['a schedule file of an earlier version', async () => packageOf([{ path: 'settings/schedule.json', data: JSON.stringify({ version: 1, enabled: true, intervalMinutes: 60 }) }]), '訂閱或排程設定格式無效'],
     ['a malformed deletion record', async () => packageOf([{ path: PURGED_FILE, data: JSON.stringify({ version: 1, purged: [{ ...deletion, sourceId: 'short' }] }) }]), '刪除紀錄'],
     ['an unknown deletions version', async () => packageOf([{ path: PURGED_FILE, data: JSON.stringify({ version: 9, purged: [] }) }]), '刪除紀錄'],
     ['a document together with its own deletion record', async () => packageOf([

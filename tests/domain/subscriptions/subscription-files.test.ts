@@ -20,7 +20,7 @@ async function vault(files: { channels?: unknown; schedule?: unknown }): Promise
   roots.push(root);
   await mkdir(path.join(root, 'settings'));
   if (files.channels !== undefined) await writeFile(path.join(root, 'settings', 'youtube-channels.json'), JSON.stringify(files.channels));
-  if (files.schedule !== undefined) await writeFile(path.join(root, 'settings', 'youtube-schedule.json'), JSON.stringify(files.schedule));
+  if (files.schedule !== undefined) await writeFile(path.join(root, 'settings', 'schedule.json'), JSON.stringify(files.schedule));
   return root;
 }
 
@@ -44,9 +44,9 @@ describe('subscription file versions', () => {
     const root = await vault({ channels: [row('UCa')], schedule: shared });
     const before = await readFile(path.join(root, 'settings', 'youtube-channels.json'));
     await expect(new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube').list()).rejects.toThrow('Invalid YouTube channel settings');
-    await expect(new JsonScheduleStore(new VaultFileWriter(root, PRODUCT_SOURCES)).load()).rejects.toThrow('Invalid YouTube channel schedule settings');
+    await expect(new JsonScheduleStore(new VaultFileWriter(root, PRODUCT_SOURCES)).load()).rejects.toThrow('Invalid collection schedule settings');
     expect(await readFile(path.join(root, 'settings', 'youtube-channels.json'))).toEqual(before);
-    expect(await read(root, 'youtube-schedule.json')).toEqual(shared);
+    expect(await read(root, 'schedule.json')).toEqual(shared);
   });
 
   it('rejects files it cannot read instead of guessing', async () => {
@@ -65,7 +65,7 @@ describe('subscription file versions', () => {
       await expect(new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube').list()).rejects.toThrow('Invalid YouTube channel settings');
     }
     const root = await vault({ schedule: { version: 2 } });
-    await expect(new JsonScheduleStore(new VaultFileWriter(root, PRODUCT_SOURCES)).load()).rejects.toThrow('Invalid YouTube channel schedule settings');
+    await expect(new JsonScheduleStore(new VaultFileWriter(root, PRODUCT_SOURCES)).load()).rejects.toThrow('Invalid collection schedule settings');
   });
 
   it('rejects the whole file when any subscription lacks updatedAt, since import merge decides between two copies by it', async () => {
@@ -132,20 +132,39 @@ describe('JsonSubscriptionStore', () => {
 
   it('reads and writes failed items with a subscription, as collection progress that is not a change of it (N69-T1)', async () => {
     const settings = { intervalMinutes: 30, backfillDays: 30, backfillMaxItems: 10, documentStatus: 'published' as const };
-    const failure = { videoId: 'aaaaaaaaaaa', title: '影片', attempts: 2, errorCode: 'no_subtitles', failedAt: '2026-10-15T03:30:00.000Z', skipped: false };
+    const failure = { key: 'aaaaaaaaaaa', title: '影片', attempts: 2, errorCode: 'no_subtitles', failedAt: '2026-10-15T03:30:00.000Z', skipped: false, url: null };
+    const failureWithUrl = { ...failure, key: 'bbbbbbbbbbb', url: 'https://example.com/item/b' };
     const root = await vault({ channels: { version: 3, channels: [{ ...row('UCa'), settings, updatedAt: '2026-09-01T00:00:00.000Z' }] } });
     const store = new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube', { now: () => new Date('2026-10-16T00:00:00.000Z') });
     expect((await store.list())[0]!.failures).toBeUndefined();
-    await store.update('UCa', { failures: [failure] });
+    await store.update('UCa', { failures: [failure, failureWithUrl], outOfRange: [{ key: 'ccccccccccc', before: '2026-09-01T00:00:00.000Z' }] });
     const saved = await read(root, 'youtube-channels.json') as { version: number; channels: Array<Record<string, unknown>> };
     expect(saved.version).toBe(3);
-    expect(saved.channels[0]).toMatchObject({ failures: [failure], updatedAt: '2026-09-01T00:00:00.000Z' });
-    expect((await new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube').list())[0]!.failures).toEqual([failure]);
-    await store.update('UCa', { failures: undefined });
-    expect((await read(root, 'youtube-channels.json') as { channels: Array<Record<string, unknown>> }).channels[0]).not.toHaveProperty('failures');
+    expect(saved.channels[0]).toMatchObject({
+      failures: [failure, failureWithUrl],
+      outOfRange: [{ key: 'ccccccccccc', before: '2026-09-01T00:00:00.000Z' }],
+      updatedAt: '2026-09-01T00:00:00.000Z',
+    });
+    expect((await new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube').list())[0]!.failures).toEqual([failure, failureWithUrl]);
+    await store.update('UCa', { failures: [], outOfRange: [] });
+    const cleared = (await read(root, 'youtube-channels.json') as { channels: Array<Record<string, unknown>> }).channels[0]!;
+    expect(cleared).not.toHaveProperty('failures');
+    expect(cleared).not.toHaveProperty('outOfRange');
 
-    for (const broken of [{ ...failure, attempts: 0 }, { ...failure, skipped: 'no' }, { title: '影片', attempts: 1, errorCode: 'x', failedAt: 'y', skipped: false }]) {
+    for (const broken of [
+      { ...failure, attempts: 0 },
+      { ...failure, skipped: 'no' },
+      { title: '影片', attempts: 1, errorCode: 'x', failedAt: 'y', skipped: false, url: null },
+      { key: 'aaaaaaaaaaa', title: '影片', attempts: 1, errorCode: 'x', failedAt: 'y', skipped: false },
+    ]) {
       const invalid = await vault({ channels: { version: 3, channels: [{ ...row('UCa'), settings, failures: [broken] }] } });
+      await expect(new JsonSubscriptionStore(new VaultFileWriter(invalid, PRODUCT_SOURCES), 'youtube').list()).rejects.toThrow('Invalid YouTube channel settings');
+    }
+    for (const broken of [
+      { before: '2026-09-01T00:00:00.000Z' },
+      { key: 'aaaaaaaaaaa' },
+    ]) {
+      const invalid = await vault({ channels: { version: 3, channels: [{ ...row('UCa'), settings, outOfRange: [broken] }] } });
       await expect(new JsonSubscriptionStore(new VaultFileWriter(invalid, PRODUCT_SOURCES), 'youtube').list()).rejects.toThrow('Invalid YouTube channel settings');
     }
   });
@@ -153,7 +172,7 @@ describe('JsonSubscriptionStore', () => {
   it('keeps other fields of the schedule file when saving the switch', async () => {
     const root = await vault({ schedule: { version: 2, enabled: true, note: 'kept' } });
     await new JsonScheduleStore(new VaultFileWriter(root, PRODUCT_SOURCES)).save({ enabled: false });
-    expect(await read(root, 'youtube-schedule.json')).toEqual({ version: 2, enabled: false, note: 'kept' });
+    expect(await read(root, 'schedule.json')).toEqual({ version: 2, enabled: false, note: 'kept' });
   });
 
   it('saves the automatic collection switch as version 2; a Vault without the file collects automatically', async () => {
@@ -162,7 +181,7 @@ describe('JsonSubscriptionStore', () => {
     expect(await store.load()).toEqual({ enabled: true });
     await store.save({ enabled: false });
     expect(await new JsonScheduleStore(new VaultFileWriter(root, PRODUCT_SOURCES)).load()).toEqual({ enabled: false });
-    expect(await read(root, 'youtube-schedule.json')).toEqual({ version: 2, enabled: false });
+    expect(await read(root, 'schedule.json')).toEqual({ version: 2, enabled: false });
   });
 });
 

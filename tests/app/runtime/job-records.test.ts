@@ -19,8 +19,10 @@ const NOW = new Date('2026-10-15T06:00:00.000Z');
 function job(id: string, title: string | null): CollectionJob {
   return {
     id, kind: 'youtube.video', state: 'running', phase: 'capture', vaultPath: VAULT, vaultId: VAULT_ID, parentId: null,
-    source: { type: 'youtube', id, url: `https://example.test/${id}`, title }, createdAt: NOW.toISOString(), startedAt: NOW.toISOString(),
-    finishedAt: null, updatedAt: NOW.toISOString(), progress: null, items: null, result: null, error: null,
+    source: { type: 'youtube', id, url: `https://example.test/${id}`, title, publisher: null },
+    createdAt: NOW.toISOString(), startedAt: NOW.toISOString(), finishedAt: null, updatedAt: NOW.toISOString(),
+    progress: null, scope: null, publishedNotBefore: null, documentStatus: null, items: null, result: null, error: null,
+    retry: null, wait: null, recovery: null, checkpoint: null, retryOf: null, dismissedAt: null, retriedBy: null,
   };
 }
 

@@ -408,7 +408,7 @@ describe('lost network (#128)', () => {
     await eventually(() => expect(pause.has('offline')).toBe(true));
     const [stalled] = w.jobs.list({ limit: 100 }).jobs.filter((job) => job.scope?.trigger === 'scheduled');
     await eventually(() => expect(w.jobs.get(stalled!.id).state).toBe('queued'));
-    expect(w.jobs.get(stalled!.id)).not.toHaveProperty('retry');
+    expect(w.jobs.get(stalled!.id).retry).toBeNull();
     expect(w.runs).toHaveBeenCalledTimes(1);
 
     w.runs.mockClear();

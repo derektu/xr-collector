@@ -6,7 +6,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DocumentService } from '../../../src/domain/vault/documents/document-service.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
-import type { CollectionJob } from '../../../src/shared/jobs/job-types.js';
+import type { JobView } from '../../../src/shared/jobs/job-types.js';
 import type { SubscriptionRecord } from '../../../src/shared/subscriptions/subscription-types.js';
 import type { JobManager } from '../../../src/domain/jobs/job-manager.js';
 import { createdSubscription, createJobManager } from '../../support/job-manager.js';
@@ -112,12 +112,12 @@ async function world(onAutoPaused?: (type: FakeType, subscription: SubscriptionR
     async patch(type: FakeType, id: string, patch: Partial<SubscriptionRecord>): Promise<void> {
       await current.stores[type].updateWith(() => new Map([[id, patch]]));
     },
-    async subscribe(type: FakeType, id: string, settings?: Record<string, number>): Promise<CollectionJob> {
+    async subscribe(type: FakeType, id: string, settings?: Record<string, number>): Promise<JobView> {
       const added = await current.jobs.whenSettled((await current.services.of(type)!.add(`https://${type}.example/feed/${id}`, settings)).job.id);
       expect(added.result).toMatchObject({ outcome: 'created' });
       return current.jobs.whenSettled(createdSubscription(added).followUpJobId);
     },
-    async checkNow(type: FakeType, id: string): Promise<CollectionJob> {
+    async checkNow(type: FakeType, id: string): Promise<JobView> {
       const [submission] = await current.services.of(type)!.startRun({ trigger: 'manual', subscriptionIds: [id] });
       return current.jobs.whenSettled(submission!.job.id);
     },
@@ -129,7 +129,7 @@ async function world(onAutoPaused?: (type: FakeType, subscription: SubscriptionR
   };
 }
 
-const itemsOf = (job: CollectionJob) => job.items!.map((item) => [item.sourceId, item.skipReason ?? item.outcome]);
+const itemsOf = (job: JobView) => job.items!.map((item) => [item.sourceId, item.outcome === 'skipped' ? item.skipReason : item.outcome]);
 
 const dispatchTimes = (record: SubscriptionRecord) => ({
   lastDispatchedAt: record.lastDispatchedAt, nextCheckAt: record.nextCheckAt, lastCheckedAt: record.lastCheckedAt,
@@ -144,8 +144,8 @@ describe('failed items across checks', () => {
 
     await w.subscribe('fake', 'f');
     expect((await w.record('fake', 'f')).failures).toEqual([
-      expect.objectContaining({ itemKey: retried, attempts: 1, skipped: false }),
-      expect.objectContaining({ itemKey: gone, attempts: 1, errorCode: 'video_unavailable', skipped: true }),
+      expect.objectContaining({ key: retried, attempts: 1, skipped: false, url: null }),
+      expect.objectContaining({ key: gone, attempts: 1, errorCode: 'video_unavailable', skipped: true, url: null }),
     ]);
 
     const captures = w.sources.fake.captures.length;
@@ -163,7 +163,7 @@ describe('failed items across checks', () => {
     w.sources.fake.fail(recovers!, new CollectorError('capture_failed', '收集失敗。'));
     w.sources.fake.fail(leaves!, new CollectorError('capture_failed', '收集失敗。'), new CollectorError('capture_failed', '收集失敗。'));
     await w.subscribe('fake', 'f');
-    expect((await w.record('fake', 'f')).failures?.map((entry) => entry.itemKey)).toEqual([recovers, leaves]);
+    expect((await w.record('fake', 'f')).failures?.map((entry) => entry.key)).toEqual([recovers, leaves]);
 
     const feed = w.sources.fake.feed('f');
     feed.items.unshift(...[1, 2, 3, 4, 5].map((index) => ({ key: `new-${index}`, title: `新的 ${index}`, publishedAt: new Date(w.clock.now.getTime() - index * MINUTE).toISOString() })));
@@ -193,7 +193,7 @@ describe('failed items across checks', () => {
     const other = await w.subscribe('fake2', 'n', { maxItems: 2 });
     expect(other.progress).toMatchObject({ created: 2, failed: 0 });
     expect((await w.record('fake2', 'n')).failures).toBeUndefined();
-    expect((await w.record('fake', 'n')).failures?.map((entry) => entry.itemKey)).toEqual([keys[0]]);
+    expect((await w.record('fake', 'n')).failures?.map((entry) => entry.key)).toEqual([keys[0]]);
   });
 
   it('completes a check whose items all fail without an error status, and still fails a check whose listing fails', async () => {
@@ -219,7 +219,7 @@ describe('out-of-range items', () => {
     w.sources.fake.feed('f').items[0]!.listedAt = new Date(w.clock.now.getTime() - DAY).toISOString();
     await w.subscribe('fake', 'f');
     const record = await w.record('fake', 'f');
-    expect(record.outOfRange).toEqual([{ itemKey: late, before: new Date(w.clock.now.getTime() - 30 * DAY).toISOString() }]);
+    expect(record.outOfRange).toEqual([{ key: late, before: new Date(w.clock.now.getTime() - 30 * DAY).toISOString() }]);
     expect(w.sources.fake.captures).toEqual([late]);
 
     w.advance(MINUTE);

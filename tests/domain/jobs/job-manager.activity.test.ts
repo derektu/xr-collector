@@ -196,7 +196,7 @@ describe('manual retry (A-T9)', () => {
     const retried = await manager.retry(failed.id);
     expect(retried.deduplicated).toBe(false);
     expect(retried.job).toMatchObject({ retryOf: failed.id, state: 'queued' });
-    expect(retried.job.retry).toBeUndefined();
+    expect(retried.job.retry).toBeNull();
     expect(manager.get(failed.id).retriedBy).toBe(retried.job.id);
     expect(await manager.whenSettled(retried.job.id)).toMatchObject({ state: 'completed', result: { outcome: 'created' } });
 
@@ -225,7 +225,7 @@ describe('manual retry (A-T9)', () => {
     const retried = await manager.retry(id);
     const done = await manager.whenSettled(retried.job.id);
     expect(done).toMatchObject({ state: 'completed', retryOf: id });
-    expect(done.retry).toBeUndefined();
+    expect(done.retry).toBeNull();
     const retryEvents = (await events({ jobId: retried.job.id })).reverse().map((event) => event.eventType);
     expect(retryEvents.slice(0, 3)).toEqual(['job.accepted', 'job.retry_requested', 'job.started']);
   });
@@ -281,7 +281,7 @@ describe('manual retry (A-T9)', () => {
     await expect(manager.retry(failedAgain.id)).rejects.toMatchObject({ code: 'subscription_paused' });
     await channelStore.remove('UC2');
     await expect(manager.retry(failedAgain.id)).rejects.toMatchObject({ code: 'subscription_not_found' });
-    expect(manager.get(failedAgain.id).retriedBy).toBeUndefined();
+    expect(manager.get(failedAgain.id).retriedBy).toBeNull();
   });
 
   it('retries a channel job with failed videos as a check of its subscription now, and refuses a clean one', async () => {
@@ -507,7 +507,9 @@ describe('retention leaves job records alone (A-T3)', () => {
 function finished(id: string, timestamp: string): CollectionJob {
   return {
     id, kind: 'youtube.video', state: 'completed', phase: null, vaultPath: VAULT, vaultId: VAULT_ID, parentId: null,
-    source: { type: 'youtube', id, url: watchUrl(id), title: id }, createdAt: timestamp, startedAt: timestamp,
-    finishedAt: timestamp, updatedAt: timestamp, progress: null, items: null, result: { outcome: 'existing' }, error: null,
+    source: { type: 'youtube', id, url: watchUrl(id), title: id, publisher: null }, createdAt: timestamp, startedAt: timestamp,
+    finishedAt: timestamp, updatedAt: timestamp, progress: null, scope: null, publishedNotBefore: null, documentStatus: null,
+    items: null, result: { outcome: 'existing' }, error: null, retry: null, wait: null, recovery: null, checkpoint: null,
+    retryOf: null, dismissedAt: null, retriedBy: null,
   };
 }

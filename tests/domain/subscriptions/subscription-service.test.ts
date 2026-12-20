@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { SubscriptionJobCoordinator } from '../../../src/domain/subscriptions/subscription-job-coordinator.js';
 import { SubscriptionService } from '../../../src/domain/subscriptions/subscription-service.js';
-import type { SubscriptionPatch, SubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
+import { applySubscriptionPatch, type SubscriptionPatch, type SubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
 import { DEFAULT_POLICY } from '../../../src/domain/sources/youtube/settings.js';
 import { DocumentService } from '../../../src/domain/vault/documents/document-service.js';
 import type { DocumentVault } from '../../../src/shared/documents/document-vault.js';
@@ -52,10 +52,11 @@ class MemoryChannelStore implements SubscriptionStore {
   }
 
   async update(id: string, patch: SubscriptionPatch): Promise<SubscriptionRecord | null> {
-    const channel = this.channels.find((candidate) => candidate.id === id);
-    if (!channel) return null;
-    Object.assign(channel, patch);
-    return { ...channel };
+    const index = this.channels.findIndex((candidate) => candidate.id === id);
+    if (index < 0) return null;
+    const updated = applySubscriptionPatch(this.channels[index]!, patch);
+    this.channels[index] = updated;
+    return { ...updated };
   }
 }
 

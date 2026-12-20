@@ -118,8 +118,9 @@ export class SubscriptionJobCoordinator implements SubscriptionCoordinator {
       parentId: null,
       scope: { trigger: 'subscribe' },
       checkpoint: {
+        kind: 'add',
         settings: { ...accepted },
-        ...(target ? { target: { id: target.id, title: target.title, url: target.url } } : {}),
+        target: target ? { id: target.id, title: target.title, url: target.url } : null,
       },
     });
   }
@@ -191,11 +192,11 @@ export class SubscriptionJobCoordinator implements SubscriptionCoordinator {
     const record = await this.options.store.get(id);
     if (!record?.enabled) return { stopped: record ? 'subscription_paused' : 'subscription_removed' };
     const range = this.subscription.checkRange(record.settings, at);
-    return checkPlan(record, range, excludedItems(record, this.keyField, range.since.toISOString()), record.settings.documentStatus);
+    return checkPlan(record, range, excludedItems(record, range.since.toISOString()), record.settings.documentStatus);
   }
 
   private async checked(id: string, report: CheckReport): Promise<SkipReason | null> {
-    const record = await this.updateProgress(id, (current) => progressAfterCheck(current, this.keyField, report));
+    const record = await this.updateProgress(id, (current) => progressAfterCheck(current, report));
     return stoppedReason(record ?? await this.options.store.get(id));
   }
 
@@ -228,9 +229,10 @@ export class SubscriptionJobCoordinator implements SubscriptionCoordinator {
       initialPhase: 'resolve',
       classifyFailure: (_job, error) => this.collection.classifyFailure(error),
       execute: async (job, context) => {
-        const target = job.checkpoint?.target ?? await this.options.resolveTarget(job.source.url, { signal: context.signal });
+        const checkpoint = job.checkpoint?.kind === 'add' ? job.checkpoint : null;
+        const target = checkpoint?.target ?? await this.options.resolveTarget(job.source.url, { signal: context.signal });
         context.shutdownSignal.throwIfAborted();
-        const settings = job.checkpoint?.settings ?? { ...this.subscription.defaults };
+        const settings = checkpoint?.settings ?? { ...this.subscription.defaults };
         const result = await this.subscribe(target, settings);
         context.updateSource({ id: result.subscription.id, title: result.subscription.title });
         return {
@@ -241,14 +243,14 @@ export class SubscriptionJobCoordinator implements SubscriptionCoordinator {
         };
       },
       retry: (job, enqueue) => {
-        const settings = job.checkpoint?.settings ?? { ...this.subscription.defaults };
+        const settings = job.checkpoint?.kind === 'add' ? job.checkpoint.settings : { ...this.subscription.defaults };
         return enqueue({
           kind: addKind,
           type: this.type,
           source: { id: null, url: job.source.url, title: null },
           parentId: null,
           scope: { trigger: 'subscribe' },
-          checkpoint: { settings: { ...settings } },
+          checkpoint: { kind: 'add', settings: { ...settings }, target: null },
           retryOf: job.id,
         });
       },
@@ -376,14 +378,14 @@ export class SubscriptionJobCoordinator implements SubscriptionCoordinator {
   }
 
   private async itemCollected(id: string, itemKey: string): Promise<void> {
-    await this.updateProgress(id, (current) => progressAfterItemCollected(current, this.keyField, itemKey));
+    await this.updateProgress(id, (current) => progressAfterItemCollected(current, itemKey));
   }
 
   private async itemFailed(id: string, item: FailedItem, error: JobError, failureClass: FailureClass): Promise<ItemFailureEntry | null> {
     let recorded: ItemFailureEntry | null = null;
     await this.updateProgress(id, (current) => {
       const failure = progressAfterItemFailed(current, item, error, failureClass, {
-        keyField: this.keyField, now: this.now(), keepsUrl: !this.item.urlForKey,
+        now: this.now(), keepsUrl: !this.item.urlForKey,
       });
       recorded = failure?.entry ?? null;
       return failure?.patch ?? null;
@@ -392,7 +394,7 @@ export class SubscriptionJobCoordinator implements SubscriptionCoordinator {
   }
 
   private async itemOutOfRange(id: string, itemKey: string, before: string): Promise<void> {
-    await this.updateProgress(id, (current) => progressAfterItemOutOfRange(current, this.keyField, itemKey, before));
+    await this.updateProgress(id, (current) => progressAfterItemOutOfRange(current, itemKey, before));
   }
 
   private async recordDispatch(dispatchedIds: readonly string[], trigger: DispatchTrigger, now: Date): Promise<void> {
@@ -413,10 +415,6 @@ export class SubscriptionJobCoordinator implements SubscriptionCoordinator {
       return new Map(patch ? [[id, patch]] : []);
     });
     return record;
-  }
-
-  private get keyField(): string {
-    return this.subscription.storage.outOfRangeKeyField;
   }
 }
 

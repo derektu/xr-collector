@@ -9,7 +9,7 @@ import { DocumentService } from '../../../src/domain/vault/documents/document-se
 import type { DocumentVault } from '../../../src/shared/documents/document-vault.js';
 import { EMPTY_LISTING, withoutDocumentChanges } from '../../support/document-vault-stubs.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
-import type { CollectionJob } from '../../../src/shared/jobs/job-types.js';
+import type { JobView } from '../../../src/shared/jobs/job-types.js';
 import type { SavedDocument } from '../../../src/shared/documents/document-types.js';
 import type { Subscription } from '../../../src/shared/subscriptions/subscription-types.js';
 import type { DocumentStatus } from '../../../src/shared/documents/document-types.js';
@@ -97,7 +97,7 @@ function makeServices(
 }
 
 async function settledJob(app: FastifyInstance, id: string) {
-  let job: CollectionJob;
+  let job: JobView;
   do {
     job = (await app.inject({ method: 'GET', url: `/api/jobs/${id}` })).json().job;
   } while (job.state === 'queued' || job.state === 'running');
@@ -181,11 +181,12 @@ describe('HTTP app', () => {
       startedAt: '2026-09-17T00:00:00.000Z',
       completedAt: null,
     };
-    const job = (id: string): CollectionJob => ({
+    const job = (id: string): JobView => ({
       id, kind: 'youtube.channel', state: 'queued', phase: null, vaultPath: '/vault', vaultId: 'vault-id', parentId: null,
-      source: { type: 'youtube', id: savedChannel.id, url: savedChannel.url, title: savedChannel.title },
+      source: { type: 'youtube', id: savedChannel.id, url: savedChannel.url, title: savedChannel.title, publisher: null },
       createdAt: '2026-09-17T00:00:00.000Z', startedAt: null, finishedAt: null, updatedAt: '2026-09-17T00:00:00.000Z',
-      progress: null, items: null, result: null, error: null,
+      progress: null, scope: null, publishedNotBefore: null, documentStatus: null, items: null, result: null, error: null,
+      retry: null, wait: null, recovery: null, retryOf: null, dismissedAt: null, retriedBy: null,
     });
     const calls: unknown[] = [];
     const subscription: Subscription = {
@@ -421,7 +422,7 @@ describe('HTTP app', () => {
     });
 
     expect(response.statusCode).toBe(202);
-    const { job } = response.json() as { job: CollectionJob };
+    const { job } = response.json() as { job: JobView };
     expect(job).toMatchObject({ kind: 'youtube.video', state: 'queued', source: { id: 'dQw4w9WgXcQ' } });
     const settled = await settledJob(app, job.id);
     expect(settled).toMatchObject({

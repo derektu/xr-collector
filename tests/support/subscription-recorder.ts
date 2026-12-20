@@ -7,7 +7,7 @@ import { subscribes, type SourceRegistry } from '../../src/shared/sources/source
 import type { CheckFailures, SubscriptionRecord, SubscriptionSettings } from '../../src/shared/subscriptions/subscription-types.js';
 import type { JobManager } from '../../src/domain/jobs/job-manager.js';
 import { SubscriptionJobCoordinator } from '../../src/domain/subscriptions/subscription-job-coordinator.js';
-import type { SubscriptionPatch, SubscriptionStore } from '../../src/domain/subscriptions/subscription-store.js';
+import { applySubscriptionPatch, type SubscriptionPatch, type SubscriptionStore } from '../../src/domain/subscriptions/subscription-store.js';
 import { recordingLog } from './log.js';
 import { PRODUCT_SOURCES } from './product-sources.js';
 
@@ -73,16 +73,17 @@ class MemorySubscriptionStore implements SubscriptionStore {
     const apply = async (): Promise<SubscriptionRecord | null> => {
       const record = this.recorder.subscriptions.get(key(this.type, id));
       if (!record) return null;
-      Object.assign(record, structuredClone(patch));
+      const next: RecordedSubscription = { ...applySubscriptionPatch(record, structuredClone(patch)), type: record.type };
+      this.recorder.subscriptions.set(key(this.type, id), next);
       if (patch.lastCheckedAt !== undefined && patch.lastCheckedAt !== null) {
         this.recorder.checkEnds.push({
           type: this.type,
           id,
           at: patch.lastCheckedAt,
-          checkFailures: structuredClone(record.checkFailures),
+          checkFailures: structuredClone(next.checkFailures),
         });
       }
-      return structuredClone(record);
+      return structuredClone(next);
     };
     if (this.onBeforeUpdate) {
       return this.onBeforeUpdate(this.type, id, patch, apply);

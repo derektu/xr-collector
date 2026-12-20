@@ -23,7 +23,7 @@ export interface SubscriptionBase {
 
 export interface SubscriptionRecord extends SubscriptionBase {
   outOfRange?: OutOfRangeEntry[];
-  failures?: ItemFailureEntry[] | undefined;
+  failures?: ItemFailureEntry[];
 }
 
 export interface CheckFailures {
@@ -34,8 +34,8 @@ export interface CheckFailures {
   error: JobError;
 }
 
-/** The item key is stored under the field the source type's storage names, such as `videoId`. */
 export interface ItemFailureEntry {
+  key: string;
   /** The item's title as the listing reported it; empty when unknown. */
   title: string;
   /** Checks that tried the item and failed. */
@@ -44,16 +44,14 @@ export interface ItemFailureEntry {
   errorCode: string;
   failedAt: string;
   skipped: boolean;
-  /** The item's address, kept for a source type whose keys do not determine it. */
-  url?: string;
-  [keyField: string]: string | number | boolean | undefined;
+  /** The item's address when its key does not determine it; null otherwise. */
+  url: string | null;
 }
 
-/** The item key is stored under the field the source type's storage names, such as `videoId`. */
 export interface OutOfRangeEntry {
+  key: string;
   /** The range start of the check that skipped it; the item was published before this time. */
   before: string;
-  [keyField: string]: string;
 }
 
 export type SubscriptionStatus = 'tracking' | 'collecting' | 'paused' | 'error';

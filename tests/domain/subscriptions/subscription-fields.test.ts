@@ -16,8 +16,8 @@ const record: Required<SubscriptionRecord> = {
   updatedAt: '2026-09-02T00:00:00.000Z', settings: { intervalMinutes: 60, backfillDays: 30, backfillMaxItems: 10, documentStatus: 'published' },
   nextCheckAt: '2026-10-20T00:00:00.000Z', lastDispatchedAt: '2026-10-19T00:00:00.000Z', lastCheckedAt: '2026-10-19T00:10:00.000Z',
   checkFailures, autoPausedAt: '2026-10-18T00:00:00.000Z',
-  outOfRange: [{ videoId: 'aaaaaaaaaa1', before: '2026-09-01T00:00:00.000Z' }],
-  failures: [{ videoId: 'aaaaaaaaaa2', title: '影片', attempts: 1, errorCode: 'network_error', failedAt: '2026-10-19T00:00:00.000Z', skipped: false }],
+  outOfRange: [{ key: 'aaaaaaaaaa1', before: '2026-09-01T00:00:00.000Z' }],
+  failures: [{ key: 'aaaaaaaaaa2', title: '影片', attempts: 1, errorCode: 'network_error', failedAt: '2026-10-19T00:00:00.000Z', skipped: false, url: null }],
 };
 
 const other: Required<SubscriptionRecord> = {
@@ -25,8 +25,8 @@ const other: Required<SubscriptionRecord> = {
   updatedAt: '2026-10-21T00:00:00.000Z', settings: { intervalMinutes: 360, backfillDays: 7, backfillMaxItems: 5, documentStatus: 'published' },
   nextCheckAt: '2026-10-25T00:00:00.000Z', lastDispatchedAt: '2026-10-24T00:00:00.000Z', lastCheckedAt: '2026-10-24T00:10:00.000Z',
   checkFailures: { ...checkFailures, count: 4 }, autoPausedAt: '2026-10-24T00:20:00.000Z',
-  outOfRange: [{ videoId: 'bbbbbbbbbb1', before: '2026-10-01T00:00:00.000Z' }],
-  failures: [{ videoId: 'bbbbbbbbbb2', title: '另一支', attempts: 2, errorCode: 'capture_failed', failedAt: '2026-10-24T00:00:00.000Z', skipped: false }],
+  outOfRange: [{ key: 'bbbbbbbbbb1', before: '2026-10-01T00:00:00.000Z' }],
+  failures: [{ key: 'bbbbbbbbbb2', title: '另一支', attempts: 2, errorCode: 'capture_failed', failedAt: '2026-10-24T00:00:00.000Z', skipped: false, url: null }],
 };
 
 const base: SubscriptionRecord = { ...record, autoPausedAt: null };

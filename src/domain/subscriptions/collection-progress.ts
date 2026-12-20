@@ -19,7 +19,6 @@ export interface FailedItem {
 }
 
 export interface ItemFailureContext {
-  keyField: string;
   now: Date;
   keepsUrl: boolean;
 }
@@ -49,78 +48,55 @@ export function progressAfterItemFailed(
 ): { patch: SubscriptionPatch; entry: ItemFailureEntry } | null {
   if (failureClass === 'login_required' || failureClass === 'rate_limited') return null;
   const entries = current.failures ?? [];
-  const previous = entries.find((entry) => itemKeyOf(entry, context.keyField) === item.key);
+  const previous = entries.find((entry) => entry.key === item.key);
   const attempts = (previous?.attempts ?? 0) + 1;
   const entry: ItemFailureEntry = {
-    [context.keyField]: item.key, title: item.title ?? previous?.title ?? '', attempts, errorCode: error.code,
-    failedAt: context.now.toISOString(), skipped: failureClass === 'skip' || attempts >= MAX_CHECK_ATTEMPTS,
-    ...(context.keepsUrl ? { url: item.url } : {}),
+    key: item.key,
+    title: item.title ?? previous?.title ?? '',
+    attempts,
+    errorCode: error.code,
+    failedAt: context.now.toISOString(),
+    skipped: failureClass === 'skip' || attempts >= MAX_CHECK_ATTEMPTS,
+    url: context.keepsUrl ? item.url : null,
   };
   return { patch: { failures: [...entries.filter((candidate) => candidate !== previous), entry] }, entry };
 }
 
-export function progressAfterItemCollected(current: SubscriptionRecord, keyField: string, itemKey: string): SubscriptionPatch | null {
-  if (!current.failures?.some((entry) => itemKeyOf(entry, keyField) === itemKey)) return null;
-  return { failures: nonEmpty(current.failures.filter((entry) => itemKeyOf(entry, keyField) !== itemKey)) };
+export function progressAfterItemCollected(current: SubscriptionRecord, itemKey: string): SubscriptionPatch | null {
+  if (!current.failures?.some((entry) => entry.key === itemKey)) return null;
+  return { failures: current.failures.filter((entry) => entry.key !== itemKey) };
 }
 
-export function progressAfterItemOutOfRange(current: SubscriptionRecord, keyField: string, itemKey: string, before: string): SubscriptionPatch {
+export function progressAfterItemOutOfRange(current: SubscriptionRecord, itemKey: string, before: string): SubscriptionPatch {
   return {
     outOfRange: [
-      ...(current.outOfRange ?? []).filter((entry) => itemKeyOf(entry, keyField) !== itemKey),
-      outOfRangeEntry(keyField, itemKey, before),
+      ...(current.outOfRange ?? []).filter((entry) => entry.key !== itemKey),
+      { key: itemKey, before },
     ],
   };
 }
 
-export function progressAfterCheck(current: SubscriptionRecord, keyField: string, report: CheckReport): SubscriptionPatch | null {
+export function progressAfterCheck(current: SubscriptionRecord, report: CheckReport): SubscriptionPatch | null {
   const { candidates, collecting } = report;
-  const listed = (entry: OutOfRangeEntry | ItemFailureEntry) => {
-    const key = itemKeyOf(entry, keyField);
-    return key !== null && candidates.has(key);
-  };
+  const listed = (entry: OutOfRangeEntry | ItemFailureEntry) => candidates.has(entry.key);
   const patch: SubscriptionPatch = {};
   if (current.outOfRange?.some((entry) => !listed(entry))) {
     patch.outOfRange = current.outOfRange.filter(listed);
   }
-  const kept = (entry: ItemFailureEntry) => {
-    const key = itemKeyOf(entry, keyField);
-    return key !== null && candidates.has(key) && (entry.skipped || collecting.has(key));
-  };
-  if (current.failures?.some((entry) => !kept(entry))) patch.failures = nonEmpty(current.failures.filter(kept));
+  const kept = (entry: ItemFailureEntry) => candidates.has(entry.key) && (entry.skipped || collecting.has(entry.key));
+  if (current.failures?.some((entry) => !kept(entry))) patch.failures = current.failures.filter(kept);
   return changed(patch);
 }
 
-export function excludedItems(record: SubscriptionRecord, keyField: string, since: string): Set<string> {
+export function excludedItems(record: SubscriptionRecord, since: string): Set<string> {
   const excluded = new Set<string>();
   for (const entry of record.outOfRange ?? []) {
-    if (entry.before <= since) {
-      const key = itemKeyOf(entry, keyField);
-      if (key !== null) excluded.add(key);
-    }
+    if (entry.before <= since) excluded.add(entry.key);
   }
   for (const entry of record.failures ?? []) {
-    if (entry.skipped) {
-      const key = itemKeyOf(entry, keyField);
-      if (key !== null) excluded.add(key);
-    }
+    if (entry.skipped) excluded.add(entry.key);
   }
   return excluded;
-}
-
-function itemKeyOf(entry: OutOfRangeEntry | ItemFailureEntry, keyField: string): string | null {
-  const value = entry[keyField];
-  return typeof value === 'string' ? value : null;
-}
-
-function outOfRangeEntry(keyField: string, itemKey: string, before: string): OutOfRangeEntry {
-  const entry: OutOfRangeEntry = { before };
-  entry[keyField] = itemKey;
-  return entry;
-}
-
-function nonEmpty(failures: ItemFailureEntry[]): ItemFailureEntry[] | undefined {
-  return failures.length > 0 ? failures : undefined;
 }
 
 function changed(patch: SubscriptionPatch): SubscriptionPatch | null {

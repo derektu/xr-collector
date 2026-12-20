@@ -178,8 +178,6 @@ export interface SubscriptionStorage {
   /** The file version this program reads and writes. */
   version: number;
   listKey: string;
-  /** The field of an out-of-range entry that holds the item key. */
-  outOfRangeKeyField: string;
   /** How diagnostics name the file's records, e.g. "Invalid <description> settings". */
   description: string;
 }

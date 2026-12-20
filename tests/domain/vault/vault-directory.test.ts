@@ -78,9 +78,9 @@ describe('inspectVaultDirectory', () => {
       return root;
     }, 'youtube-channels.json'],
     ['a schedule file of an earlier version', async (root: string) => {
-      await settingsFile(root, 'youtube-schedule.json', { version: 1, enabled: true, intervalMinutes: 60 });
+      await settingsFile(root, 'schedule.json', { version: 1, enabled: true, intervalMinutes: 60 });
       return root;
-    }, 'youtube-schedule.json'],
+    }, 'schedule.json'],
   ])('rejects %s without changing it', async (_label, prepare, reason) => {
     const root = await temp();
     const target = await prepare(root);

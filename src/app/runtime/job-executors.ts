@@ -39,7 +39,7 @@ function createItemExecutor(
       });
     },
     async execute(job, context) {
-      const savedEarlier = job.checkpoint?.savedDocumentId !== undefined || context.previousPhase === 'save';
+      const savedEarlier = job.checkpoint?.kind === 'item' || context.previousPhase === 'save';
       const ref = job.source.id
         ? { key: job.source.id, url: job.source.url, title: job.source.title }
         : plugin.urlCollection.parseItem(job.source.url);
@@ -63,7 +63,7 @@ function createItemExecutor(
           return true;
         },
         onSaved: (document) => {
-          context.setCheckpoint({ savedDocumentId: document.id });
+          context.setCheckpoint({ kind: 'item', savedDocumentId: document.id });
           context.emitEvent({
             eventType: 'document.saved', message: '文件已保存。', phase: 'save', documentId: document.id,
           });

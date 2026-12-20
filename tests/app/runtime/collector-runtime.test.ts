@@ -474,7 +474,7 @@ describe('CollectorRuntime', () => {
     await writeVaultMarker(setup.vaultPath, 'XR Collector test');
     const createSearch = setup.value.workspace.createSearch!;
     setup.value.workspace.createSearch = async (root, statusChanged) => {
-      await writeFile(path.join(settings, 'youtube-schedule.json'), JSON.stringify({ version: 2, enabled: 'bad' }));
+      await writeFile(path.join(settings, 'schedule.json'), JSON.stringify({ version: 2, enabled: 'bad' }));
       return createSearch(root, statusChanged);
     };
     await expect(startCollectorServer(setup.value)).rejects.toThrow();

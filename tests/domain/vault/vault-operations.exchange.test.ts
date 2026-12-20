@@ -138,8 +138,8 @@ const rowOf = async (root: string, id = 'UC123') => (JSON.parse(await readFile(p
 const progress = {
   lastCheckedAt: '2026-10-18T00:00:00.000Z',
   checkFailures: { count: 2, since: '2026-10-17T00:00:00.000Z', error: { code: 'network_error', message: '無法連線。' } },
-  outOfRange: [{ videoId: D3, before: '2026-10-01T00:00:00.000Z' }],
-  failures: [{ videoId: D4, title: '影片', attempts: 1, errorCode: 'network_error', failedAt: '2026-10-18T00:00:00.000Z', skipped: false }],
+  outOfRange: [{ key: D3, before: '2026-10-01T00:00:00.000Z' }],
+  failures: [{ key: D4, title: '影片', attempts: 1, errorCode: 'network_error', failedAt: '2026-10-18T00:00:00.000Z', skipped: false, url: null }],
 };
 const autoPauseFailures = { count: 5, since: '2026-10-16T00:00:00.000Z', error: { code: 'network_error', message: '無法連線。' } };
 const autoPause = (root: string, when: string) => store(root, when).update('UC123', { enabled: false, nextCheckAt: null, autoPausedAt: when, checkFailures: autoPauseFailures });
@@ -367,7 +367,7 @@ const SUBSCRIPTION_RULES: Rule[] = [
     name: 'S2 S4 newer settings come from the file while A keeps its own progress and never takes B\'s',
     change: async (a, b) => {
       await store(b, at(2)).update('UC123', { title: 'B 改的名稱', settings: { ...settings, intervalMinutes: 360 }, enabled: false });
-      await store(b).update('UC123', { lastCheckedAt: at(3), outOfRange: [{ videoId: D5, before: at(3) }] });
+      await store(b).update('UC123', { lastCheckedAt: at(3), outOfRange: [{ key: D5, before: at(3) }] });
       await store(a).update('UC123', progress);
     },
     preview: { merge: counts({}, { updated: 1 }), localNewer: 0 },

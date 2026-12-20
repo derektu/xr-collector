@@ -57,24 +57,24 @@ export interface JobRecovery {
 
 export type JobStopKind = 'shutdown' | 'crash' | 'vault_switch';
 
-export interface JobCheckpoint {
-  savedDocumentId?: string;
-  settings?: SubscriptionSettings;
-  target?: { id: string; title: string; url: string };
-}
+export type JobCheckpoint =
+  | { kind: 'item'; savedDocumentId: string }
+  | { kind: 'add'; settings: SubscriptionSettings; target: { id: string; title: string; url: string } | null };
 
-export interface JobItem {
+interface JobItemBase {
   sourceId: string;
   title: string;
   url: string;
   jobId: string | null;
   state: JobState;
-  outcome: 'created' | 'existing' | 'skipped' | null;
-  skipReason?: SkipReason;
   error: JobError | null;
-  retry?: JobRetry;
-  wait?: JobWait;
+  retry: JobRetry | null;
+  wait: JobWait | null;
 }
+
+export type JobItem =
+  | (JobItemBase & { outcome: 'created' | 'existing' | null })
+  | (JobItemBase & { outcome: 'skipped'; skipReason: SkipReason });
 
 export interface JobProgress {
   total: number;
@@ -127,28 +127,28 @@ export interface CollectionJob {
     id: string | null;
     url: string;
     title: string | null;
-    /** Absent until a capture reports who published the item. */
-    publisher?: string;
+    /** Null until a capture reports who published the item. */
+    publisher: string | null;
   };
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
   updatedAt: string;
   progress: JobProgress | null;
-  scope?: ChannelJobScope;
-  publishedNotBefore?: string;
-  /** On an item job: the status its document is saved with. */
-  documentStatus?: DocumentStatus;
+  scope: ChannelJobScope | null;
+  publishedNotBefore: string | null;
+  /** On an item job: the status its document is saved with; null on other jobs. */
+  documentStatus: DocumentStatus | null;
   items: JobItem[] | null;
   result: JobResult | null;
   error: JobError | null;
-  retry?: JobRetry;
-  wait?: JobWait;
-  recovery?: JobRecovery;
-  checkpoint?: JobCheckpoint;
-  retryOf?: string;
-  dismissedAt?: string;
-  retriedBy?: string;
+  retry: JobRetry | null;
+  wait: JobWait | null;
+  recovery: JobRecovery | null;
+  checkpoint: JobCheckpoint | null;
+  retryOf: string | null;
+  dismissedAt: string | null;
+  retriedBy: string | null;
 }
 
 export type JobView = Omit<CollectionJob, 'checkpoint'>;

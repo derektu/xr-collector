@@ -280,8 +280,9 @@ describe('durable summary retention (#96 A6)', () => {
 function finishedJob(id: string, timestamp: string): CollectionJob {
   return {
     id, kind: 'youtube-video', state: 'completed', phase: null, vaultPath: VAULT, vaultId: VAULT_ID, parentId: null,
-    source: { type: 'youtube', id, url: `https://example.test/${id}`, title: id }, createdAt: timestamp,
-    startedAt: timestamp, finishedAt: timestamp, updatedAt: timestamp, progress: null, items: null,
-    result: { outcome: 'existing' }, error: null,
+    source: { type: 'youtube', id, url: `https://example.test/${id}`, title: id, publisher: null }, createdAt: timestamp,
+    startedAt: timestamp, finishedAt: timestamp, updatedAt: timestamp, progress: null, scope: null,
+    publishedNotBefore: null, documentStatus: null, items: null, result: { outcome: 'existing' }, error: null,
+    retry: null, wait: null, recovery: null, checkpoint: null, retryOf: null, dismissedAt: null, retriedBy: null,
   };
 }

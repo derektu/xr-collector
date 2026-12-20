@@ -136,7 +136,7 @@ export function fakeDefinition(type: string, group: string): FakeDefinition {
         describeSettings: (settings) => `最近 ${settings.windowDays} 天內最新的 ${settings.maxItems} 篇`,
         checkRange: (settings, now) => ({ since: new Date(now.getTime() - settings.windowDays * DAY), maxItems: settings.maxItems }),
         storage: {
-          subscriptionsFile: `settings/${type}-feeds.json`, version: 1, listKey: 'feeds', outOfRangeKeyField: 'itemKey',
+          subscriptionsFile: `settings/${type}-feeds.json`, version: 1, listKey: 'feeds',
           description: `${type} feed`,
         },
       },

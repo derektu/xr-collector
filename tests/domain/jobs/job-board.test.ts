@@ -15,15 +15,24 @@ function job(overrides: Partial<JobView>): JobView {
     vaultPath: '/vault',
     vaultId: 'vault-id',
     parentId: null,
-    source: { type: 'youtube', id: 'v1', url: 'https://www.youtube.com/watch?v=v1', title: null },
+    source: { type: 'youtube', id: 'v1', url: 'https://www.youtube.com/watch?v=v1', title: null, publisher: null },
     createdAt: '2026-10-20T07:00:00.000Z',
     startedAt: null,
     finishedAt: null,
     updatedAt: '2026-10-20T07:00:00.000Z',
     progress: null,
+    scope: null,
+    publishedNotBefore: null,
+    documentStatus: null,
     items: null,
     result: null,
     error: null,
+    retry: null,
+    wait: null,
+    recovery: null,
+    retryOf: null,
+    dismissedAt: null,
+    retriedBy: null,
     ...overrides,
   };
 }
@@ -42,13 +51,13 @@ describe('jobOverview', () => {
       kind: 'youtube.channel',
       state: 'running',
       phase: 'capture',
-      source: { type: 'youtube', id: 'UC1', url: 'https://www.youtube.com/channel/UC1', title: 'Channel' },
+      source: { type: 'youtube', id: 'UC1', url: 'https://www.youtube.com/channel/UC1', title: 'Channel', publisher: null },
       startedAt: '2026-10-20T07:10:00.000Z',
       progress: { total: 4, done: 1, created: 1, existing: 0, failed: 0, skipped: 0 },
     });
     const queuedItem = job({
       id: 'queued-item',
-      source: { type: 'youtube', id: 'v2', url: 'https://www.youtube.com/watch?v=v2', title: null },
+      source: { type: 'youtube', id: 'v2', url: 'https://www.youtube.com/watch?v=v2', title: null, publisher: null },
     });
     const failedItem = job({
       id: 'failed-item',
@@ -98,14 +107,14 @@ describe('jobOverview', () => {
     const missingError = job({
       id: 'no-error',
       state: 'failed',
-      source: { type: 'youtube', id: 'v1', url: 'https://www.youtube.com/watch?v=v1', title: null },
+      source: { type: 'youtube', id: 'v1', url: 'https://www.youtube.com/watch?v=v1', title: null, publisher: null },
       finishedAt: '2026-10-20T07:30:00.000Z',
       error: null,
     });
     const missingFinishedAt = job({
       id: 'no-finish',
       state: 'failed',
-      source: { type: 'youtube', id: 'v2', url: 'https://www.youtube.com/watch?v=v2', title: null },
+      source: { type: 'youtube', id: 'v2', url: 'https://www.youtube.com/watch?v=v2', title: null, publisher: null },
       finishedAt: null,
       error: { code: 'capture_failed', message: '失敗。' },
     });
