@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
 import { isHttpUrl } from '../../../shared/lib/url.js';
+import { defineSource } from '../../../shared/sources/define-source.js';
 import type {
   FailureClass,
   ListedItem,
@@ -10,7 +11,6 @@ import type {
   SubscribingDefinition,
   SubscribingPlugin,
   SubscriptionDefinition,
-  SubscriptionPlugin,
   SubscriptionTarget,
   UrlCollectionDefinition,
 } from '../../../shared/sources/source-contract.js';
@@ -67,15 +67,13 @@ const RSS_COLLECTION: UrlCollectionDefinition<RssSettings> & { subscription: Sub
   subscription: RSS_SUBSCRIPTION,
 };
 
-export const rssDefinition: SubscribingDefinition<RssSettings> = {
+const rss = defineSource({
   ...rssDeclaration,
   errorStatus: { feed_not_found: 422, feed_invalid: 422, feed_unavailable: 502, article_missing: 422 },
   urlCollection: RSS_COLLECTION,
-  frontmatter: {
-    write: () => ({}),
-    read: () => null,
-  },
-};
+});
+
+export const rssDefinition: SubscribingDefinition<RssSettings> = rss.definition;
 
 export type FeedFetcher = (url: string, context: RequestContext) => Promise<FetchedText>;
 
@@ -135,63 +133,58 @@ export function rssPlugin(fetcher: FeedFetcher, options: { now?: () => number } 
     return work;
   };
 
-  const subscription: SubscriptionPlugin<RssSettings> = {
-    ...RSS_SUBSCRIPTION,
+  return rss.plugin({
+    urlCollection: {
+      subscription: {
+        async resolveTarget(url, context) {
+          let fetched = await fetcher(url, context);
+          if (!looksLikeFeed(fetched.text)) {
+            const announced = findFeedLinks(fetched.text, fetched.url)[0];
+            if (!announced) throw new CollectorError('invalid_subscription', '這個網址沒有 RSS feed。');
+            fetched = await fetcher(announced, context);
+            if (!looksLikeFeed(fetched.text)) throw new CollectorError('invalid_subscription', '這個網址沒有 RSS feed。');
+          }
+          const feed = parseFeed(fetched.text, fetched.url);
+          const id = subscriptionId(fetched.url);
+          remember(id, feed);
+          return { id, title: feed.title, url: fetched.url };
+        },
 
-    async resolveTarget(url, context) {
-      let fetched = await fetcher(url, context);
-      if (!looksLikeFeed(fetched.text)) {
-        const announced = findFeedLinks(fetched.text, fetched.url)[0];
-        if (!announced) throw new CollectorError('invalid_subscription', '這個網址沒有 RSS feed。');
-        fetched = await fetcher(announced, context);
-        if (!looksLikeFeed(fetched.text)) throw new CollectorError('invalid_subscription', '這個網址沒有 RSS feed。');
-      }
-      const feed = parseFeed(fetched.text, fetched.url);
-      const id = subscriptionId(fetched.url);
-      remember(id, feed);
-      return { id, title: feed.title, url: fetched.url };
-    },
+        async *listSubscriptionItems(target, context) {
+          const { feed } = await readFeed(target, context);
+          for (const entry of feed.entries) {
+            const item: ListedItem = {
+              key: articleKey(target.id, entry), url: entry.link ?? target.url, title: entry.title || null,
+              publishedAt: entry.publishedAt, eligible: true,
+            };
+            yield item;
+          }
+        },
+      },
 
-    async *listSubscriptionItems(target, context) {
-      const { feed } = await readFeed(target, context);
-      for (const entry of feed.entries) {
-        const item: ListedItem = {
-          key: articleKey(target.id, entry), url: entry.link ?? target.url, title: entry.title || null,
-          publishedAt: entry.publishedAt, eligible: true,
+      async captureItem(ref, context) {
+        const target = context.subscription;
+        if (!target) throw new CollectorError('invalid_url', 'RSS 文章只能透過訂閱收集。');
+        const cached = read.get(target.id);
+        const current = cached && now() - cached.at < FEED_CACHE_MS && cached.entries.has(ref.key) ? cached : await readFeed(target, context);
+        const entry = current.entries.get(ref.key);
+        if (!entry) throw new CollectorError('article_missing', '這篇文章已不在 feed 中。');
+        if (context.publishedNotBefore && entry.publishedAt && entry.publishedAt < context.publishedNotBefore) {
+          throw new CollectorError('out_of_range', '這篇文章的發布時間早於收集範圍。');
+        }
+        return {
+          key: ref.key,
+          sourceUrl: entry.link ?? target.url,
+          title: entry.title || '無標題',
+          publisher: { id: target.id, name: current.feed.title },
+          publishedAt: entry.publishedAt,
+          bodyMarkdown: await htmlToMarkdown(entry.html, entry.base),
+          contentExtent: entry.extent,
+          details: null,
         };
-        yield item;
-      }
+      },
     },
-  };
-
-  const urlCollection: SubscribingPlugin<RssSettings>['urlCollection'] = {
-    ...RSS_COLLECTION,
-    subscription,
-
-    async captureItem(ref, context) {
-      const target = context.subscription;
-      if (!target) throw new CollectorError('invalid_url', 'RSS 文章只能透過訂閱收集。');
-      const cached = read.get(target.id);
-      const current = cached && now() - cached.at < FEED_CACHE_MS && cached.entries.has(ref.key) ? cached : await readFeed(target, context);
-      const entry = current.entries.get(ref.key);
-      if (!entry) throw new CollectorError('article_missing', '這篇文章已不在 feed 中。');
-      if (context.publishedNotBefore && entry.publishedAt && entry.publishedAt < context.publishedNotBefore) {
-        throw new CollectorError('out_of_range', '這篇文章的發布時間早於收集範圍。');
-      }
-      return {
-        key: ref.key,
-        sourceUrl: entry.link ?? target.url,
-        title: entry.title || '無標題',
-        publisher: { id: target.id, name: current.feed.title },
-        publishedAt: entry.publishedAt,
-        bodyMarkdown: await htmlToMarkdown(entry.html, entry.base),
-        contentExtent: entry.extent,
-        details: null,
-      };
-    },
-  };
-
-  return { ...rssDefinition, urlCollection };
+  });
 }
 
 export function createRssPlugin(runtime: PluginRuntime): SubscribingPlugin<RssSettings> {

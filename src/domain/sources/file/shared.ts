@@ -26,7 +26,7 @@ export function fileDetailLine(details: FileDocumentMetadata | null): string | n
   return `${details.fileName}・${formatFileSize(details.sizeBytes)}`;
 }
 
-export const fileImportDeclaration: FileImportDeclaration = {
+const fileImportDeclaration: FileImportDeclaration = {
   extensions: SUPPORTED_FILE_EXTENSIONS,
   maxFileBytes: MAX_FILE_BYTES,
 };

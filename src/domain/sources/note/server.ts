@@ -1,14 +1,11 @@
+import { defineSource } from '../../../shared/sources/define-source.js';
 import type { SourceDefinition, SourcePlugin } from '../../../shared/sources/source-contract.js';
 import { noteDeclaration } from './shared.js';
 
-export const noteDefinition = {
-  ...noteDeclaration,
-  frontmatter: {
-    write: () => ({}),
-    read: () => null,
-  },
-} satisfies SourceDefinition;
+const note = defineSource(noteDeclaration);
+
+export const noteDefinition: SourceDefinition = note.definition;
 
 export function createNotePlugin(): SourcePlugin {
-  return noteDefinition;
+  return note.plugin();
 }
