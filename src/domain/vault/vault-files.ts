@@ -2,13 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { access, copyFile, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { replaceFile, writeJsonFile } from '../../shared/lib/json-file.js';
+import { errorCode } from '../../shared/lib/errors.js';
+import { writeJsonFile, writeTextFile } from '../../shared/lib/json-file.js';
 import type { SourceRegistry } from '../../shared/sources/source-registry.js';
 import type { VaultFiles } from '../../shared/vault/vault-files.js';
 import { PURGED_FILE } from './documents/purged-documents.js';
 import { documentKeyFromPath, documentKeyFromTrashPath } from './documents/document-paths.js';
 import { TRASH_SETTINGS_FILE } from './documents/trash-settings.js';
-import { errorCode } from './errno.js';
 
 function checkVaultFile(sources: SourceRegistry, relative: string): void {
   if (documentKeyFromPath(sources, relative) || documentKeyFromTrashPath(sources, relative)) return;
@@ -27,15 +27,7 @@ export class VaultFileWriter implements VaultFiles {
 
   async writeText(relative: string, text: string): Promise<void> {
     checkVaultFile(this.sources, relative);
-    const target = this.absolute(relative);
-    await mkdir(path.dirname(target), { recursive: true });
-    const temporary = `${target}.${process.pid}.${randomUUID()}.tmp`;
-    await writeFile(temporary, text, { encoding: 'utf8', flag: 'wx' });
-    try {
-      await replaceFile(temporary, target);
-    } finally {
-      await rm(temporary, { force: true });
-    }
+    await writeTextFile(this.absolute(relative), text);
   }
 
   async create(relative: string, text: string): Promise<boolean> {

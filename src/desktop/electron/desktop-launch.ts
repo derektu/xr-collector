@@ -1,10 +1,10 @@
+import { isRecord } from '../../shared/lib/records.js';
 import { isLoginStartupLaunch, shouldShowForActivation } from './login-startup.js';
 
 interface LaunchData { xrCollectorStartedAtLogin: boolean }
 
 function isLaunchData(data: unknown): data is LaunchData {
-  return typeof data === 'object' && data !== null
-    && 'xrCollectorStartedAtLogin' in data && typeof data.xrCollectorStartedAtLogin === 'boolean';
+  return isRecord(data) && typeof data.xrCollectorStartedAtLogin === 'boolean';
 }
 
 export interface LaunchHost {

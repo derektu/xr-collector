@@ -4,8 +4,10 @@ import { CollectorError } from '../../shared/lib/collector-error.js';
 import type {
   DeviceUpdateStatus, DeviceUpdateStatusBase, UpdateError, UpdateInstallResult, UpdateOffer, UpdateSelection,
 } from '../../shared/api/update-types.js';
+import { errorCode } from '../../shared/lib/errors.js';
 import { readJsonFile, writeJsonFile } from '../../shared/lib/json-file.js';
 import { isRecord } from '../../shared/lib/records.js';
+import { SerialQueue } from '../../shared/lib/serial.js';
 import type { AppUpdater, UpdateAccess } from './types.js';
 import { updateStepText } from '../../shared/api/update-step.js';
 
@@ -48,7 +50,7 @@ export class UpdateService implements UpdateAccess {
   private checkWork: Promise<DeviceUpdateStatus> | null = null;
   private downloadWork: Promise<DeviceUpdateStatus> | null = null;
   private downloadAbort: AbortController | null = null;
-  private saves: Promise<void> = Promise.resolve();
+  private readonly saves = new SerialQueue();
   private closed = false;
 
   private constructor(private readonly options: UpdateServiceOptions) {
@@ -132,7 +134,7 @@ export class UpdateService implements UpdateAccess {
   async close(): Promise<void> {
     this.closed = true;
     this.downloadAbort?.abort();
-    await Promise.allSettled([this.checkWork, this.downloadWork, this.saves]);
+    await Promise.allSettled([this.checkWork, this.downloadWork, this.saves.idle()]);
   }
 
   private async performCheck(): Promise<DeviceUpdateStatus> {
@@ -150,7 +152,7 @@ export class UpdateService implements UpdateAccess {
     try {
       offer = await this.options.updater.check();
     } catch (error) {
-      if (codeOf(error) !== NO_RELEASE_FOR_PLATFORM) {
+      if (errorCode(error) !== NO_RELEASE_FOR_PLATFORM) {
         if (this.isStopped()) return this.status();
         const detail = messageOf(error, '無法檢查更新。');
         const checkError: UpdateError = { code: 'update_source_failed', detail };
@@ -297,14 +299,12 @@ export class UpdateService implements UpdateAccess {
   }
 
   private persist(update: (current: SavedUpdateState) => SavedUpdateState | null): Promise<void> {
-    const next = this.saves.then(async () => {
+    return this.saves.run(async () => {
       const candidate = update(this.saved);
       if (!candidate) return;
       await writeJsonFile(this.stateFile, structuredClone(candidate));
       this.saved = candidate;
     });
-    this.saves = next.catch(() => undefined);
-    return next;
   }
 }
 
@@ -348,10 +348,6 @@ function parseState(value: unknown): SavedUpdateState {
       ? { version: installing.version, failure: typeof installing.failure === 'string' ? installing.failure : null }
       : null,
   };
-}
-
-function codeOf(error: unknown): unknown {
-  return error && typeof error === 'object' && 'code' in error ? error.code : undefined;
 }
 
 function messageOf(error: unknown, fallback: string): string {

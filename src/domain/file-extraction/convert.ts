@@ -4,7 +4,8 @@ import { createRequire } from 'node:module';
 import { performance } from 'node:perf_hooks';
 import { MAX_FILE_BYTES, MAX_OUTPUT_CHARS, MAX_PDF_PAGES } from '../../shared/files/file-limits.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
-import { htmlToMarkdown, htmlToText, readArticle, readPageInfo } from '../content/index.js';
+import { errorCode, errorMessage } from '../../shared/lib/errors.js';
+import { htmlToMarkdown, htmlToText, readArticle, readPageInfo, withoutLeadingTitle } from '../content/index.js';
 import { extractionFailure } from './failure.js';
 import { analyzeMarkdown, normalizeMarkdown } from './post-process.js';
 import { sniffKind } from './sniff.js';
@@ -99,7 +100,7 @@ function readFileBounded(filePath: string, maxFileBytes: number): BoundedReadRes
     const bytes = chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, totalRead);
     return { ok: true, bytes, sizeBytes: totalRead };
   } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
+    const detail = errorMessage(error);
     return { ok: false, code: 'extraction_failed', message: `無法讀取檔案（${detail}）。` };
   } finally {
     if (fd !== undefined) {
@@ -116,19 +117,12 @@ function elapsedSince(t0: number): number {
   return Math.round((performance.now() - t0) * 10) / 10;
 }
 
-function errorCodeOf(error: unknown): string | null {
-  if (typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string') {
-    return error.code;
-  }
-  return null;
-}
-
 function classifyError(error: unknown): { code: FileExtractionErrorCode; message: string } {
   if (error instanceof CollectorError && error.code === 'no_content') {
     return { code: 'no_extractable_text', message: '這份 HTML 檔案沒有可擷取的正文內容。' };
   }
-  const rawCode = errorCodeOf(error);
-  const msg = error instanceof Error ? error.message : String(error);
+  const rawCode = errorCode(error);
+  const msg = errorMessage(error);
   if (rawCode === 'encrypted' || /password\s+required|encrypted|incorrect\s+password/iu.test(msg)) {
     return { code: 'encrypted_file', message: msg };
   }
@@ -142,13 +136,6 @@ function classifyError(error: unknown): { code: FileExtractionErrorCode; message
     return { code: 'malformed_file', message: msg };
   }
   return { code: 'extraction_failed', message: msg };
-}
-
-function stripLeadingTitle(markdown: string, title: string | null): string {
-  if (!title) return markdown;
-  const [first, ...rest] = markdown.split('\n\n');
-  const heading = first?.match(/^#{1,6}\s+(.+)$/u)?.[1]?.trim();
-  return heading === title ? rest.join('\n\n') : markdown;
 }
 
 function fallbackHtmlTitle(html: string): string | null {
@@ -176,7 +163,7 @@ async function extractLocalHtml(html: string): Promise<{ title: string | null; m
 
   const withoutHead = html.replace(/<head\b[^>]*>[\s\S]*?<\/head>/giu, '');
   const converted = await htmlToMarkdown(withoutHead, LOCAL_HTML_BASE);
-  return { title, markdown: stripLeadingTitle(converted, title) };
+  return { title, markdown: withoutLeadingTitle(converted, title) };
 }
 
 export async function convertDocument(filePath: string, options: FileExtractionOptions & { returnMarkdown: false }): Promise<FileExtractionMetricsOnly | FileExtractionFailure>;

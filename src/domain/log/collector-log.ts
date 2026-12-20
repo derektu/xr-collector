@@ -1,3 +1,4 @@
+import { errorMessage } from '../../shared/lib/errors.js';
 import { redact } from '../../shared/lib/redact.js';
 import type { LogInput, LogLevel, LogPage, LogQuery, LogReader, LogRecord, LogWriter } from '../../shared/log/log-types.js';
 import { LogFiles, MAX_LOG_FILE_BYTES } from './log-files.js';
@@ -42,7 +43,7 @@ export function openCollectorLog(options: CollectorLogOptions): CollectorLog {
 
 function toRecord(input: LogInput, time: Date): LogRecord {
   const { error, message, stack, level, source } = input;
-  const fullMessage = error === undefined ? message : `${message}: ${error instanceof Error ? error.message : String(error)}`;
+  const fullMessage = error === undefined ? message : `${message}: ${errorMessage(error)}`;
   const fullStack = stack ?? (error instanceof Error ? error.stack : undefined);
   return {
     time: time.toISOString(), level, source, message: redact(fullMessage),

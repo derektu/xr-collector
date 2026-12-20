@@ -31,11 +31,15 @@ const SUBMIT_PAGE_PATH: typeof API_ROUTES.submitPage.path = '/api/pages';
 const OPEN_DOCUMENT_PATH: typeof API_ROUTES.openDocument.path = '/api/documents/:id/open';
 const DEFAULT_VAULT_UNAVAILABLE = '知識庫目前無法使用。';
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 export function parseConnection(text: string): ExtensionConnection | null {
   let value: unknown;
   try { value = JSON.parse(text); } catch { return null; }
-  if (!value || typeof value !== 'object') return null;
-  const { url, token } = value as Record<string, unknown>;
+  if (!isRecord(value)) return null;
+  const { url, token } = value;
   if (typeof url !== 'string' || typeof token !== 'string' || !token.startsWith(KEY_PREFIX) || token.length === KEY_PREFIX.length) return null;
   let address: URL;
   try { address = new URL(url); } catch { return null; }
@@ -132,8 +136,8 @@ async function readJson(response: Response): Promise<unknown> {
 }
 
 function parseExtensionCheck(value: unknown): ExtensionCheck | null {
-  if (!value || typeof value !== 'object') return null;
-  const { appVersion, vaultReady, vaultMessage } = value as Record<string, unknown>;
+  if (!isRecord(value)) return null;
+  const { appVersion, vaultReady, vaultMessage } = value;
   if (typeof vaultReady !== 'boolean') return null;
   const version = typeof appVersion === 'string' ? appVersion : '';
   if (vaultReady) return { appVersion: version, vaultReady: true };
@@ -142,10 +146,10 @@ function parseExtensionCheck(value: unknown): ExtensionCheck | null {
 }
 
 function extractError(body: unknown): { code?: string; message?: string } {
-  if (!body || typeof body !== 'object') return {};
-  const error = (body as { error?: unknown }).error;
-  if (!error || typeof error !== 'object') return {};
-  const { code, message } = error as { code?: unknown; message?: unknown };
+  if (!isRecord(body)) return {};
+  const error = body.error;
+  if (!isRecord(error)) return {};
+  const { code, message } = error;
   return {
     ...(typeof code === 'string' ? { code } : {}),
     ...(typeof message === 'string' && message.trim() ? { message } : {}),

@@ -1,4 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react';
+import { errorText } from '../../../shared/lib/errors.js';
 import { DOCUMENT_STATUS_OPTIONS, settingsErrors } from '../../../shared/sources/collection-settings.js';
 import type { DocumentStatus } from '../../../shared/documents/document-types.js';
 import { lastDocumentStatus, rememberDocumentStatus, settingsFor, subscriptionSettingsFor, subscribeWaitsForSettings, type ChosenSettings } from './add-content.js';
@@ -38,7 +39,7 @@ export function AddContent({ mode: initialMode, sourceTypes, onClose, onDone, on
   const intent = recognitionIntent(mode);
   const read = useRead(async (signal) => ({ input: settled, recognition: await api.recognizeUrl(settled, intent, signal) }), [settled, intent], { enabled: settled !== '' });
   const recognizing = typed !== '' && (typed !== settled || read.pending);
-  const recognitionError = typed !== '' && !recognizing && read.error ? (read.error instanceof Error ? read.error.message : '無法辨識這個網址。') : null;
+  const recognitionError = typed !== '' && !recognizing && read.error ? errorText(read.error, '無法辨識這個網址。') : null;
 
   async function perform(action: RecognitionAction, found: UrlRecognition): Promise<void> {
     setBusy(true);
@@ -50,7 +51,7 @@ export function AddContent({ mode: initialMode, sourceTypes, onClose, onDone, on
       const extra = action.id === 'subscribe' && settings ? { settings } : action.id === 'collect' ? { status: collectStatus } : {};
       onDone(await api.performAction({ ...action, request: { ...action.request, body: { ...action.request.body, ...extra } } }));
     } catch (error) {
-      setFailure(error instanceof Error ? error.message : '操作失敗，請稍後再試。');
+      setFailure(errorText(error, '操作失敗，請稍後再試。'));
       setBusy(false);
     }
   }

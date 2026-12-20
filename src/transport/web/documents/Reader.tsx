@@ -1,5 +1,6 @@
 import { useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
 import type { DocumentContentEdit, SavedDocument, TrashedDocument } from '../../../shared/documents/document-types.js';
+import { errorText } from '../../../shared/lib/errors.js';
 import { api } from '../api/api-client.js';
 import { ApiError } from '../api/api-error.js';
 import { ConfirmDeleteDocument } from './ConfirmDeleteDocument.js';
@@ -8,6 +9,7 @@ import {
   NEW_NOTE_PATH, collectedLabel, createdLabel, deletedLabel, isNote, publishedLabel, sourceLabel, sourceUrlOfDocumentId, subtitleLabel,
 } from './document-presentation.js';
 import { leaveButtons, readerSaveButtons, type EditSituation, type SaveButton } from './save-actions.js';
+import { openInApp } from '../shell/history-navigation.js';
 import { Icon, SourceIcon } from '../shell/icons.js';
 import { MarkdownBody } from './MarkdownBody.js';
 import { ReaderLinks } from './ReaderLinks.js';
@@ -85,7 +87,7 @@ export function Reader({ id, initial, backLabel, guard, leaving, onBack, onTrash
     const { error } = outcome;
     if (dirty) return;
     if (error instanceof ApiError && error.code === 'document_not_found') setState({ kind: 'missing' });
-    else setState({ kind: 'error', message: error instanceof Error ? error.message : '無法讀取這份文件。' });
+    else setState({ kind: 'error', message: errorText(error, '無法讀取這份文件。') });
   }, id !== null);
 
   const situation: EditSituation | null = state.kind === 'new' ? { kind: 'new-note' }
@@ -98,7 +100,7 @@ export function Reader({ id, initial, backLabel, guard, leaving, onBack, onTrash
   function restore(document: TrashedDocument): void {
     setRestoring({ kind: 'running' });
     api.restoreDocument(document.id).then(() => onLeft(`已還原「${document.title}」。`, true), (error: unknown) => {
-      setRestoring({ kind: 'failed', message: error instanceof Error ? error.message : '無法還原，請稍後再試。' });
+      setRestoring({ kind: 'failed', message: errorText(error, '無法還原，請稍後再試。') });
     });
   }
 
@@ -116,7 +118,7 @@ export function Reader({ id, initial, backLabel, guard, leaving, onBack, onTrash
     });
     if (!url) finish({ kind: 'failed', message: '無法辨識這份文件的網址。' });
     else api.collect(url).then((submission) => awaitRecollectOutcome(submission.job.id))
-      .catch((error: unknown) => finish({ kind: 'failed', message: error instanceof Error ? error.message : '無法重新收集，請稍後再試。' }));
+      .catch((error: unknown) => finish({ kind: 'failed', message: errorText(error, '無法重新收集，請稍後再試。') }));
   }
 
   function startFrom(document: SavedDocument): void {
@@ -134,7 +136,7 @@ export function Reader({ id, initial, backLabel, guard, leaving, onBack, onTrash
   }
 
   function failed(error: unknown): void {
-    setSaving({ kind: 'failed', message: error instanceof Error ? error.message : '無法儲存，請稍後再試。' });
+    setSaving({ kind: 'failed', message: errorText(error, '無法儲存，請稍後再試。') });
     if (leaving) guard.stay();
   }
 
@@ -202,7 +204,7 @@ export function Reader({ id, initial, backLabel, guard, leaving, onBack, onTrash
       setBase(changed);
       setStatusChange({ kind: 'idle' });
     }, (error: unknown) => {
-      setStatusChange({ kind: 'failed', message: error instanceof Error ? error.message : '無法變更文件狀態。' });
+      setStatusChange({ kind: 'failed', message: errorText(error, '無法變更文件狀態。') });
     });
   }
 
@@ -300,11 +302,8 @@ function ReaderDocument({ document, subscribed, onOpenSource, title, body }: {
   return <>
     <header className="reader-header">
       {subscribed && publisherId
-        ? <a className="reader-publisher" href={sourcePath(sourceType, publisherId)} onClick={(event) => {
-          if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
-          event.preventDefault();
-          onOpenSource(sourceType, publisherId);
-        }} data-testid="reader-publisher"><SourceIcon name={sourceType} size={14} />{publisherName}</a>
+        ? <a className="reader-publisher" href={sourcePath(sourceType, publisherId)} onClick={(event) => openInApp(event, () => onOpenSource(sourceType, publisherId))}
+          data-testid="reader-publisher"><SourceIcon name={sourceType} size={14} />{publisherName}</a>
         : <span className="reader-publisher" data-testid="reader-publisher"><SourceIcon name={sourceType} size={14} />{publisherName}</span>}
       <h1 className="reader-title" tabIndex={-1}>{title ?? document?.title}</h1>
       {document ? <ReaderMeta document={document} /> : null}

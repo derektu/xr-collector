@@ -1,3 +1,4 @@
+import { sanitizeTitle } from '../../../shared/documents/document-text.js';
 import { titleFromFileName } from '../../../shared/files/file-limits.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
 import { isRecord } from '../../../shared/lib/records.js';
@@ -9,8 +10,6 @@ import type {
 } from '../../../shared/sources/source-contract.js';
 import { createFileExtractor, type FileExtractionErrorCode, type FileExtractor } from '../../file-extraction/index.js';
 import { fileDeclaration, fileDetails, fileImportDeclaration, type FileDocumentMetadata } from './shared.js';
-
-const MAX_TITLE_LENGTH = 300;
 
 interface StoredFileMetadata {
   file_name: string;
@@ -30,13 +29,6 @@ const FILE_ERROR_STATUS: Readonly<Record<FileExtractionErrorCode, number>> = {
   extraction_timeout: 504,
   extraction_failed: 500,
 };
-
-function sanitizeTitle(value: string | null | undefined): string | null {
-  if (!value) return null;
-  const cleaned = value.replace(/[\u0000-\u001F\u007F]+/gu, ' ').replace(/\s+/gu, ' ').trim();
-  if (!cleaned) return null;
-  return cleaned.length > MAX_TITLE_LENGTH ? cleaned.slice(0, MAX_TITLE_LENGTH).trim() : cleaned;
-}
 
 export const fileDefinition = {
   ...fileDeclaration,

@@ -4,6 +4,7 @@ import { AddMenu } from '../adding/AddMenu.js';
 import { ConfirmDeleteDocument } from './ConfirmDeleteDocument.js';
 import type { DocumentMetadata, DocumentSources, DocumentStatus, DocumentStatusCounts } from '../../../shared/documents/document-types.js';
 import { trimSearchQueryWhitespace } from '../../../shared/api/search-query.js';
+import { errorText } from '../../../shared/lib/errors.js';
 import { api } from '../api/api-client.js';
 import { ApiError } from '../api/api-error.js';
 import { radioIndexForKey } from '../shell/app-shell.js';
@@ -29,7 +30,7 @@ import {
   totalPages,
   type DocumentListState,
 } from './document-presentation.js';
-import { isAppHistoryState, type AppHistoryState } from '../shell/history-navigation.js';
+import { isAppHistoryState, openInApp, type AppHistoryState } from '../shell/history-navigation.js';
 import { useDismiss } from '../infra/dismiss.js';
 import { menuPlace, useFloatingPosition } from '../infra/floating-position.js';
 import { useTimeout } from '../infra/timing.js';
@@ -93,7 +94,7 @@ export function Documents({ state, offline, scroller, onState, onOpen, onNavigat
 
   useChangeRead(sourceChanges, [edits], (signal) => api.documentSources(signal), (outcome) => {
     if ('value' in outcome) setSources(outcome.value);
-    else setLoadError(outcome.error instanceof Error ? outcome.error.message : '無法讀取篩選清單。');
+    else setLoadError(errorText(outcome.error, '無法讀取篩選清單。'));
   });
 
   const typedQuery = trimSearchQueryWhitespace(draft);
@@ -123,7 +124,7 @@ export function Documents({ state, offline, scroller, onState, onOpen, onNavigat
     }
   }, (outcome) => {
     if (!('value' in outcome)) {
-      setLoadError(outcome.error instanceof Error ? outcome.error.message : '無法讀取文件。');
+      setLoadError(errorText(outcome.error, '無法讀取文件。'));
       setLoading(false);
       return;
     }
@@ -145,12 +146,12 @@ export function Documents({ state, offline, scroller, onState, onOpen, onNavigat
   }, [scroller]);
 
   function open(event: MouseEvent<HTMLAnchorElement>, id: string): void {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
-    event.preventDefault();
-    const scrollTop = scroller()?.scrollTop ?? 0;
-    const current: ListHistoryState = isListHistoryState(window.history.state) ? window.history.state : {};
-    window.history.replaceState({ ...current, documentsScroll: scrollTop } satisfies ListHistoryState, '');
-    onOpen(id);
+    openInApp(event, () => {
+      const scrollTop = scroller()?.scrollTop ?? 0;
+      const current: ListHistoryState = isListHistoryState(window.history.state) ? window.history.state : {};
+      window.history.replaceState({ ...current, documentsScroll: scrollTop } satisfies ListHistoryState, '');
+      onOpen(id);
+    });
   }
 
   function choose(choice: DocumentAddChoice): void {
@@ -305,7 +306,7 @@ function DocumentActions({ document: item, onDeleted, onStatusChanged, onFailed 
 
   function changeStatus(): void {
     api.setDocumentStatus(item.id, item.status === 'draft' ? 'published' : 'draft')
-      .then(onStatusChanged, (error: unknown) => onFailed(error instanceof Error ? error.message : '無法變更文件狀態。'));
+      .then(onStatusChanged, (error: unknown) => onFailed(errorText(error, '無法變更文件狀態。')));
   }
 
   return <div className="document-actions">

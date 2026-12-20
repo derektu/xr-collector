@@ -1,5 +1,6 @@
 import { isMap, isNode, isScalar, parseDocument, stringify, type Pair, type YAMLMap } from 'yaml';
 import type { DocumentStatus } from '../../../shared/documents/document-types.js';
+import { splitFrontmatter } from './frontmatter.js';
 import { keepUneditedBlocks } from './markdown-blocks.js';
 
 export interface DocumentEdit {
@@ -16,17 +17,11 @@ interface TextEdit {
   text: string;
 }
 
-const DOCUMENT_FILE = /^---\n([\s\S]*?)\n---/u;
-const CLOSING_FENCE = '\n---\n';
-
 export function editDocumentText(text: string, edit: DocumentEdit): string | null {
-  const frontmatter = text.match(DOCUMENT_FILE)?.[1];
-  if (frontmatter === undefined) return null;
-  const rest = text.slice(4 + frontmatter.length);
-  const fence = rest.startsWith(CLOSING_FENCE) ? CLOSING_FENCE : rest.slice(0, 4);
-  const body = rest.slice(fence.length);
-  const editedBody = edit.bodyMarkdown === undefined ? body : keepUneditedBlocks(body, edit.bodyMarkdown);
-  return `---\n${editFrontmatter(frontmatter, edit)}${fence}${editedBody}`;
+  const parts = splitFrontmatter(text);
+  if (!parts) return null;
+  const editedBody = edit.bodyMarkdown === undefined ? parts.body : keepUneditedBlocks(parts.body, edit.bodyMarkdown);
+  return `---\n${editFrontmatter(parts.frontmatter, edit)}${parts.closingFence}${editedBody}`;
 }
 
 export function editFrontmatter(frontmatter: string, edit: DocumentEdit): string {

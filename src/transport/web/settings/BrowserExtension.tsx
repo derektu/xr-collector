@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { ExtensionStatus } from '../../../shared/api/device-types.js';
+import { errorText } from '../../../shared/lib/errors.js';
 import { api } from '../api/api-client.js';
 import { showModalOnMount } from '../infra/dialog.js';
 import { useRead } from '../infra/use-read.js';
@@ -8,7 +9,7 @@ import { CopyButton } from './CopyButton.js';
 type Open = 'steps' | 'reset';
 type Notice = { text: string; error: boolean };
 
-function errorText(error: unknown): string { return error instanceof Error && error.message ? error.message : '發生未預期的錯誤。'; }
+const UNEXPECTED_ERROR = '發生未預期的錯誤。';
 
 export function BrowserExtension() {
   const read = useRead((signal) => api.extensionStatus(signal), []);
@@ -20,7 +21,7 @@ export function BrowserExtension() {
   const [busy, setBusy] = useState(false);
   const available = status?.state === 'available';
   const pastesPath = navigator.platform.startsWith('Mac') ? '按 ⌘⇧G 貼上路徑，選取資料夾' : '貼上路徑，按「選擇資料夾」';
-  const shownMessage = notice ?? (read.error ? { text: errorText(read.error), error: true } : null);
+  const shownMessage = notice ?? (read.error ? { text: errorText(read.error, UNEXPECTED_ERROR), error: true } : null);
 
   function close(): void { setOpen(null); setProblem(null); }
 
@@ -33,7 +34,7 @@ export function BrowserExtension() {
       setNotice({ text: '金鑰已重設。', error: false });
       setOpen(null);
     } catch (error) {
-      setProblem(errorText(error));
+      setProblem(errorText(error, UNEXPECTED_ERROR));
     } finally { setBusy(false); }
   }
 
@@ -45,7 +46,7 @@ export function BrowserExtension() {
     <div className="settings-line agent-actions">
       <button className="button primary" type="button" disabled={!status?.folder} onClick={() => setOpen('steps')} data-testid="extension-install">安裝 Extension…</button>
       <CopyButton label="複製連線資料" text={connectionText} disabled={!available} testId="extension-copy"
-        onCopied={() => setNotice(null)} onFailed={(error) => setNotice({ text: errorText(error), error: true })} />
+        onCopied={() => setNotice(null)} onFailed={(error) => setNotice({ text: errorText(error, UNEXPECTED_ERROR), error: true })} />
       <button className="button" type="button" disabled={!available} onClick={() => setOpen('reset')} data-testid="extension-reset">重設金鑰…</button>
     </div></div>
     {status && !available ? <p className="setting-message error">{status.message}</p> : null}
@@ -57,7 +58,7 @@ export function BrowserExtension() {
       <div className="extension-folder">
         <code className="setting-path" data-testid="extension-folder">{status.folder}</code>
         <CopyButton label="複製路徑" text={async () => status.folder ?? ''} disabled={false} initialFocus testId="extension-copy-path"
-          onCopied={() => setProblem(null)} onFailed={(error) => setProblem(errorText(error))} />
+          onCopied={() => setProblem(null)} onFailed={(error) => setProblem(errorText(error, UNEXPECTED_ERROR))} />
       </div>
       <div className="extension-browsers">
         <div><h3>Chrome</h3><ol>
@@ -72,7 +73,7 @@ export function BrowserExtension() {
       <div className="dialog-actions">
         <button className="button" type="button" onClick={close}>關閉</button>
         <CopyButton label="複製連線資料" text={connectionText} disabled={!available} primary testId="extension-steps-copy"
-          onCopied={() => setProblem(null)} onFailed={(error) => setProblem(errorText(error))} />
+          onCopied={() => setProblem(null)} onFailed={(error) => setProblem(errorText(error, UNEXPECTED_ERROR))} />
       </div>
     </dialog> : null}
     {open === 'reset' ? <dialog className="confirm-dialog" ref={showModalOnMount} aria-labelledby="extension-reset-title" data-testid="extension-reset-dialog"

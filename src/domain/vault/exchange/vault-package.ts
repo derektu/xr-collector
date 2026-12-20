@@ -9,6 +9,8 @@ import yauzl from 'yauzl';
 import yazl from 'yazl';
 import type { SourceRegistry } from '../../../shared/sources/source-registry.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
+import { errorCode } from '../../../shared/lib/errors.js';
+import { isRecord } from '../../../shared/lib/records.js';
 import { PURGED_FILE, purgedFromJson, purgedToJson } from '../documents/purged-documents.js';
 import type { PurgedRecord } from '../../../shared/documents/document-types.js';
 import { documentId } from '../../../shared/documents/document-id.js';
@@ -16,7 +18,6 @@ import { documentKeyFromPath, documentPath, documentPathFromId } from '../docume
 import { listTrash, parseDocument, readEveryDocument } from '../documents/markdown-vault.js';
 import { FORMAT_VERSION } from '../vault-directory.js';
 import type { FileSource, LocalFiles } from './vault-merge.js';
-import { errorCode } from '../errno.js';
 
 export const PACKAGE_FORMAT = 'xr-collector-package';
 export const MANIFEST = 'manifest.json';
@@ -267,33 +268,34 @@ function isSafeInteger(value: unknown): value is number {
 }
 
 function parseManifest(bytes: Buffer, sources: SourceRegistry): PackageManifest {
-  let value: Partial<PackageManifest>;
-  try { value = JSON.parse(bytes.toString('utf8')) as Partial<PackageManifest>; } catch { invalid('匯出檔的 manifest.json 格式無效。'); }
-  if (!value || value.format !== PACKAGE_FORMAT) invalid('這不是 XR Collector 的匯出檔。');
+  let value: unknown;
+  try { value = JSON.parse(bytes.toString('utf8')); } catch { invalid('匯出檔的 manifest.json 格式無效。'); }
+  if (!isRecord(value) || value.format !== PACKAGE_FORMAT) invalid('這不是 XR Collector 的匯出檔。');
   const formatVersion = value.formatVersion;
   if (!isSafeInteger(formatVersion) || formatVersion < 1 || formatVersion > FORMAT_VERSION) invalid('不支援這個匯出檔的格式版本。');
   if (!Array.isArray(value.files)) invalid('匯出檔的 manifest.json 格式無效。');
-  for (const row of value.files as unknown[]) {
-    const file = row as Partial<ManifestFile> | null;
-    if (!file || typeof file.path !== 'string' || !packagePath(sources, file.path)) {
-      invalid(`匯出檔含有不支援的路徑：${typeof file?.path === 'string' ? file.path : '(無效)'}`);
+  const files: ManifestFile[] = [];
+  for (const row of value.files) {
+    if (!isRecord(row) || typeof row.path !== 'string' || !packagePath(sources, row.path)) {
+      invalid(`匯出檔含有不支援的路徑：${isRecord(row) && typeof row.path === 'string' ? row.path : '(無效)'}`);
     }
-    if (!isSafeInteger(file.size) || file.size < 0) invalid(`匯出檔中的檔案大小無效：${file.path}`);
-    if (typeof file.sha256 !== 'string' || !/^[0-9a-f]{64}$/u.test(file.sha256)) invalid(`匯出檔中的校驗碼無效：${file.path}`);
+    if (!isSafeInteger(row.size) || row.size < 0) invalid(`匯出檔中的檔案大小無效：${row.path}`);
+    if (typeof row.sha256 !== 'string' || !/^[0-9a-f]{64}$/u.test(row.sha256)) invalid(`匯出檔中的校驗碼無效：${row.path}`);
+    files.push({ path: row.path, size: row.size, sha256: row.sha256 });
   }
+  const source = value.source;
   const summary = value.summary;
-  const source = value.source as Partial<PackageSource> | undefined;
-  const sourceValid = !!source && typeof source === 'object' && typeof source.vaultId === 'string' && typeof source.machine === 'string';
   return {
     format: PACKAGE_FORMAT, formatVersion,
     ...(typeof value.exportedAt === 'string' ? { exportedAt: value.exportedAt } : {}),
     ...(typeof value.createdBy === 'string' ? { createdBy: value.createdBy } : {}),
-    ...(sourceValid ? { source: {
-      vaultId: source.vaultId!, machine: source.machine!, ...(typeof source.folderName === 'string' ? { folderName: source.folderName } : {}),
-    } } : {}),
-    ...(summary && typeof summary === 'object' && [summary.documents, summary.subscriptions, summary.deletions].every(Number.isSafeInteger)
+    ...(isRecord(source) && typeof source.vaultId === 'string' && typeof source.machine === 'string'
+      ? { source: {
+        vaultId: source.vaultId, machine: source.machine, ...(typeof source.folderName === 'string' ? { folderName: source.folderName } : {}),
+      } } : {}),
+    ...(isRecord(summary) && isSafeInteger(summary.documents) && isSafeInteger(summary.subscriptions) && isSafeInteger(summary.deletions)
       ? { summary: { documents: summary.documents, subscriptions: summary.subscriptions, deletions: summary.deletions } } : {}),
-    files: (value.files as ManifestFile[]).map(({ path: file, size, sha256 }) => ({ path: file, size, sha256 })),
+    files,
   };
 }
 

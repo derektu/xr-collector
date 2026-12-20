@@ -1,5 +1,5 @@
 import { isRecord } from '../../shared/lib/records.js';
-import type { CheckFailures, ItemFailureEntry, SubscriptionRecord } from '../../shared/subscriptions/subscription-types.js';
+import type { SubscriptionRecord } from '../../shared/subscriptions/subscription-types.js';
 import type { SubscriptionDefinition } from '../../shared/sources/source-contract.js';
 
 export type SubscriptionFileSpec = Pick<SubscriptionDefinition, 'storage' | 'isValidSettings'>;
@@ -12,10 +12,10 @@ export class InvalidSubscriptionFile extends Error {}
 export function subscriptionsFromJson(spec: SubscriptionFileSpec, value: unknown): SubscriptionRecord[] {
   if (value === undefined) return [];
   const { storage } = spec;
-  const file = value as Record<string, unknown> | null;
-  const stored = file && typeof file === 'object' ? file[storage.listKey] : undefined;
+  if (!isRecord(value)) throw new InvalidSubscriptionFile(`Invalid ${storage.description} settings`);
+  const stored = value[storage.listKey];
   const list = Array.isArray(stored) ? stored.map(withDocumentStatus) : null;
-  if (!file || typeof file !== 'object' || file.version !== storage.version || !list
+  if (value.version !== storage.version || !list
     || !list.every((entry) => isSubscriptionRecord(entry, storage.outOfRangeKeyField, (settings) => spec.isValidSettings(settings)))) {
     throw new InvalidSubscriptionFile(`Invalid ${storage.description} settings`);
   }
@@ -29,7 +29,7 @@ function withDocumentStatus(entry: unknown): unknown {
 
 export function removalsFromJson(spec: SubscriptionFileSpec, value: unknown): SubscriptionRemoval[] {
   subscriptionsFromJson(spec, value);
-  const removed = (value as { removed?: unknown } | undefined)?.removed;
+  const removed = isRecord(value) ? value.removed : undefined;
   if (removed === undefined) return [];
   if (!Array.isArray(removed) || !removed.every(isRemoval)) {
     throw new InvalidSubscriptionFile(`Invalid ${spec.storage.description} settings`);
@@ -41,7 +41,7 @@ export function subscriptionsToJson(
   spec: SubscriptionFileSpec, current: unknown, subscriptions: SubscriptionRecord[], removed?: SubscriptionRemoval[],
 ): Record<string, unknown> {
   const { storage } = spec;
-  const top = current && typeof current === 'object' && !Array.isArray(current) ? current as Record<string, unknown> : {};
+  const top = isRecord(current) ? current : {};
   const { removed: kept, ...rest } = top;
   const next: Record<string, unknown> = { ...rest, version: storage.version, [storage.listKey]: subscriptions };
   const removals = removed === undefined ? kept : removed.length > 0 ? removed : undefined;
@@ -50,54 +50,49 @@ export function subscriptionsToJson(
 }
 
 function isRemoval(value: unknown): value is SubscriptionRemoval {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const record = value as Partial<SubscriptionRemoval>;
-  return typeof record.id === 'string' && typeof record.title === 'string' && typeof record.url === 'string'
-    && typeof record.removedAt === 'string' && !Number.isNaN(Date.parse(record.removedAt));
+  if (!isRecord(value)) return false;
+  return typeof value.id === 'string' && typeof value.title === 'string' && typeof value.url === 'string'
+    && typeof value.removedAt === 'string' && !Number.isNaN(Date.parse(value.removedAt));
 }
 
 export function scheduleEnabledFromJson(value: unknown, description: string): boolean {
   if (value === undefined) return true;
-  const file = value as { version?: unknown; enabled?: unknown } | null;
-  if (!file || typeof file !== 'object' || file.version !== 2 || typeof file.enabled !== 'boolean') {
+  if (!isRecord(value) || value.version !== 2 || typeof value.enabled !== 'boolean') {
     throw new InvalidSubscriptionFile(`Invalid ${description} settings`);
   }
-  return file.enabled;
+  return value.enabled;
 }
 
 function isSubscriptionRecord(value: unknown, keyField: string, isValidSettings: (value: unknown) => boolean): boolean {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const record = value as Partial<SubscriptionRecord>;
-  return typeof record.id === 'string'
-    && typeof record.title === 'string'
-    && typeof record.url === 'string'
-    && typeof record.enabled === 'boolean'
-    && typeof record.addedAt === 'string'
-    && typeof record.updatedAt === 'string'
-    && isNullableTime(record.lastCheckedAt)
-    && (record.checkFailures === null || isCheckFailures(record.checkFailures))
-    && isNullableTime(record.autoPausedAt)
-    && isValidSettings(record.settings) && isNullableTime(record.nextCheckAt) && isNullableTime(record.lastDispatchedAt)
-    && (record.outOfRange === undefined || (Array.isArray(record.outOfRange)
-      && record.outOfRange.every((entry) => typeof entry?.[keyField] === 'string' && typeof entry.before === 'string')))
-    && (record.failures === undefined || (Array.isArray(record.failures) && record.failures.every((entry) => isFailure(entry, keyField))));
+  if (!isRecord(value)) return false;
+  return typeof value.id === 'string'
+    && typeof value.title === 'string'
+    && typeof value.url === 'string'
+    && typeof value.enabled === 'boolean'
+    && typeof value.addedAt === 'string'
+    && typeof value.updatedAt === 'string'
+    && isNullableTime(value.lastCheckedAt)
+    && (value.checkFailures === null || isCheckFailures(value.checkFailures))
+    && isNullableTime(value.autoPausedAt)
+    && isValidSettings(value.settings) && isNullableTime(value.nextCheckAt) && isNullableTime(value.lastDispatchedAt)
+    && (value.outOfRange === undefined || (Array.isArray(value.outOfRange)
+      && value.outOfRange.every((entry) => isRecord(entry) && typeof entry[keyField] === 'string' && typeof entry.before === 'string')))
+    && (value.failures === undefined || (Array.isArray(value.failures) && value.failures.every((entry) => isFailure(entry, keyField))));
 }
 
 function isCheckFailures(value: unknown): boolean {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const failures = value as Partial<CheckFailures>;
-  return typeof failures.count === 'number' && Number.isInteger(failures.count) && failures.count >= 1
-    && typeof failures.since === 'string'
-    && typeof failures.error?.code === 'string' && typeof failures.error.message === 'string';
+  if (!isRecord(value)) return false;
+  return typeof value.count === 'number' && Number.isInteger(value.count) && value.count >= 1
+    && typeof value.since === 'string'
+    && isRecord(value.error) && typeof value.error.code === 'string' && typeof value.error.message === 'string';
 }
 
 function isFailure(value: unknown, keyField: string): boolean {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const entry = value as Partial<ItemFailureEntry>;
-  return typeof entry[keyField] === 'string' && typeof entry.title === 'string'
-    && typeof entry.attempts === 'number' && Number.isInteger(entry.attempts) && entry.attempts >= 1
-    && typeof entry.errorCode === 'string' && typeof entry.failedAt === 'string' && typeof entry.skipped === 'boolean'
-    && (entry.url === undefined || typeof entry.url === 'string');
+  if (!isRecord(value)) return false;
+  return typeof value[keyField] === 'string' && typeof value.title === 'string'
+    && typeof value.attempts === 'number' && Number.isInteger(value.attempts) && value.attempts >= 1
+    && typeof value.errorCode === 'string' && typeof value.failedAt === 'string' && typeof value.skipped === 'boolean'
+    && (value.url === undefined || typeof value.url === 'string');
 }
 
 function isNullableTime(value: unknown): boolean {

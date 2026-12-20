@@ -1,4 +1,5 @@
 import type { ActivityGroupPage, ActivityQuery } from '../../../shared/activity/activity-types.js';
+import { errorText } from '../../../shared/lib/errors.js';
 
 export type GroupPageReader = (
   groupId: string,
@@ -41,7 +42,7 @@ export class ActivityGroupPages {
       const page = await this.checks(groupId, severity, this.loaded, abort.signal);
       if (generation === this.generation) this.set({ ...this.state, page });
     } catch (reason) {
-      if (generation === this.generation) this.set({ ...this.state, error: reason instanceof Error ? reason.message : '無法讀取檢查細節。' });
+      if (generation === this.generation) this.set({ ...this.state, error: errorText(reason, '無法讀取檢查細節。') });
     }
   }
 
@@ -60,7 +61,7 @@ export class ActivityGroupPages {
       this.loaded += next.checks.length;
       this.set({ ...this.state, page: { ...next, checks: [...current.checks, ...next.checks] } });
     } catch (reason) {
-      if (generation === this.generation) this.set({ ...this.state, error: reason instanceof Error ? reason.message : '無法讀取更早的檢查。' });
+      if (generation === this.generation) this.set({ ...this.state, error: errorText(reason, '無法讀取更早的檢查。') });
     } finally {
       if (generation === this.generation) this.set({ ...this.state, loading: false });
     }

@@ -1,3 +1,4 @@
+import { isHttpUrl } from '../../../shared/lib/url.js';
 import type { SourcePluginDeclaration, UrlCollectionDeclaration } from '../../../shared/sources/source-contract.js';
 
 export const PAGE_KEY_PATTERN = /^[0-9a-f]{16}$/u;
@@ -14,7 +15,7 @@ export const webUrlCollection = {
     subscriptionPlaceholder: '',
     itemCardText: '',
   },
-  owns: (_input: string, url: URL | null) => url !== null && (url.protocol === 'http:' || url.protocol === 'https:'),
+  owns: (_input: string, url: URL | null) => isHttpUrl(url),
 } satisfies UrlCollectionDeclaration;
 
 export const webDeclaration = {

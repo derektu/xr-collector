@@ -6,6 +6,7 @@ import { API_ROUTES, type FileSubmissionResponse } from '../../../shared/api/api
 import type { DocumentStatus } from '../../../shared/documents/document-types.js';
 import { fileExtensionOf, isSupportedFileExtension, MAX_FILE_BYTES } from '../../../shared/files/file-limits.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
+import { errorCode } from '../../../shared/lib/errors.js';
 import type { ProvidedFileCapturer } from '../../../domain/sources/index.js';
 import type { ProvidedDocumentSaver } from '../../../domain/vault/index.js';
 import { serve } from '../api-route.js';
@@ -47,7 +48,7 @@ export async function registerFileRoutes(app: FastifyInstance, options: FileRout
     });
 
     scope.setErrorHandler((error, _request, reply) => {
-      const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+      const code = errorCode(error);
       const status = requestErrorStatus(error);
       if (code === 'FST_ERR_CTP_BODY_TOO_LARGE' || status === 413) {
         throw new CollectorError('file_too_large', '檔案大小超過 50 MB 上限。');
@@ -78,7 +79,7 @@ export async function registerFileRoutes(app: FastifyInstance, options: FileRout
 
       try {
         const fileName = sanitizeFileName(request.query.fileName);
-        const status: DocumentStatus = request.query.status === undefined ? 'published' : requestedStatus(request.query.status);
+        const status = requestedStatus(request.query.status, 'published');
         if (request.body.byteLength > MAX_FILE_BYTES) {
           throw new CollectorError('file_too_large', `檔案大小超過 50 MB 上限（${request.body.byteLength} bytes）。`);
         }

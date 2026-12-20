@@ -1,6 +1,7 @@
 import {
   CollectorRuntime, type CollectorRuntimeOptions, type RuntimeListeners, type RuntimeServices,
 } from '../../app/runtime/index.js';
+import { throwFirstRejection } from '../../shared/lib/serial.js';
 import { startAgentListener } from './agent-access.js';
 import { startServer, type RunningServer } from './start.js';
 
@@ -48,9 +49,7 @@ async function startHttpListeners(
     ui: uiServer,
     agent,
     close: async () => {
-      const closed = await Promise.allSettled([uiServer.close(), access.close()]);
-      const failed = closed.find((result): result is PromiseRejectedResult => result.status === 'rejected');
-      if (failed) throw failed.reason;
+      throwFirstRejection(await Promise.allSettled([uiServer.close(), access.close()]));
     },
   };
 }

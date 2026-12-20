@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { DeviceUpdateStatus, UpdateOffer } from '../../../shared/api/update-types.js';
+import { errorText } from '../../../shared/lib/errors.js';
 import { api } from '../api/api-client.js';
 import { updateMessageTone } from './update-presentation.js';
 
@@ -17,7 +18,7 @@ export function SoftwareUpdate({ status, onStatus }: { status: DeviceUpdateStatu
   const action = async (work: () => Promise<DeviceUpdateStatus>) => {
     setBusy(true); setError(undefined);
     try { onStatus(await work()); }
-    catch (problem) { setError(problem instanceof Error ? problem.message : '無法完成更新操作。'); }
+    catch (problem) { setError(errorText(problem, '無法完成更新操作。')); }
     finally { setBusy(false); }
   };
   const download = downloadTarget(status);

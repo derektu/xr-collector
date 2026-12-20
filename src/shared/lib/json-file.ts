@@ -1,5 +1,6 @@
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { errorCode } from './errors.js';
 import { waitUntil } from './time.js';
 
 // External: On Windows, renaming over a target that another process holds open without delete sharing fails
@@ -12,20 +13,20 @@ export async function readJsonFile(filePath: string): Promise<unknown> {
   try {
     contents = await readFile(filePath, 'utf8');
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    if (errorCode(error) === 'ENOENT') return undefined;
     throw error;
   }
   return JSON.parse(contents);
 }
 
 /**
- * Replaces the file with pretty-printed JSON, creating missing folders; readers see the old file or the new one,
+ * Replaces the file with UTF-8 text, creating missing folders; readers see the old file or the new one,
  * never part of it. `mode` is the new file's permission bits.
  */
-export async function writeJsonFile(filePath: string, value: unknown, options: { mode?: number } = {}): Promise<void> {
+export async function writeTextFile(filePath: string, text: string, options: { mode?: number } = {}): Promise<void> {
   await mkdir(path.dirname(filePath), { recursive: true });
   const temporaryPath = `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`;
-  await writeFile(temporaryPath, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf8', flag: 'wx', ...options });
+  await writeFile(temporaryPath, text, { encoding: 'utf8', flag: 'wx', ...options });
   try {
     await replaceFile(temporaryPath, filePath);
   } finally {
@@ -33,10 +34,18 @@ export async function writeJsonFile(filePath: string, value: unknown, options: {
   }
 }
 
+/**
+ * Replaces the file with pretty-printed JSON, creating missing folders; readers see the old file or the new one,
+ * never part of it. `mode` is the new file's permission bits.
+ */
+export async function writeJsonFile(filePath: string, value: unknown, options: { mode?: number } = {}): Promise<void> {
+  await writeTextFile(filePath, `${JSON.stringify(value, null, 2)}\n`, options);
+}
+
 /** Renames a finished temporary file over its target, retrying on EPERM for a bounded time and then throwing that EPERM. */
 export async function replaceFile(temporaryPath: string, filePath: string): Promise<void> {
   await waitUntil(async () => {
     await rename(temporaryPath, filePath);
     return true;
-  }, { ...REPLACE_RETRY, label: `${filePath} to be replaceable`, retryOn: (error) => (error as NodeJS.ErrnoException).code === 'EPERM' });
+  }, { ...REPLACE_RETRY, label: `${filePath} to be replaceable`, retryOn: (error) => errorCode(error) === 'EPERM' });
 }

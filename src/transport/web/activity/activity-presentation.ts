@@ -1,4 +1,5 @@
 import type { EventType } from '../../../shared/activity/event-catalog.js';
+import { localClock, localMonthDay, pad2 } from '../../../shared/lib/date-format.js';
 import type { SourceDeclarations } from '../../../shared/sources/source-registry.js';
 import type { ActivityQuery, ActivitySummaryEntry, EventSeverity, JobEvent } from '../../../shared/activity/activity-types.js';
 import type { JobError, JobPhase, JobState, JobView } from '../../../shared/jobs/job-types.js';
@@ -172,13 +173,9 @@ export function eventText(declarations: SourceDeclarations, event: LineEvent & P
   }
 }
 
-function pad(value: number): string {
-  return String(value).padStart(2, '0');
-}
-
 export function logTime(value: string): string {
   const date = new Date(value);
-  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+  return `${localMonthDay(date)} ${localClock(date)}:${pad2(date.getSeconds())}`;
 }
 
 export function summaryRange(first: string, last: string): string {

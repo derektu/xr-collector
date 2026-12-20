@@ -8,6 +8,7 @@ import {
 import { prepareSearchData } from './search-projection.js';
 import { SqliteSearchBackend } from './sqlite-search-backend.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
+import { errorMessage } from '../../shared/lib/errors.js';
 import { readJsonFile, writeJsonFile } from '../../shared/lib/json-file.js';
 import { isRecord } from '../../shared/lib/records.js';
 import { limitText, redact } from '../../shared/lib/redact.js';
@@ -55,7 +56,7 @@ export async function startSearchRuntime(
       },
     };
   } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
+    const detail = errorMessage(error);
     options.log.write({ level: 'error', source: 'search', message: `Search engine failed to start: ${limitText(redact(detail), 500, 'head')}` });
     return {
       search: new UnavailableTranscriptSearch('無法啟動搜尋引擎。'),

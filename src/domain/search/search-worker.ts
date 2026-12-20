@@ -1,4 +1,5 @@
 import { parentPort, workerData } from 'node:worker_threads';
+import { errorMessage } from '../../shared/lib/errors.js';
 import { SearchIndex } from './search-index.js';
 import { loadSearchLexicon } from './search-lexicon.js';
 
@@ -23,7 +24,7 @@ if (index) {
     try {
       port.postMessage({ id: request.id, value: handle(index, request) } satisfies SearchWorkerReply);
     } catch (error) {
-      port.postMessage({ id: request.id, error: messageOf(error) } satisfies SearchWorkerReply);
+      port.postMessage({ id: request.id, error: errorMessage(error) } satisfies SearchWorkerReply);
     }
     if (request.method === 'close') port.close();
   });
@@ -35,7 +36,7 @@ async function openIndex(): Promise<SearchIndex | null> {
     port.postMessage({ ready: true } satisfies SearchWorkerStart);
     return opened;
   } catch (error) {
-    port.postMessage({ ready: false, error: messageOf(error) } satisfies SearchWorkerStart);
+    port.postMessage({ ready: false, error: errorMessage(error) } satisfies SearchWorkerStart);
     port.close();
     return null;
   }
@@ -51,8 +52,4 @@ function handle(index: SearchIndex, request: SearchWorkerRequest): unknown {
     case 'search': return index.search(...request.args);
     case 'close': return index.close();
   }
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

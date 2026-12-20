@@ -1,5 +1,6 @@
 import { useState, type ReactElement } from 'react';
 import type { ActiveJobOverviewEntry, FailedJobOverviewEntry, JobOverview } from '../../../shared/jobs/job-types.js';
+import { errorText } from '../../../shared/lib/errors.js';
 import { api } from '../api/api-client.js';
 import { OFFLINE_UNAVAILABLE } from '../shell/app-shell.js';
 import { Icon, SourceTypeBadge } from '../shell/icons.js';
@@ -15,7 +16,7 @@ export function Jobs({ offline, onNotice }: {
   const [acting, setActing] = useState<string | null>(null);
   const read = useLiveRead(['jobs'], (signal) => api.jobOverview(signal), []);
   const overview: JobOverview | null = read.value;
-  const error = read.error ? (read.error instanceof Error ? read.error.message : '無法讀取工作。') : null;
+  const error = read.error ? errorText(read.error, '無法讀取工作。') : null;
 
   const unfinished = overview ? overview.running.length + overview.queued.length : 0;
 
@@ -27,7 +28,7 @@ export function Jobs({ offline, onNotice }: {
       const { title } = failedJobEntryLabel(declarations, entry);
       onNotice(action === 'retry' ? `已重新排入「${title}」。` : `已移除「${title}」。`);
     } catch (reason) {
-      onNotice(reason instanceof Error ? reason.message : '操作失敗，請稍後再試。', 'error');
+      onNotice(errorText(reason, '操作失敗，請稍後再試。'), 'error');
     } finally {
       setActing(null);
     }

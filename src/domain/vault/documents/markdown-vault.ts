@@ -11,6 +11,8 @@ import type {
 import type { TrashRetentionDays } from '../../../shared/documents/trash-retention.js';
 import { storedDocumentStatus } from '../../../shared/documents/document-status.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
+import { errorCode } from '../../../shared/lib/errors.js';
+import { SerialQueue } from '../../../shared/lib/serial.js';
 import type { VaultFiles } from '../../../shared/vault/vault-files.js';
 import { documentId } from '../../../shared/documents/document-id.js';
 import { PurgedLedger } from './purged-documents.js';
@@ -18,8 +20,8 @@ import {
   TRASH_FOLDER, documentIdFromPath, documentKeyFromId, documentKeyFromPath, documentKeyFromTrashPath, documentPath, trashPath,
 } from './document-paths.js';
 import { editDocumentText, type DocumentEdit } from './document-edit.js';
+import { splitFrontmatter } from './frontmatter.js';
 import { TrashSettings } from './trash-settings.js';
-import { errorCode } from '../errno.js';
 import { DocumentCatalog, type CatalogChange, type CatalogEntry, type FileStamp } from './document-catalog.js';
 
 interface StoredMetadata {
@@ -48,19 +50,17 @@ interface ListedFile {
   key: DocumentKey;
 }
 
-const DOCUMENT_FILE = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/;
-
 function parseFrontmatter(sources: SourceRegistry, content: string): { metadata: StoredMetadata; body: string } {
-  const match = content.match(DOCUMENT_FILE);
-  if (!match?.[1]) throw new Error('Invalid document frontmatter');
-  const metadata = parse(match[1]) as StoredMetadata;
+  const parts = splitFrontmatter(content);
+  if (!parts || !parts.frontmatter) throw new Error('Invalid document frontmatter');
+  const metadata = parse(parts.frontmatter) as StoredMetadata;
   const definition = typeof metadata?.collector?.source === 'string' ? sources.definition(metadata.collector.source) : undefined;
   if (!definition || metadata.type !== definition.item.documentType) {
     throw new Error('Unsupported document format');
   }
   return {
     metadata,
-    body: match[2] ?? '',
+    body: parts.body,
   };
 }
 
@@ -147,7 +147,7 @@ export class MarkdownVault implements DocumentVault {
   private readonly rootDir: string;
   private readonly catalog: DocumentCatalog;
   private readonly readText: (file: string) => Promise<string>;
-  private writing: Promise<unknown> = Promise.resolve();
+  private readonly writes = new SerialQueue();
   private scanned: Promise<void> | null = null;
 
   constructor(private readonly files: VaultFiles, options: MarkdownVaultOptions) {
@@ -339,9 +339,7 @@ export class MarkdownVault implements DocumentVault {
   }
 
   private exclusive<T>(work: () => Promise<T>): Promise<T> {
-    const run = this.writing.then(work, work);
-    this.writing = run.catch(() => undefined);
-    return run;
+    return this.writes.run(work);
   }
 
   private absolute(relative: string): string {

@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { readJsonFile } from '../../../shared/lib/json-file.js';
+import { isRecord } from '../../../shared/lib/records.js';
 import { DEFAULT_TRASH_RETENTION_DAYS, isTrashRetentionDays, type TrashRetentionDays } from '../../../shared/documents/trash-retention.js';
 import type { VaultFiles } from '../../../shared/vault/vault-files.js';
 
@@ -13,11 +14,10 @@ export interface TrashSettingsFile {
 
 export function retentionFromJson(value: unknown): TrashRetentionDays {
   if (value === undefined) return DEFAULT_TRASH_RETENTION_DAYS;
-  const file = value as Partial<TrashSettingsFile> | null;
-  if (!file || typeof file !== 'object' || file.version !== TRASH_SETTINGS_VERSION || !isTrashRetentionDays(file.retentionDays)) {
+  if (!isRecord(value) || value.version !== TRASH_SETTINGS_VERSION || !isTrashRetentionDays(value.retentionDays)) {
     throw new Error('Invalid trash settings file');
   }
-  return file.retentionDays;
+  return value.retentionDays;
 }
 
 export class TrashSettings {

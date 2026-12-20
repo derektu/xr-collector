@@ -1,3 +1,5 @@
+import { sanitizeTitle } from '../documents/document-text.js';
+
 /** Largest raw file accepted for local file import (50 MiB). */
 export const MAX_FILE_BYTES = 50 * 1024 * 1024;
 
@@ -49,8 +51,7 @@ export function titleFromFileName(fileName: string): string {
   const base = (slash >= 0 ? fileName.slice(slash + 1) : fileName).trim();
   const dot = base.lastIndexOf('.');
   const stem = dot > 0 ? base.slice(0, dot) : base;
-  const cleaned = stem.replace(/[\u0000-\u001F\u007F]+/gu, ' ').replace(/\s+/gu, ' ').trim();
-  return cleaned || '未命名檔案';
+  return sanitizeTitle(stem, Number.POSITIVE_INFINITY) ?? '未命名檔案';
 }
 
 /** Compact human-readable byte size (B / KB / MB). */

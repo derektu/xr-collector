@@ -1,8 +1,9 @@
-import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { readFile, rename } from 'node:fs/promises';
 import path from 'node:path';
 import { CollectorError } from '../../shared/lib/collector-error.js';
-import { replaceFile } from '../../shared/lib/json-file.js';
+import { errorCode } from '../../shared/lib/errors.js';
+import { writeTextFile } from '../../shared/lib/json-file.js';
+import { isRecord } from '../../shared/lib/records.js';
 import { inOwnStep, jobEventSubject } from '../../shared/jobs/job-role.js';
 import type { SourceDeclarations } from '../../shared/sources/source-registry.js';
 import type { NoteChange } from '../../shared/api/changes.js';
@@ -46,7 +47,7 @@ export class JobStore {
     try {
       contents = await readFile(path.join(directory, JOBS_FILE), 'utf8');
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      if (errorCode(error) !== 'ENOENT') throw error;
     }
     if (contents !== null) {
       const jobs = parseJobs(contents);
@@ -167,16 +168,8 @@ export class JobStore {
   }
 
   private async write(directory: string): Promise<void> {
-    await mkdir(directory, { recursive: true });
-    const target = path.join(directory, JOBS_FILE);
-    const temporary = `${target}.${process.pid}.${randomUUID()}.tmp`;
     const file: JobsFile = { version: FILE_VERSION, jobs: [...this.jobs.values()] };
-    try {
-      await writeFile(temporary, `${JSON.stringify(file)}\n`, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
-      await replaceFile(temporary, target);
-    } finally {
-      await rm(temporary, { force: true });
-    }
+    await writeTextFile(path.join(directory, JOBS_FILE), `${JSON.stringify(file)}\n`, { mode: 0o600 });
   }
 
   private prune(): void {
@@ -192,16 +185,16 @@ function belongsTo(job: CollectionJob, vaultPath: string, vaultId: string): bool
 }
 
 function parseJobs(contents: string): CollectionJob[] | null {
-  let parsed: Partial<JobsFile>;
+  let parsed: unknown;
   try {
-    parsed = JSON.parse(contents) as Partial<JobsFile>;
+    parsed = JSON.parse(contents);
   } catch {
     return null;
   }
-  if (!parsed || parsed.version !== FILE_VERSION || !Array.isArray(parsed.jobs)) return null;
-  const valid = parsed.jobs.every((job) => job && typeof job === 'object' && typeof job.id === 'string'
+  if (!isRecord(parsed) || parsed.version !== FILE_VERSION || !Array.isArray(parsed.jobs)) return null;
+  const valid = parsed.jobs.every((job) => isRecord(job) && typeof job.id === 'string'
     && typeof job.vaultPath === 'string' && typeof job.state === 'string');
-  return valid ? parsed.jobs : null;
+  return valid ? parsed.jobs as CollectionJob[] : null;
 }
 
 function byCreatedAtDescending(a: CollectionJob, b: CollectionJob): number {

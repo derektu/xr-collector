@@ -1,7 +1,11 @@
 import { XMLParser } from 'fast-xml-parser';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
+import { isRecord } from '../../../shared/lib/records.js';
+import { resolveUrl } from '../../../shared/lib/url.js';
 import type { ContentExtent } from '../../../shared/documents/document-types.js';
 import { htmlToText } from '../../content/index.js';
+
+const HTTP_PROTOCOLS = ['http:', 'https:'];
 
 export interface FeedEntry {
   identity: string;
@@ -169,18 +173,12 @@ function date(value: string): string | null {
   return Number.isNaN(time) ? null : new Date(time).toISOString();
 }
 
-export function resolve(value: string | null | undefined, base: string): string | null {
-  if (!value) return null;
-  try {
-    const url = new URL(value.trim(), base);
-    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null;
-  } catch {
-    return null;
-  }
+function resolve(value: string | null | undefined, base: string): string | null {
+  return resolveUrl(value, base, HTTP_PROTOCOLS);
 }
 
 function node(value: unknown): XmlNode | null {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value as XmlNode : null;
+  return isRecord(value) ? value : null;
 }
 
 function list(value: unknown): XmlNode[] {

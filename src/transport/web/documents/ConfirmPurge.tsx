@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { DocumentMetadata } from '../../../shared/documents/document-types.js';
+import { errorText } from '../../../shared/lib/errors.js';
 import { api } from '../api/api-client.js';
 import { showModalOnMount } from '../infra/dialog.js';
 
@@ -25,7 +26,7 @@ export function ConfirmPurge({ purge, onCancel, onPurged }: {
         onPurged('已清空垃圾桶。');
       }
     } catch (error) {
-      setFailure(error instanceof Error ? error.message : '無法刪除，請稍後再試。');
+      setFailure(errorText(error, '無法刪除，請稍後再試。'));
       setBusy(false);
     }
   }

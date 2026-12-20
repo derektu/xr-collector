@@ -1,10 +1,11 @@
 import { useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import { errorText } from '../../../shared/lib/errors.js';
 import { DOCUMENT_STATUS_OPTIONS } from '../../../shared/sources/collection-settings.js';
 import type { DocumentStatus } from '../../../shared/documents/document-types.js';
 import { api } from '../api/api-client.js';
 import { ApiError } from '../api/api-error.js';
 import { showModalOnMount } from '../infra/dialog.js';
-import { useUnmountSignal } from '../infra/lifecycle.js';
+import { useDialogSignal } from '../infra/lifecycle.js';
 import { Icon } from '../shell/icons.js';
 import { SegmentedChoice } from '../shell/SegmentedChoice.js';
 import { useSourceDeclarations } from '../sources/source-declarations.js';
@@ -33,8 +34,7 @@ export function AddFile({ onClose, onOpenDocument }: {
   const config = fileImportConfig(declarations);
   const fileInput = useRef<HTMLInputElement>(null);
   const nextId = useRef(1);
-  const activeRun = useRef<AbortController | null>(null);
-  const untilUnmount = useUnmountSignal();
+  const dialogSignal = useDialogSignal();
 
   const [entries, setEntries] = useState<FileEntry[]>([]);
   const [phase, setPhase] = useState<Phase>('empty');
@@ -80,8 +80,7 @@ export function AddFile({ onClose, onOpenDocument }: {
   }
 
   function closeDialog(): void {
-    activeRun.current?.abort();
-    activeRun.current = null;
+    dialogSignal.stop();
     onClose();
   }
 
@@ -102,10 +101,7 @@ export function AddFile({ onClose, onOpenDocument }: {
     setEntries(queued);
     setPhase('processing');
 
-    const controller = new AbortController();
-    activeRun.current = controller;
-    const unmounted = untilUnmount();
-    const signal = AbortSignal.any([controller.signal, unmounted]);
+    const signal = dialogSignal.begin();
 
     await runWithConcurrency(queued, UPLOAD_CONCURRENCY, async (entry) => {
       if (signal.aborted) return;
@@ -121,7 +117,7 @@ export function AddFile({ onClose, onOpenDocument }: {
       } catch (error) {
         if (signal.aborted) return;
         const code = error instanceof ApiError ? error.code : 'extraction_failed';
-        const reason = error instanceof Error ? error.message : '檔案擷取失敗。';
+        const reason = errorText(error, '檔案擷取失敗。');
         transitionEntry(entry.id, (base) => ({
           ...base,
           status: 'failed',
@@ -131,7 +127,6 @@ export function AddFile({ onClose, onOpenDocument }: {
       }
     }, signal);
 
-    if (activeRun.current === controller) activeRun.current = null;
     if (!signal.aborted) setPhase('done');
   }
 

@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { CollectorError } from '../../shared/lib/collector-error.js';
+import { SerialQueue } from '../../shared/lib/serial.js';
 import type { LoginStartupStatus } from '../../shared/api/device-types.js';
 import { loginStartupStatus, type LoginStartupAccess } from '../../shared/api/login-startup.js';
 
@@ -31,7 +32,7 @@ export interface LoginItemAdapter {
 const WINDOWS_ARGS = [LOGIN_STARTUP_ARGUMENT];
 
 export class DesktopLoginStartup implements LoginStartupAccess {
-  private tail: Promise<void> = Promise.resolve();
+  private readonly writes = new SerialQueue();
 
   constructor(private readonly adapter: LoginItemAdapter, private readonly appId: string) {}
 
@@ -46,7 +47,7 @@ export class DesktopLoginStartup implements LoginStartupAccess {
   }
 
   async update(enabled: boolean): Promise<LoginStartupStatus> {
-    return this.serial(async () => {
+    return this.writes.run(async () => {
       if (!this.adapter.isPackaged || !['darwin', 'win32'].includes(this.adapter.platform)) {
         throw new CollectorError('login_startup_unavailable', unavailableStatus().message);
       }
@@ -81,12 +82,6 @@ export class DesktopLoginStartup implements LoginStartupAccess {
 
   private currentWindowsQueryOptions() {
     return { path: `"${this.adapter.executablePath}"`, args: WINDOWS_ARGS };
-  }
-
-  private serial<T>(operation: () => Promise<T>): Promise<T> {
-    const result = this.tail.then(operation);
-    this.tail = result.then(() => undefined, () => undefined);
-    return result;
   }
 }
 

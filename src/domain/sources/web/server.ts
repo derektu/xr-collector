@@ -1,3 +1,4 @@
+import { sanitizeTitle } from '../../../shared/documents/document-text.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
 import type {
   FailureClass,
@@ -62,14 +63,6 @@ export type PageFetcher = (url: string, context: RequestContext) => Promise<Fetc
 const BROWSER_USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const PAGE_ACCEPT = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8';
 const HTML_TYPES: ReadonlySet<string> = new Set(['text/html', 'application/xhtml+xml']);
-const MAX_TITLE_LENGTH = 300;
-
-function sanitizeTitle(value: string | null | undefined): string | null {
-  if (!value) return null;
-  const cleaned = value.replace(/[\u0000-\u001F\u007F]+/gu, ' ').replace(/\s+/gu, ' ').trim();
-  if (!cleaned) return null;
-  return cleaned.length > MAX_TITLE_LENGTH ? cleaned.slice(0, MAX_TITLE_LENGTH).trim() : cleaned;
-}
 
 function pageRefusal({ reason, status }: Refusal): CollectorError {
   if (reason === 'not_found') return new CollectorError('page_not_found', '找不到這個網頁。');

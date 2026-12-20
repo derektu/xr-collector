@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, rename, rm, stat } from 'node:fs/promises';
+import { lstat, mkdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { NewJobEvent } from '../../shared/activity/activity-types.js';
 import type { EventType } from '../../shared/activity/event-catalog.js';
 import type { NoteChange } from '../../shared/api/changes.js';
 import type { TranscriptSearch } from '../../shared/api/search-types.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
+import { errorCode } from '../../shared/lib/errors.js';
+import { replaceFile } from '../../shared/lib/json-file.js';
 import type { SourceRegistry } from '../../shared/sources/source-registry.js';
 import type {
   ChangeCounts, ExportCompletedStatus, ExportResult, ExportSuggestion, ImportMode, ImportPreview, ImportResult, PartialImportFailure,
@@ -25,7 +27,6 @@ import {
   checkPackageContent, machineName, openPackage, registeredFiles, registeredSource, vaultFiles, writePackage, type PackageReader,
 } from './exchange/vault-package.js';
 import type { VaultSelection } from './vault-selection.js';
-import { errorCode } from './errno.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
 
 export interface PreparedVault {
@@ -135,7 +136,7 @@ export class VaultOperations {
         const temporary = `${target}.${randomUUID()}.tmp`;
         try {
           await this.pack(temporary, new Date(), reporter);
-          await rename(temporary, target);
+          await replaceFile(temporary, target);
         } finally {
           await rm(temporary, { force: true });
         }
@@ -227,7 +228,7 @@ export class VaultOperations {
     const temporary = `${target}.${randomUUID()}.tmp`;
     try {
       await this.pack(temporary, now, reporter);
-      await rename(temporary, target);
+      await replaceFile(temporary, target);
     } finally {
       await rm(temporary, { force: true });
     }

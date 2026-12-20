@@ -1,5 +1,7 @@
+import { localClock } from '../../shared/lib/date-format.js';
 import { readJsonFile, writeJsonFile } from '../../shared/lib/json-file.js';
 import { isRecord } from '../../shared/lib/records.js';
+import { SerialQueue } from '../../shared/lib/serial.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import type { PacingStatus } from '../../shared/jobs/job-types.js';
 import type { PacingDeclaration } from '../../shared/sources/source-contract.js';
@@ -73,10 +75,6 @@ export function pacingStateFile(group: string): string {
   return `${group}-pacing.json`;
 }
 
-function clockTime(value: Date): string {
-  return `${String(value.getHours()).padStart(2, '0')}:${String(value.getMinutes()).padStart(2, '0')}`;
-}
-
 export class PacingGate implements Pacing {
   readonly group: string;
   private readonly label: string;
@@ -96,7 +94,7 @@ export class PacingGate implements Pacing {
   private cancelWaitTimer: (() => void) | null = null;
   private cancelCooldownTimer: (() => void) | null = null;
   private stored: StoredPacing = { cooldownUntil: null, level: 0, lastLimitedAt: null };
-  private writing: Promise<void> = Promise.resolve();
+  private readonly writes = new SerialQueue();
 
   private constructor(declaration: PacingDeclaration, options: PacingGateOptions) {
     this.group = declaration.group;
@@ -258,7 +256,7 @@ export class PacingGate implements Pacing {
   }
 
   private limitedError(until: string, cause?: CollectorError): CollectorError {
-    return new CollectorError('rate_limited', `${this.label} 暫時限制連線，約 ${clockTime(new Date(until))} 後自動繼續。`, {
+    return new CollectorError('rate_limited', `${this.label} 暫時限制連線，約 ${localClock(new Date(until))} 後自動繼續。`, {
       retryAt: until,
       ...(cause ? { cause, ...(cause.detail ? { detail: cause.detail } : {}) } : {}),
     });
@@ -302,7 +300,7 @@ export class PacingGate implements Pacing {
     const statePath = this.statePath;
     if (!statePath) return;
     const value = { ...this.stored };
-    this.writing = this.writing.then(() => writeJsonFile(statePath, value)).catch((error: unknown) => {
+    void this.writes.run(() => writeJsonFile(statePath, value)).catch((error: unknown) => {
       this.log.write({ level: 'error', source: 'pacing', message: `Pacing state of ${this.group} could not be saved`, error });
     });
   }
@@ -318,6 +316,6 @@ export class PacingGate implements Pacing {
     this.cancelCooldownTimer?.();
     this.cancelCooldownTimer = null;
     for (const waiter of this.queue.splice(0)) this.drop(waiter, this.closedError());
-    await this.writing;
+    await this.writes.idle();
   }
 }

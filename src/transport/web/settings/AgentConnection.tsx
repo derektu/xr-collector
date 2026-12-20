@@ -1,19 +1,20 @@
 import { useState } from 'react';
 import { api } from '../api/api-client.js';
 import type { AgentConnectionStatus, AgentPortSetting } from '../../../shared/api/device-types.js';
+import { errorText } from '../../../shared/lib/errors.js';
 import { AgentConnectionHelp } from './AgentConnectionHelp.js';
 import { CopyButton } from './CopyButton.js';
 import { showModalOnMount } from '../infra/dialog.js';
 import { useRead } from '../infra/use-read.js';
 
-function message(error: unknown): string { return error instanceof Error ? error.message : '發生未預期的錯誤。'; }
+const UNEXPECTED_ERROR = '發生未預期的錯誤。';
 
 export function AgentConnection() {
   const read = useRead((signal) => api.getAgentConnectionStatus(signal), []);
   const [saved, setStatus] = useState<AgentConnectionStatus | null>(null);
   const status = saved ?? read.value;
   const [chosenMessage, setSummaryMessage] = useState<{ text: string; error: boolean }>();
-  const summaryMessage = chosenMessage ?? (read.error ? { text: message(read.error), error: true } : undefined);
+  const summaryMessage = chosenMessage ?? (read.error ? { text: errorText(read.error, UNEXPECTED_ERROR), error: true } : undefined);
   const [dialogMessage, setDialogMessage] = useState<{ text: string; error: boolean }>();
   const [busy, setBusy] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
@@ -35,19 +36,19 @@ export function AgentConnection() {
   function closeDialog(dialog: HTMLDialogElement | null): void { resetDraft(); hideDialog(dialog); }
   async function download(): Promise<void> {
     try { const blob = await api.downloadAgentSkill(); const url = URL.createObjectURL(blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'xr-collector-agent.zip'; anchor.click(); URL.revokeObjectURL(url); setSummaryMessage({ text: 'Skill 下載已開始。', error: false }); }
-    catch (failure) { setSummaryMessage({ text: message(failure), error: true }); }
+    catch (failure) { setSummaryMessage({ text: errorText(failure, UNEXPECTED_ERROR), error: true }); }
   }
   async function save(dialog: HTMLDialogElement | null): Promise<void> {
     const next: AgentPortSetting = mode === 'auto' ? { mode: 'auto' } : { mode: 'fixed', port: Number(port) };
     setBusy(true); setDialogMessage(undefined);
     try { const saved = await api.setAgentPort(next); setStatus(saved); resetDraft(saved); hideDialog(dialog); }
-    catch (failure) { setDialogMessage({ text: message(failure), error: true }); }
+    catch (failure) { setDialogMessage({ text: errorText(failure, UNEXPECTED_ERROR), error: true }); }
     finally { setBusy(false); }
   }
   async function reset(): Promise<void> {
     setBusy(true); setDialogMessage(undefined);
     try { await api.resetAgentKey(); setConfirmReset(false); setDialogMessage({ text: '連線金鑰已重設，請重新下載或複製連線資料。', error: false }); }
-    catch (failure) { setDialogMessage({ text: message(failure), error: true }); }
+    catch (failure) { setDialogMessage({ text: errorText(failure, UNEXPECTED_ERROR), error: true }); }
     finally { setBusy(false); }
   }
   const stateLabel = !status ? '讀取中' : available ? '可連線' : '無法連線';
@@ -59,7 +60,7 @@ export function AgentConnection() {
     <div className="settings-line agent-actions">
       <button className="button primary" type="button" disabled={!available} onClick={() => void download()}>下載 Skill</button>
       <CopyButton label="複製連線資料" text={async () => JSON.stringify(await api.agentConnection(), null, 2)} disabled={!available}
-        onCopied={() => setSummaryMessage(undefined)} onFailed={(failure) => setSummaryMessage({ text: message(failure), error: true })} testId="agent-copy" />
+        onCopied={() => setSummaryMessage(undefined)} onFailed={(failure) => setSummaryMessage({ text: errorText(failure, UNEXPECTED_ERROR), error: true })} testId="agent-copy" />
       <button className="button" type="button" onClick={openDialog}>連線設定…</button>
     </div></div>
     {!status || !available ? <p className={!status ? 'setting-message' : 'setting-message error'}>{status?.message ?? '正在讀取連線狀態…'}</p> : null}

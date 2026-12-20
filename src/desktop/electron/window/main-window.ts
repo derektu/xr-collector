@@ -117,7 +117,7 @@ export class MainWindow {
 
   show(page?: DesktopNavigationTarget | { notification: NotificationTarget }): void {
     this.manualShow = true;
-    if (typeof page === 'object' && 'notification' in page) {
+    if (page && typeof page !== 'string' && 'notification' in page) {
       const runtime = this.options.runtime();
       if (!runtime) { this.pendingNotification = page.notification; return; }
       this.pendingNavigation = notificationNavigation(page.notification, runtime.activeVaultId());

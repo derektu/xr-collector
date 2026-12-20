@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
+import { isHttpUrl } from '../../../shared/lib/url.js';
 import type {
   FailureClass,
   ListedItem,
@@ -16,7 +17,7 @@ import type {
 import { fetchText, findFeedLinks, htmlToMarkdown, looksLikeFeed, type FetchedText, type Refusal } from '../../content/index.js';
 import { type Feed, type FeedEntry, parseFeed } from './feed.js';
 import type { RssSettings } from './settings.js';
-import { isWebAddress, rssDeclaration, rssUrlCollection } from './shared.js';
+import { rssDeclaration, rssUrlCollection } from './shared.js';
 
 const FAILURES: Readonly<Record<string, FailureClass>> = {
   network_error: 'retry_now',
@@ -55,7 +56,7 @@ const RSS_COLLECTION: UrlCollectionDefinition<RssSettings> & { subscription: Sub
     } catch {
       throw new CollectorError('invalid_url', '請輸入有效的網址。');
     }
-    if (!isWebAddress(url)) throw new CollectorError('unsupported_url', '只支援 http 或 https 網址。');
+    if (!isHttpUrl(url)) throw new CollectorError('unsupported_url', '只支援 http 或 https 網址。');
     url.hash = '';
     return { kind: 'subscription', url: url.href };
   },

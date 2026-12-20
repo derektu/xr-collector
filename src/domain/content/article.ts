@@ -1,3 +1,4 @@
+import { resolveUrl } from '../../shared/lib/url.js';
 import { Readability } from '@mozilla/readability';
 import { toHtml } from 'hast-util-to-html';
 import { parseHTML } from 'linkedom';
@@ -92,7 +93,8 @@ function titleWithoutSite(title: string, site: string): string {
   return trimmed || title;
 }
 
-function withoutLeadingTitle(markdown: string, title: string | null): string {
+/** Removes a leading Markdown heading when it repeats `title`. */
+export function withoutLeadingTitle(markdown: string, title: string | null): string {
   const [first, ...rest] = markdown.split('\n\n');
   const heading = first?.match(/^#{1,6}\s+(.+)$/u)?.[1]?.trim();
   return title && heading === title ? rest.join('\n\n') : markdown;
@@ -108,10 +110,5 @@ function parsedDocument(html: string): Document {
 }
 
 function absolute(value: string | null | undefined, base: string): string | null {
-  if (!value?.trim()) return null;
-  try {
-    return new URL(value.trim(), base).href;
-  } catch {
-    return null;
-  }
+  return resolveUrl(value, base);
 }

@@ -48,6 +48,23 @@ export function useUnmountSignal(): () => AbortSignal {
   return useCallback(() => mounted.current.signal, []);
 }
 
+export function useDialogSignal(): { begin: () => AbortSignal; stop: () => void } {
+  const untilUnmount = useUnmountSignal();
+  const active = useRef<AbortController | null>(null);
+  return {
+    begin: () => {
+      active.current?.abort();
+      const controller = new AbortController();
+      active.current = controller;
+      return AbortSignal.any([controller.signal, untilUnmount()]);
+    },
+    stop: () => {
+      active.current?.abort();
+      active.current = null;
+    },
+  };
+}
+
 export function useFocusAfterChange(key: string, target: () => HTMLElement | null | undefined): void {
   const find = useEffectEvent(() => target());
   useEffect(() => {

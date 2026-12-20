@@ -1,3 +1,4 @@
+import { isRecord } from '../../shared/lib/records.js';
 import { htmlToText } from './markdown.js';
 
 export interface LinkedArticle {
@@ -22,7 +23,7 @@ export function linkedArticle(document: Document): LinkedArticle {
     articles.map(read).find((value): value is string => Boolean(value)) ?? null;
   return {
     headline: first((article) => text(article.headline)),
-    publisher: first((article) => text(article.publisher) ?? text(record(article.publisher)?.name)),
+    publisher: first((article) => text(article.publisher) ?? text(isRecord(article.publisher) ? article.publisher.name : undefined)),
     published: first((article) => text(article.datePublished)),
     body: longest ? bodyText(String(longest.articleBody)) : null,
   };
@@ -50,15 +51,10 @@ function collectArticles(value: unknown, found: Record<string, unknown>[]): void
     for (const entry of value) collectArticles(entry, found);
     return;
   }
-  const node = record(value);
-  if (!node) return;
-  const types = [node['@type']].flat();
-  if (types.some((type) => typeof type === 'string' && ARTICLE_TYPES.has(type))) found.push(node);
-  if (node['@graph'] !== undefined) collectArticles(node['@graph'], found);
-}
-
-function record(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+  if (!isRecord(value)) return;
+  const types = [value['@type']].flat();
+  if (types.some((type) => typeof type === 'string' && ARTICLE_TYPES.has(type))) found.push(value);
+  if (value['@graph'] !== undefined) collectArticles(value['@graph'], found);
 }
 
 function text(value: unknown): string | null {

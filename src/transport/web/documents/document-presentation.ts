@@ -1,5 +1,6 @@
 import { markdownToPlainText } from '../../../shared/documents/document-text.js';
 import { trimSearchQueryWhitespace } from '../../../shared/api/search-query.js';
+import { localDate, localDateTime, localMonthDay, pad2 } from '../../../shared/lib/date-format.js';
 import type { SourceDeclarations } from '../../../shared/sources/source-registry.js';
 import type { DocumentFilter, DocumentMetadata, DocumentSources, DocumentSourceType, DocumentStatus, DocumentStatusCounts } from '../../../shared/documents/document-types.js';
 import { parseDocumentStatus } from '../../../shared/documents/document-status.js';
@@ -146,15 +147,15 @@ export function publishedLabel(publishedAt: string | null): string | null {
 }
 
 export function collectedShortLabel(collectedAt: string): string {
-  return `收集 ${localDate(new Date(collectedAt)).slice(5)}`;
+  return `收集 ${localMonthDay(new Date(collectedAt))}`;
 }
 
 export function createdShortLabel(collectedAt: string): string {
-  return `建立 ${localDate(new Date(collectedAt)).slice(5)}`;
+  return `建立 ${localMonthDay(new Date(collectedAt))}`;
 }
 
 export function deletedShortLabel(deletedAt: string): string {
-  return `刪除日期 ${localDate(new Date(deletedAt)).slice(5)}`;
+  return `刪除日期 ${localMonthDay(new Date(deletedAt))}`;
 }
 
 export function deletedLabel(deletedAt: string): string {
@@ -162,20 +163,16 @@ export function deletedLabel(deletedAt: string): string {
 }
 
 export function collectedLabel(collectedAt: string): string {
-  return `收集 ${minuteLabel(new Date(collectedAt))}`;
+  return `收集 ${localDateTime(new Date(collectedAt))}`;
 }
 
 export function createdLabel(collectedAt: string): string {
-  return `建立 ${minuteLabel(new Date(collectedAt))}`;
-}
-
-function minuteLabel(date: Date): string {
-  return `${localDate(date)} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  return `建立 ${localDateTime(new Date(collectedAt))}`;
 }
 
 export function dateTimeLabel(value: string): string {
   const date = new Date(value);
-  return `${localDate(date)} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+  return `${localDateTime(date)}:${pad2(date.getSeconds())}`;
 }
 
 export function subtitleLabel(declarations: SourceDeclarations, document: DocumentMetadata): string | null {
@@ -240,14 +237,6 @@ export function readerIdForPath(pathname: string): string | null {
   } catch {
     return null;
   }
-}
-
-function localDate(date: Date): string {
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-}
-
-function pad(value: number): string {
-  return String(value).padStart(2, '0');
 }
 
 export function pageWithRows(page: number, rowsOnPage: number, total: number): number {

@@ -1,5 +1,6 @@
 import { ActivityLog, ActivityViews, type ActivityLogOptions } from '../../domain/activity/index.js';
 import type { NoteChange } from '../../shared/api/changes.js';
+import { throwFirstRejection } from '../../shared/lib/serial.js';
 import type { SourceDeclarations } from '../../shared/sources/source-registry.js';
 import { JobStore } from '../../domain/jobs/index.js';
 
@@ -35,9 +36,7 @@ function records(jobs: JobStore, activity: ActivityLog): JobRecords {
     jobs, activity,
     views: new ActivityViews(activity, { sourceTitle: (id) => jobs.sourceTitle(id) }),
     close: async () => {
-      const closed = await Promise.allSettled([activity.close(), jobs.close()]);
-      const failed = closed.find((result): result is PromiseRejectedResult => result.status === 'rejected');
-      if (failed) throw failed.reason;
+      throwFirstRejection(await Promise.allSettled([activity.close(), jobs.close()]));
     },
   };
 }

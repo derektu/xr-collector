@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { CollectorError } from '../../shared/lib/collector-error.js';
+import { errorText } from '../../shared/lib/errors.js';
+import { throwFirstRejection } from '../../shared/lib/serial.js';
 import type { BuildInfo } from '../../shared/api/update-types.js';
 import type { TranscriptSearch } from '../../shared/api/search-types.js';
 import type {
@@ -190,7 +192,7 @@ export class CollectorRuntime<L extends RuntimeListeners = RuntimeListeners> {
         } catch (error) {
           const code = error instanceof CollectorError ? error.code : 'login_startup_failed';
           deviceEvent(code === 'login_startup_requires_approval' ? 'warning' : 'error',
-            'device.login_startup_failed', error instanceof Error ? error.message : '登入自啟設定失敗。', code);
+            'device.login_startup_failed', errorText(error, '登入自啟設定失敗。'), code);
           throw error;
         }
       },
@@ -313,14 +315,13 @@ export class CollectorRuntime<L extends RuntimeListeners = RuntimeListeners> {
     const workspace = this.state.workspace ? await Promise.allSettled([this.state.workspace.close()]) : [];
     const pacing = await Promise.allSettled(this.pacing.map((gate) => gate.close()));
     const store = this.records ? await Promise.allSettled([this.records.close()]) : [];
-    const failed = [...listeners, ...fileCloser, ...workspace, ...pacing, ...store]
-      .find((result): result is PromiseRejectedResult => result.status === 'rejected');
-    if (!failed) {
-      this.state.finishClose();
-      return;
+    try {
+      throwFirstRejection([...listeners, ...fileCloser, ...workspace, ...pacing, ...store]);
+    } catch (error) {
+      this.state.failClose(error);
+      throw error;
     }
-    this.state.failClose(failed.reason);
-    throw failed.reason;
+    this.state.finishClose();
   }
 }
 
@@ -379,7 +380,7 @@ class RuntimeState {
 
   failClose(reason: unknown): void {
     this.stateValue = 'unavailable';
-    this.message = reason instanceof Error ? reason.message : '服務停止失敗。';
+    this.message = errorText(reason, '服務停止失敗。');
   }
 
   requireWorkspace(): VaultWorkspace {

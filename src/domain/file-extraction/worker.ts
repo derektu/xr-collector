@@ -1,4 +1,5 @@
 import { Worker } from 'node:worker_threads';
+import { errorMessage } from '../../shared/lib/errors.js';
 import { isRecord } from '../../shared/lib/records.js';
 import { convertDocument } from './convert.js';
 import { extractionFailure } from './failure.js';
@@ -82,7 +83,7 @@ async function handleMessage(port: ElectronParentPort | null, message: unknown):
     sendReply(port, { type: 'result', id, result, rssMB });
   } catch (error) {
     const rssMB = Math.round(process.memoryUsage().rss / (1024 * 1024));
-    const detail = error instanceof Error ? error.message : String(error);
+    const detail = errorMessage(error);
     sendReply(port, {
       type: 'result',
       id,

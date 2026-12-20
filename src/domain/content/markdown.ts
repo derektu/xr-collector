@@ -4,6 +4,9 @@ import rehypeRemark from 'rehype-remark';
 import remarkGfm from 'remark-gfm';
 import remarkStringify from 'remark-stringify';
 import { unified } from 'unified';
+import { resolveUrl } from '../../shared/lib/url.js';
+
+const LINK_PROTOCOLS = ['http:', 'https:', 'mailto:'];
 
 const DROPPED = new Set(['script', 'style', 'noscript', 'template', 'form', 'input', 'select', 'textarea', 'button']);
 
@@ -38,12 +41,12 @@ function prepare(parent: Root | Element, base: string): void {
       continue;
     }
     if (EMBEDDED.has(child.tagName)) {
-      const source = absolute(child.properties.src, base) ?? sourceOf(child, base);
+      const source = resolveUrl(child.properties.src, base, LINK_PROTOCOLS) ?? sourceOf(child, base);
       if (source) children.push(element('p', [element('a', [text(String(child.properties.title || source))], { href: source })]));
       continue;
     }
     if (child.tagName === 'a') {
-      const href = absolute(child.properties.href, base);
+      const href = resolveUrl(child.properties.href, base, LINK_PROTOCOLS);
       if (!href) {
         const wrapper = element('span', child.children);
         prepare(wrapper, base);
@@ -62,7 +65,7 @@ function prepare(parent: Root | Element, base: string): void {
 function sourceOf(media: Element, base: string): string | null {
   for (const child of media.children) {
     if (child.type !== 'element' || child.tagName !== 'source') continue;
-    const source = absolute(child.properties.src, base);
+    const source = resolveUrl(child.properties.src, base, LINK_PROTOCOLS);
     if (source) return source;
   }
   return null;
@@ -101,16 +104,6 @@ function tableRows(table: Element): Element[] {
   };
   visit(table);
   return rows;
-}
-
-function absolute(value: unknown, base: string): string | null {
-  if (typeof value !== 'string' || !value.trim()) return null;
-  try {
-    const url = new URL(value.trim(), base);
-    return url.protocol === 'http:' || url.protocol === 'https:' || url.protocol === 'mailto:' ? url.href : null;
-  } catch {
-    return null;
-  }
 }
 
 function textOf(node: Root | Element): string {

@@ -1,7 +1,8 @@
 import { lstat, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
-import { errorCode } from '../errno.js';
+import { localDate, pad2 } from '../../../shared/lib/date-format.js';
+import { errorCode } from '../../../shared/lib/errors.js';
 
 function invalid(message: string): never {
   throw new CollectorError('invalid_request', message);
@@ -64,15 +65,12 @@ export function backupFolder(documents: string, paths: Pick<typeof path, 'join'>
   return configured ? path.resolve(configured) : paths.join(documents, BACKUP_FOLDER_NAME);
 }
 
-const pad = (value: number) => String(value).padStart(2, '0');
-const localDay = (date: Date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-
 export function exportFileName(now: Date): string {
-  return `XR Collector 匯出 ${localDay(now)}.zip`;
+  return `XR Collector 匯出 ${localDate(now)}.zip`;
 }
 
 export function backupFileName(now: Date): string {
-  return `匯入前備份 ${localDay(now)} ${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.zip`;
+  return `匯入前備份 ${localDate(now)} ${pad2(now.getHours())}${pad2(now.getMinutes())}${pad2(now.getSeconds())}.zip`;
 }
 
 export async function checkImportFolder(value: unknown): Promise<string> {

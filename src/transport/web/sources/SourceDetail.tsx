@@ -1,4 +1,5 @@
-import { useRef, useState, type MouseEvent } from 'react';
+import { useRef, useState } from 'react';
+import { errorText } from '../../../shared/lib/errors.js';
 import { settingsErrors } from '../../../shared/sources/collection-settings.js';
 import type {
   CollectionSchedule,
@@ -13,6 +14,7 @@ import { CollectionSettingsFields } from './CollectionSettingsFields.js';
 import { ConfirmApplySettings } from './ConfirmApplySettings.js';
 import { ConfirmRemove } from './ConfirmRemove.js';
 import { readerPath } from '../documents/document-presentation.js';
+import { openInApp } from '../shell/history-navigation.js';
 import { Icon, SourceIcon } from '../shell/icons.js';
 import {
   collectionEntryLabel,
@@ -31,7 +33,7 @@ type State = { kind: 'loading' } | { kind: 'ready'; detail: Detail } | { kind: '
 
 function readState({ value, error }: { value: Detail | null; error: unknown }): State {
   if (error instanceof ApiError && error.code === 'subscription_not_found') return { kind: 'missing' };
-  if (error) return { kind: 'error', message: error instanceof Error ? error.message : '無法讀取這個訂閱。' };
+  if (error) return { kind: 'error', message: errorText(error, '無法讀取這個訂閱。') };
   return value ? { kind: 'ready', detail: value } : { kind: 'loading' };
 }
 type Saving = { kind: 'idle' } | { kind: 'saving' } | { kind: 'saved' } | { kind: 'error'; message: string };
@@ -83,7 +85,7 @@ export function SourceDetail({ type, id, sourceTypes, schedule, onBack, onOpenDo
       await api.setSubscriptionEnabled(source.type, source.id, paused);
       onNotice(paused ? `已恢復「${source.title}」，開始檢查。` : `已暫停「${source.title}」。`);
     } catch (error) {
-      onNotice(error instanceof Error ? error.message : '操作失敗，請稍後再試。', 'error');
+      onNotice(errorText(error, '操作失敗，請稍後再試。'), 'error');
     } finally {
       setBusy(false);
     }
@@ -111,7 +113,7 @@ export function SourceDetail({ type, id, sourceTypes, schedule, onBack, onOpenDo
         await api.updateSubscriptionSettings(source.type, source.id, patch);
         setSaving({ kind: 'saved' });
       } catch (error) {
-        setSaving({ kind: 'error', message: error instanceof Error ? error.message : '無法儲存，請稍後再試。' });
+        setSaving({ kind: 'error', message: errorText(error, '無法儲存，請稍後再試。') });
       }
       setReload((value) => value + 1);
     };
@@ -119,18 +121,6 @@ export function SourceDetail({ type, id, sourceTypes, schedule, onBack, onOpenDo
   }
 
   const returnPath = sourcePath(type, id);
-
-  function openDocument(event: MouseEvent<HTMLAnchorElement>, documentId: string): void {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
-    event.preventDefault();
-    onOpenDocument(documentId);
-  }
-
-  function openActivityGroup(event: MouseEvent<HTMLAnchorElement>, groupId: string): void {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
-    event.preventDefault();
-    onOpenActivityGroup(groupId, returnPath);
-  }
 
   return <div className="source-detail" data-testid="source-detail">
     {back}
@@ -193,7 +183,7 @@ export function SourceDetail({ type, id, sourceTypes, schedule, onBack, onOpenDo
           const when = <span className="collection-when">{shortTimeLabel(entry.at, today)}</span>;
           if (entry.kind === 'collected') {
             return <li key={`document:${entry.documentId}`} className="collection-row collected" data-testid="collection-collected">
-              <a href={readerPath(entry.documentId)} onClick={(event) => openDocument(event, entry.documentId)}>
+              <a href={readerPath(entry.documentId)} onClick={(event) => openInApp(event, () => onOpenDocument(entry.documentId))}>
                 <Icon name="check" size={16} /><span className="collection-title">{label.title}</span><span />{when}
               </a>
             </li>;
@@ -206,7 +196,7 @@ export function SourceDetail({ type, id, sourceTypes, schedule, onBack, onOpenDo
               <span className="collection-title">{label.title}</span>
               <span className="collection-detail collection-when">{label.detail}</span>
               <a className="inline-link" href={`/activity?${new URLSearchParams({ group: entry.groupId, return: returnPath }).toString()}`}
-                onClick={(event) => openActivityGroup(event, entry.groupId)}>查看細節</a>
+                onClick={(event) => openInApp(event, () => onOpenActivityGroup(entry.groupId, returnPath))}>查看細節</a>
             </li>;
           }
           const key = entry.kind === 'check' ? `check:${entry.jobId}` : `${entry.kind}:${entry.key}`;

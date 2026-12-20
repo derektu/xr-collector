@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { errorText } from '../../../shared/lib/errors.js';
 import type { NewVaultCheck } from '../../../shared/vault/vault-types.js';
 import { api } from '../api/api-client.js';
 import { useDebouncedValue } from '../infra/timing.js';
@@ -6,16 +7,12 @@ import { useRead } from '../infra/use-read.js';
 
 const CHECK_DELAY_MS = 250;
 
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : '無法檢查這個位置，請稍後再試。';
-}
-
 export function useNewVaultCheck(location: string, name: string, enabled = true): { check: NewVaultCheck | null; checking: boolean } {
   const checkedLocation = useDebouncedValue(location, CHECK_DELAY_MS);
   const checkedName = useDebouncedValue(name, CHECK_DELAY_MS);
   const settled = location === checkedLocation && name === checkedName;
   const read = useRead((signal) => api.checkNewVault(checkedLocation, checkedName, signal), [checkedLocation, checkedName], { enabled: enabled && settled });
-  const check = read.error ? { path: null, problem: errorText(read.error) } : read.value;
+  const check = read.error ? { path: null, problem: errorText(read.error, '無法檢查這個位置，請稍後再試。') } : read.value;
   const checking = !enabled || !settled || read.pending;
   return { check, checking };
 }

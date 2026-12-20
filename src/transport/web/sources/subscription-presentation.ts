@@ -1,4 +1,5 @@
 import type { ChannelJobTrigger } from '../../../shared/jobs/job-types.js';
+import { localClock } from '../../../shared/lib/date-format.js';
 import type { Subscription, SubscriptionCheckStatus, SubscriptionSettings } from '../../../shared/subscriptions/subscription-types.js';
 import { intervalLabel } from '../../../shared/subscriptions/check-interval.js';
 import { upcomingTime, upcomingTimeText, type UpcomingTime } from '../../../shared/subscriptions/upcoming-time.js';
@@ -131,8 +132,7 @@ export function subscriptionStatusText(status: SubscriptionCheckStatus, now: Dat
 }
 
 export function clockTime(value: string): string {
-  const date = new Date(value);
-  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  return localClock(new Date(value));
 }
 
 export function retryAtText(time: string): string {
@@ -156,10 +156,6 @@ export function subscriptionStatusData(status: SubscriptionCheckStatus): Record<
     ...(status.state === 'downloading' ? { 'data-done': String(status.done), 'data-total': String(status.total) } : {}),
     ...('failures' in status ? { 'data-failures': String(status.failures) } : {}),
   };
-}
-
-function pad(value: number): string {
-  return String(value).padStart(2, '0');
 }
 
 const TRIGGER_LABELS: Record<ChannelJobTrigger, string> = {

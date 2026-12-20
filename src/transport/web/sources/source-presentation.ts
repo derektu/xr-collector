@@ -6,6 +6,7 @@ import type {
   Subscription,
 } from '../../../shared/subscriptions/subscription-types.js';
 import type { JobError, JobView, RetryCause } from '../../../shared/jobs/job-types.js';
+import { localClock, localDate, localMonthDay, sameLocalDay } from '../../../shared/lib/date-format.js';
 import type { RecognitionAction, UrlRecognition } from '../../../shared/sources/source-info-types.js';
 import type { SourceDeclarations } from '../../../shared/sources/source-registry.js';
 import { itemCount, itemNoun } from './subscription-presentation.js';
@@ -17,11 +18,11 @@ export type ShortTime =
 
 export function shortTime(value: string, now: Date = new Date()): ShortTime {
   const date = new Date(value);
-  const time = clock(date);
-  if (sameDay(date, now, 0)) return { day: 'today', time };
-  if (sameDay(date, now, -1)) return { day: 'yesterday', time };
-  if (date.getFullYear() === now.getFullYear()) return { day: 'this_year', date: monthDay(date), time };
-  return { day: 'earlier', date: `${date.getFullYear()}-${monthDay(date)}` };
+  const time = localClock(date);
+  if (sameLocalDay(date, now)) return { day: 'today', time };
+  if (isYesterday(date, now)) return { day: 'yesterday', time };
+  if (date.getFullYear() === now.getFullYear()) return { day: 'this_year', date: localMonthDay(date), time };
+  return { day: 'earlier', date: localDate(date) };
 }
 
 export function shortTimeText(at: ShortTime): string {
@@ -45,13 +46,13 @@ export function timeSpan(first: string, last: string, now: Date = new Date()): T
   const start = new Date(first);
   const end = new Date(last);
   const rangeEnd = (date: Date, forceYear: boolean): RangeEnd => {
-    const time = clock(date);
-    if (!forceYear && sameDay(date, now, 0)) return { day: 'today', time };
-    if (!forceYear && sameDay(date, now, -1)) return { day: 'yesterday', time };
+    const time = localClock(date);
+    if (!forceYear && sameLocalDay(date, now)) return { day: 'today', time };
+    if (!forceYear && isYesterday(date, now)) return { day: 'yesterday', time };
     const withYear = forceYear || date.getFullYear() !== now.getFullYear();
-    return { day: 'date', date: withYear ? `${date.getFullYear()}-${monthDay(date)}` : monthDay(date), time };
+    return { day: 'date', date: withYear ? localDate(date) : localMonthDay(date), time };
   };
-  if (sameDay(start, end, 0)) return { sameDay: true, start: rangeEnd(start, false), endTime: clock(end) };
+  if (sameLocalDay(start, end)) return { sameDay: true, start: rangeEnd(start, false), endTime: localClock(end) };
   const crossYear = start.getFullYear() !== end.getFullYear();
   return { sameDay: false, start: rangeEnd(start, crossYear), end: rangeEnd(end, crossYear) };
 }
@@ -73,22 +74,12 @@ export function summaryTimeRange(first: string, last: string, now: Date = new Da
   return timeSpanText(timeSpan(first, last, now));
 }
 
-function sameDay(date: Date, reference: Date, offset: number): boolean {
-  const day = new Date(reference.getFullYear(), reference.getMonth(), reference.getDate() + offset);
-  return date.getFullYear() === day.getFullYear() && date.getMonth() === day.getMonth() && date.getDate() === day.getDate();
-}
-
-function clock(date: Date): string {
-  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
-function monthDay(date: Date): string {
-  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+function isYesterday(date: Date, now: Date): boolean {
+  return sameLocalDay(date, new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1));
 }
 
 export function calendarDate(value: string): string {
-  const date = new Date(value);
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  return localDate(new Date(value));
 }
 
 export interface SourceListState {
@@ -277,10 +268,6 @@ export function nextCheckLabel(source: Pick<Subscription, 'enabled' | 'nextCheck
     case 'queued': return '排隊中';
     case 'scheduled': return shortTimeText(next.at);
   }
-}
-
-function pad(value: number): string {
-  return String(value).padStart(2, '0');
 }
 
 export function currentRecognition(answer: { input: string; recognition: UrlRecognition } | null, input: string): { recognition: UrlRecognition; primary: RecognitionAction | null } | null {

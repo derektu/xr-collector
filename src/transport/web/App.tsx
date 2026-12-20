@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
+import { errorText } from '../../shared/lib/errors.js';
 import type { ThemePreference } from '../../shared/api/desktop-types.js';
 import type { DeviceUpdateStatus } from '../../shared/api/update-types.js';
 import type { SourceTypeInfo } from '../../shared/sources/source-info-types.js';
@@ -89,7 +90,7 @@ export default function App() {
   const [chosenVault, setVault] = useState<VaultSetupStatus | null>(null);
   const vault = chosenVault ?? vaultRead.value;
   const vaultLoadError = vaultRead.error && !vaultRead.pending
-    ? (vaultRead.error instanceof Error ? vaultRead.error.message : '無法連線到 Collector 服務。') : undefined;
+    ? errorText(vaultRead.error, '無法連線到 Collector 服務。') : undefined;
   const [adding, setAdding] = useState<AddMode | null>(null);
   const [addingFiles, setAddingFiles] = useState(false);
   const [trashedReader, setTrashedReader] = useState<string | null>(null);

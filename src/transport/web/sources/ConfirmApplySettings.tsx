@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { errorText } from '../../../shared/lib/errors.js';
 import type { SubscriptionEntry } from '../../../shared/subscriptions/subscription-types.js';
 import { api } from '../api/api-client.js';
 import { showModalOnMount } from '../infra/dialog.js';
@@ -17,7 +18,7 @@ export function ConfirmApplySettings({ source, onCancel, onApplied }: {
     return { total: same.length, paused: same.filter((entry) => !entry.enabled).length };
   }, [source.id, source.type, source.kind]);
   const others = read.value;
-  const shownFailure = failure ?? (read.error ? (read.error instanceof Error ? read.error.message : '無法讀取訂閱。') : null);
+  const shownFailure = failure ?? (read.error ? errorText(read.error, '無法讀取訂閱。') : null);
 
   async function apply(): Promise<void> {
     setBusy(true);
@@ -26,7 +27,7 @@ export function ConfirmApplySettings({ source, onCancel, onApplied }: {
       const { updated } = await api.applySubscriptionSettings(source.type, source.id);
       onApplied(`已套用到 ${updated} 個 ${source.kindLabel}。`);
     } catch (error) {
-      setFailure(error instanceof Error ? error.message : '無法套用，請稍後再試。');
+      setFailure(errorText(error, '無法套用，請稍後再試。'));
       setBusy(false);
     }
   }

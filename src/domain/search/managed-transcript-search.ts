@@ -4,6 +4,7 @@ import type {
   SearchQuery, SearchResponse, SearchStatus, SearchWorkingState, TranscriptSearch, UnavailableSearchStatus,
 } from '../../shared/api/search-types.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
+import { SerialQueue } from '../../shared/lib/serial.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
 
 export interface SearchBackend {
@@ -48,7 +49,7 @@ export class ManagedTranscriptSearch implements TranscriptSearch {
     this.statusChanged?.();
   }
 
-  private operationTail: Promise<void> = Promise.resolve();
+  private readonly operations = new SerialQueue();
   private readonly pendingRemovals = new Set<string>();
 
   private readonly stateStore: SearchStateStore | undefined;
@@ -109,14 +110,12 @@ export class ManagedTranscriptSearch implements TranscriptSearch {
     if (this.pendingRemovals.size > MAX_PENDING_REMOVALS) {
       return this.rebuild();
     }
-    const run = this.operationTail.then(async () => {
+    return this.operations.run(async () => {
       await this.flushRemovals();
       if (this.currentStatus.state === 'ready') {
         this.currentStatus = { ...this.currentStatus, indexedDocuments: await this.backend.count().catch(() => this.currentStatus.indexedDocuments) };
       }
     });
-    this.operationTail = run.catch(() => undefined);
-    return run;
   }
 
   async search(query: SearchQuery): Promise<SearchResponse> {
@@ -171,12 +170,14 @@ export class ManagedTranscriptSearch implements TranscriptSearch {
   }
 
   private enqueue(work: () => Promise<void>, errorMessage: string): Promise<void> {
-    const run = this.operationTail.then(work, work).catch((error: unknown) => {
-      this.fail(errorMessage);
-      throw error;
+    return this.operations.run(async () => {
+      try {
+        await work();
+      } catch (error) {
+        this.fail(errorMessage);
+        throw error;
+      }
     });
-    this.operationTail = run.catch(() => undefined);
-    return run;
   }
 
   private setState(state: SearchWorkingState, updates: { indexedDocuments?: number; lastRebuiltAt?: string | null } = {}): void {

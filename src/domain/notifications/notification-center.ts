@@ -5,6 +5,7 @@ import type { CheckFailures, SubscriptionRecord } from '../../shared/subscriptio
 import { limitText, redact } from '../../shared/lib/redact.js';
 import { readJsonFile, writeJsonFile } from '../../shared/lib/json-file.js';
 import { isRecord } from '../../shared/lib/records.js';
+import { SerialQueue } from '../../shared/lib/serial.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
 
 export interface SystemNotificationAdapter {
@@ -18,7 +19,7 @@ type AutoPausedRecord = SubscriptionRecord & { autoPausedAt: string; checkFailur
 
 export class NotificationCenter {
   private state: StoredState = { version: 1, enabled: true };
-  private writes: Promise<void> = Promise.resolve();
+  private readonly writes = new SerialQueue();
   private constructor(private readonly file: string, private readonly adapter?: SystemNotificationAdapter) {}
 
   static async open(profilePath: string, log: LogWriter, adapter?: SystemNotificationAdapter): Promise<NotificationCenter> {
@@ -42,14 +43,12 @@ export class NotificationCenter {
     await this.adapter.show(fromSubscription(vaultId, sourceType, record));
   }
 
-  async update(enabled: boolean): Promise<void> {
-    const result = this.writes.then(async () => {
+  update(enabled: boolean): Promise<void> {
+    return this.writes.run(async () => {
       const next: StoredState = { version: 1, enabled };
       await writeJsonFile(this.file, next);
       this.state = next;
     });
-    this.writes = result.catch(() => undefined);
-    await result;
   }
 
   view(active: readonly ActiveSubscription[]): NotificationState {

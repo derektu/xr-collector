@@ -1,11 +1,8 @@
+import { isHttpUrl } from '../../../shared/lib/url.js';
 import type { SourcePluginDeclaration, SubscriptionDeclaration, UrlCollectionDeclaration } from '../../../shared/sources/source-contract.js';
 import { RSS_SETTINGS, type RssSettings } from './settings.js';
 
 export const ARTICLE_KEY_PATTERN = /^[0-9a-f]{16}$/u;
-
-export function isWebAddress(url: URL | null): url is URL {
-  return url !== null && (url.protocol === 'http:' || url.protocol === 'https:');
-}
 
 export const rssUrlCollection: UrlCollectionDeclaration<RssSettings> & { subscription: SubscriptionDeclaration<RssSettings> } = {
   kinds: [{ id: 'feed', label: 'RSS', capability: 'subscription', itemNoun: '文章' }],
@@ -19,7 +16,7 @@ export const rssUrlCollection: UrlCollectionDeclaration<RssSettings> & { subscri
     subscriptionPlaceholder: '貼上 RSS feed 或網站網址',
     itemCardText: '',
   },
-  owns: (_input, url) => isWebAddress(url),
+  owns: (_input, url) => isHttpUrl(url),
   subscription: {
     targetNoun: '網站',
     ...RSS_SETTINGS,

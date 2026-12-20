@@ -1,3 +1,4 @@
+import { errorMessage } from '../../shared/lib/errors.js';
 import type { FileExtractionErrorCode } from './types.js';
 
 export type DecodedTextResult =
@@ -28,7 +29,7 @@ export function decodeTextBytes(bytes: Uint8Array): DecodedTextResult {
       }
     }
   } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
+    const detail = errorMessage(error);
     return { ok: false, code: 'unsupported_encoding', message: `文字編碼無法解碼（${detail}）。` };
   }
 

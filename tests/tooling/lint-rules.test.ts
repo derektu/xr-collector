@@ -34,6 +34,8 @@ const ELAPSED_TIME = 'xr-collector/no-elapsed-time-assertions';
 const EFFECTS = 'xr-collector/no-effect-hooks';
 const DOUBLE_ASSERTION = 'xr-collector/no-double-assertion';
 const DEFINITE_ASSIGNMENT = 'xr-collector/no-definite-assignment';
+const ERRNO_ASSERTION = 'xr-collector/no-errno-assertion';
+const RAW_OBJECT_GUARD = 'xr-collector/no-raw-object-guard';
 
 describe('timer rules', () => {
   it('report timer globals, timers reached through global objects and the timers modules, pointing at state waits', async () => {
@@ -315,5 +317,43 @@ describe('bulk suppressions', () => {
     const result = lintSuppressed({ 'suppressed-one.ts': { [TIMERS]: 2 } });
     expect(result.status).toBe(2);
     expect(result.stderr + result.stdout).toContain('--prune-suppressions');
+  });
+});
+
+describe('errno and raw object guard rules', () => {
+  async function lintSnippet(code: string, lintedAs: string): Promise<Finding[]> {
+    const [result] = await eslint.lintText(code, { filePath: path.join(repoRoot, lintedAs) });
+    return (result?.messages ?? []).map((message) => ({ rule: message.ruleId, line: message.line, message: message.message }));
+  }
+
+  it('rejects casting errors to NodeJS.ErrnoException (including unions and generic wrappers) in src and points to errorCode', async () => {
+    const code = [
+      'export function read(error: unknown): string | undefined {',
+      '  const a = (error as NodeJS.ErrnoException).code;',
+      '  const b = (error as NodeJS.ErrnoException | undefined)?.code;',
+      '  const c = (error as Partial<NodeJS.ErrnoException>).code;',
+      '  return a ?? b ?? c;',
+      '}',
+    ].join('\n');
+    const findings = await lintSnippet(code, 'src/domain/jobs/sample.ts');
+    expect(located(findings)).toEqual([`${ERRNO_ASSERTION}:2`, `${ERRNO_ASSERTION}:3`, `${ERRNO_ASSERTION}:4`]);
+    expect(findings.every((finding) => finding.message.includes('errorCode(error)'))).toBe(true);
+  });
+
+  it('rejects hand-written typeof x === "object" checks in src outside the allowlist and points to isRecord', async () => {
+    const code = [
+      'export function check(value: unknown): boolean {',
+      '  return typeof value === "object" && value !== null;',
+      '}',
+    ].join('\n');
+    const findings = await lintSnippet(code, 'src/domain/jobs/sample.ts');
+    expect(located(findings)).toEqual([`${RAW_OBJECT_GUARD}:2`]);
+    expect(findings[0]?.message).toContain('isRecord(value)');
+
+    const allowed = await lintSnippet(code, 'src/shared/lib/records.ts');
+    expect(allowed.filter((finding) => finding.rule === RAW_OBJECT_GUARD)).toEqual([]);
+
+    const extensionAllowed = await lintSnippet(code, 'src/transport/extension/connection.ts');
+    expect(extensionAllowed.filter((finding) => finding.rule === RAW_OBJECT_GUARD)).toEqual([]);
   });
 });
