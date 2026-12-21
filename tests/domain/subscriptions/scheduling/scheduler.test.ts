@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SubscriptionJobCoordinator } from '../../../../src/domain/subscriptions/checks/subscription-job-coordinator.js';
 import { SubscriptionService } from '../../../../src/domain/subscriptions/subscription-service.js';
 import { CollectionScheduler, type ScheduleStore, type StoredSchedule } from '../../../../src/domain/subscriptions/scheduling/scheduler.js';
+import { JsonScheduleStore } from '../../../../src/domain/subscriptions/storage/schedule-store.js';
 import { JsonSubscriptionStore } from '../../../../src/domain/subscriptions/storage/subscription-store.js';
 import { DocumentService } from '../../../../src/domain/vault/documents/document-service.js';
 import type { JobManager } from '../../../../src/domain/jobs/job-manager.js';
@@ -13,13 +14,14 @@ import { createdSubscription, createJobManager } from '../../../support/job-mana
 import { CollectionPause } from '../../../../src/shared/jobs/collection-pause.js';
 import { Connectivity } from '../../../../src/domain/jobs/connectivity.js';
 import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
+import { isRecord } from '../../../../src/shared/lib/records.js';
 import type { NewJobEvent } from '../../../../src/shared/activity/activity-types.js';
 import { memoryJobRecords } from '../../../../src/app/runtime/job-records.js';
 import { MemoryDocuments, SyntheticYouTube } from '../../../support/synthetic-youtube.js';
 import type { CollectionPolicy } from '../../../../src/domain/sources/youtube/settings.js';
 import type { SubscriptionSettings } from '../../../../src/shared/subscriptions/subscription-types.js';
 import { youtubePlugin } from '../../../../src/domain/sources/youtube/server.js';
-import { eventually } from '../../../support/wait.js';
+import { eventually, flushMicrotasks } from '../../../support/wait.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
 import { eventSpec } from '../../../../src/shared/activity/event-catalog.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
@@ -485,5 +487,206 @@ describe('apply settings to the same type (A5)', () => {
     expect(w.jobs.list({ limit: 100 }).jobs).toHaveLength(jobsBefore);
     expect(w.vaultEvents()).toContain('subscription.settings_applied');
     await expect(w.channels.applySettingsToAll('UCmissing')).rejects.toMatchObject({ code: 'subscription_not_found' });
+  });
+});
+
+describe('schedule persistence failures and concurrent toggles (#500)', () => {
+  it('keeps auto-collection disabled, skips due dispatch, and allows retrying after a failed enable save', async () => {
+    const w = await world({ enabled: false });
+    const id = await w.subscribe('retry-enable', { intervalMinutes: 15 });
+    await w.start();
+    w.advance(30 * MINUTE);
+    const nextCheckBefore = (await w.channel(id)).nextCheckAt;
+
+    const realSave = w.scheduleStore.save.bind(w.scheduleStore);
+    const saveSpy = vi.spyOn(w.scheduleStore, 'save')
+      .mockRejectedValueOnce(new Error('disk full'))
+      .mockImplementation(realSave);
+
+    await expect(w.scheduler.updateSchedule({ enabled: true })).rejects.toThrow('disk full');
+    expect(await w.scheduler.isEnabled()).toBe(false);
+    expect(await w.scheduler.getSchedule()).toMatchObject({ enabled: false });
+    expect(await w.scheduler.getSchedule()).not.toHaveProperty('nextCheck');
+    expect(await w.scheduleStore.load()).toEqual({ enabled: false });
+    expect((await w.channel(id)).nextCheckAt).toBe(nextCheckBefore);
+    expect(w.events.filter((event) => event === 'schedule.updated')).toHaveLength(0);
+
+    await poll(w);
+    expect(w.scheduledChecks(id)).toBe(0);
+
+    const enabled = await w.scheduler.updateSchedule({ enabled: true });
+    expect(enabled).toMatchObject({ enabled: true });
+    expect(saveSpy).toHaveBeenCalledTimes(2);
+    expect(await w.scheduler.isEnabled()).toBe(true);
+    expect(await w.scheduleStore.load()).toEqual({ enabled: true });
+    expect(w.scheduleStore.saves).toEqual([{ enabled: true }]);
+    expect(w.events.filter((event) => event === 'schedule.updated')).toHaveLength(1);
+
+    w.advance(15 * MINUTE);
+    await poll(w);
+    expect(w.scheduledChecks(id)).toBe(1);
+    await w.scheduler.close();
+  });
+
+  it('keeps auto-collection enabled after a failed disable save and allows retrying', async () => {
+    const w = await world({ enabled: true });
+    await w.start();
+
+    const realSave = w.scheduleStore.save.bind(w.scheduleStore);
+    const saveSpy = vi.spyOn(w.scheduleStore, 'save')
+      .mockRejectedValueOnce(new Error('permission denied'))
+      .mockImplementation(realSave);
+
+    await expect(w.scheduler.updateSchedule({ enabled: false })).rejects.toThrow('permission denied');
+    expect(await w.scheduler.isEnabled()).toBe(true);
+    expect(w.events.filter((event) => event === 'schedule.updated')).toHaveLength(0);
+
+    const disabled = await w.scheduler.updateSchedule({ enabled: false });
+    expect(disabled).toMatchObject({ enabled: false });
+    expect(saveSpy).toHaveBeenCalledTimes(2);
+    expect(await w.scheduler.isEnabled()).toBe(false);
+    expect(w.events.filter((event) => event === 'schedule.updated')).toHaveLength(1);
+    await w.scheduler.close();
+  });
+
+  it('serializes concurrent disable and enable toggles in order with JsonScheduleStore', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'xr-scheduler-concurrent-'));
+    roots.push(root);
+    const files = new VaultFileWriter(root, PRODUCT_SOURCES);
+    const written: boolean[] = [];
+    const realWriteJson = files.writeJson.bind(files);
+    vi.spyOn(files, 'writeJson').mockImplementation(async (relativePath, value) => {
+      if (relativePath === files.sources.schedule.file && isRecord(value) && typeof value.enabled === 'boolean') {
+        written.push(value.enabled);
+      }
+      await realWriteJson(relativePath, value);
+    });
+    const store = new JsonScheduleStore(files);
+    await store.save({ enabled: true });
+    written.length = 0;
+
+    const messages: string[] = [];
+    const scheduler = new CollectionScheduler([], store, {
+      log: recordingLog(),
+      pollIntervalMs: 24 * 60 * MINUTE,
+      recordEvent: (entry) => {
+        if (entry.eventType === 'schedule.updated') messages.push(entry.message);
+      },
+    });
+
+    const [first, second] = await Promise.all([
+      scheduler.updateSchedule({ enabled: false }),
+      scheduler.updateSchedule({ enabled: true }),
+    ]);
+
+    expect([first.enabled, second.enabled]).toEqual([false, true]);
+    expect(written).toEqual([false, true]);
+    expect(messages).toEqual(['已關閉自動檢查。', '已開啟自動檢查。']);
+    expect(await store.load()).toEqual({ enabled: true });
+    expect(await scheduler.isEnabled()).toBe(true);
+    await scheduler.close();
+  });
+
+  it('still persists a queued toggle after an earlier concurrent toggle fails to save', async () => {
+    const w = await world({ enabled: false });
+    await w.start();
+
+    const realSave = w.scheduleStore.save.bind(w.scheduleStore);
+    const saveSpy = vi.spyOn(w.scheduleStore, 'save')
+      .mockRejectedValueOnce(new Error('transient io error'))
+      .mockImplementation(realSave);
+
+    const [first, second] = await Promise.allSettled([
+      w.scheduler.updateSchedule({ enabled: true }),
+      w.scheduler.updateSchedule({ enabled: true }),
+    ]);
+
+    expect(first.status).toBe('rejected');
+    expect(second).toMatchObject({ status: 'fulfilled', value: { enabled: true } });
+    expect(saveSpy).toHaveBeenCalledTimes(2);
+    expect(await w.scheduler.isEnabled()).toBe(true);
+    expect(w.scheduleStore.saves).toEqual([{ enabled: true }]);
+    expect(w.events.filter((event) => event === 'schedule.updated')).toHaveLength(1);
+    await w.scheduler.close();
+  });
+
+  it('does not overwrite a saved update when a slower initial load resolves afterward', async () => {
+    const resolvers: Array<(value: StoredSchedule) => void> = [];
+    const saved: StoredSchedule[] = [];
+    const store: ScheduleStore = {
+      load() {
+        return new Promise((resolve) => { resolvers.push(resolve); });
+      },
+      async save(value) {
+        saved.push({ enabled: value.enabled });
+      },
+    };
+    const scheduler = new CollectionScheduler([], store, { log: recordingLog(), pollIntervalMs: 24 * 60 * MINUTE });
+
+    const slowRead = scheduler.isEnabled();
+    const toggle = scheduler.updateSchedule({ enabled: false });
+    await eventually(() => expect(resolvers).toHaveLength(2));
+    resolvers[1]!({ enabled: true });
+    expect((await toggle).enabled).toBe(false);
+    resolvers[0]!({ enabled: true });
+    expect(await slowRead).toBe(false);
+    expect(saved).toEqual([{ enabled: false }]);
+    expect(await scheduler.isEnabled()).toBe(false);
+    await scheduler.close();
+  });
+
+  it('skips dispatch when automatic collection is disabled while listing due subscriptions', async () => {
+    const w = await world({ enabled: true });
+    const id = await w.subscribe('mid-check-disable', { intervalMinutes: 15 });
+    await w.start();
+    w.advance(15 * MINUTE);
+
+    let releaseList!: () => void;
+    let listEntered!: () => void;
+    const listStarted = new Promise<void>((resolve) => { listEntered = resolve; });
+    const realList = w.channels.list.bind(w.channels);
+    vi.spyOn(w.channels, 'list').mockImplementationOnce(async () => {
+      listEntered();
+      await new Promise<void>((resolve) => { releaseList = resolve; });
+      return realList();
+    });
+    w.runs.mockClear();
+
+    const check = w.scheduler.checkNow();
+    await listStarted;
+    await w.scheduler.updateSchedule({ enabled: false });
+    releaseList();
+    await check;
+
+    expect(w.runs).not.toHaveBeenCalled();
+    expect(w.scheduledChecks(id)).toBe(0);
+    await w.scheduler.close();
+  });
+
+  it('waits for an in-flight schedule save to finish before close resolves', async () => {
+    let releaseSave!: () => void;
+    let saveEntered!: () => void;
+    const saveStarted = new Promise<void>((resolve) => { saveEntered = resolve; });
+    const store: ScheduleStore = {
+      async load() { return { enabled: true }; },
+      async save() {
+        saveEntered();
+        await new Promise<void>((resolve) => { releaseSave = resolve; });
+      },
+    };
+    const scheduler = new CollectionScheduler([], store, { log: recordingLog(), pollIntervalMs: 24 * 60 * MINUTE });
+    await scheduler.start();
+
+    const update = scheduler.updateSchedule({ enabled: false });
+    await saveStarted;
+    let closed = false;
+    const closing = scheduler.close().then(() => { closed = true; });
+    await flushMicrotasks();
+    expect(closed).toBe(false);
+
+    releaseSave();
+    await update;
+    await closing;
+    expect(closed).toBe(true);
   });
 });
