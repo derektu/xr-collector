@@ -1,6 +1,7 @@
 // Broken, closed string unions drift across layers or SQLite readers accept missing nullable fields.
 import { describe, expect, it } from 'vitest';
 import { EVENT_SEVERITIES, isEventSeverity } from '../../../src/shared/activity/event-catalog.js';
+import { CHANGE_KINDS, isChangeKind } from '../../../src/shared/api/changes.js';
 import { isThemePreference, THEME_PREFERENCES } from '../../../src/shared/api/theme-preference.js';
 import { CONTENT_EXTENTS, isContentExtent, parseDocumentMetadata, parseVersionRow } from '../../../src/shared/documents/document-metadata.js';
 import { assertNever, isOneOf } from '../../../src/shared/lib/guards.js';
@@ -26,6 +27,10 @@ describe('shared guards and closed value parsers', () => {
     for (const extent of CONTENT_EXTENTS) expect(isContentExtent(extent)).toBe(true);
     expect(isContentExtent(null)).toBe(false);
     expect(isContentExtent('partial')).toBe(false);
+
+    for (const kind of CHANGE_KINDS) expect(isChangeKind(kind)).toBe(true);
+    expect(isChangeKind('bogus')).toBe(false);
+    expect(isChangeKind(null)).toBe(false);
   });
 
   it('parses SQLite document version rows and rejects missing or non-string columns', () => {

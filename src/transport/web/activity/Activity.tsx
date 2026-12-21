@@ -1,9 +1,11 @@
 import { useState, type ReactNode } from 'react';
 import { errorText } from '../../../shared/lib/errors.js';
+import { EVENT_SEVERITIES } from '../../../shared/activity/event-catalog.js';
 import type {
   ActivityGroupPage,
   ActivityLogHealth,
   ActivitySummaryEntry,
+  EventSeverity,
   JobEvent,
 } from '../../../shared/activity/activity-types.js';
 import type { JobView } from '../../../shared/jobs/job-types.js';
@@ -16,7 +18,6 @@ import {
   eventText,
   jobBadge,
   MIN_LEVEL_OPTIONS,
-  MIN_LEVELS,
   RECORD_TYPE_OPTIONS,
   RECORD_TYPES,
   logTime,
@@ -27,7 +28,6 @@ import {
   RANGES,
   severityAtLeast,
   summaryRange,
-  type ActivityMinLevel,
   type ActivityViewState,
 } from './activity-presentation.js';
 import { api } from '../api/api-client.js';
@@ -179,7 +179,7 @@ export function Activity({ search, onState, onOpenDocument, onOpenSource, onRetu
           </select>
         </label>
         <label className="source-select"><span className="visually-hidden">最低等級</span>
-          <select value={state.minLevel} onChange={(event) => { const value = event.target.value; if (isOneOf(value, MIN_LEVELS)) change({ minLevel: value }); }} data-testid="log-level">
+          <select value={state.minLevel} onChange={(event) => { const value = event.target.value; if (isOneOf(value, EVENT_SEVERITIES)) change({ minLevel: value }); }} data-testid="log-level">
             {MIN_LEVEL_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select>
         </label>
@@ -294,7 +294,7 @@ function ActivityGroup({ groupId, returnTo, state, onState, onReturn }: {
         <span>{page.group.sourceTitle ? `${page.group.sourceTitle} · ` : ''}{summaryRange(page.group.firstFinishedAt, page.group.lastFinishedAt)} · 完整事件</span></section>
       <section className="activity-card"><div className="log-toolbar"><h2>每次收集</h2><span className="panel-spacer" />
         <label className="source-select"><span className="visually-hidden">最低等級</span><select value={state.minLevel}
-          onChange={(event) => { const value = event.target.value; if (isOneOf(value, MIN_LEVELS)) onState({ ...state, minLevel: value }); }} data-testid="group-level">
+          onChange={(event) => { const value = event.target.value; if (isOneOf(value, EVENT_SEVERITIES)) onState({ ...state, minLevel: value }); }} data-testid="group-level">
           {MIN_LEVEL_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
         <span className="activity-group-count">{page.checks.length === page.group.count
           ? `共 ${page.group.count} 次收集` : `已顯示 ${page.checks.length} 次，共 ${page.group.count} 次收集`}</span></div>
@@ -329,7 +329,7 @@ function checkResultTitle(declarations: SourceDeclarations, check: ActivityGroup
   return parts.length ? `完成收集：${parts.join('・')}` : '完成收集';
 }
 
-function useActivityGroupPages(groupId: string, minLevel: ActivityMinLevel): GroupPagesState & { older: () => Promise<void> } {
+function useActivityGroupPages(groupId: string, minLevel: EventSeverity): GroupPagesState & { older: () => Promise<void> } {
   const [state, setState] = useState<GroupPagesState>({ page: null, error: null, loading: false });
   const [pages] = useState(() => new ActivityGroupPages((id, query, signal) => api.activityGroup(id, query, signal), setState));
   useController({

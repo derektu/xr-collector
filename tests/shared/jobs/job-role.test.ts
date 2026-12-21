@@ -3,7 +3,8 @@
 // collected as one.
 import { describe, expect, it } from 'vitest';
 import { inOwnStep, jobKey, roleView, workKey, type RoleJob } from '../../../src/shared/jobs/job-role.js';
-import type { CollectionJob, JobPhase } from '../../../src/shared/jobs/job-types.js';
+import type { CollectionJob, JobPhase, JobRole } from '../../../src/shared/jobs/job-types.js';
+import { JOB_PHASES } from '../../../src/shared/jobs/job-values.js';
 import { PRODUCT_DECLARATIONS } from '../../support/product-sources.js';
 
 function running(kind: string, phase: JobPhase | null): RoleJob & Pick<CollectionJob, 'state' | 'phase'> {
@@ -27,8 +28,29 @@ describe('inOwnStep', () => {
     expect(inOwnStep(PRODUCT_DECLARATIONS, running('youtube.channel', 'capture'))).toBe(false);
   });
 
+  it('maps every declared JobPhase to exactly its owning role and rejects other roles', () => {
+    const ownerByPhase: Record<JobPhase, JobRole> = {
+      resolve: 'add',
+      discover: 'check',
+      capture: 'item',
+      save: 'item',
+      index: 'item',
+    };
+    const kindByRole: Record<JobRole, string> = {
+      item: 'youtube.video',
+      check: 'youtube.channel',
+      add: 'youtube.channel-add',
+    };
+    for (const phase of JOB_PHASES) {
+      const owner = ownerByPhase[phase];
+      for (const [role, kind] of Object.entries(kindByRole) as Array<[JobRole, string]>) {
+        expect(inOwnStep(PRODUCT_DECLARATIONS, running(kind, phase)), `${phase}/${role}`).toBe(role === owner);
+      }
+    }
+  });
+
   it('counts a running job of an unregistered type as in its own step whenever it has a phase, so a stop during it counts as unclean', () => {
-    for (const phase of ['resolve', 'discover', 'capture', 'save', 'index'] as const) {
+    for (const phase of JOB_PHASES) {
       expect(inOwnStep(PRODUCT_DECLARATIONS, running('gone.item', phase))).toBe(true);
     }
     expect(inOwnStep(PRODUCT_DECLARATIONS, running('gone.item', null))).toBe(false);

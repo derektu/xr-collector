@@ -1,5 +1,6 @@
 import type { DocumentSourceType, DocumentStatus } from '../documents/document-types.js';
 import type { SubscriptionSettings } from '../subscriptions/subscription-types.js';
+import type { CHECK_JOB_TRIGGERS, JOB_PHASES, JOB_STATES, JOB_STOP_KINDS, SKIP_REASONS } from './job-values.js';
 
 export type RetryCause =
   | { reason: 'rate_limited' }
@@ -11,7 +12,7 @@ export type WorkStatus =
   | { state: 'downloading' }
   | { state: 'retrying'; at: string; cause: RetryCause };
 
-export type CheckJobTrigger = 'subscribe' | 'resume' | 'scheduled' | 'manual';
+export type CheckJobTrigger = (typeof CHECK_JOB_TRIGGERS)[number];
 
 export interface CheckJobScope {
   trigger: CheckJobTrigger;
@@ -21,14 +22,14 @@ export type JobKind = string;
 
 export type JobRole = 'item' | 'check' | 'add';
 
-export type JobState = 'queued' | 'running' | 'completed' | 'failed' | 'interrupted';
+export type JobState = (typeof JOB_STATES)[number];
 
-export type JobPhase = 'resolve' | 'discover' | 'capture' | 'save' | 'index';
+export type JobPhase = (typeof JOB_PHASES)[number];
 
 /** `empty`: a check whose discovery found nothing to collect. */
 export type JobOutcome = 'created' | 'existing' | 'partial' | 'failed' | 'empty' | 'skipped';
 
-export type SkipReason = 'out_of_range' | 'subscription_paused' | 'subscription_removed' | 'deleted';
+export type SkipReason = (typeof SKIP_REASONS)[number];
 
 export interface JobError {
   code: string;
@@ -55,7 +56,7 @@ export interface JobRecovery {
   lastStop: JobStopKind;
 }
 
-export type JobStopKind = 'shutdown' | 'crash' | 'vault_switch';
+export type JobStopKind = (typeof JOB_STOP_KINDS)[number];
 
 export type JobCheckpoint =
   | { kind: 'item'; savedDocumentId: string }

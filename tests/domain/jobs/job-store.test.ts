@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { JobStore } from '../../../src/domain/jobs/job-store.js';
+import { CHECK_JOB_TRIGGERS, JOB_PHASES, JOB_STATES, JOB_STOP_KINDS, SKIP_REASONS } from '../../../src/shared/jobs/job-values.js';
 import { recordingLog } from '../../support/log.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';
 
@@ -87,5 +88,57 @@ describe('JobStore result persistence', () => {
     expect(store.list('/vault', 'vault-id')).toEqual([]);
     expect((await readdir(directory)).some((name) => name.startsWith('jobs.json.corrupt-'))).toBe(true);
     expect(log.records).toContainEqual(expect.objectContaining({ level: 'error', source: 'jobs' }));
+  });
+
+  it('round-trips every declared JobState, JobPhase, SkipReason, CheckJobTrigger and JobStopKind without quarantining jobs.json', async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), 'xr-job-store-values-'));
+    directories.push(directory);
+    const jobs = [
+      ...JOB_STATES.map((state, index) => storedJob({
+        id: `state-${index}`,
+        state,
+        result: state === 'completed' ? { kind: 'item', outcome: 'created', documentId: 'youtube:v1', indexed: true }
+          : state === 'failed' ? { kind: 'failed', outcome: 'failed' } : null,
+      })),
+      ...JOB_PHASES.map((phase, index) => storedJob({ id: `phase-${index}`, state: 'running', phase, result: null })),
+      ...SKIP_REASONS.map((skipReason, index) => storedJob({
+        id: `skip-${index}`,
+        result: { kind: 'skipped', outcome: 'skipped', skipReason },
+      })),
+      ...CHECK_JOB_TRIGGERS.map((trigger, index) => storedJob({
+        id: `trigger-${index}`,
+        kind: 'youtube.channel',
+        scope: { trigger },
+        result: { kind: 'check', outcome: 'empty' },
+      })),
+      ...JOB_STOP_KINDS.map((lastStop, index) => storedJob({
+        id: `stop-${index}`,
+        state: 'interrupted',
+        result: null,
+        recovery: {
+          resumedCount: 0,
+          uncleanStops: 1,
+          lastInterruptedAt: '2026-10-15T06:00:01.000Z',
+          lastResumedAt: null,
+          lastStop,
+        },
+      })),
+    ];
+    await writeFile(path.join(directory, 'jobs.json'), JSON.stringify({ version: 1, jobs }), 'utf8');
+
+    const store = await JobStore.open(directory, PRODUCT_SOURCES, { event: () => undefined }, recordingLog());
+    expect(store.list('/vault', 'vault-id')).toHaveLength(jobs.length);
+    for (const [index, phase] of JOB_PHASES.entries()) {
+      expect(store.get(`phase-${index}`)?.phase).toBe(phase);
+    }
+    for (const [index, skipReason] of SKIP_REASONS.entries()) {
+      expect(store.get(`skip-${index}`)?.result).toMatchObject({ kind: 'skipped', skipReason });
+    }
+    for (const [index, trigger] of CHECK_JOB_TRIGGERS.entries()) {
+      expect(store.get(`trigger-${index}`)?.scope).toEqual({ trigger });
+    }
+    for (const [index, lastStop] of JOB_STOP_KINDS.entries()) {
+      expect(store.get(`stop-${index}`)?.recovery?.lastStop).toBe(lastStop);
+    }
   });
 });

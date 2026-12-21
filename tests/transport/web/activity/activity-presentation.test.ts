@@ -14,6 +14,7 @@ import {
   mergeNewest,
   mergeSummary,
   parseActivityState,
+  severityAtLeast,
   summaryRange,
 } from '../../../../src/transport/web/activity/activity-presentation.js';
 
@@ -145,5 +146,12 @@ describe('activity presentation', () => {
     const merged = mergeSummary(loaded, fresh);
     expect(ids(merged)).toEqual(expected);
     expect(merged.nextCursor).toBe(cursor);
+  });
+
+  it('orders severities from least to most severe in severityAtLeast', () => {
+    expect(severityAtLeast('debug')).toEqual(['debug', 'info', 'warning', 'error']);
+    expect(severityAtLeast('info')).toEqual(['info', 'warning', 'error']);
+    expect(severityAtLeast('warning')).toEqual(['warning', 'error']);
+    expect(severityAtLeast('error')).toEqual(['error']);
   });
 });

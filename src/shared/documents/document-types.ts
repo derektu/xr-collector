@@ -1,3 +1,5 @@
+import type { CONTENT_EXTENTS } from './document-metadata.js';
+
 export type DocumentSourceType = string;
 
 export interface DocumentKey {
@@ -15,7 +17,7 @@ export interface DocumentPublisher {
  * How much of the item a document body holds: `full` for the whole content, `summary` for only the
  * summary the source offers.
  */
-export type ContentExtent = 'full' | 'summary';
+export type ContentExtent = (typeof CONTENT_EXTENTS)[number];
 
 export type DocumentStatus = 'draft' | 'published';
 

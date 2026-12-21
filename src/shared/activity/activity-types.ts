@@ -1,9 +1,9 @@
 import type { PauseReason } from '../jobs/collection-pause.js';
 import type { DocumentSourceType } from '../documents/document-types.js';
-import type { EventType } from './event-catalog.js';
+import type { EVENT_SEVERITIES, EventType } from './event-catalog.js';
 import type { CheckJobTrigger, JobOutcome, JobPhase, JobRole, JobStopKind, SkipReason } from '../jobs/job-types.js';
 
-export type EventSeverity = 'debug' | 'info' | 'warning' | 'error';
+export type EventSeverity = (typeof EVENT_SEVERITIES)[number];
 
 /** Fields shared by all activity events, before severity, Vault/job scope, and persisted identity are attached. */
 export interface EventPayload {

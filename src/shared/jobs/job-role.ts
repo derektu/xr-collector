@@ -1,6 +1,7 @@
 import { assertNever } from '../lib/guards.js';
 import type { SourceDeclarations } from '../sources/source-registry.js';
 import type { CheckJobTrigger, CollectionJob, JobProgress, JobRole, JobView } from './job-types.js';
+import { JOB_PHASE_ROLES } from './job-values.js';
 import type { JobEvent } from '../activity/activity-types.js';
 
 export const INTERRUPTED_REPEATEDLY = 'interrupted_repeatedly';
@@ -115,13 +116,8 @@ export function subscriptionOf(sources: SourceDeclarations, job: RoleJob, parent
 export function inOwnStep(sources: SourceDeclarations, job: RoleJob & Pick<CollectionJob, 'state' | 'phase'>): boolean {
   if (job.state !== 'running') return false;
   const role = roleOf(sources, job);
-  switch (role) {
-    case 'item': return job.phase === 'capture' || job.phase === 'save' || job.phase === 'index';
-    case 'check': return job.phase === 'discover';
-    case 'add': return job.phase === 'resolve';
-    case null: return job.phase !== null;
-    default: return assertNever(role);
-  }
+  if (role === null) return job.phase !== null;
+  return job.phase !== null && JOB_PHASE_ROLES[job.phase] === role;
 }
 
 export function isRetryable(sources: SourceDeclarations, job: Pick<CollectionJob, 'state' | 'kind' | 'parentId' | 'result'>): boolean {
