@@ -1,4 +1,4 @@
-import type { CollectionJob, JobError, JobRecovery, JobResult, JobStopKind, SkipReason } from '../../shared/jobs/job-types.js';
+import type { CollectionJob, JobError, JobRecovery, JobStopKind, SkipReason } from '../../shared/jobs/job-types.js';
 import { INTERRUPTED_REPEATEDLY } from '../../shared/jobs/job-role.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
 
@@ -10,12 +10,16 @@ function isInterrupted(job: CollectionJob): job is InterruptedJob {
   return job.state === 'interrupted' && job.recovery !== null;
 }
 
+export type RecoverySettlement =
+  | { kind: 'skipped'; reason: SkipReason }
+  | { kind: 'failed'; error: JobError };
+
 export interface RecoveryHost {
   log: LogWriter;
   stored(): CollectionJob[];
   canRun(job: CollectionJob): boolean;
   skipOnResume(job: CollectionJob): Promise<SkipReason | null>;
-  settle(job: CollectionJob, state: 'completed' | 'failed', result: JobResult, error: JobError | null): void;
+  settle(job: CollectionJob, outcome: RecoverySettlement): void;
   restore(job: InterruptedJob): void;
 }
 
@@ -39,14 +43,14 @@ export async function resumeInterrupted(host: RecoveryHost): Promise<void> {
     for (const child of pending) {
       if (child.parentId !== job.id) continue;
       skipped.add(child.id);
-      host.settle(child, 'completed', { outcome: 'skipped', skipReason: reason }, null);
+      host.settle(child, { kind: 'skipped', reason });
     }
     skipped.add(job.id);
-    host.settle(job, 'completed', { outcome: 'skipped', skipReason: reason }, null);
+    host.settle(job, { kind: 'skipped', reason });
   }
   for (const job of pending) {
     if (skipped.has(job.id)) continue;
-    if (job.recovery.uncleanStops >= MAX_UNCLEAN_STOPS) host.settle(job, 'failed', { outcome: 'failed' }, repeated);
+    if (job.recovery.uncleanStops >= MAX_UNCLEAN_STOPS) host.settle(job, { kind: 'failed', error: repeated });
     else host.restore(job);
   }
 }

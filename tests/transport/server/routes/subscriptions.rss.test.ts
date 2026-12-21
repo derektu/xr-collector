@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { fetchFeed, rssPlugin, subscriptionId } from '../../../../src/domain/sources/rss/server.js';
 import { fetchPage, webPlugin } from '../../../../src/domain/sources/web/server.js';
 import type { SourcePlugin } from '../../../../src/shared/sources/source-contract.js';
-import { createHttpApp } from '../../../../src/transport/server/app.js';
+import { activityOf, createTestHttpApp } from '../../../support/api-routes.js';
+import { recordingLog } from '../../../support/log.js';
+import { memoryJobRecords } from '../../../../src/app/runtime/job-records.js';
 import { itemPreviewer } from '../../../../src/domain/sources/item-preview.js';
 import { page, rss2, SyntheticFeeds } from '../../../support/synthetic-feeds.js';
 import { youtubePlugins } from '../../../support/youtube-sources.js';
@@ -28,11 +30,13 @@ async function world() {
   const plugins: SourcePlugin[] = [
     ...youtubePlugins(), webPlugin((url, context) => fetchPage(url, context.signal)), rssPlugin((url, context) => fetchFeed(url, context.signal)),
   ];
-  const workspace = await open(at, { plugins });
-  const options = {
+  const records = memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog() });
+  const workspace = await open(at, { plugins, jobStore: records.jobs });
+  const vault = {
     documents: workspace.documents, jobs: workspace.jobs, previewItem: itemPreviewer(plugins), subscriptions: workspace.subscriptions, schedule: workspace.schedule,
+    activity: activityOf(records, at.vault),
   };
-  const agent = await createHttpApp({ sources: PRODUCT_SOURCES, ...options, agentAuthorize: acceptsBearer(TOKEN) });
+  const agent = await createTestHttpApp({ sources: PRODUCT_SOURCES, vault, listener: { agentAuthorize: acceptsBearer(TOKEN) } });
   const send = async (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, payload?: unknown) => {
     const response = await agent.inject({
       method, url, headers: { authorization: `Bearer ${TOKEN}` },

@@ -1,8 +1,8 @@
 // Broken, export and import show wrong sizes, progress or results, or the wrong operations switch the Vault.
 import { describe, expect, it } from 'vitest';
+import { isTransferRunning } from '../../../../src/shared/vault/transfer-status.js';
 import {
   changes, exportTime, fileManager, fileName, fileProgress, hasChanges, importApplyOutcome, relocationOutcome, sizeLabel, switchesVault,
-  transferRunning,
 } from '../../../../src/transport/web/vault/transfer-presentation.js';
 
 const counts = (documents: Partial<Record<'added' | 'updated' | 'removed', number>>, subscriptions: Partial<Record<'added' | 'updated' | 'removed', number>> = {}) => ({
@@ -18,8 +18,8 @@ describe('export and import presentation', () => {
   });
 
   it('reports progress while a transfer runs, counting files only while an import writes them', () => {
-    expect(transferRunning({ state: 'waiting', operation: 'import', message: '', completedFiles: 0, totalFiles: 0 })).toBe(true);
-    expect(transferRunning({ state: 'completed', operation: 'preview', message: '' })).toBe(false);
+    expect(isTransferRunning({ state: 'waiting', operation: 'import', message: '', completedFiles: 0, totalFiles: 0 })).toBe(true);
+    expect(isTransferRunning({ state: 'completed', operation: 'preview', message: '' })).toBe(false);
     expect(fileProgress({ state: 'extracting', operation: 'import', message: '', completedFiles: 3, totalFiles: 9 })).toEqual({ completed: 3, total: 9 });
     expect(fileProgress({ state: 'extracting', operation: 'import', message: '', completedFiles: 0, totalFiles: 0 })).toBeNull();
     expect(fileProgress({ state: 'exporting', operation: 'export', message: '', completedFiles: 3, totalFiles: 9 })).toBeNull();

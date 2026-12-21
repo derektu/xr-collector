@@ -1,6 +1,6 @@
 // Broken, the UI or an Agent acts on a different update than the one it chose.
 import { describe, expect, it, vi } from 'vitest';
-import { createHttpApp } from '../../../../src/transport/server/app.js';
+import { createTestHttpApp } from '../../../support/api-routes.js';
 import type { DeviceUpdateStatus } from '../../../../src/shared/api/update-types.js';
 import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
@@ -17,7 +17,7 @@ async function app() {
     download: vi.fn(async () => status),
     apply: vi.fn(async () => { throw new CollectorError('update_not_ready', '請先下載更新。'); }),
   };
-  return { updates, server: await createHttpApp({ sources: PRODUCT_SOURCES, updates, notReady: () => 'Vault 尚未設定。' }) };
+  return { updates, server: await createTestHttpApp({ sources: PRODUCT_SOURCES, device: { updates, notReady: () => 'Vault 尚未設定。' } }) };
 }
 
 describe('device update HTTP API without a Vault', () => {

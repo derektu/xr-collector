@@ -3,7 +3,8 @@ import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { FileThemePreference, isThemePreference } from '../../../../src/desktop/electron/window/theme-preference.js';
+import { isThemePreference } from '../../../../src/shared/api/theme-preference.js';
+import { FileThemePreference } from '../../../../src/desktop/electron/window/theme-preference.js';
 import { recordingLog } from '../../../support/log.js';
 
 describe('Electron device theme preference', () => {

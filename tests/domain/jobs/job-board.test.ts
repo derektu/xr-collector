@@ -65,7 +65,7 @@ describe('jobOverview', () => {
       source: { type: 'youtube', id: 'v3', url: 'https://www.youtube.com/watch?v=v3', title: 'Broken', publisher: 'Pub' },
       startedAt: '2026-10-20T07:20:00.000Z',
       finishedAt: '2026-10-20T07:21:00.000Z',
-      result: { outcome: 'failed' },
+      result: { kind: 'failed', outcome: 'failed' },
       error: { code: 'no_subtitles', message: '沒有字幕。' },
     });
 

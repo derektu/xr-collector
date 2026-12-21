@@ -61,7 +61,7 @@ YouTube 的正文是整理過空白與段落的字幕文字，保留原文，不
 
 reader 接受 YAML 物件且 `collector.source` 是已登錄來源類型、`type` 等於該類型文件類型的檔案，並驗證 `title` 為字串，`collector.id`、`collector.source_id` 與 `collector.collected_at` 為非空字串，其餘選填欄位型別不符時略過；匯出檔還原另有語意驗證，見 [儲存與搜尋](storage-and-search.md#匯出檔)。
 
-對外的文件是固定欄位投影：`id`、`type`、`sourceType`、`sourceId`、`sourceUrl`、`title`、`publisher`、`publishedAt`、`collectedAt`、`status`、`details`，單份讀取另有 `updatedAt`（`collector.updated_at`，沒有時是 `collector.collected_at`）、`contentExtent` 與正文。`details` 承載由各來源類型的 frontmatter codec 讀出的來源專屬資訊，無細節時為 null：YouTube 為字幕語言與種類（`languageCode`、`languageName`、`subtitleKind`），本機檔案為原始檔案資訊（`fileName`、`originalFormat`、`sizeBytes`）。沒有 `publisher_id` 的文件以 `publisher.id: null` 呈現；沒有 `resource` 的文件 `sourceUrl` 是 null，沒有 `collector.publisher` 的文件 `publisher` 是 null。未知的 frontmatter 不透過 API 呈現；讀取不改寫檔案，未知欄位保留在 Vault。
+對外的文件是固定欄位投影：`id`、`type`、`sourceType`、`sourceId`、`sourceUrl`、`title`、`publisher`、`publishedAt`、`collectedAt`、`status`、`contentExtent`、`details`，單份讀取另有 `updatedAt`（`collector.updated_at`，沒有時是 `collector.collected_at`）與正文。`contentExtent` 在列表、搜尋命中與垃圾桶清單為 null，單份讀取為 `full` 或 `summary`。`details` 承載由各來源類型的 frontmatter codec 讀出的來源專屬資訊，無細節時為 null：YouTube 為字幕語言與種類（`languageCode`、`languageName`、`subtitleKind`），本機檔案為原始檔案資訊（`fileName`、`originalFormat`、`sizeBytes`）。沒有 `publisher_id` 的文件以 `publisher.id: null` 呈現；沒有 `resource` 的文件 `sourceUrl` 是 null，沒有 `collector.publisher` 的文件 `publisher` 是 null。未知的 frontmatter 不透過 API 呈現；讀取不改寫檔案，未知欄位保留在 Vault。
 
 只有檔名是 `documents/<來源類型>/<來源 ID>.md` 的檔案是文件；Vault 資料夾中的其他檔案不屬於知識庫，程式不讀取，也不放進匯出檔。文件檔讀不出這個格式，或 frontmatter 的 ID 與檔名不符時，列表與匯出失敗並指出該檔案。
 

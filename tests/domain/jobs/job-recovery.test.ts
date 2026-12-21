@@ -58,7 +58,7 @@ class MemoryVault extends MemoryListing implements DocumentVault {
     const document: SavedDocument = {
       id: `youtube:${capture.videoId}`, type: 'Transcript', title: capture.title, sourceUrl: capture.sourceUrl,
       sourceType: 'youtube', sourceId: capture.videoId, publisher: { id: capture.channelId, name: capture.channelTitle },
-      publishedAt: null, collectedAt: T0.toISOString(), updatedAt: T0.toISOString(), status: options.status ?? 'published',
+      publishedAt: null, collectedAt: T0.toISOString(), updatedAt: T0.toISOString(), status: options.status ?? 'published', contentExtent: 'full',
       details: { languageCode: capture.languageCode, languageName: null, subtitleKind: 'manual' }, bodyMarkdown: capture.bodyMarkdown,
     };
     this.documents.set(capture.videoId, document);
@@ -378,8 +378,8 @@ describe('checks across restarts start over (R-T4)', () => {
     const items = await Promise.all(itemIds.map((id) => g2.manager.whenSettled(id)));
 
     expect(items.map((item) => item.result)).toEqual([
-      { outcome: 'skipped', skipReason: 'subscription_removed' },
-      { outcome: 'skipped', skipReason: 'subscription_removed' },
+      { kind: 'skipped', outcome: 'skipped', skipReason: 'subscription_removed' },
+      { kind: 'skipped', outcome: 'skipped', skipReason: 'subscription_removed' },
     ]);
     expect(w.vault.saves).toBe(0);
   });
@@ -759,7 +759,7 @@ describe('interrupted work in its subscription\'s activity (#255)', () => {
         id: `later-${index}`, kind: 'youtube.video', state: 'completed', phase: null, vaultPath: VAULT, vaultId: VAULT_ID, parentId: null,
         source: { type: 'youtube', id: `later-${index}`, url: watchUrl(`later-${index}`), title: null, publisher: null },
         createdAt: at, startedAt: at, finishedAt: at, updatedAt: at, progress: null, scope: null, publishedNotBefore: null,
-        documentStatus: null, items: null, result: { outcome: 'existing' }, error: null, retry: null, wait: null,
+        documentStatus: null, items: null, result: { kind: 'item', outcome: 'existing', documentId: `youtube:later-${index}`, indexed: true }, error: null, retry: null, wait: null,
         recovery: null, checkpoint: null, retryOf: null, dismissedAt: null, retriedBy: null,
       });
     }

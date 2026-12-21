@@ -2,7 +2,7 @@
 // one channel address in another letter case starts a second request, or two videos whose IDs differ only in case are
 // collected as one.
 import { describe, expect, it } from 'vitest';
-import { inOwnStep, jobKey, workKey, type RoleJob } from '../../../src/shared/jobs/job-role.js';
+import { inOwnStep, jobKey, roleView, workKey, type RoleJob } from '../../../src/shared/jobs/job-role.js';
 import type { CollectionJob, JobPhase } from '../../../src/shared/jobs/job-types.js';
 import { PRODUCT_DECLARATIONS } from '../../support/product-sources.js';
 
@@ -62,5 +62,21 @@ describe('workKey and jobKey', () => {
       .toBe(jobKey(PRODUCT_DECLARATIONS, addJob('youtube', 'https://www.youtube.com/channel/UCAbC123')));
     expect(jobKey(PRODUCT_DECLARATIONS, addJob('youtube', 'https://www.youtube.com/channel/UCAbC123')))
       .not.toBe(jobKey(PRODUCT_DECLARATIONS, addJob('youtube', 'https://www.youtube.com/channel/UCabc123')));
+  });
+});
+
+describe('roleView', () => {
+  it('reads subscriptionId from an add job result by its discriminant kind and falls back to source.id otherwise', () => {
+    const resolved: RoleJob = {
+      ...addJob('youtube', 'https://www.youtube.com/@one'),
+      result: { kind: 'add', outcome: 'created', subscriptionId: 'UC-from-result', followUpJobId: 'check-1' },
+    };
+    const skipped: RoleJob = {
+      ...addJob('youtube', 'https://www.youtube.com/@one'),
+      source: { type: 'youtube', id: 'UC-from-source', url: 'https://www.youtube.com/@one', title: 'One', publisher: null },
+      result: { kind: 'skipped', outcome: 'skipped', skipReason: 'subscription_removed' },
+    };
+    expect(roleView(PRODUCT_DECLARATIONS, resolved)).toMatchObject({ role: 'add', subscriptionId: 'UC-from-result' });
+    expect(roleView(PRODUCT_DECLARATIONS, skipped)).toMatchObject({ role: 'add', subscriptionId: 'UC-from-source' });
   });
 });

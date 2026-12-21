@@ -1,4 +1,4 @@
-import type { CollectionJob, JobItem, JobProgress, JobResult, JobState, JobView } from '../../shared/jobs/job-types.js';
+import type { CheckJobResult, CollectionJob, JobItem, JobProgress, JobState, JobView, SkippedJobResult } from '../../shared/jobs/job-types.js';
 
 export const ACTIVE: ReadonlySet<JobState> = new Set(['queued', 'running']);
 
@@ -6,7 +6,7 @@ export interface CheckItemsHost {
   unfinished(id: string): CollectionJob | undefined;
   isRunning(id: string): boolean;
   update(job: CollectionJob, patch: Partial<CollectionJob>): void;
-  complete(check: CollectionJob, result: JobResult): void;
+  complete(check: CollectionJob, result: CheckJobResult | SkippedJobResult): void;
 }
 
 export class CheckItems {
@@ -71,14 +71,14 @@ export class CheckItems {
   }
 }
 
-function checkResult(items: JobItem[]): JobResult {
-  if (items.length === 0) return { outcome: 'empty' };
+function checkResult(items: JobItem[]): CheckJobResult | SkippedJobResult {
+  if (items.length === 0) return { kind: 'check', outcome: 'empty' };
   const progress = progressOf(items);
-  if (progress.failed > 0) return { outcome: 'partial' };
-  if (progress.created > 0) return { outcome: 'created' };
-  if (progress.existing > 0) return { outcome: 'existing' };
+  if (progress.failed > 0) return { kind: 'check', outcome: 'partial' };
+  if (progress.created > 0) return { kind: 'check', outcome: 'created' };
+  if (progress.existing > 0) return { kind: 'check', outcome: 'existing' };
   const skipped = items.find((item) => item.outcome === 'skipped');
-  return skipped ? { outcome: 'skipped', skipReason: skipped.skipReason } : { outcome: 'empty' };
+  return skipped ? { kind: 'skipped', outcome: 'skipped', skipReason: skipped.skipReason } : { kind: 'check', outcome: 'empty' };
 }
 
 function settledItem(item: JobItem, child: CollectionJob): JobItem {

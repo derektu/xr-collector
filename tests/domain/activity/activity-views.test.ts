@@ -282,7 +282,7 @@ function finishedJob(id: string, timestamp: string): CollectionJob {
     id, kind: 'youtube-video', state: 'completed', phase: null, vaultPath: VAULT, vaultId: VAULT_ID, parentId: null,
     source: { type: 'youtube', id, url: `https://example.test/${id}`, title: id, publisher: null }, createdAt: timestamp,
     startedAt: timestamp, finishedAt: timestamp, updatedAt: timestamp, progress: null, scope: null,
-    publishedNotBefore: null, documentStatus: null, items: null, result: { outcome: 'existing' }, error: null,
+    publishedNotBefore: null, documentStatus: null, items: null, result: { kind: 'item', outcome: 'existing', documentId: `youtube:${id}`, indexed: true }, error: null,
     retry: null, wait: null, recovery: null, checkpoint: null, retryOf: null, dismissedAt: null, retriedBy: null,
   };
 }

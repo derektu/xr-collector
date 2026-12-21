@@ -24,27 +24,28 @@ function baseDocument(overrides: Partial<SavedDocument> = {}): SavedDocument {
 }
 
 describe('documentMetadata and documentHash', () => {
-  it('projects fixed metadata keys including details and excludes body, updatedAt, contentExtent and source-type keys', () => {
+  it('projects fixed metadata keys including details with null contentExtent and excludes body, updatedAt and source-type keys', () => {
     const withDetails = documentMetadata(baseDocument());
     expect(Object.keys(withDetails)).toEqual([
-      'id', 'type', 'sourceType', 'sourceId', 'sourceUrl', 'title', 'publisher', 'publishedAt', 'collectedAt', 'status', 'details',
+      'id', 'type', 'sourceType', 'sourceId', 'sourceUrl', 'title', 'publisher', 'publishedAt', 'collectedAt', 'status', 'contentExtent', 'details',
     ]);
+    expect(withDetails.contentExtent).toBeNull();
     expect(withDetails.details).toEqual({ languageCode: 'zh-Hant', languageName: '繁體中文', subtitleKind: 'manual' });
     expect(withDetails).not.toHaveProperty('youtube');
     expect(withDetails).not.toHaveProperty('bodyMarkdown');
     expect(withDetails).not.toHaveProperty('updatedAt');
-    expect(withDetails).not.toHaveProperty('contentExtent');
 
     const withoutDetails = documentMetadata(baseDocument({ sourceType: 'note', type: 'Note', details: null }));
     expect(withoutDetails.details).toBeNull();
     expect(Object.keys(withoutDetails)).toEqual(Object.keys(withDetails));
   });
 
-  it('produces identical hashes regardless of input key order and changes whenever details change', () => {
+  it('produces identical hashes regardless of input key order or contentExtent and changes whenever details change', () => {
     const first = baseDocument();
     const reordered: SavedDocument = {
       bodyMarkdown: first.bodyMarkdown,
       details: first.details,
+      contentExtent: 'summary',
       status: first.status,
       updatedAt: '2026-10-09T00:00:00.000Z',
       collectedAt: first.collectedAt,

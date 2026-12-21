@@ -31,10 +31,6 @@ export function switchesVault(status: TransferOperationStatus | null): boolean {
   return !!status && status.state !== 'idle' && (status.operation === 'open' || status.operation === 'create');
 }
 
-export function transferRunning<T extends TransferOperationStatus>(status: T | null): status is Extract<T, { state: TransferRunningState }> {
-  return !!status && status.state !== 'idle' && status.state !== 'completed' && status.state !== 'error';
-}
-
 export type RelocationOutcome =
   | { phase: 'done'; vaultPath: string; result: RelocationResult }
   | { phase: 'failed'; message: string };

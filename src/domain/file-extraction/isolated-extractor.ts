@@ -9,6 +9,7 @@ import { backgroundTimers, type Timers } from '../../shared/lib/time.js';
 import type { WorkerProcess, WorkerSpawner } from '../../shared/lib/worker-process-types.js';
 import { extractionFailure } from './failure.js';
 import { isWorkerReply, type ConvertRequest, type ShutdownRequest } from './protocol.js';
+import { elapsedSince } from './timing.js';
 import type {
   FileExtractionFailure,
   FileExtractionMetricsOnly,
@@ -88,10 +89,6 @@ interface QueuedTask {
   signal: AbortSignal | undefined;
   resolve: (result: FileExtractionOutcome) => void;
   cancelQueueAbort?: () => void;
-}
-
-function elapsedSince(startedAt: number): number {
-  return Math.round((performance.now() - startedAt) * 10) / 10;
 }
 
 class PerFileSlot {

@@ -25,7 +25,7 @@ const bodies = {
 function note(id: string, body: string): SavedDocument {
   return {
     id: `note:${id}`, type: 'Note', sourceType: 'note', sourceId: id, sourceUrl: null, title: '筆記', publisher: null,
-    publishedAt: null, collectedAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z', status: 'published',
+    publishedAt: null, collectedAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z', status: 'published', contentExtent: 'full',
     details: null, bodyMarkdown: body,
   };
 }

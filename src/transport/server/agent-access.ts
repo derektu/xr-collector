@@ -1,17 +1,31 @@
 import type { ExtensionConnectionAccess, OpenedAgentConnection } from '../../app/runtime/index.js';
 import { errorCode } from '../../shared/lib/errors.js';
-import { startServer, type RunningServer, type StartServerOptions } from './start.js';
+import type { SourceRegistry } from '../../shared/sources/source-registry.js';
+import type { AgentListenerOptions, HttpDeviceServicesBase, HttpVaultServices } from './app.js';
+import { startServer, type RunningServer } from './start.js';
 
-export type AgentServerOptions = Omit<StartServerOptions, 'port' | 'agentAuthorize' | 'agentConnection' | 'extensionConnection' | 'pageLog'>;
+export interface AgentServerOptions {
+  sources: SourceRegistry;
+  vault: HttpVaultServices | null;
+  device: HttpDeviceServicesBase;
+  listener?: AgentListenerOptions;
+}
 
 export async function startAgentListener(connection: OpenedAgentConnection, extension: ExtensionConnectionAccess,
   options: AgentServerOptions): Promise<RunningServer | null> {
   const { access, listener } = connection;
   if (!listener) return null;
   try {
-    const server = await firstFreePort(listener.candidatePorts(), (port) => startServer({ ...options, port,
-      agentAuthorize: (header) => access.authorize(header) ? 'agent' : extension.authorize(header) ? 'extension' : null,
-      agentConnection: access, extensionConnection: extension }));
+    const server = await firstFreePort(listener.candidatePorts(), (port) => startServer({
+      sources: options.sources,
+      vault: options.vault,
+      device: { ...options.device, agentConnection: access, extensionConnection: extension },
+      listener: {
+        ...options.listener,
+        agentAuthorize: (header) => access.authorize(header) ? 'agent' : extension.authorize(header) ? 'extension' : null,
+      },
+      port,
+    }));
     listener.attach(server);
     return server;
   } catch (error) {

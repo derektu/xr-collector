@@ -3,6 +3,7 @@ import { API_ROUTES } from '../../../shared/api/api-routes.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
 import { findUnknownKey } from '../../../shared/lib/records.js';
 import type { ActivityAccess, ActivityQuery, EventSeverity } from '../../../shared/activity/activity-types.js';
+import { isEventSeverity } from '../../../shared/activity/event-catalog.js';
 import { serve } from '../api-route.js';
 import { isInstant, pagination, singleValues } from './query-params.js';
 
@@ -22,13 +23,8 @@ export function registerActivityRoutes(app: FastifyInstance, activity: ActivityA
   });
 }
 
-const SEVERITIES: ReadonlySet<string> = new Set<EventSeverity>(['debug', 'info', 'warning', 'error']);
 const ACTIVITY_PARAMETERS = new Set(['view', 'severity', 'eventType', 'jobId', 'subscriptionId', 'sourceType', 'since', 'until', 'limit', 'cursor']);
 const ACTIVITY_GROUP_PARAMETERS = new Set(['limit', 'cursor', 'severity']);
-
-function isEventSeverity(value: string): value is EventSeverity {
-  return SEVERITIES.has(value);
-}
 
 function list(value: string | undefined): string[] | undefined {
   return value?.split(',').map((item) => item.trim()).filter(Boolean);

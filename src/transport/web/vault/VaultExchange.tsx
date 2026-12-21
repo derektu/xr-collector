@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { errorText } from '../../../shared/lib/errors.js';
+import { isTransferRunning } from '../../../shared/vault/transfer-status.js';
 import type { ExportResult, ExportSuggestion, ImportMode, ImportPreview, ImportResult, TransferStatus } from '../../../shared/vault/vault-types.js';
 import { api } from '../api/api-client.js';
 import { ApiError } from '../api/api-error.js';
@@ -9,7 +10,7 @@ import { useDialogSignal } from '../infra/lifecycle.js';
 import { changeHub, useLiveRead } from '../infra/use-changes.js';
 import { useRead } from '../infra/use-read.js';
 import {
-  changeText, hasChanges, importApplyOutcome, localNewerText, progressText, revealLabel, sourceText, transferRunning,
+  changeText, hasChanges, importApplyOutcome, localNewerText, progressText, revealLabel, sourceText,
   type ImportApplyOutcome,
 } from './transfer-presentation.js';
 
@@ -65,11 +66,11 @@ export function Modal({ title, width, busy, onDismiss, children, testId }: {
 
 export function useTransferProgress(active: boolean): string {
   const { value: status } = useLiveRead(['transfer'], (signal) => api.vaultTransferStatus(signal), [], { enabled: active });
-  return active && status && transferRunning(status) ? progressText(status) : '';
+  return active && status && isTransferRunning(status) ? progressText(status) : '';
 }
 
 export function followTransfer(signal: AbortSignal): Promise<TransferStatus> {
-  return readUntil(changeHub, () => api.vaultTransferStatus(signal), (status) => !transferRunning(status), (change) => change.kind === 'vault', signal);
+  return readUntil(changeHub, () => api.vaultTransferStatus(signal), (status) => !isTransferRunning(status), (change) => change.kind === 'vault', signal);
 }
 
 export function Progress({ progress, fallback }: { progress: string; fallback: string }) {

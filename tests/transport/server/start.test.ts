@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ChangeFeed } from '../../../src/app/runtime/change-feed.js';
 import type { BuildInfo } from '../../../src/shared/api/update-types.js';
 import type { TranscriptSearch } from '../../../src/shared/api/search-types.js';
-import { startServer, type RunningServer } from '../../../src/transport/server/start.js';
+import type { RunningServer } from '../../../src/transport/server/start.js';
+import { startTestServer } from '../../support/api-routes.js';
 import { subscriptionCollection, subscriptionRegistry } from '../../support/subscription-collection.js';
 import { eventually } from '../../support/wait.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';
@@ -43,7 +44,7 @@ function heldSearch(onFinish?: () => void) {
 }
 
 async function server(search?: TranscriptSearch): Promise<RunningServer> {
-  return startServer({ sources: PRODUCT_SOURCES, buildInfo: info, port: 0, ...(search ? { search } : {}) });
+  return startTestServer({ sources: PRODUCT_SOURCES, ...(search ? { vault: { search } } : {}), listener: { buildInfo: info }, port: 0 });
 }
 
 function rebuild(port: number, agent?: http.Agent): { request: http.ClientRequest; response: Promise<number> } {
@@ -134,7 +135,7 @@ describe('HTTP server close', () => {
         cancel?.addEventListener('abort', () => reject(cancel.reason), { once: true });
       }),
     });
-    const running = await startServer({ sources: PRODUCT_SOURCES, buildInfo: info, port: 0, subscriptions: subscriptionRegistry([channels]) });
+    const running = await startTestServer({ sources: PRODUCT_SOURCES, vault: { subscriptions: subscriptionRegistry([channels]) }, listener: { buildInfo: info }, port: 0 });
     const preview = fetch(`${running.url}/api/subscription-previews`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: 'https://www.youtube.com/@example' }),
     }).then((response) => response.status, () => 0);
@@ -146,7 +147,7 @@ describe('HTTP server close', () => {
 
   it('closes while event streams and waiting change reads are open', async () => {
     const changes = new ChangeFeed({ log: recordingLog() });
-    const running = await startServer({ sources: PRODUCT_SOURCES, buildInfo: info, port: 0, changes });
+    const running = await startTestServer({ sources: PRODUCT_SOURCES, device: { changes }, listener: { buildInfo: info }, port: 0 });
     const stream = await fetch(`${running.url}/api/events`);
     expect(stream.status).toBe(200);
     const ended = stream.text();

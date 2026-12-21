@@ -1,7 +1,7 @@
 import type { PauseReason } from '../jobs/collection-pause.js';
 import type { DocumentSourceType } from '../documents/document-types.js';
 import type { EventType } from './event-catalog.js';
-import type { ChannelJobTrigger, JobOutcome, JobPhase, JobRole, JobStopKind, SkipReason } from '../jobs/job-types.js';
+import type { CheckJobTrigger, JobOutcome, JobPhase, JobRole, JobStopKind, SkipReason } from '../jobs/job-types.js';
 
 export type EventSeverity = 'debug' | 'info' | 'warning' | 'error';
 
@@ -39,13 +39,13 @@ export interface EventPayload {
   jobRole?: JobRole;
   subscriptionId?: string;
   parentJobId?: string;
-  trigger?: ChannelJobTrigger;
+  trigger?: CheckJobTrigger;
   retryOf?: string;
   /** `collection.paused` and `collection.resumed`: the reason that came into force or lifted. */
   pauseReason?: PauseReason;
   /** Set on `job.completed` and `job.failed` of a subscription check. */
   check?: {
-    trigger: ChannelJobTrigger;
+    trigger: CheckJobTrigger;
     result: 'empty' | 'network_error' | 'other';
     created: number;
     existing: number;
@@ -111,7 +111,7 @@ export interface ActivityCheckSummary {
   sourceType: DocumentSourceType;
   subscriptionId: string;
   sourceTitle: string | null;
-  trigger: ChannelJobTrigger;
+  trigger: CheckJobTrigger;
   result: 'empty' | 'network_error' | 'other';
   created: number;
   existing: number;

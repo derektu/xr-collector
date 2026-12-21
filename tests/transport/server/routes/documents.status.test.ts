@@ -12,7 +12,7 @@ import type { SearchResponse, TranscriptSearch } from '../../../../src/shared/ap
 import { transcriptDocument } from '../../../../src/domain/sources/youtube/server.js';
 import { ManagedTranscriptSearch } from '../../../../src/domain/search/managed-transcript-search.js';
 import type { SqliteSearchBackend } from '../../../../src/domain/search/sqlite-search-backend.js';
-import { createHttpApp } from '../../../../src/transport/server/app.js';
+import { createTestHttpApp } from '../../../support/api-routes.js';
 import { MarkdownVault } from '../../../../src/domain/vault/documents/markdown-vault.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
 import { video } from '../../../support/exchange-fixtures.js';
@@ -76,7 +76,7 @@ async function setup(search?: Pick<TranscriptSearch, 'index'>, clock: { now: Dat
 }
 
 async function app(documents: DocumentService, search?: TranscriptSearch) {
-  const created = await createHttpApp({ sources: PRODUCT_SOURCES, documents, ...(search ? { search } : {}), agentAuthorize: acceptsBearer(TOKEN) });
+  const created = await createTestHttpApp({ sources: PRODUCT_SOURCES, vault: { documents, ...(search ? { search } : {}) }, listener: { agentAuthorize: acceptsBearer(TOKEN) } });
   cleanup.push(() => created.close());
   return created;
 }

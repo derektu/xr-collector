@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { errorText } from '../../../shared/lib/errors.js';
+import { isTransferRunning } from '../../../shared/vault/transfer-status.js';
 import type { RelocationResult, TransferStatus } from '../../../shared/vault/vault-types.js';
 import { api } from '../api/api-client.js';
 import { ExchangeActions, followTransfer, Modal, PathField, Progress, useTransferProgress } from './VaultExchange.js';
 import { useDialogSignal, useUnmountSignal } from '../infra/lifecycle.js';
 import { useLiveRead } from '../infra/use-changes.js';
 import { useRead } from '../infra/use-read.js';
-import { fileName, relocationOutcome, revealLabel, switchesVault, transferRunning } from './transfer-presentation.js';
+import { fileName, relocationOutcome, revealLabel, switchesVault } from './transfer-presentation.js';
 import { failureNotInPreview, NewVaultFields, useNewVaultCheck } from './NewVaultFields.js';
 import { TrashRetention } from './TrashRetention.js';
 
@@ -23,7 +24,7 @@ export function VaultLocationSection({ vaultPath, counts, onNotice }: {
   const [problem, setProblem] = useState<string | null>(null);
   const current = status?.vaultPath ?? vaultPath;
   const unavailable = status?.relocationUnavailable ?? null;
-  const running = switchesVault(status) && transferRunning(status);
+  const running = switchesVault(status) && isTransferRunning(status);
 
   async function reveal(): Promise<void> {
     setProblem(null);

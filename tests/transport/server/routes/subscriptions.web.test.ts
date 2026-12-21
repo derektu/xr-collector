@@ -11,7 +11,7 @@ import { fetchPage, webDefinition, webPlugin } from '../../../../src/domain/sour
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
 import type { SourcePlugin } from '../../../../src/shared/sources/source-contract.js';
 import type { SingleUrlRecognition } from '../../../../src/shared/sources/source-info-types.js';
-import { createHttpApp } from '../../../../src/transport/server/app.js';
+import { createTestHttpApp } from '../../../support/api-routes.js';
 import { itemPreviewer } from '../../../../src/domain/sources/item-preview.js';
 import { addMismatch } from '../../../../src/transport/web/adding/add-menu.js';
 import { cleanUp, exportFile, importFile, machine, open, seed, temp, type Machine } from '../../../support/exchange-fixtures.js';
@@ -44,8 +44,15 @@ async function world(at: Machine) {
     rssPlugin((url, context) => fetchFeed(url, context.signal)),
   ];
   const workspace = await open(at, { plugins });
-  const app = await createHttpApp({
-    sources: PRODUCT_SOURCES, documents: workspace.documents, jobs: workspace.jobs, previewItem: itemPreviewer(plugins), subscriptions: workspace.subscriptions, schedule: workspace.schedule,
+  const app = await createTestHttpApp({
+    sources: PRODUCT_SOURCES,
+    vault: {
+      documents: workspace.documents,
+      jobs: workspace.jobs,
+      previewItem: itemPreviewer(plugins),
+      subscriptions: workspace.subscriptions,
+      schedule: workspace.schedule,
+    },
   });
   const send = async (method: 'GET' | 'POST' | 'DELETE', url: string, payload?: object) => {
     const response = await app.inject({ method, url, ...(payload ? { payload } : {}) });

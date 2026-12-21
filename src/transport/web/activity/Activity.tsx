@@ -39,7 +39,7 @@ import { useController } from '../infra/lifecycle.js';
 import { ActivityGroupPages, type GroupPagesState } from './activity-group-pages.js';
 import { readerPath } from '../documents/document-presentation.js';
 import { jobTitle } from '../jobs/job-presentation.js';
-import { isOneOf } from './one-of.js';
+import { isOneOf } from '../../../shared/lib/guards.js';
 import { failureLabel, sourcePath, sourceRouteForPath } from '../sources/source-presentation.js';
 import { itemCount, itemNoun } from '../sources/subscription-presentation.js';
 import { useSourceDeclarations } from '../sources/source-declarations.js';
@@ -174,12 +174,12 @@ export function Activity({ search, onState, onOpenDocument, onOpenSource, onRetu
         </div>
         <span className="panel-spacer" />
         <label className="source-select"><span className="visually-hidden">紀錄類型</span>
-          <select value={state.recordType} onChange={(event) => { const value = event.target.value; if (isOneOf(RECORD_TYPES, value)) change({ recordType: value }); }} data-testid="log-type">
+          <select value={state.recordType} onChange={(event) => { const value = event.target.value; if (isOneOf(value, RECORD_TYPES)) change({ recordType: value }); }} data-testid="log-type">
             {RECORD_TYPE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select>
         </label>
         <label className="source-select"><span className="visually-hidden">最低等級</span>
-          <select value={state.minLevel} onChange={(event) => { const value = event.target.value; if (isOneOf(MIN_LEVELS, value)) change({ minLevel: value }); }} data-testid="log-level">
+          <select value={state.minLevel} onChange={(event) => { const value = event.target.value; if (isOneOf(value, MIN_LEVELS)) change({ minLevel: value }); }} data-testid="log-level">
             {MIN_LEVEL_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select>
         </label>
@@ -191,7 +191,7 @@ export function Activity({ search, onState, onOpenDocument, onOpenSource, onRetu
           </select>
         </label>
         <label className="source-select"><span className="visually-hidden">時間</span>
-          <select value={state.range} onChange={(event) => { const value = event.target.value; if (isOneOf(RANGES, value)) change({ range: value }); }} data-testid="log-range">
+          <select value={state.range} onChange={(event) => { const value = event.target.value; if (isOneOf(value, RANGES)) change({ range: value }); }} data-testid="log-range">
             {RANGE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select>
         </label>
@@ -294,7 +294,7 @@ function ActivityGroup({ groupId, returnTo, state, onState, onReturn }: {
         <span>{page.group.sourceTitle ? `${page.group.sourceTitle} · ` : ''}{summaryRange(page.group.firstFinishedAt, page.group.lastFinishedAt)} · 完整事件</span></section>
       <section className="activity-card"><div className="log-toolbar"><h2>每次收集</h2><span className="panel-spacer" />
         <label className="source-select"><span className="visually-hidden">最低等級</span><select value={state.minLevel}
-          onChange={(event) => { const value = event.target.value; if (isOneOf(MIN_LEVELS, value)) onState({ ...state, minLevel: value }); }} data-testid="group-level">
+          onChange={(event) => { const value = event.target.value; if (isOneOf(value, MIN_LEVELS)) onState({ ...state, minLevel: value }); }} data-testid="group-level">
           {MIN_LEVEL_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
         <span className="activity-group-count">{page.checks.length === page.group.count
           ? `共 ${page.group.count} 次收集` : `已顯示 ${page.checks.length} 次，共 ${page.group.count} 次收集`}</span></div>

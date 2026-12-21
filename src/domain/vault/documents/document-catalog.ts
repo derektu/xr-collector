@@ -3,7 +3,7 @@ import type { DocumentListPage, DocumentVersion, PublisherDocuments } from '../.
 import { NO_PUBLISHER_ID } from '../../../shared/documents/document-vault.js';
 import type { DocumentFilter, DocumentMetadata, DocumentStatus, DocumentStatusCounts, SavedDocument } from '../../../shared/documents/document-types.js';
 import { documentHash, documentMetadata } from '../../../shared/documents/document-hash.js';
-import { parseDocumentMetadata } from '../../../shared/documents/document-metadata.js';
+import { parseDocumentMetadata, parseVersionRow } from '../../../shared/documents/document-metadata.js';
 import { DOCUMENT_STATUSES } from '../../../shared/documents/document-status.js';
 import { sqlNullableString, sqlNumber, sqlOneOf, sqlString } from '../../../shared/lib/sqlite-rows.js';
 
@@ -197,12 +197,5 @@ function parsePublisherRow(row: Record<string, unknown>): PublisherDocuments {
     publisher: hasPublisher ? { id: publisherId, name: publisherName ?? '' } : null,
     count: sqlNumber(row, 'count'),
     latestCollectedAt: sqlString(row, 'latestCollectedAt'),
-  };
-}
-
-function parseVersionRow(row: Record<string, unknown>): DocumentVersion {
-  return {
-    id: sqlString(row, 'id'),
-    hash: sqlString(row, 'hash'),
   };
 }

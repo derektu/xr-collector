@@ -76,6 +76,8 @@ Extension 連線（`extension-connection.ts` 的 `openExtensionConnection`）在
 
 ## 收集工作與訂閱
 
+`JobRunner` 僅承接來源收集工作（單篇項目擷取、新增訂閱與訂閱檢查）；其他背景作業（搜尋索引建立與重建、知識庫匯出／匯入／建立／開啟、本機檔案隔離擷取、App 更新檢查與下載）各自保有獨立的狀態機與生命週期，不進入 `JobRunner`。
+
 收集以工作執行，規則細節見 [收集流程](collection-flow.md)。HTTP 先把工作寫入 profile 的 `jobs/jobs.json` 再回傳 202，寫不進時回 500 `jobs_write_failed`（工作留在記憶體，再送一次併入同一筆）；執行中的工作寫不進進度時以同一個錯誤失敗，不記入訂閱的項目失敗與連續檢查失敗；關閉時寫不進只記 log。網路解析與擷取都在 `JobManager` 的背景佇列中完成：訂閱解析與檢查、單一項目擷取各有並行上限（擷取一次一則），擷取在提交它的工作之間輪替。每個 Vault bundle 有自己的 `JobManager`，持有該 Vault 的文件、搜尋與訂閱物件，因此工作只寫入提交時的 Vault。
 
 訂閱與工作之間採單向依賴：`domain/jobs` 只提供泛用的工作提交、條件停止、查詢、`registerExecutor` 與 `onBeforeSettle` 結案前監聽；`domain/subscriptions` 的 `SubscriptionJobCoordinator` 透過 `SubscriptionJobHost` 介面使用 `JobManager`，向其註冊各來源類型的 `add`／`check` 執行器（含 `retry` 與 `skipOnResume`）以及 `onBeforeSettle` 監聽器。`JobManager.retry()` 統一將手動重試委派給對應工作的 `executor.retry(job, enqueue)`。只有開始探索的新檢查算一次派工，由 `SubscriptionJobCoordinator` 送出並更新派工時間：定時檢查、立即檢查與新增訂閱後的首次檢查。新增訂閱的工作解析完網址後，建立訂閱並派工首次檢查。重試檢查工作經 `check` 執行器的 `retry` 執行一次立即檢查，算派工；重啟後從頭再跑的中斷檢查不是派工，不更新派工時間。檢查開始探索前由 `SubscriptionJobCoordinator` 依訂閱的候選規則（`src/domain/subscriptions/candidates.ts`：收集範圍、項目上限、要排除的項目）建立計畫，或得知訂閱已暫停／移除；列出項目並將子項目工作寫入持久紀錄後才寫入這次的候選，收集進度因此一定在項目工作之後寫入。項目或檢查結案前，`JobRunner` 在扣住去重鍵且維持 `whenSettled` 等待的狀態下呼叫 `onBeforeSettle` 監聽器，`SubscriptionJobCoordinator` 據此寫入項目失敗／範圍外／收集結果與檢查結束紀錄（`CheckEnd`），並決定是否自動暫停；工作內暫時性錯誤的自動重試次數屬於 `JobRunner`，同一項目跨檢查的失敗次數屬於 `SubscriptionJobCoordinator`，兩者分開計算。

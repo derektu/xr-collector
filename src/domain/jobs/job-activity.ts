@@ -1,6 +1,9 @@
 import type { NewJobEvent, VaultEvent } from '../../shared/activity/activity-types.js';
-import type { CollectionJob, JobError, JobPhase, JobResult, JobRole, JobStopKind, SkipReason } from '../../shared/jobs/job-types.js';
+import type {
+  CollectionJob, CompletedJobResult, FailedJobResult, JobError, JobPhase, JobRole, JobStopKind, SkipReason, SkippedJobResult,
+} from '../../shared/jobs/job-types.js';
 import { localClock } from '../../shared/lib/date-format.js';
+import { assertNever } from '../../shared/lib/guards.js';
 import type { PacingEvent } from '../pacing/index.js';
 import { resumeMessage } from './job-recovery.js';
 
@@ -12,15 +15,16 @@ export interface SourceWords {
   targetNoun: string | undefined;
 }
 
-export interface SettledJob {
+interface SettledJobBase {
   job: Pick<CollectionJob, 'parentId' | 'progress' | 'scope'>;
   role: JobRole | null;
   words: SourceWords | undefined;
-  state: 'completed' | 'failed';
-  result: JobResult;
-  error: JobError | null;
   detail?: string | undefined;
 }
+
+export type SettledJob =
+  | (SettledJobBase & { state: 'completed'; result: CompletedJobResult | SkippedJobResult; error: null })
+  | (SettledJobBase & { state: 'failed'; result: FailedJobResult; error: JobError | null });
 
 const SKIP_MESSAGES: Record<SkipReason, string> = {
   out_of_range: '超出收集範圍', subscription_paused: '訂閱已暫停', subscription_removed: '訂閱已移除', deleted: '文件已刪除',
@@ -77,11 +81,12 @@ export function startedEvent(role: JobRole | null, parentId: string | null, firs
   return { severity: majorStart ? 'info' : 'debug', eventType: 'job.started', message: '開始執行收集工作。', phase };
 }
 
-export function settledEvent({ job, role, words, state, result, error, detail }: SettledJob): JobEventEntry {
+export function settledEvent(settled: SettledJob): JobEventEntry {
+  const { job, role, words, detail } = settled;
   const progress = job.progress ?? { total: 0, done: 0, created: 0, existing: 0, failed: 0, skipped: 0 };
-  const checkResult: 'empty' | 'network_error' | 'other' = state === 'failed' && error?.code === 'network_error'
+  const checkResult: 'empty' | 'network_error' | 'other' = settled.state === 'failed' && settled.error?.code === 'network_error'
     ? 'network_error'
-    : state === 'completed' && result.outcome !== 'skipped'
+    : settled.state === 'completed' && settled.result.kind !== 'skipped'
       && progress.created === 0 && progress.failed === 0 && progress.skipped === 0
       ? 'empty' : 'other';
   const check = role === 'check' && job.scope ? {
@@ -89,43 +94,53 @@ export function settledEvent({ job, role, words, state, result, error, detail }:
     result: checkResult,
     created: progress.created, existing: progress.existing, failed: progress.failed, skipped: progress.skipped,
   } : undefined;
-  if (state === 'failed') {
+  if (settled.state === 'failed') {
+    const { result, error } = settled;
     return {
       eventType: 'job.failed', message: error?.message ?? '收集工作失敗。', outcome: result.outcome,
       ...(check ? { check } : {}),
       ...(error ? { errorCode: error.code } : {}), ...(detail ? { detail } : {}),
     };
   }
+  const { result } = settled;
   const severity = role === 'check'
-    ? (result.outcome === 'partial' || progress.failed > 0 ? 'warning' : result.outcome === 'skipped' ? 'debug' : 'info')
-    : role === 'add' || job.parentId !== null || result.outcome === 'created' || result.outcome === 'skipped'
+    ? (result.outcome === 'partial' || progress.failed > 0 ? 'warning' : result.kind === 'skipped' ? 'debug' : 'info')
+    : role === 'add' || job.parentId !== null || result.outcome === 'created' || result.kind === 'skipped'
       ? 'debug' : 'info';
   return {
-    severity, eventType: 'job.completed', message: completionMessage(job, role, words, result), outcome: result.outcome,
+    severity, eventType: 'job.completed', message: completionMessage(job, words, result), outcome: result.outcome,
     ...(check ? { check } : {}),
-    ...(result.outcome === 'skipped' ? { skipReason: result.skipReason } : {}),
-    ...('documentId' in result ? { documentId: result.documentId } : {}),
-    ...(role === 'item' && 'indexed' in result && !result.indexed ? { indexed: false as const } : {}),
+    ...(result.kind === 'skipped' ? { skipReason: result.skipReason } : {}),
+    ...(result.kind === 'item' ? { documentId: result.documentId } : {}),
+    ...(result.kind === 'item' && !result.indexed ? { indexed: false } : {}),
   };
 }
 
-function completionMessage(job: Pick<CollectionJob, 'progress'>, role: JobRole | null, words: SourceWords | undefined, result: JobResult): string {
-  if (result.outcome === 'skipped') return `略過：${SKIP_MESSAGES[result.skipReason]}。`;
-  if (role === 'item') {
-    const stored = result.outcome === 'created' ? '收集完成' : '文件已存在';
-    return 'indexed' in result && !result.indexed ? `${stored}，搜尋更新失敗。` : `${stored}。`;
+function completionMessage(
+  job: Pick<CollectionJob, 'progress'>, words: SourceWords | undefined, result: CompletedJobResult | SkippedJobResult,
+): string {
+  switch (result.kind) {
+    case 'skipped':
+      return `略過：${SKIP_MESSAGES[result.skipReason]}。`;
+    case 'item': {
+      const stored = result.outcome === 'created' ? '收集完成' : '文件已存在';
+      return result.indexed ? `${stored}。` : `${stored}，搜尋更新失敗。`;
+    }
+    case 'add':
+      return result.outcome === 'created' ? '已新增訂閱。' : `這個${words?.targetNoun ?? '訂閱'}已在訂閱清單中。`;
+    case 'check': {
+      if (result.outcome === 'empty') return `收集完成，沒有新${words?.noun ?? '項目'}。`;
+      const progress = job.progress;
+      if (!progress) return '收集完成。';
+      const count = (value: number) => `${value}${words ? ` ${words.measureWord}${words.noun}` : ''}`;
+      const parts = progress.created ? [`新增 ${count(progress.created)}`] : [];
+      if (progress.existing) parts.push(`已存在 ${count(progress.existing)}`);
+      if (progress.skipped) parts.push(`略過 ${count(progress.skipped)}`);
+      if (progress.failed) parts.push(`失敗 ${count(progress.failed)}`);
+      if (parts.length === 0) return '收集完成。';
+      return `收集完成：${parts.join('・')}。`;
+    }
+    default:
+      return assertNever(result);
   }
-  if (role === 'add') {
-    return result.outcome === 'created' ? '已新增訂閱。' : `這個${words?.targetNoun ?? '訂閱'}已在訂閱清單中。`;
-  }
-  if (result.outcome === 'empty') return `收集完成，沒有新${words?.noun ?? '項目'}。`;
-  const progress = job.progress;
-  if (!progress) return '收集完成。';
-  const count = (value: number) => `${value}${words ? ` ${words.measureWord}${words.noun}` : ''}`;
-  const parts = progress.created ? [`新增 ${count(progress.created)}`] : [];
-  if (progress.existing) parts.push(`已存在 ${count(progress.existing)}`);
-  if (progress.skipped) parts.push(`略過 ${count(progress.skipped)}`);
-  if (progress.failed) parts.push(`失敗 ${count(progress.failed)}`);
-  if (parts.length === 0) return '收集完成。';
-  return `收集完成：${parts.join('・')}。`;
 }

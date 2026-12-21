@@ -1,3 +1,5 @@
+import { isOneOf } from './guards.js';
+
 function describeValue(value: unknown): string {
   if (value === null) return 'null';
   if (typeof value === 'number' && !Number.isFinite(value)) return String(value);
@@ -49,9 +51,8 @@ export function sqlNumber(row: Record<string, unknown>, column: string): number 
 /** Reads a required string column whose value belongs to `allowed`. */
 export function sqlOneOf<T extends string>(row: Record<string, unknown>, column: string, allowed: readonly T[]): T {
   const value = sqlString(row, column);
-  const match = allowed.find((candidate) => candidate === value);
-  if (match === undefined) {
+  if (!isOneOf(value, allowed)) {
     throw new Error(`Expected SQLite column "${column}" to be one of ${allowed.join(', ')}, got ${JSON.stringify(value)}`);
   }
-  return match;
+  return value;
 }

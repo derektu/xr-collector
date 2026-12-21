@@ -13,15 +13,15 @@ export interface NetworkGuard {
   confirmingNetwork<T>(work: () => Promise<T>): Promise<T>;
 }
 
-export function networkGuard(connectivity: ConnectivityAccess | undefined): NetworkGuard {
-  const status = (): ConnectivityStatus => connectivity?.status() ?? { state: 'online', checkedAt: null };
+export function networkGuard(connectivity: ConnectivityAccess): NetworkGuard {
+  const status = (): ConnectivityStatus => connectivity.status();
   return {
     status,
     requireOnline: () => {
       if (status().state === 'offline') throw new CollectorError('offline', OFFLINE_MESSAGE);
     },
     confirmOnline: async () => {
-      if (connectivity && status().state === 'offline' && await connectivity.check() === 'offline') {
+      if (status().state === 'offline' && await connectivity.check() === 'offline') {
         throw new CollectorError('offline', OFFLINE_MESSAGE);
       }
     },
@@ -29,7 +29,7 @@ export function networkGuard(connectivity: ConnectivityAccess | undefined): Netw
       try {
         return await work();
       } catch (error) {
-        if (connectivity && error instanceof CollectorError && error.code === 'network_error' && await connectivity.confirm() === 'offline') {
+        if (error instanceof CollectorError && error.code === 'network_error' && await connectivity.confirm() === 'offline') {
           throw new CollectorError('offline', OFFLINE_MESSAGE, { cause: error });
         }
         throw error;

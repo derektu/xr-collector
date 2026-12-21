@@ -90,14 +90,11 @@ export interface TransferStatusContext {
   relocationUnavailable: { code: CollectorErrorCode; message: string } | null;
 }
 
-export type TransferStatus = TransferOperationStatus & TransferStatusContext;
+type WithTransferContext<S> = S extends unknown ? S & TransferStatusContext : never;
 
-export type ExportCompletedStatus = TransferStatusContext & {
-  state: 'completed';
-  operation: 'export';
-  message: string;
-  result: ExportResult;
-};
+export type TransferStatus = WithTransferContext<TransferOperationStatus>;
+
+export type ExportCompletedStatus = Extract<TransferStatus, { state: 'completed'; operation: 'export' }>;
 
 export interface ExportSuggestion {
   folder: string;

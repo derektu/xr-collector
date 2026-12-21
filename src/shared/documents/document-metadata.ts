@@ -1,6 +1,24 @@
+import { isOneOf } from '../lib/guards.js';
 import { isRecord } from '../lib/records.js';
+import { sqlString } from '../lib/sqlite-rows.js';
 import { parseDocumentStatus } from './document-status.js';
 import type { ContentExtent, DocumentMetadata, DocumentPublisher } from './document-types.js';
+import type { DocumentVersion } from './document-vault.js';
+
+export const CONTENT_EXTENTS: readonly ContentExtent[] = ['full', 'summary'];
+
+/** Whether `value` is a recognized content extent. */
+export function isContentExtent(value: unknown): value is ContentExtent {
+  return isOneOf(value, CONTENT_EXTENTS);
+}
+
+/** Reads a document's ID and content hash from a SQLite version row. */
+export function parseVersionRow(row: Record<string, unknown>): DocumentVersion {
+  return {
+    id: sqlString(row, 'id'),
+    hash: sqlString(row, 'hash'),
+  };
+}
 
 function parsePublisher(value: unknown): DocumentPublisher | null {
   if (value === null) return null;
@@ -11,9 +29,9 @@ function parsePublisher(value: unknown): DocumentPublisher | null {
   return { id: value.id, name: value.name };
 }
 
-function parseContentExtent(value: unknown): ContentExtent | undefined {
-  if (value === undefined) return undefined;
-  if (value === 'full' || value === 'summary') return value;
+function parseContentExtent(value: unknown): ContentExtent | null {
+  if (value === null) return null;
+  if (isContentExtent(value)) return value;
   throw new Error('Invalid document metadata: invalid contentExtent');
 }
 
@@ -51,7 +69,7 @@ export function parseDocumentMetadata(json: string): DocumentMetadata {
     publishedAt,
     collectedAt,
     status: parsedStatus,
-    ...(parsedContentExtent !== undefined ? { contentExtent: parsedContentExtent } : {}),
+    contentExtent: parsedContentExtent,
     details,
   };
 }

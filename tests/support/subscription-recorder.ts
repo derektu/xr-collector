@@ -1,6 +1,6 @@
 import type { VaultEvent, VaultEventRecorder } from '../../src/shared/activity/activity-types.js';
 import type { DocumentCollector } from '../../src/shared/documents/document-collector.js';
-import type { ChannelJobTrigger, JobSubmission, SkipReason } from '../../src/shared/jobs/job-types.js';
+import type { CheckJobTrigger, JobSubmission, SkipReason } from '../../src/shared/jobs/job-types.js';
 import type { LogWriter } from '../../src/shared/log/log-types.js';
 import type { SourcePlugin, SubscriptionTarget } from '../../src/shared/sources/source-contract.js';
 import { subscribes, type SourceRegistry } from '../../src/shared/sources/source-registry.js';
@@ -159,7 +159,7 @@ export class SubscriptionRecorder {
     return this.coordinator(type).submitAdd(url, settings);
   }
 
-  submitCheck(type: string, target: SubscriptionTarget, trigger: ChannelJobTrigger): Promise<JobSubmission> {
+  submitCheck(type: string, target: SubscriptionTarget, trigger: CheckJobTrigger): Promise<JobSubmission> {
     return this.coordinator(type).submitCheck(target, trigger);
   }
 

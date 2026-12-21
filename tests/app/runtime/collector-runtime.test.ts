@@ -549,7 +549,7 @@ describe('CollectorRuntime start and stop order', () => {
     } };
     let runtime: CollectorRuntime | null = null;
     runtime = await CollectorRuntime.start(runtimeOptions, async (services: RuntimeServices) => {
-      steps.push(`listeners start, Vault open: ${services.transfer?.status().vaultPath === setup.vaultPath}, credential open: ${services.agentConnection.listener !== null}`);
+      steps.push(`listeners start, Vault open: ${services.vault?.transfer.status().vaultPath === setup.vaultPath}, credential open: ${services.agentConnection.listener !== null}`);
       return { close: async () => { steps.push(`listeners close, runtime ${runtime!.status().state}`); } };
     });
     await runtime.close();
@@ -796,5 +796,28 @@ describe('CollectorRuntime Vault setup', () => {
     cleanups.push(() => refused.close());
     expect(refused.status()).toMatchObject({ state: 'not_ready', message: expect.stringContaining('「unrecognized」不是 XR Collector 知識庫。') });
     expect(await readdir(unrecognized)).toEqual(['documents']);
+  });
+
+  it('passes vault: null to listeners when started without a workspace, and the complete VaultServices group when started with one', async () => {
+    const setup = await options({ capture: vi.fn() });
+    const { uiPort: _port, ...runtimeOptions } = setup.value;
+    let withoutWorkspaceVault: RuntimeServices['vault'] | undefined;
+    const bare = await CollectorRuntime.start({ ...runtimeOptions, workspace: null }, async (services) => {
+      withoutWorkspaceVault = services.vault;
+      return { close: async () => undefined };
+    });
+    await bare.close();
+    expect(withoutWorkspaceVault).toBeNull();
+
+    let withWorkspaceVault: RuntimeServices['vault'] | undefined;
+    const full = await CollectorRuntime.start(runtimeOptions, async (services) => {
+      withWorkspaceVault = services.vault;
+      return { close: async () => undefined };
+    });
+    await full.close();
+    expect(withWorkspaceVault).not.toBeNull();
+    expect(Object.keys(withWorkspaceVault ?? {}).sort()).toEqual([
+      'activity', 'documents', 'jobs', 'pacing', 'previewItem', 'providedFile', 'providedHtml', 'schedule', 'search', 'subscriptions', 'transfer',
+    ]);
   });
 });

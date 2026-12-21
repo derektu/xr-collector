@@ -66,6 +66,8 @@ const sharedNames = sharedLibFunctionNames();
 
 describe('code hygiene structural guards', () => {
   it('reads shared/lib public helper names dynamically', () => {
+    expect(sharedNames.has('isOneOf')).toBe(true);
+    expect(sharedNames.has('assertNever')).toBe(true);
     expect(sharedNames.has('isRecord')).toBe(true);
     expect(sharedNames.has('errorCode')).toBe(true);
     expect(sharedNames.has('errorText')).toBe(true);

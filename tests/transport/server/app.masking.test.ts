@@ -5,8 +5,7 @@ import { ChangeFeed } from '../../../src/app/runtime/change-feed.js';
 import { formatCursor } from '../../../src/shared/api/changes.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import { protectSecret } from '../../../src/shared/lib/redact.js';
-import { createHttpApp } from '../../../src/transport/server/app.js';
-import { anyService, appWithEveryRoute } from '../../support/api-routes.js';
+import { anyService, appWithEveryRoute, createTestHttpApp } from '../../support/api-routes.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';
 import { recordingLog } from '../../support/log.js';
 
@@ -20,14 +19,18 @@ afterEach(async () => {
 
 async function start(changes = new ChangeFeed({ log: recordingLog() })): Promise<FastifyInstance> {
   const app = await appWithEveryRoute({
-    changes,
-    transfer: anyService({ enter: () => () => undefined }),
-    agentConnection: anyService({
-      status: () => ({ state: 'available', message: `金鑰 ${SECRET}` }),
-      connection: () => ({ url: 'http://127.0.0.1:1', token: SECRET }),
-      resetKey: async () => ({ url: 'http://127.0.0.1:1', token: SECRET }),
-      download: async () => Buffer.from(`zip ${SECRET}`),
-    }),
+    vault: {
+      transfer: anyService({ enter: () => () => undefined }),
+    },
+    device: {
+      changes,
+      agentConnection: anyService({
+        status: () => ({ state: 'available', message: `金鑰 ${SECRET}` }),
+        connection: () => ({ url: 'http://127.0.0.1:1', token: SECRET }),
+        resetKey: async () => ({ url: 'http://127.0.0.1:1', token: SECRET }),
+        download: async () => Buffer.from(`zip ${SECRET}`),
+      }),
+    },
   });
   apps.push(app);
   return app;
@@ -69,7 +72,7 @@ describe('HTTP answers', () => {
   });
 
   it('mask known secrets in an answer without a matching route', async () => {
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, notReady: () => `知識庫無法使用：${SECRET}` });
+    const app = await createTestHttpApp({ sources: PRODUCT_SOURCES, device: { notReady: () => `知識庫無法使用：${SECRET}` } });
     apps.push(app);
     const answer = await app.inject({ method: 'GET', url: '/api/no-such-route' });
     expect(answer.statusCode).toBe(503);
@@ -89,7 +92,9 @@ describe('HTTP answers', () => {
 
   it('mask known secrets in an error answer of the connection data', async () => {
     const app = await appWithEveryRoute({
-      agentConnection: anyService({ connection: () => { throw new CollectorError('agent_connection_unavailable', `無法使用 ${SECRET}`); } }),
+      device: {
+        agentConnection: anyService({ connection: () => { throw new CollectorError('agent_connection_unavailable', `無法使用 ${SECRET}`); } }),
+      },
     });
     apps.push(app);
     const answer = await app.inject({ method: 'GET', url: '/api/device/agent/connection' });

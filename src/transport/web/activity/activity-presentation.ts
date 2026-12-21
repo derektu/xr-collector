@@ -4,7 +4,7 @@ import type { SourceDeclarations } from '../../../shared/sources/source-registry
 import type { ActivityQuery, ActivitySummaryEntry, EventSeverity, JobEvent } from '../../../shared/activity/activity-types.js';
 import type { JobError, JobPhase, JobState, JobView } from '../../../shared/jobs/job-types.js';
 import { jobKind, jobKindLabel, jobTitle } from '../jobs/job-presentation.js';
-import { isOneOf } from './one-of.js';
+import { isOneOf } from '../../../shared/lib/guards.js';
 import { itemCount, itemNoun } from '../sources/subscription-presentation.js';
 
 export type ActivityRecordType = 'all' | 'documents';
@@ -44,10 +44,10 @@ export function parseActivityState(search: string): ActivityViewState {
   const range = parameters.get('range');
   return {
     mode: parameters.get('mode') === 'raw' ? 'raw' : 'summary',
-    recordType: isOneOf(RECORD_TYPES, recordType) ? recordType : 'all',
-    minLevel: isOneOf(MIN_LEVELS, minLevel) ? minLevel : 'info',
+    recordType: isOneOf(recordType, RECORD_TYPES) ? recordType : 'all',
+    minLevel: isOneOf(minLevel, MIN_LEVELS) ? minLevel : 'info',
     subscriptionId: parameters.get('source') || null,
-    range: isOneOf(RANGES, range) ? range : '30d',
+    range: isOneOf(range, RANGES) ? range : '30d',
     jobId: parameters.get('job') || null,
     group: parameters.get('group') || null,
     returnTo: parameters.get('return') || null,

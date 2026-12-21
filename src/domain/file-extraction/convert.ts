@@ -10,6 +10,7 @@ import { extractionFailure } from './failure.js';
 import { analyzeMarkdown, normalizeMarkdown } from './post-process.js';
 import { sniffKind } from './sniff.js';
 import { decodeTextBytes } from './text-decode.js';
+import { elapsedSince } from './timing.js';
 import type {
   FileExtractionErrorCode,
   FileExtractionFailure,
@@ -112,10 +113,6 @@ function readFileBounded(filePath: string, maxFileBytes: number): BoundedReadRes
 
 function sha256Hex(input: Buffer | string): string {
   return crypto.createHash('sha256').update(input).digest('hex');
-}
-
-function elapsedSince(t0: number): number {
-  return Math.round((performance.now() - t0) * 10) / 10;
 }
 
 function classifyError(error: unknown): { code: FileExtractionErrorCode; message: string } {

@@ -13,7 +13,7 @@ lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](buildin
 | 領域模組維持單向依賴，不形成雙向循環；啟動組裝由底層到高層線性完成，不先建立轉接物件再回填實作，也不用延後賦值（`let x!: T`、`private x!: T`）或跨模組 `Proxy` 硬解循環。線性組裝範例見 `src/app/runtime/job-executors.ts` 的 `assembleJobManager` 與 `src/app/runtime/vault-workspace.ts` 的 `makeBundle`（`src/app/runtime/collector-runtime.ts` 的 `forwarding()` 用於熱切換 Vault，非解除模組循環） | `tests/tooling/import-layers.test.ts`；lint（`xr-collector/no-definite-assignment`，`src/**`）；review |
 | 基礎設施與排程引擎只定義具體的執行器契約與單向事件，不持有來源 plugin 或儲存實作；核心邊界以個別模組的結構測試鎖死。範例：`JobRunner`／`JobExecutor`（`src/domain/jobs/`）、`ItemCapturer`（`src/domain/sources/item-capture.ts`） | `tests/tooling/jobs-boundary.test.ts`、`tests/tooling/vault-boundary.test.ts`（高風險模組各自設立）；review |
 | 依使用角色拆分服務並最小化公開介面，不把面向使用者／HTTP route 的操作與面向背景工作／事件記帳的協調混在同一類別。需要拆分或收斂的訊號：options 裡某群依賴只被少數方法使用、跨生命週期欄位混放，或同一類別同時承接同步互動與背景結案。範例：`SubscriptionService` 與 `SubscriptionJobCoordinator`（`src/domain/subscriptions/`） | review |
-| 路由與上層不手抄重複介面，直接以 `Omit`／`Pick` 從實作型別窄出視圖；公開方法必須有正式呼叫端。範例：`src/transport/server/routes/subscriptions.ts` 的 `SubscriptionServiceView` | review |
+| 路由與上層不手抄重複介面，直接以 `Pick` 明列實作型別中實際呼叫的方法窄出視圖，避免未來新增方法自動外露；公開方法必須有正式呼叫端。範例：`src/transport/server/routes/subscriptions.ts` 的 `SubscriptionServiceView` | review |
 | 依功能分子目錄的例子：`src/transport/web/sources/`、`scripts/package/`。子目錄之間直接 import 檔案，不為子目錄加 `index.ts` 轉出 | review |
 
 ### 測試注入邊界
@@ -121,6 +121,7 @@ lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](buildin
 
 | 檔案 | 環境 | 用途 |
 | --- | --- | --- |
+| `src/shared/lib/guards.ts` | Browser-safe | `isOneOf(value, allowed)`（封閉字串聯集型別守衛）與 `assertNever(value)`（窮舉分支防呆斷言） |
 | `src/shared/lib/records.ts` | Browser-safe | `isRecord(value)`（判斷非 `null`、非陣列的純物件）與 `findUnknownKey(record, allowed)`（找出第一個不在允許集合或述詞內的自有鍵，包含空字串鍵；全部合法時回傳 `null`） |
 | `src/shared/lib/errors.ts` | Browser-safe | `errorCode`（安全取錯誤碼）、`errorMessage`（日誌用訊息）、`errorText`（UI 預設退回文案） |
 | `src/shared/lib/serial.ts` | Browser-safe | `SerialQueue`（FIFO 單線非同步寫入鏈，含 `idle()`）與 `throwFirstRejection`（`Promise.allSettled` 重拋首錯） |

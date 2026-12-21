@@ -63,7 +63,7 @@ class MemoryVault extends MemoryListing implements DocumentVault {
     const document: SavedDocument = {
       id: `youtube:${capture.videoId}`, type: 'Transcript', title: capture.title, sourceUrl: capture.sourceUrl,
       sourceType: 'youtube', sourceId: capture.videoId, publisher: { id: capture.channelId, name: capture.channelTitle },
-      publishedAt: null, collectedAt: T0.toISOString(), updatedAt: T0.toISOString(), status: 'published',
+      publishedAt: null, collectedAt: T0.toISOString(), updatedAt: T0.toISOString(), status: 'published', contentExtent: 'full',
       details: { languageCode: capture.languageCode, languageName: null, subtitleKind: 'manual' }, bodyMarkdown: capture.bodyMarkdown,
     };
     this.documents.set(capture.videoId, document);
@@ -509,7 +509,7 @@ function finished(id: string, timestamp: string): CollectionJob {
     id, kind: 'youtube.video', state: 'completed', phase: null, vaultPath: VAULT, vaultId: VAULT_ID, parentId: null,
     source: { type: 'youtube', id, url: watchUrl(id), title: id, publisher: null }, createdAt: timestamp, startedAt: timestamp,
     finishedAt: timestamp, updatedAt: timestamp, progress: null, scope: null, publishedNotBefore: null, documentStatus: null,
-    items: null, result: { outcome: 'existing' }, error: null, retry: null, wait: null, recovery: null, checkpoint: null,
+    items: null, result: { kind: 'item', outcome: 'existing', documentId: `youtube:${id}`, indexed: true }, error: null, retry: null, wait: null, recovery: null, checkpoint: null,
     retryOf: null, dismissedAt: null, retriedBy: null,
   };
 }
