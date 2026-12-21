@@ -2,13 +2,14 @@ import type { StartRunRequest } from '../subscription-service.js';
 import type { VaultEventRecorder } from '../../../shared/activity/activity-types.js';
 import { PAUSE_MESSAGES, type CollectionPause } from '../../../shared/jobs/collection-pause.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
+import { SerialQueue } from '../../../shared/lib/serial.js';
 import { systemTimers } from '../../../shared/lib/time.js';
 import type { LogWriter } from '../../../shared/log/log-types.js';
 import type { CollectionSchedule, ScheduledCheck, SubscriptionRecord } from '../../../shared/subscriptions/subscription-types.js';
 import type { JobSubmission } from '../../../shared/jobs/job-types.js';
 
 export interface StoredSchedule {
-  enabled: boolean;
+  readonly enabled: boolean;
 }
 
 export interface ScheduleStore {
@@ -40,6 +41,7 @@ export class CollectionScheduler {
   private readonly now: () => Date;
   private readonly pollIntervalMs: number;
   private schedule: StoredSchedule | null = null;
+  private readonly updates = new SerialQueue();
   private cancelTimer: (() => void) | null = null;
   private checking: Promise<void> | null = null;
   private suspended = false;
@@ -77,6 +79,7 @@ export class CollectionScheduler {
     this.cancelTimer = null;
     this.unsubscribePause?.();
     this.unsubscribePause = null;
+    await this.updates.idle();
     await this.checking;
   }
 
@@ -105,16 +108,19 @@ export class CollectionScheduler {
     if (typeof input.enabled !== 'boolean') {
       throw new CollectorError('invalid_request', '自動檢查開關必須是 true 或 false。');
     }
-    const current = await this.ensureLoaded();
-    if (current.enabled !== input.enabled) {
-      current.enabled = input.enabled;
-      await this.store.save(current);
-      if (current.enabled) for (const runner of this.runners) await runner.planChecks({ overdue: true });
-      this.options.recordEvent?.({
-        eventType: 'schedule.updated', message: current.enabled ? '已開啟自動檢查。' : '已關閉自動檢查。',
-      });
-    }
-    return this.getSchedule();
+    return this.updates.run(async () => {
+      const current = await this.ensureLoaded();
+      if (current.enabled !== input.enabled) {
+        const next: StoredSchedule = { enabled: input.enabled };
+        await this.store.save(next);
+        this.schedule = next;
+        if (next.enabled) for (const runner of this.runners) await runner.planChecks({ overdue: true });
+        this.options.recordEvent?.({
+          eventType: 'schedule.updated', message: next.enabled ? '已開啟自動檢查。' : '已關閉自動檢查。',
+        });
+      }
+      return this.getSchedule();
+    });
   }
 
   async runNow(): Promise<JobSubmission[]> {
@@ -137,6 +143,7 @@ export class CollectionScheduler {
 
   async idle(): Promise<void> {
     await this.checking?.catch(() => undefined);
+    await this.updates.idle();
   }
 
   checkNow(): Promise<void> {
@@ -167,6 +174,7 @@ export class CollectionScheduler {
         .map((subscription) => subscription.id);
       if (ids.length > 0) due.push({ runner, ids });
     }
+    if (!(await this.ensureLoaded()).enabled) return;
     const count = due.reduce((sum, entry) => sum + entry.ids.length, 0);
     if (count === 0) return;
     this.options.recordEvent?.({
@@ -185,8 +193,9 @@ export class CollectionScheduler {
   }
 
   private async ensureLoaded(): Promise<StoredSchedule> {
-    this.schedule ??= await this.store.load();
-    return this.schedule;
+    if (this.schedule) return this.schedule;
+    const loaded = await this.store.load();
+    return (this.schedule ??= { enabled: loaded.enabled });
   }
 }
 
