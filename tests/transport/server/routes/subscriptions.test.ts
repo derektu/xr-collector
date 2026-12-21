@@ -428,8 +428,8 @@ describe('the jobs page routes (N69-T9)', () => {
 
     w.fake.held.add('held-1');
     const runningFirst = await w.send('POST', '/api/items', { url: 'https://fake.example/item/held-1' });
-    const runningSecond = await w.send('POST', '/api/items', { url: 'https://fake.example/item/held-2' });
     await w.fake.holds.reach(['held-1']);
+    const runningSecond = await w.send('POST', '/api/items', { url: 'https://fake.example/item/held-2' });
     await eventually(async () => expect((await w.send('GET', `/api/jobs/${runningSecond.body.job.id}`)).body.job.state).toBe('running'));
     const queuedItem = await w.send('POST', '/api/items', { url: 'https://fake.example/item/queued-1' });
     const activeOverview = (await w.send('GET', '/api/jobs/overview')).body.overview;
