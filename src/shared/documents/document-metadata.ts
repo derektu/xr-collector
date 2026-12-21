@@ -5,7 +5,7 @@ import { parseDocumentStatus } from './document-status.js';
 import type { ContentExtent, DocumentMetadata, DocumentPublisher } from './document-types.js';
 import type { DocumentVersion } from './document-vault.js';
 
-export const CONTENT_EXTENTS: readonly ContentExtent[] = ['full', 'summary'];
+export const CONTENT_EXTENTS = ['full', 'summary'] as const;
 
 /** Whether `value` is a recognized content extent. */
 export function isContentExtent(value: unknown): value is ContentExtent {

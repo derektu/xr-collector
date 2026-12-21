@@ -6,6 +6,13 @@ import { isOneOf } from '../../shared/lib/guards.js';
 import { writeTextFile } from '../../shared/lib/json-file.js';
 import { isRecord } from '../../shared/lib/records.js';
 import { inOwnStep, jobEventSubject } from '../../shared/jobs/job-role.js';
+import {
+  CHECK_JOB_TRIGGERS,
+  JOB_PHASES,
+  JOB_STATES,
+  JOB_STOP_KINDS,
+  SKIP_REASONS,
+} from '../../shared/jobs/job-values.js';
 import type { SourceDeclarations } from '../../shared/sources/source-registry.js';
 import type { NoteChange } from '../../shared/api/changes.js';
 import type {
@@ -203,12 +210,6 @@ function belongsTo(job: CollectionJob, vaultPath: string, vaultId: string): bool
   return job.vaultPath === vaultPath && job.vaultId === vaultId;
 }
 
-const JOB_STATES: readonly JobState[] = ['queued', 'running', 'completed', 'failed', 'interrupted'];
-const JOB_PHASES: readonly JobPhase[] = ['resolve', 'discover', 'capture', 'save', 'index'];
-const SKIP_REASONS: readonly SkipReason[] = ['out_of_range', 'subscription_paused', 'subscription_removed', 'deleted'];
-const TRIGGERS: readonly CheckJobTrigger[] = ['subscribe', 'resume', 'scheduled', 'manual'];
-const STOP_KINDS: readonly JobStopKind[] = ['shutdown', 'crash', 'vault_switch'];
-
 function oneOf<T extends string>(value: unknown, allowed: readonly T[]): T | null {
   return isOneOf(value, allowed) ? value : null;
 }
@@ -250,7 +251,7 @@ function parseJobWait(value: unknown): JobWait | null {
 function parseJobRecovery(value: unknown): JobRecovery | null {
   if (!isRecord(value) || !isNonNegativeInt(value.resumedCount) || !isNonNegativeInt(value.uncleanStops)) return null;
   const lastResumedAt = parseNullableString(value.lastResumedAt);
-  const lastStop = oneOf(value.lastStop, STOP_KINDS);
+  const lastStop = oneOf(value.lastStop, JOB_STOP_KINDS);
   if (typeof value.lastInterruptedAt !== 'string' || lastResumedAt === undefined || lastStop === null) return null;
   return {
     resumedCount: value.resumedCount,
@@ -273,7 +274,7 @@ function parseJobProgress(value: unknown): JobProgress | null {
 
 function parseCheckJobScope(value: unknown): CheckJobScope | null {
   if (!isRecord(value)) return null;
-  const trigger = oneOf(value.trigger, TRIGGERS);
+  const trigger = oneOf(value.trigger, CHECK_JOB_TRIGGERS);
   return trigger ? { trigger } : null;
 }
 

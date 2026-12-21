@@ -1,13 +1,15 @@
 // Guards the developer, not the user: a lint rule that silently stops matching lets the next agent copy the
 // pattern it was meant to stop.
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ESLint } from 'eslint';
+import tseslint from 'typescript-eslint';
 import { describe, expect, it } from 'vitest';
 import { isPublicFile } from '../../tooling/eslint/comment-policy.js';
+import { noUnverifiedUnionList } from '../../tooling/eslint/no-unverified-union-list.js';
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 const fixtures = path.join(repoRoot, 'tests', 'tooling', 'fixtures', 'lint');
@@ -482,5 +484,119 @@ describe('type-aware rules', () => {
       ]);
     }
     expect(await lintSnippet(bad, 'tests/domain/jobs/sample.test.ts')).toEqual([]);
+  });
+
+  it('rejects hand-written readonly Union[] arrays for closed string unions and incomplete validation lists, while allowing single-source and explicit subsets', async () => {
+    const UNVERIFIED_UNION_LIST = 'xr-collector/no-unverified-union-list';
+    const bad = [
+      'import { isOneOf } from "../../shared/lib/guards.js";',
+      'import { sqlOneOf } from "../../shared/lib/sqlite-rows.js";',
+      'type Phase = "resolve" | "discover" | "capture";',
+      'const FULL: readonly Phase[] = ["resolve", "discover", "capture"];',
+      'const FULL_MUTABLE: Phase[] = ["resolve", "discover", "capture"];',
+      'const FULL_CONST: readonly Phase[] = ["resolve", "discover", "capture"] as const;',
+      'const FULL_SATISFIES = ["resolve", "discover", "capture"] as const satisfies readonly Phase[];',
+      'const PARTIAL_VALIDATED: ReadonlyArray<Phase> = ["resolve", "discover"];',
+      'function oneOf<T extends string>(value: unknown, allowed: readonly T[]): T | null { return isOneOf(value, allowed) ? value : null; }',
+      'export function check(value: unknown, row: Record<string, unknown>): boolean {',
+      '  return isOneOf(value, FULL) || isOneOf(value, FULL_MUTABLE) || isOneOf(value, FULL_CONST) || isOneOf(value, FULL_SATISFIES) || oneOf(value, PARTIAL_VALIDATED) !== null || sqlOneOf(row, "phase", PARTIAL_VALIDATED) === "resolve";',
+      '}',
+    ].join('\n');
+    const findings = await lintSnippet(bad, 'src/domain/jobs/job-runner.ts');
+    expect(located(findings)).toEqual([
+      `${UNVERIFIED_UNION_LIST}:4`,
+      `${UNVERIFIED_UNION_LIST}:5`,
+      `${UNVERIFIED_UNION_LIST}:6`,
+      `${UNVERIFIED_UNION_LIST}:7`,
+      `${UNVERIFIED_UNION_LIST}:11`,
+      `${UNVERIFIED_UNION_LIST}:11`,
+    ]);
+    expect(findings[0]?.message).toContain('as const');
+    expect(findings[0]?.message).toContain('docs/code-guidelines.md, section 型別');
+
+    const crossFileOk = [
+      'import { isOneOf } from "../../../shared/lib/guards.js";',
+      'import { RECORD_TYPES } from "./activity-presentation.js";',
+      'export function check(value: unknown): boolean { return isOneOf(value, RECORD_TYPES); }',
+    ].join('\n');
+    expect(await lintSnippet(crossFileOk, 'src/transport/web/activity/Activity.tsx')).toEqual([]);
+
+    const tempDir = mkdtempSync(path.join(os.tmpdir(), 'xr-lint-union-'));
+    try {
+      writeFileSync(path.join(tempDir, 'tsconfig.json'), JSON.stringify({
+        compilerOptions: { target: 'ES2023', module: 'NodeNext', moduleResolution: 'NodeNext', strict: true },
+        include: ['./*.ts'],
+      }));
+      writeFileSync(path.join(tempDir, 'lists.ts'), [
+        'export const PHASES = ["resolve", "discover", "capture"] as const;',
+        'export type Phase = (typeof PHASES)[number];',
+        'export const PARTIAL: readonly Phase[] = ["resolve", "discover"];',
+        'export const EXPLICIT_SUBSET = ["resolve", "discover"] as const satisfies readonly Phase[];',
+      ].join('\n'));
+      writeFileSync(path.join(tempDir, 'caller.ts'), [
+        'import { EXPLICIT_SUBSET, PARTIAL, PARTIAL as RENAMED_PARTIAL, PHASES } from "./lists.js";',
+        'function isOneOf<T extends string>(value: unknown, allowed: readonly T[]): value is T {',
+        '  return typeof value === "string" && (allowed as readonly string[]).includes(value);',
+        '}',
+        'export function check(value: unknown): boolean {',
+        '  return isOneOf(value, PARTIAL) || isOneOf(value, RENAMED_PARTIAL) || isOneOf(value, EXPLICIT_SUBSET) || isOneOf(value, PHASES);',
+        '}',
+      ].join('\n'));
+      const isolatedEslint = new ESLint({
+        cwd: tempDir,
+        overrideConfigFile: true,
+        overrideConfig: [
+          {
+            files: ['**/*.ts'],
+            languageOptions: {
+              parser: tseslint.parser,
+              parserOptions: {
+                project: './tsconfig.json',
+                tsconfigRootDir: tempDir,
+                disallowAutomaticSingleRunInference: true,
+              },
+            },
+            plugins: { 'xr-collector': { rules: { 'no-unverified-union-list': noUnverifiedUnionList } } },
+            rules: { [UNVERIFIED_UNION_LIST]: 'error' },
+          },
+        ],
+      });
+      const [callerResult] = await isolatedEslint.lintFiles([path.join(tempDir, 'caller.ts')]);
+      const callerFindings = (callerResult?.messages ?? []).map((message) => ({
+        rule: message.ruleId,
+        line: message.line,
+        message: message.message,
+      }));
+      expect(located(callerFindings)).toEqual([
+        `${UNVERIFIED_UNION_LIST}:6`,
+        `${UNVERIFIED_UNION_LIST}:6`,
+      ]);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+
+    const webBad = [
+      'type Tab = "a" | "b";',
+      'export const TABS: readonly Tab[] = ["a", "b"];',
+    ].join('\n');
+    expect(located(await lintSnippet(webBad, 'src/transport/web/App.tsx'))).toEqual([
+      `${UNVERIFIED_UNION_LIST}:2`,
+    ]);
+
+    const ok = [
+      'import { isOneOf } from "../../shared/lib/guards.js";',
+      'import { sqlOneOf } from "../../shared/lib/sqlite-rows.js";',
+      'export const PHASES = ["resolve", "discover", "capture"] as const;',
+      'export type Phase = (typeof PHASES)[number];',
+      'const PHASE_TABLE: { readonly [K in Phase]: K } = { resolve: "resolve", discover: "discover", capture: "capture" };',
+      'export const ALL_PHASES: readonly Phase[] = Object.values(PHASE_TABLE);',
+      'const ACTIVE_SET: ReadonlySet<Phase> = new Set(["resolve", "discover"]);',
+      'const ACTIVE_SUBSET = ["resolve", "discover"] as const satisfies readonly Phase[];',
+      'const FILTER_ONLY: readonly Phase[] = ["capture"];',
+      'export function check(value: unknown, phase: Phase, row: Record<string, unknown>): boolean {',
+      '  return isOneOf(value, PHASES) || isOneOf(value, ALL_PHASES) || isOneOf(value, ACTIVE_SUBSET) || sqlOneOf(row, "phase", ALL_PHASES) === phase || ACTIVE_SET.has(phase) || FILTER_ONLY.includes(phase);',
+      '}',
+    ].join('\n');
+    expect(await lintSnippet(ok, 'src/domain/jobs/job-runner.ts')).toEqual([]);
   });
 });

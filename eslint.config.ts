@@ -10,6 +10,7 @@ import { noErrnoAssertion } from './tooling/eslint/no-errno-assertion.js';
 import { noRawObjectGuard } from './tooling/eslint/no-raw-object-guard.js';
 import { noElapsedTimeAssertions, noStringTimers, noTestTicks } from './tooling/eslint/no-test-time-bets.js';
 import { noTimers } from './tooling/eslint/no-timers.js';
+import { noUnverifiedUnionList } from './tooling/eslint/no-unverified-union-list.js';
 
 const REPO_ROOT = path.dirname(fileURLToPath(import.meta.url));
 const NODE_TYPE_AWARE_FILES = [
@@ -29,6 +30,7 @@ const TYPE_AWARE_RULES = {
   '@typescript-eslint/no-unsafe-type-assertion': 'error',
   '@typescript-eslint/no-unnecessary-type-assertion': 'error',
   '@typescript-eslint/no-non-null-assertion': 'error',
+  'xr-collector/no-unverified-union-list': 'error',
 } as const;
 const ANY_MESSAGE =
   '`any` turns type checking off. Use `unknown` and narrow it with a type guard, or write the actual type. See docs/code-guidelines.md, section 型別.';
@@ -70,6 +72,7 @@ export default [
           'no-string-timers': noStringTimers,
           'no-test-ticks': noTestTicks,
           'no-elapsed-time-assertions': noElapsedTimeAssertions,
+          'no-unverified-union-list': noUnverifiedUnionList,
         },
       },
     },

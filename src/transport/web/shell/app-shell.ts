@@ -6,9 +6,8 @@ import type { BuiltinIconName } from './icons.js';
 
 export type Theme = 'dark' | 'light';
 export const defaultThemePreference: ThemePreference = 'system';
-export type ShellPage = 'sources' | 'documents' | 'jobs' | 'settings' | 'activity' | 'trash';
-
-const SHELL_PAGES: readonly ShellPage[] = ['sources', 'documents', 'jobs', 'settings', 'activity', 'trash'];
+const SHELL_PAGES = ['sources', 'documents', 'jobs', 'settings', 'activity', 'trash'] as const;
+export type ShellPage = (typeof SHELL_PAGES)[number];
 
 const pagePaths: Record<ShellPage, string> = {
   sources: '/', documents: '/documents', jobs: '/jobs', settings: '/settings', activity: '/activity', trash: '/trash',

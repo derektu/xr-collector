@@ -1,4 +1,5 @@
 import type { JobState } from '../jobs/job-types.js';
+import { isOneOf } from '../lib/guards.js';
 
 export type Change =
   | { kind: 'job'; id: string; parentId: string | null; state: JobState }
@@ -14,9 +15,27 @@ export type Change =
   | { kind: 'activity' };
 
 export type ChangeKind = Change['kind'];
-export const CHANGE_KINDS: readonly ChangeKind[] = [
-  'job', 'document', 'subscription', 'schedule', 'connectivity', 'pacing', 'search', 'vault', 'update', 'notifications', 'activity',
-];
+
+const CHANGE_KIND_TABLE: { readonly [K in ChangeKind]: K } = {
+  job: 'job',
+  document: 'document',
+  subscription: 'subscription',
+  schedule: 'schedule',
+  connectivity: 'connectivity',
+  pacing: 'pacing',
+  search: 'search',
+  vault: 'vault',
+  update: 'update',
+  notifications: 'notifications',
+  activity: 'activity',
+};
+
+export const CHANGE_KINDS: readonly ChangeKind[] = Object.values(CHANGE_KIND_TABLE);
+
+/** Whether `value` is a recognized change-stream kind. */
+export function isChangeKind(value: unknown): value is ChangeKind {
+  return isOneOf(value, CHANGE_KINDS);
+}
 
 /** Records a change that readers can already see. */
 export type NoteChange = (change: Change) => void;

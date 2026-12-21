@@ -1,0 +1,25 @@
+import type { JobRole } from './job-types.js';
+
+/** Every valid trigger that starts a subscription check job. */
+export const CHECK_JOB_TRIGGERS = ['subscribe', 'resume', 'scheduled', 'manual'] as const;
+
+/** Every valid job lifecycle state. */
+export const JOB_STATES = ['queued', 'running', 'completed', 'failed', 'interrupted'] as const;
+
+/** Every valid job execution phase. */
+export const JOB_PHASES = ['resolve', 'discover', 'capture', 'save', 'index'] as const;
+
+/** Maps each job phase to the role whose own work runs in that phase. */
+export const JOB_PHASE_ROLES: Readonly<Record<(typeof JOB_PHASES)[number], JobRole>> = {
+  resolve: 'add',
+  discover: 'check',
+  capture: 'item',
+  save: 'item',
+  index: 'item',
+};
+
+/** Every valid reason an item or check is skipped. */
+export const SKIP_REASONS = ['out_of_range', 'subscription_paused', 'subscription_removed', 'deleted'] as const;
+
+/** Every valid stop cause recorded when a job is interrupted. */
+export const JOB_STOP_KINDS = ['shutdown', 'crash', 'vault_switch'] as const;

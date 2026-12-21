@@ -1,4 +1,4 @@
-import type { EventType } from '../../../shared/activity/event-catalog.js';
+import { EVENT_SEVERITIES, type EventType } from '../../../shared/activity/event-catalog.js';
 import { localClock, localMonthDay, pad2 } from '../../../shared/lib/date-format.js';
 import type { SourceDeclarations } from '../../../shared/sources/source-registry.js';
 import type { ActivityQuery, ActivitySummaryEntry, EventSeverity, JobEvent } from '../../../shared/activity/activity-types.js';
@@ -7,14 +7,16 @@ import { jobKind, jobKindLabel, jobTitle } from '../jobs/job-presentation.js';
 import { isOneOf } from '../../../shared/lib/guards.js';
 import { itemCount, itemNoun } from '../sources/subscription-presentation.js';
 
-export type ActivityRecordType = 'all' | 'documents';
-export type ActivityMinLevel = 'debug' | 'info' | 'warning' | 'error';
-export type ActivityRange = 'today' | '7d' | '30d';
+export const RECORD_TYPES = ['all', 'documents'] as const;
+export const RANGES = ['today', '7d', '30d'] as const;
+
+export type ActivityRecordType = (typeof RECORD_TYPES)[number];
+export type ActivityRange = (typeof RANGES)[number];
 
 export interface ActivityViewState {
   mode: 'summary' | 'raw';
   recordType: ActivityRecordType;
-  minLevel: ActivityMinLevel;
+  minLevel: EventSeverity;
   subscriptionId: string | null;
   range: ActivityRange;
   jobId: string | null;
@@ -22,20 +24,18 @@ export interface ActivityViewState {
   returnTo: string | null;
 }
 
-export const RECORD_TYPES: readonly ActivityRecordType[] = ['all', 'documents'];
-export const MIN_LEVELS: readonly ActivityMinLevel[] = ['debug', 'info', 'warning', 'error'];
-export const RANGES: readonly ActivityRange[] = ['today', '7d', '30d'];
+const RECORD_TYPE_LABELS: Record<ActivityRecordType, string> = { all: '全部', documents: '新增文件' };
+const MIN_LEVEL_LABELS: Record<EventSeverity, string> = {
+  debug: 'DEBUG 以上', info: 'INFO 以上', warning: 'WARN 以上', error: 'ERROR',
+};
+const RANGE_LABELS: Record<ActivityRange, string> = { today: '今天', '7d': '最近 7 天', '30d': '30 天內' };
 
-export const RECORD_TYPE_OPTIONS: Array<{ value: ActivityRecordType; label: string }> = [
-  { value: 'all', label: '全部' }, { value: 'documents', label: '新增文件' },
-];
-export const MIN_LEVEL_OPTIONS: Array<{ value: ActivityMinLevel; label: string }> = [
-  { value: 'debug', label: 'DEBUG 以上' }, { value: 'info', label: 'INFO 以上' },
-  { value: 'warning', label: 'WARN 以上' }, { value: 'error', label: 'ERROR' },
-];
-export const RANGE_OPTIONS: Array<{ value: ActivityRange; label: string }> = [
-  { value: 'today', label: '今天' }, { value: '7d', label: '最近 7 天' }, { value: '30d', label: '30 天內' },
-];
+export const RECORD_TYPE_OPTIONS: Array<{ value: ActivityRecordType; label: string }> =
+  RECORD_TYPES.map((value) => ({ value, label: RECORD_TYPE_LABELS[value] }));
+export const MIN_LEVEL_OPTIONS: Array<{ value: EventSeverity; label: string }> =
+  EVENT_SEVERITIES.map((value) => ({ value, label: MIN_LEVEL_LABELS[value] }));
+export const RANGE_OPTIONS: Array<{ value: ActivityRange; label: string }> =
+  RANGES.map((value) => ({ value, label: RANGE_LABELS[value] }));
 
 export function parseActivityState(search: string): ActivityViewState {
   const parameters = new URLSearchParams(search);
@@ -45,7 +45,7 @@ export function parseActivityState(search: string): ActivityViewState {
   return {
     mode: parameters.get('mode') === 'raw' ? 'raw' : 'summary',
     recordType: isOneOf(recordType, RECORD_TYPES) ? recordType : 'all',
-    minLevel: isOneOf(minLevel, MIN_LEVELS) ? minLevel : 'info',
+    minLevel: isOneOf(minLevel, EVENT_SEVERITIES) ? minLevel : 'info',
     subscriptionId: parameters.get('source') || null,
     range: isOneOf(range, RANGES) ? range : '30d',
     jobId: parameters.get('job') || null,
@@ -74,15 +74,8 @@ export function localDayStart(now: Date, daysBack = 0): Date {
 
 const DOCUMENT_EVENTS: readonly EventType[] = ['document.saved'];
 
-const SEVERITY_AT_LEAST: Record<ActivityMinLevel, readonly EventSeverity[]> = {
-  debug: ['debug', 'info', 'warning', 'error'],
-  info: ['info', 'warning', 'error'],
-  warning: ['warning', 'error'],
-  error: ['error'],
-};
-
-export function severityAtLeast(minLevel: ActivityMinLevel): readonly EventSeverity[] {
-  return SEVERITY_AT_LEAST[minLevel];
+export function severityAtLeast(minLevel: EventSeverity): readonly EventSeverity[] {
+  return EVENT_SEVERITIES.slice(EVENT_SEVERITIES.indexOf(minLevel));
 }
 
 export function activityQuery(state: ActivityViewState, now: Date): ActivityQuery {
@@ -98,11 +91,15 @@ export function activityQuery(state: ActivityViewState, now: Date): ActivityQuer
 
 export type EventLevel = 'DEBUG' | 'INFO' | 'WARN' | 'ERROR';
 
+const EVENT_LEVELS: Record<EventSeverity, EventLevel> = {
+  debug: 'DEBUG',
+  info: 'INFO',
+  warning: 'WARN',
+  error: 'ERROR',
+};
+
 export function eventLevel(event: Pick<JobEvent, 'severity'>): EventLevel {
-  if (event.severity === 'error') return 'ERROR';
-  if (event.severity === 'warning') return 'WARN';
-  if (event.severity === 'debug') return 'DEBUG';
-  return 'INFO';
+  return EVENT_LEVELS[event.severity];
 }
 
 export type EventLine =

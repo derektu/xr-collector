@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { API_ROUTES } from '../../../shared/api/api-routes.js';
 import { isApiRequest, serve } from '../api-route.js';
 import type { ChangeFeed } from '../../../app/runtime/index.js';
-import { CHANGE_KINDS, parseCursor, type ChangeBatch, type ChangeKind } from '../../../shared/api/changes.js';
+import { CHANGE_KINDS, isChangeKind, parseCursor, type ChangeBatch } from '../../../shared/api/changes.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
 import { maskSecretsJson } from '../../../shared/lib/redact.js';
 import { backgroundTimers, systemTimers, type Timers } from '../../../shared/lib/time.js';
@@ -119,8 +119,4 @@ function list(value: unknown): string[] | null {
   if (value === undefined) return null;
   const items = (Array.isArray(value) ? value : [value]).flatMap((item) => String(item).split(',')).map((item) => item.trim()).filter(Boolean);
   return items.length > 0 ? items : null;
-}
-
-function isChangeKind(value: string): value is ChangeKind {
-  return CHANGE_KINDS.some((kind) => kind === value);
 }

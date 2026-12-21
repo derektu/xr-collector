@@ -1,7 +1,8 @@
 import type { DesktopPlatform } from './device-types.js';
+import type { THEME_PREFERENCES } from './theme-preference.js';
 
 /** User-selected appearance theme persisted by the desktop shell or browser storage. */
-export type ThemePreference = 'system' | 'dark' | 'light';
+export type ThemePreference = (typeof THEME_PREFERENCES)[number];
 
 /** File path chosen in the native export save dialog and whether overwrite was already confirmed there. */
 export interface ExportFileChoice {
