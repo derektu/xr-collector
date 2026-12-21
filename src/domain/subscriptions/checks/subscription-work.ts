@@ -1,12 +1,12 @@
-import type { DocumentStatus } from '../../shared/documents/document-types.js';
-import { INTERRUPTED_REPEATEDLY, isRole, jobView, roleOf, roleView, subscriptionOf } from '../../shared/jobs/job-role.js';
-import type { CollectionJob, JobError, JobSubmission, JobView, SkipReason, WorkStatus } from '../../shared/jobs/job-types.js';
-import { workStatus } from '../../shared/jobs/work-status.js';
-import { CollectorError } from '../../shared/lib/collector-error.js';
-import type { FailureClass, ItemDeclaration, ListedItem, SubscriptionTarget } from '../../shared/sources/source-contract.js';
-import type { SourceDeclarations } from '../../shared/sources/source-registry.js';
-import type { SubscriptionRecord } from '../../shared/subscriptions/subscription-types.js';
-import type { JobEventEntry, JobSettlement } from '../jobs/index.js';
+import type { DocumentStatus } from '../../../shared/documents/document-types.js';
+import { INTERRUPTED_REPEATEDLY, isRole, jobView, roleOf, roleView, subscriptionOf } from '../../../shared/jobs/job-role.js';
+import type { CollectionJob, JobError, JobSubmission, JobView, SkipReason, WorkStatus } from '../../../shared/jobs/job-types.js';
+import { workStatus } from '../../../shared/jobs/work-status.js';
+import { CollectorError } from '../../../shared/lib/collector-error.js';
+import type { FailureClass, ItemDeclaration, ListedItem, SubscriptionTarget } from '../../../shared/sources/source-contract.js';
+import type { SourceDeclarations } from '../../../shared/sources/source-registry.js';
+import type { SubscriptionRecord } from '../../../shared/subscriptions/subscription-types.js';
+import type { JobEventEntry, JobSettlement } from '../../jobs/index.js';
 
 const STOP_REASONS: ReadonlySet<SkipReason> = new Set(['subscription_paused', 'subscription_removed']);
 const NOT_SOURCE_FAILURES: ReadonlySet<string> = new Set([INTERRUPTED_REPEATEDLY, 'jobs_write_failed']);

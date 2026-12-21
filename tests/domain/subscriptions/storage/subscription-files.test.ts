@@ -3,11 +3,11 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { JsonScheduleStore } from '../../../src/domain/subscriptions/schedule-store.js';
-import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
-import { channel, settings } from '../../support/exchange-fixtures.js';
-import { VaultFileWriter } from '../../../src/domain/vault/vault-files.js';
-import { PRODUCT_SOURCES } from '../../support/product-sources.js';
+import { JsonScheduleStore } from '../../../../src/domain/subscriptions/storage/schedule-store.js';
+import { JsonSubscriptionStore } from '../../../../src/domain/subscriptions/storage/subscription-store.js';
+import { channel, settings } from '../../../support/exchange-fixtures.js';
+import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
+import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
 
 const roots: string[] = [];
 

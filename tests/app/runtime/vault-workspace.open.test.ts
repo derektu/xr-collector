@@ -12,7 +12,7 @@ import { createVaultDirectory, inspectVaultDirectory, readVaultId, VAULT_MARKER 
 import { VaultSelection } from '../../../src/domain/vault/vault-selection.js';
 import { VaultWorkspace, type WorkspaceOptions } from '../../../src/app/runtime/vault-workspace.js';
 import { JobStore } from '../../../src/domain/jobs/job-store.js';
-import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
+import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/storage/subscription-store.js';
 import type { CapturedTranscript } from '../../../src/domain/sources/youtube/adapter.js';
 import { workspaceWithYouTube, type YouTubeTestSources } from '../../support/youtube-sources.js';
 import { transcriptDocument } from '../../../src/domain/sources/youtube/server.js';

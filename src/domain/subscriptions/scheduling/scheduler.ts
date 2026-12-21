@@ -1,11 +1,11 @@
-import type { StartRunRequest } from './subscription-service.js';
-import type { VaultEventRecorder } from '../../shared/activity/activity-types.js';
-import { PAUSE_MESSAGES, type CollectionPause } from '../../shared/jobs/collection-pause.js';
-import { CollectorError } from '../../shared/lib/collector-error.js';
-import { systemTimers } from '../../shared/lib/time.js';
-import type { LogWriter } from '../../shared/log/log-types.js';
-import type { CollectionSchedule, ScheduledCheck, SubscriptionRecord } from '../../shared/subscriptions/subscription-types.js';
-import type { JobSubmission } from '../../shared/jobs/job-types.js';
+import type { StartRunRequest } from '../subscription-service.js';
+import type { VaultEventRecorder } from '../../../shared/activity/activity-types.js';
+import { PAUSE_MESSAGES, type CollectionPause } from '../../../shared/jobs/collection-pause.js';
+import { CollectorError } from '../../../shared/lib/collector-error.js';
+import { systemTimers } from '../../../shared/lib/time.js';
+import type { LogWriter } from '../../../shared/log/log-types.js';
+import type { CollectionSchedule, ScheduledCheck, SubscriptionRecord } from '../../../shared/subscriptions/subscription-types.js';
+import type { JobSubmission } from '../../../shared/jobs/job-types.js';
 
 export interface StoredSchedule {
   enabled: boolean;

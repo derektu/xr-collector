@@ -16,7 +16,7 @@ import {
 import { rssDefinition } from '../../../src/domain/sources/rss/server.js';
 import { YOUTUBE_PACING } from '../../../src/domain/sources/youtube/server.js';
 import { SubscriptionService } from '../../../src/domain/subscriptions/subscription-service.js';
-import type { SubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
+import type { SubscriptionStore } from '../../../src/domain/subscriptions/storage/subscription-store.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';
 import { timersAfter } from '../../support/timers.js';
 import { recordingLog } from '../../support/log.js';

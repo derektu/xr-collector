@@ -1,4 +1,4 @@
-import type { CheckActivity, SubscriptionWork } from './subscription-work.js';
+import type { CheckActivity, SubscriptionWork } from './checks/subscription-work.js';
 import type { PublisherDocuments } from '../../shared/documents/document-vault.js';
 import type { Subscription, SubscriptionBase, SubscriptionCheckStatus, SubscriptionRecord } from '../../shared/subscriptions/subscription-types.js';
 

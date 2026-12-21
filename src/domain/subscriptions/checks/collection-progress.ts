@@ -1,11 +1,11 @@
 import type { CheckEnd, CheckReport } from './subscription-work.js';
-import type { FailureClass } from '../../shared/sources/source-contract.js';
-import type { JobError } from '../../shared/jobs/job-types.js';
-import { AUTO_PAUSE_AFTER_MS, AUTO_PAUSE_FAILURES, MAX_CHECK_ATTEMPTS } from '../../shared/subscriptions/subscription-limits.js';
+import type { FailureClass } from '../../../shared/sources/source-contract.js';
+import type { JobError } from '../../../shared/jobs/job-types.js';
+import { AUTO_PAUSE_AFTER_MS, AUTO_PAUSE_FAILURES, MAX_CHECK_ATTEMPTS } from '../../../shared/subscriptions/subscription-limits.js';
 import type {
   CheckFailures, ItemFailureEntry, OutOfRangeEntry, SubscriptionRecord,
-} from '../../shared/subscriptions/subscription-types.js';
-import type { SubscriptionPatch } from './subscription-store.js';
+} from '../../../shared/subscriptions/subscription-types.js';
+import type { SubscriptionPatch } from '../storage/subscription-store.js';
 
 export interface CheckEndProgress {
   patch: SubscriptionPatch | null;

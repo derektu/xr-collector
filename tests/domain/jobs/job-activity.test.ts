@@ -5,7 +5,7 @@ import {
   attemptsExhaustedError, deferredEvent, resumedEvent, retryRequestedEvent, retryScheduledEvent, settledEvent,
   startedEvent, type SettledJob, type SourceWords,
 } from '../../../src/domain/jobs/job-activity.js';
-import { discoveredEvent } from '../../../src/domain/subscriptions/subscription-work.js';
+import { discoveredEvent } from '../../../src/domain/subscriptions/checks/subscription-work.js';
 import type { EventSeverity } from '../../../src/shared/activity/activity-types.js';
 import type { CompletedJobResult, JobError, JobProgress, JobRole, SkippedJobResult } from '../../../src/shared/jobs/job-types.js';
 

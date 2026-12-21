@@ -6,8 +6,8 @@ import type { SourcePlugin, SubscriptionTarget } from '../../src/shared/sources/
 import { subscribes, type SourceRegistry } from '../../src/shared/sources/source-registry.js';
 import type { CheckFailures, SubscriptionRecord, SubscriptionSettings } from '../../src/shared/subscriptions/subscription-types.js';
 import type { JobManager } from '../../src/domain/jobs/job-manager.js';
-import { SubscriptionJobCoordinator } from '../../src/domain/subscriptions/subscription-job-coordinator.js';
-import { applySubscriptionPatch, type SubscriptionPatch, type SubscriptionStore } from '../../src/domain/subscriptions/subscription-store.js';
+import { SubscriptionJobCoordinator } from '../../src/domain/subscriptions/checks/subscription-job-coordinator.js';
+import { applySubscriptionPatch, type SubscriptionPatch, type SubscriptionStore } from '../../src/domain/subscriptions/storage/subscription-store.js';
 import { recordingLog } from './log.js';
 import { PRODUCT_SOURCES } from './product-sources.js';
 

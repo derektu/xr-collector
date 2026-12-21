@@ -4,8 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { productFiles } from '../support/source-imports.js';
 
 const VAULT_FILE_STORES = [
-  'src/domain/subscriptions/subscription-store.ts',
-  'src/domain/subscriptions/schedule-store.ts',
+  'src/domain/subscriptions/storage/subscription-store.ts',
+  'src/domain/subscriptions/storage/schedule-store.ts',
   'src/domain/vault/documents/markdown-vault.ts',
   'src/domain/vault/documents/document-file.ts',
   'src/domain/vault/documents/document-trash.ts',

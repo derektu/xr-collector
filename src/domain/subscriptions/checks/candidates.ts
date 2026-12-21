@@ -1,6 +1,6 @@
-import { publishedSince } from '../../shared/documents/published.js';
-import type { CheckRange, ListedItem, SubscriptionTarget } from '../../shared/sources/source-contract.js';
-import type { DocumentStatus } from '../../shared/documents/document-types.js';
+import { publishedSince } from '../../../shared/documents/published.js';
+import type { CheckRange, ListedItem, SubscriptionTarget } from '../../../shared/sources/source-contract.js';
+import type { DocumentStatus } from '../../../shared/documents/document-types.js';
 import type { CandidateSelection, CheckPlan } from './subscription-work.js';
 
 export function checkPlan(

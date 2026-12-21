@@ -1,8 +1,8 @@
-import type { CollectionJob, CheckJobTrigger, JobSubmission, JobView, SkipReason } from '../../shared/jobs/job-types.js';
-import type { SubscriptionTarget } from '../../shared/sources/source-contract.js';
-import type { SubscriptionRecord, SubscriptionSettings } from '../../shared/subscriptions/subscription-types.js';
-import type { EnqueueJobRequest, JobExecutor, JobSettlingListener } from '../jobs/index.js';
-import type { DispatchTrigger } from './check-times.js';
+import type { CollectionJob, CheckJobTrigger, JobSubmission, JobView, SkipReason } from '../../../shared/jobs/job-types.js';
+import type { SubscriptionTarget } from '../../../shared/sources/source-contract.js';
+import type { SubscriptionRecord, SubscriptionSettings } from '../../../shared/subscriptions/subscription-types.js';
+import type { EnqueueJobRequest, JobExecutor, JobSettlingListener } from '../../jobs/index.js';
+import type { DispatchTrigger } from '../scheduling/check-times.js';
 import type { SubscriptionWorkReport } from './subscription-work.js';
 
 export interface SubscriptionJobHost {

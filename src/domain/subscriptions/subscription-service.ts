@@ -21,12 +21,12 @@ import type {
   SubscriptionRecord,
   SubscriptionSettings,
 } from '../../shared/subscriptions/subscription-types.js';
-import { checkAfter, nextCheckAfterIntervalChange, plannedCheck, type DispatchTrigger } from './check-times.js';
-import type { SubscriptionRemoval } from './subscription-files.js';
-import type { SubscriptionCoordinator } from './subscription-jobs.js';
+import { checkAfter, nextCheckAfterIntervalChange, plannedCheck, type DispatchTrigger } from './scheduling/check-times.js';
+import type { SubscriptionRemoval } from './storage/subscription-files.js';
+import type { SubscriptionCoordinator } from './checks/subscription-jobs.js';
 import { subscriptionBase, subscriptionList } from './subscription-list.js';
-import type { SubscriptionPatch, SubscriptionStore } from './subscription-store.js';
-import { requireCheckable, subscriptionNotFound, subscriptionSubject } from './subscription-work.js';
+import type { SubscriptionPatch, SubscriptionStore } from './storage/subscription-store.js';
+import { requireCheckable, subscriptionNotFound, subscriptionSubject } from './checks/subscription-work.js';
 
 export const PREVIEW_TIMEOUT_MS = 60_000;
 

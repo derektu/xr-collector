@@ -1,10 +1,10 @@
 import path from 'node:path';
-import type { NoteChange } from '../../shared/api/changes.js';
-import { readJsonFile } from '../../shared/lib/json-file.js';
-import { isRecord } from '../../shared/lib/records.js';
-import { SerialQueue } from '../../shared/lib/serial.js';
-import type { VaultFiles } from '../../shared/vault/vault-files.js';
-import type { ScheduleStore, StoredSchedule } from './scheduler.js';
+import type { NoteChange } from '../../../shared/api/changes.js';
+import { readJsonFile } from '../../../shared/lib/json-file.js';
+import { isRecord } from '../../../shared/lib/records.js';
+import { SerialQueue } from '../../../shared/lib/serial.js';
+import type { VaultFiles } from '../../../shared/vault/vault-files.js';
+import type { ScheduleStore, StoredSchedule } from '../scheduling/scheduler.js';
 import { scheduleEnabledFromJson, type ScheduleFile } from './subscription-files.js';
 
 export class JsonScheduleStore implements ScheduleStore {

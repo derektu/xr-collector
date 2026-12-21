@@ -1,8 +1,8 @@
-import type { VaultEventRecorder } from '../../shared/activity/activity-types.js';
-import { isRole, roleOf, subscriptionOf, workKey } from '../../shared/jobs/job-role.js';
-import type { CheckJobTrigger, CollectionJob, JobError, JobSubmission, JobView, SkipReason } from '../../shared/jobs/job-types.js';
-import { CollectorError } from '../../shared/lib/collector-error.js';
-import type { LogWriter } from '../../shared/log/log-types.js';
+import type { VaultEventRecorder } from '../../../shared/activity/activity-types.js';
+import { isRole, roleOf, subscriptionOf, workKey } from '../../../shared/jobs/job-role.js';
+import type { CheckJobTrigger, CollectionJob, JobError, JobSubmission, JobView, SkipReason } from '../../../shared/jobs/job-types.js';
+import { CollectorError } from '../../../shared/lib/collector-error.js';
+import type { LogWriter } from '../../../shared/log/log-types.js';
 import type {
   FailureClass,
   ItemDeclaration,
@@ -11,18 +11,18 @@ import type {
   SubscriptionDefinition,
   SubscriptionTarget,
   UrlCollectionDefinition,
-} from '../../shared/sources/source-contract.js';
-import type { SourceRegistry } from '../../shared/sources/source-registry.js';
-import { MAX_CHECK_ATTEMPTS } from '../../shared/subscriptions/subscription-limits.js';
+} from '../../../shared/sources/source-contract.js';
+import type { SourceRegistry } from '../../../shared/sources/source-registry.js';
+import { MAX_CHECK_ATTEMPTS } from '../../../shared/subscriptions/subscription-limits.js';
 import type {
   CheckFailures,
   ItemFailureEntry,
   SubscriptionRecord,
   SubscriptionSettings,
-} from '../../shared/subscriptions/subscription-types.js';
-import type { JobEventEntry, JobExecutor, JobSettlement, JobSettlingContext } from '../jobs/index.js';
+} from '../../../shared/subscriptions/subscription-types.js';
+import type { JobEventEntry, JobExecutor, JobSettlement, JobSettlingContext } from '../../jobs/index.js';
 import { checkPlan } from './candidates.js';
-import { checkAfter, nextCheckAfterDispatch, type DispatchTrigger } from './check-times.js';
+import { checkAfter, nextCheckAfterDispatch, type DispatchTrigger } from '../scheduling/check-times.js';
 import {
   excludedItems,
   progressAfterCheck,
@@ -33,7 +33,7 @@ import {
   type FailedItem,
 } from './collection-progress.js';
 import type { SubscriptionCoordinator, SubscriptionJobHost } from './subscription-jobs.js';
-import type { SubscriptionPatch, SubscriptionStore } from './subscription-store.js';
+import type { SubscriptionPatch, SubscriptionStore } from '../storage/subscription-store.js';
 import {
   checkEndFromSettlement,
   checkJobsBySubscription,
