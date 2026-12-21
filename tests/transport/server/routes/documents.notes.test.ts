@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { NewJobEvent } from '../../../../src/shared/activity/activity-types.js';
 import type { SavedDocument } from '../../../../src/shared/documents/document-types.js';
 import { DocumentService } from '../../../../src/domain/vault/documents/document-service.js';
-import { createHttpApp } from '../../../../src/transport/server/app.js';
+import { createTestHttpApp } from '../../../support/api-routes.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
 import { fakeSearch } from '../../../support/exchange-fixtures.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
@@ -30,7 +30,7 @@ async function setup() {
   const search = fakeSearch(root);
   const events: Array<Omit<NewJobEvent, 'vaultPath' | 'jobId'>> = [];
   const documents = new DocumentService(vault, search, { log: recordingLog(), recordEvent: (entry) => events.push(entry) });
-  const http = await createHttpApp({ sources: PRODUCT_SOURCES, documents, search, agentAuthorize: acceptsBearer(TOKEN) });
+  const http = await createTestHttpApp({ sources: PRODUCT_SOURCES, vault: { documents, search }, listener: { agentAuthorize: acceptsBearer(TOKEN) } });
   cleanup.push(() => http.close());
   const noteFiles = async () => {
     try { return await readdir(path.join(root, 'documents', 'note')); } catch { return []; }

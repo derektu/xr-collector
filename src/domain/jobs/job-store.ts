@@ -2,14 +2,15 @@ import { readFile, rename } from 'node:fs/promises';
 import path from 'node:path';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import { errorCode } from '../../shared/lib/errors.js';
+import { isOneOf } from '../../shared/lib/guards.js';
 import { writeTextFile } from '../../shared/lib/json-file.js';
 import { isRecord } from '../../shared/lib/records.js';
 import { inOwnStep, jobEventSubject } from '../../shared/jobs/job-role.js';
 import type { SourceDeclarations } from '../../shared/sources/source-registry.js';
 import type { NoteChange } from '../../shared/api/changes.js';
 import type {
-  ChannelJobScope,
-  ChannelJobTrigger,
+  CheckJobScope,
+  CheckJobTrigger,
   CollectionJob,
   JobCheckpoint,
   JobError,
@@ -205,11 +206,11 @@ function belongsTo(job: CollectionJob, vaultPath: string, vaultId: string): bool
 const JOB_STATES: readonly JobState[] = ['queued', 'running', 'completed', 'failed', 'interrupted'];
 const JOB_PHASES: readonly JobPhase[] = ['resolve', 'discover', 'capture', 'save', 'index'];
 const SKIP_REASONS: readonly SkipReason[] = ['out_of_range', 'subscription_paused', 'subscription_removed', 'deleted'];
-const TRIGGERS: readonly ChannelJobTrigger[] = ['subscribe', 'resume', 'scheduled', 'manual'];
+const TRIGGERS: readonly CheckJobTrigger[] = ['subscribe', 'resume', 'scheduled', 'manual'];
 const STOP_KINDS: readonly JobStopKind[] = ['shutdown', 'crash', 'vault_switch'];
 
 function oneOf<T extends string>(value: unknown, allowed: readonly T[]): T | null {
-  return typeof value === 'string' ? allowed.find((candidate) => candidate === value) ?? null : null;
+  return isOneOf(value, allowed) ? value : null;
 }
 
 function isNonNegativeInt(value: unknown): value is number {
@@ -270,7 +271,7 @@ function parseJobProgress(value: unknown): JobProgress | null {
   return { total, done, created, existing, failed, skipped };
 }
 
-function parseChannelJobScope(value: unknown): ChannelJobScope | null {
+function parseCheckJobScope(value: unknown): CheckJobScope | null {
   if (!isRecord(value)) return null;
   const trigger = oneOf(value.trigger, TRIGGERS);
   return trigger ? { trigger } : null;
@@ -341,32 +342,37 @@ function parseJobItems(value: unknown): JobItem[] | null {
 
 function parseJobResult(value: unknown): JobResult | null {
   if (!isRecord(value)) return null;
-  const { outcome } = value;
-  if (outcome === 'failed') return { outcome: 'failed' };
-  if (outcome === 'skipped') {
-    const skipReason = oneOf(value.skipReason, SKIP_REASONS);
-    return skipReason ? { outcome: 'skipped', skipReason } : null;
-  }
-  if ('documentId' in value) {
-    if ((outcome !== 'created' && outcome !== 'existing') || typeof value.documentId !== 'string') return null;
-    if (value.indexed === true) return { outcome, documentId: value.documentId, indexed: true };
-    if (value.indexed === false && typeof value.indexMessage === 'string') {
-      return { outcome, documentId: value.documentId, indexed: false, indexMessage: value.indexMessage };
+  const { kind, outcome } = value;
+  switch (kind) {
+    case 'failed':
+      return outcome === 'failed' ? { kind: 'failed', outcome: 'failed' } : null;
+    case 'skipped': {
+      if (outcome !== 'skipped') return null;
+      const skipReason = oneOf(value.skipReason, SKIP_REASONS);
+      return skipReason ? { kind: 'skipped', outcome: 'skipped', skipReason } : null;
     }
-    return null;
-  }
-  if ('subscriptionId' in value) {
-    if (typeof value.subscriptionId !== 'string') return null;
-    if (outcome === 'created' && typeof value.followUpJobId === 'string') {
-      return { outcome: 'created', subscriptionId: value.subscriptionId, followUpJobId: value.followUpJobId };
+    case 'item': {
+      if ((outcome !== 'created' && outcome !== 'existing') || typeof value.documentId !== 'string') return null;
+      if (value.indexed === true) return { kind: 'item', outcome, documentId: value.documentId, indexed: true };
+      if (value.indexed === false && typeof value.indexMessage === 'string') {
+        return { kind: 'item', outcome, documentId: value.documentId, indexed: false, indexMessage: value.indexMessage };
+      }
+      return null;
     }
-    if (outcome === 'existing') return { outcome: 'existing', subscriptionId: value.subscriptionId };
-    return null;
+    case 'add': {
+      if (typeof value.subscriptionId !== 'string') return null;
+      if (outcome === 'created' && typeof value.followUpJobId === 'string') {
+        return { kind: 'add', outcome: 'created', subscriptionId: value.subscriptionId, followUpJobId: value.followUpJobId };
+      }
+      if (outcome === 'existing') return { kind: 'add', outcome: 'existing', subscriptionId: value.subscriptionId };
+      return null;
+    }
+    case 'check':
+      return outcome === 'created' || outcome === 'existing' || outcome === 'partial' || outcome === 'empty'
+        ? { kind: 'check', outcome } : null;
+    default:
+      return null;
   }
-  if (outcome === 'created' || outcome === 'existing' || outcome === 'partial' || outcome === 'empty') {
-    return { outcome };
-  }
-  return null;
 }
 
 function parseJobSource(value: unknown): CollectionJob['source'] | null {
@@ -402,7 +408,7 @@ function parseStoredJob(value: unknown): CollectionJob | null {
   const startedAt = parseNullableString(value.startedAt);
   const finishedAt = parseNullableString(value.finishedAt);
   const progress = parseNullable(value.progress, parseJobProgress);
-  const scope = parseNullable(value.scope, parseChannelJobScope);
+  const scope = parseNullable(value.scope, parseCheckJobScope);
   const publishedNotBefore = parseNullableString(value.publishedNotBefore);
   const documentStatus = parseNullableDocumentStatus(value.documentStatus);
   const items = parseNullable(value.items, parseJobItems);

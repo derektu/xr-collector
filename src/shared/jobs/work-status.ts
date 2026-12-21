@@ -1,5 +1,6 @@
+import { assertNever } from '../lib/guards.js';
 import type { SourceDeclarations } from '../sources/source-registry.js';
-import { assertNever, roleView } from './job-role.js';
+import { roleView } from './job-role.js';
 import type { JobView, WorkStatus } from './job-types.js';
 
 export function workStatus(sources: SourceDeclarations, job: JobView): WorkStatus {

@@ -1,7 +1,23 @@
-// The API routes an HTTP app registers, and an app that registers all of them.
+// The API routes an HTTP app registers, and test helpers that assemble a valid HTTP app with defaults.
 import type { FastifyInstance } from 'fastify';
 import { ChangeFeed } from '../../src/app/runtime/change-feed.js';
-import { createHttpApp, type HttpAppOptions } from '../../src/transport/server/app.js';
+import type { JobRecords } from '../../src/app/runtime/job-records.js';
+import { UnavailableTranscriptSearch } from '../../src/domain/search/managed-transcript-search.js';
+import type { ActivityAccess, ActivityLogHealth } from '../../src/shared/activity/activity-types.js';
+import type { SourceRegistry } from '../../src/shared/sources/source-registry.js';
+import {
+  createHttpApp,
+  type AgentListenerOptions,
+  type HttpAppOptions,
+  type HttpDeviceServices,
+  type HttpDeviceServicesBase,
+  type HttpListenerOptions,
+  type HttpVaultServices,
+  type ServerListenerOptions,
+} from '../../src/transport/server/app.js';
+import type { AgentServerOptions } from '../../src/transport/server/agent-access.js';
+import type { ConnectivityAccess } from '../../src/transport/server/routes/network.js';
+import { startServer, type RunningServer } from '../../src/transport/server/start.js';
 import { PRODUCT_SOURCES } from './product-sources.js';
 import { recordingLog } from './log.js';
 
@@ -41,21 +57,159 @@ export function anyService(fields: Record<string, unknown> = {}): never {
   }) as never;
 }
 
-/** An app given every optional service, so it registers every route the product can serve. */
-export function appWithEveryRoute(overrides: Partial<HttpAppOptions> = {}): Promise<FastifyInstance> {
-  return createHttpApp({
-    sources: PRODUCT_SOURCES,
-    changes: new ChangeFeed({ log: recordingLog() }),
-    documents: anyService(), providedFile: anyService(), jobs: anyService(), activity: anyService(), transfer: anyService(), schedule: anyService(),
-    search: anyService(), vaultSetup: anyService(), loginStartup: anyService(), updates: anyService(),
-    log: anyService(), pageLog: anyService(),
-    notifications: anyService(), agentConnection: anyService({ download: async () => Buffer.from('zip') }), extensionConnection: anyService(),
-    subscriptions: anyService({
-      of: () => anyService({ type: 'youtube' }),
-      all: () => [anyService({ type: 'youtube' })],
-      startChecks: async () => [],
+const EMPTY_ACTIVITY_HEALTH: ActivityLogHealth = { dropped: 0, lastFailureAt: null, lastError: null, skippedLines: 0 };
+
+const ONLINE_CONNECTIVITY: ConnectivityAccess = {
+  status: () => ({ state: 'online', checkedAt: null }),
+  check: async () => 'online',
+  confirm: async () => 'online',
+};
+
+/** Adapts a test's `JobRecords` into the `ActivityAccess` interface scoped to `vaultPath`. */
+export function activityOf(records: Pick<JobRecords, 'views'>, vaultPath: string): ActivityAccess {
+  const scope = { vaultPath };
+  return {
+    query: (query) => records.views.query(query, scope),
+    summary: (query) => records.views.summary(query, scope),
+    group: (groupId, limit, cursor, severity) => records.views.group(groupId, scope, limit, cursor, severity),
+    health: () => records.views.health(),
+  };
+}
+
+function defaultActivity(): ActivityAccess {
+  return {
+    query: async () => ({ view: 'raw', events: [], nextCursor: null, retentionDays: 30, log: EMPTY_ACTIVITY_HEALTH }),
+    summary: async () => ({ view: 'summary', entries: [], nextCursor: null, retentionDays: 30, log: EMPTY_ACTIVITY_HEALTH }),
+    group: async () => { throw new Error('activity.group is not configured in this test'); },
+    health: () => EMPTY_ACTIVITY_HEALTH,
+  };
+}
+
+function defaultDeviceServices(overrides: Partial<HttpDeviceServices> = {}): HttpDeviceServices {
+  const log = overrides.log ?? recordingLog();
+  return {
+    log,
+    changes: new ChangeFeed({ log }),
+    connectivity: ONLINE_CONNECTIVITY,
+    notifications: anyService(),
+    runtimeStatus: () => ({
+      state: 'ready',
+      instanceId: 'test-instance',
+      profilePath: '/test-profile',
+      vaultPath: '/test-vault',
+      message: '服務已就緒。',
     }),
-    pacing: [anyService({ group: 'youtube' })],
+    notReady: () => null,
+    vaultSetup: anyService(),
     ...overrides,
+  };
+}
+
+function defaultVaultServices(overrides: Partial<HttpVaultServices> = {}): HttpVaultServices {
+  return {
+    documents: anyService({
+      publishers: async () => [],
+      publisherDocuments: async () => [],
+      count: async () => 0,
+    }),
+    jobs: anyService(),
+    previewItem: async () => null,
+    providedFile: null,
+    providedHtml: async () => null,
+    transfer: anyService({
+      enterWrite: () => () => undefined,
+      status: () => ({ state: 'idle', message: '', vaultPath: '/test-vault', relocationUnavailable: null }),
+    }),
+    subscriptions: { of: () => null, all: () => [], startChecks: async () => [] },
+    schedule: anyService(),
+    search: new UnavailableTranscriptSearch('搜尋服務尚未啟用。'),
+    pacing: [],
+    activity: defaultActivity(),
+    ...overrides,
+  };
+}
+
+export interface TestHttpAppOverrides {
+  sources?: SourceRegistry;
+  vault?: Partial<HttpVaultServices> | null;
+  device?: Partial<HttpDeviceServices>;
+  listener?: HttpListenerOptions;
+}
+
+export interface TestStartServerOverrides {
+  sources?: SourceRegistry;
+  vault?: Partial<HttpVaultServices> | null;
+  device?: Partial<HttpDeviceServices>;
+  listener?: ServerListenerOptions;
+  port: number;
+}
+
+export interface TestAgentServerOverrides {
+  sources?: SourceRegistry;
+  vault?: Partial<HttpVaultServices> | null;
+  device?: Partial<HttpDeviceServicesBase>;
+  listener?: AgentListenerOptions;
+}
+
+/** Builds a complete `HttpAppOptions` for tests, filling unmentioned required services with safe defaults. */
+export function testHttpAppOptions(overrides: TestHttpAppOverrides = {}): HttpAppOptions {
+  return {
+    sources: overrides.sources ?? PRODUCT_SOURCES,
+    vault: overrides.vault === null ? null : defaultVaultServices(overrides.vault),
+    device: defaultDeviceServices(overrides.device),
+    ...(overrides.listener ? { listener: overrides.listener } : {}),
+  };
+}
+
+/** Builds a complete `AgentServerOptions` for tests, filling unmentioned required services with safe defaults. */
+export function testAgentServerOptions(overrides: TestAgentServerOverrides = {}): AgentServerOptions {
+  return {
+    sources: overrides.sources ?? PRODUCT_SOURCES,
+    vault: overrides.vault === null ? null : defaultVaultServices(overrides.vault),
+    device: defaultDeviceServices(overrides.device),
+    ...(overrides.listener ? { listener: overrides.listener } : {}),
+  };
+}
+
+/** Creates an HTTP app for tests with default stubs for any required service not specified in `overrides`. */
+export function createTestHttpApp(overrides: TestHttpAppOverrides = {}): Promise<FastifyInstance> {
+  return createHttpApp(testHttpAppOptions(overrides));
+}
+
+/** Starts an HTTP server for tests with default stubs for any required service not specified in `overrides`. */
+export function startTestServer(overrides: TestStartServerOverrides): Promise<RunningServer> {
+  const { port, listener, ...rest } = overrides;
+  const options = testHttpAppOptions(rest);
+  return startServer({
+    sources: options.sources,
+    vault: options.vault,
+    device: options.device,
+    ...(listener ? { listener } : {}),
+    port,
+  });
+}
+
+/** An app given every optional service, so it registers every route the product can serve. */
+export function appWithEveryRoute(overrides: TestHttpAppOverrides = {}): Promise<FastifyInstance> {
+  return createTestHttpApp({
+    ...overrides,
+    vault: overrides.vault === null ? null : {
+      providedFile: anyService(),
+      subscriptions: anyService({
+        of: () => anyService({ type: 'youtube' }),
+        all: () => [anyService({ type: 'youtube' })],
+        startChecks: async () => [],
+      }),
+      pacing: [anyService({ group: 'youtube' })],
+      ...overrides.vault,
+    },
+    device: {
+      loginStartup: anyService(),
+      updates: anyService(),
+      pageLog: anyService(),
+      agentConnection: anyService({ download: async () => Buffer.from('zip') }),
+      extensionConnection: anyService(),
+      ...overrides.device,
+    },
   });
 }

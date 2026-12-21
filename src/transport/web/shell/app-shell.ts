@@ -1,10 +1,10 @@
 import type { ElectronThemeBridge, ThemePreference } from '../../../shared/api/desktop-types.js';
+import { isThemePreference } from '../../../shared/api/theme-preference.js';
 import { localClock, localMonthDay, sameLocalDay } from '../../../shared/lib/date-format.js';
 import { SerialQueue } from '../../../shared/lib/serial.js';
 import type { BuiltinIconName } from './icons.js';
 
 export type Theme = 'dark' | 'light';
-export const themePreferences: readonly ThemePreference[] = ['system', 'dark', 'light'];
 export const defaultThemePreference: ThemePreference = 'system';
 export type ShellPage = 'sources' | 'documents' | 'jobs' | 'settings' | 'activity' | 'trash';
 
@@ -44,9 +44,6 @@ export function routeForPath(pathname: string): ShellPage {
   return SHELL_PAGES.find((page) => pagePaths[page] === normalized) ?? 'sources';
 }
 export function pathForRoute(page: ShellPage): string { return pagePaths[page]; }
-export function isThemePreference(value: unknown): value is ThemePreference {
-  return themePreferences.some((preference) => preference === value);
-}
 export function themePreferenceFromValue(value: unknown): ThemePreference {
   return isThemePreference(value) ? value : defaultThemePreference;
 }

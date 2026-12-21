@@ -1,4 +1,4 @@
-import type { CollectionJob, ChannelJobTrigger, JobSubmission, JobView, SkipReason } from '../../shared/jobs/job-types.js';
+import type { CollectionJob, CheckJobTrigger, JobSubmission, JobView, SkipReason } from '../../shared/jobs/job-types.js';
 import type { SubscriptionTarget } from '../../shared/sources/source-contract.js';
 import type { SubscriptionRecord, SubscriptionSettings } from '../../shared/subscriptions/subscription-types.js';
 import type { EnqueueJobRequest, JobExecutor, JobSettlingListener } from '../jobs/index.js';
@@ -22,7 +22,7 @@ export interface SubscriptionCoordinator {
   work(): SubscriptionWorkReport;
   checkJobs(): ReadonlyMap<string, JobView[]>;
   submitAdd(url: string, settings?: SubscriptionSettings): Promise<JobSubmission>;
-  submitCheck(subscription: SubscriptionTarget, trigger: ChannelJobTrigger, retryOf?: string): Promise<JobSubmission>;
+  submitCheck(subscription: SubscriptionTarget, trigger: CheckJobTrigger, retryOf?: string): Promise<JobSubmission>;
   dispatchChecks(selected: readonly SubscriptionRecord[], trigger: DispatchTrigger): Promise<JobSubmission[]>;
   stopSubscription(id: string, reason: SkipReason): void;
 }

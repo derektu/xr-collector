@@ -4,14 +4,15 @@ import type { CollectionPause } from '../../shared/jobs/collection-pause.js';
 import { jobEventSubject, jobKey, jobView, roleOf, type RoleJob } from '../../shared/jobs/job-role.js';
 import type {
   CollectionJob,
+  CompletedJobResult,
   JobError,
   JobItem,
   JobPhase,
-  JobResult,
   JobStopKind,
   JobSubmission,
   JobView,
   SkipReason,
+  SkippedJobResult,
 } from '../../shared/jobs/job-types.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import { limitText, redact } from '../../shared/lib/redact.js';
@@ -68,7 +69,7 @@ export type JobSettlement =
     kind: 'completed';
     job: CollectionJob;
     parent: CollectionJob | undefined;
-    result: JobResult;
+    result: CompletedJobResult | SkippedJobResult;
     finishedAt: string;
     stopped: boolean;
   }
@@ -107,8 +108,12 @@ export interface JobRunnerOptions {
 }
 
 type FinishOutcome =
-  | { kind: 'completed'; result: JobResult }
+  | { kind: 'completed'; result: CompletedJobResult | SkippedJobResult }
   | { kind: 'failed'; error: JobError; sourceError: JobError; failureClass: FailureClass };
+
+type SettledOutcome =
+  | { state: 'completed'; result: CompletedJobResult | SkippedJobResult }
+  | { state: 'failed'; error: JobError };
 
 /** Schedules, deduplicates, retries, pauses, recovers, and tracks jobs executed by registered `JobExecutor`s. */
 export class JobRunner {
@@ -315,7 +320,7 @@ export class JobRunner {
     if (!job) return;
     if (job.state === 'queued') {
       this.queue.remove(job.id, this.placeOf(job));
-      this.finish(job, { kind: 'completed', result: { outcome: 'skipped', skipReason: reason } });
+      this.finish(job, { kind: 'completed', result: { kind: 'skipped', outcome: 'skipped', skipReason: reason } });
       return;
     }
     if (options.running ?? true) {
@@ -383,17 +388,16 @@ export class JobRunner {
         stored: () => this.stored(),
         canRun: (job) => this.executors.has(job.kind),
         skipOnResume: (job) => this.executors.get(job.kind)?.skipOnResume?.(job) ?? Promise.resolve(null),
-        settle: (job, state, result, error) => {
+        settle: (job, outcome) => {
           this.jobs.set(job.id, job);
-          if (state === 'completed') {
-            this.finish(job, { kind: 'completed', result });
+          if (outcome.kind === 'skipped') {
+            this.finish(job, { kind: 'completed', result: { kind: 'skipped', outcome: 'skipped', skipReason: outcome.reason } });
           } else {
-            const failure = error ?? { code: 'capture_failed', message: '收集失敗，請稍後再試。' };
             this.finish(job, {
               kind: 'failed',
-              error: failure,
-              sourceError: failure,
-              failureClass: this.classify(job, failure),
+              error: outcome.error,
+              sourceError: outcome.error,
+              failureClass: this.classify(job, outcome.error),
             });
           }
         },
@@ -677,7 +681,7 @@ export class JobRunner {
     if (!job) return;
     const stopped = this.stoppedRunning.get(job.id);
     if (stopped) {
-      this.finish(job, { kind: 'completed', result: { outcome: 'skipped', skipReason: stopped } });
+      this.finish(job, { kind: 'completed', result: { kind: 'skipped', outcome: 'skipped', skipReason: stopped } });
       return;
     }
     const executor = this.executors.get(job.kind);
@@ -698,8 +702,8 @@ export class JobRunner {
         }
         return;
       }
-      const result: JobResult = outcome.kind === 'skipped'
-        ? { outcome: 'skipped', skipReason: outcome.reason }
+      const result: CompletedJobResult | SkippedJobResult = outcome.kind === 'skipped'
+        ? { kind: 'skipped', outcome: 'skipped', skipReason: outcome.reason }
         : outcome.result;
       if (this.jobs.get(job.id) !== job) return;
       this.finish(job, { kind: 'completed', result });
@@ -759,11 +763,11 @@ export class JobRunner {
     if (this.settling.has(job.id)) return;
     const finishedAt = this.nowFn().toISOString();
     const stopped = this.stoppedRunning.has(job.id);
-    const state = outcome.kind;
-    const result: JobResult = outcome.kind === 'completed' ? outcome.result : { outcome: 'failed' };
-    const error = outcome.kind === 'failed' ? outcome.error : null;
+    const settledOutcome: SettledOutcome = outcome.kind === 'completed'
+      ? { state: 'completed', result: outcome.result }
+      : { state: 'failed', error: outcome.error };
     if (this.beforeSettleListeners.size === 0) {
-      this.settle(job, state, result, error, finishedAt, detail);
+      this.settle(job, settledOutcome, finishedAt, detail);
       return;
     }
     const parent = job.parentId ? this.parentOf(job.parentId) : undefined;
@@ -793,21 +797,27 @@ export class JobRunner {
     if (pending.length === 0) {
       this.settling.delete(job.id);
       this.keys.recorded(job.id);
-      this.settle(job, state, result, error, finishedAt, detail);
+      this.settle(job, settledOutcome, finishedAt, detail);
       return;
     }
     this.track(Promise.all(pending).then(() => {
       this.settling.delete(job.id);
       this.keys.recorded(job.id);
-      this.settle(job, state, result, error, finishedAt, detail);
+      this.settle(job, settledOutcome, finishedAt, detail);
     }));
   }
 
-  private settle(job: CollectionJob, state: 'completed' | 'failed', result: JobResult, error: JobError | null, finishedAt: string, detail?: string): void {
-    this.update(job, { state, result, error, finishedAt });
-    this.emitEvent(job, settledEvent({
-      job, role: roleOf(this.options.sources, job), words: this.wordsOf(job.source.type), state, result, error, detail,
-    }));
+  private settle(job: CollectionJob, outcome: SettledOutcome, finishedAt: string, detail?: string): void {
+    const role = roleOf(this.options.sources, job);
+    const words = this.wordsOf(job.source.type);
+    if (outcome.state === 'completed') {
+      this.update(job, { state: 'completed', result: outcome.result, error: null, finishedAt });
+      this.emitEvent(job, settledEvent({ job, role, words, state: 'completed', result: outcome.result, error: null, detail }));
+    } else {
+      const result = { kind: 'failed', outcome: 'failed' } as const;
+      this.update(job, { state: 'failed', result, error: outcome.error, finishedAt });
+      this.emitEvent(job, settledEvent({ job, role, words, state: 'failed', result, error: outcome.error, detail }));
+    }
     this.release(job);
     const settled = this.requireStored(job.id);
     this.checkItems.settled(settled);

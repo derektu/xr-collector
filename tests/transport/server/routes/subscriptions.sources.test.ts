@@ -15,7 +15,7 @@ import { createdSubscription, createJobManager } from '../../../support/job-mana
 import { vaultEventRecorder } from '../../../../src/domain/activity/vault-events.js';
 import { itemPreviewer } from '../../../../src/domain/sources/item-preview.js';
 import { memoryJobRecords } from '../../../../src/app/runtime/job-records.js';
-import { createHttpApp } from '../../../../src/transport/server/app.js';
+import { activityOf, createTestHttpApp } from '../../../support/api-routes.js';
 import { MemoryDocuments, SyntheticYouTube } from '../../../support/synthetic-youtube.js';
 import { youtubePlugin } from '../../../../src/domain/sources/youtube/server.js';
 import { eventually } from '../../../support/wait.js';
@@ -37,7 +37,8 @@ async function world() {
   const documents = new MemoryDocuments(now);
   const documentService = new DocumentService(documents, undefined, { log: recordingLog() });
   const channelStore = new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube');
-  const store = memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog(), now }).jobs;
+  const records = memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog(), now });
+  const store = records.jobs;
   const plugin = youtubePlugin(source);
   const plugins = [plugin];
   const recordEvent = vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, store);
@@ -67,7 +68,7 @@ async function world() {
     recordEvent,
     autoCollection: async () => true, resolveTarget: (url) => source.resolveChannel(url), documents: documentService, now,
   });
-  const app = await createHttpApp({ sources: PRODUCT_SOURCES, documents: documentService, jobs, previewItem: itemPreviewer(plugins), subscriptions: new SubscriptionServices(PRODUCT_SOURCES, [channels]), agentAuthorize: acceptsBearer('agent-token') });
+  const app = await createTestHttpApp({ sources: PRODUCT_SOURCES, vault: { documents: documentService, jobs, previewItem: itemPreviewer(plugins), subscriptions: new SubscriptionServices(PRODUCT_SOURCES, [channels]), activity: activityOf(records, root) }, listener: { agentAuthorize: acceptsBearer('agent-token') } });
   const get = async (url: string) => {
     const response = await app.inject({ method: 'GET', url, headers: { authorization: 'Bearer agent-token' } });
     return { status: response.statusCode, body: response.json() };
@@ -101,7 +102,7 @@ describe('source list (T-06, T-08)', () => {
     const withoutPublisher: SavedDocument = {
       id: 'youtube:nopublisher', type: 'Transcript', title: '無頻道文件', sourceUrl: 'https://www.youtube.com/watch?v=nopublisher',
       sourceType: 'youtube', sourceId: 'nopublisher', publisher: { id: null, name: '未知頻道' },
-      publishedAt: null, collectedAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', status: 'published', details: null, bodyMarkdown: '字幕',
+      publishedAt: null, collectedAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', status: 'published', contentExtent: 'full', details: null, bodyMarkdown: '字幕',
     };
     w.documents.documents.set('nopublisher', withoutPublisher);
 

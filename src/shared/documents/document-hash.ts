@@ -14,6 +14,7 @@ export function documentMetadata(document: SavedDocument): DocumentMetadata {
     publishedAt: document.publishedAt,
     collectedAt: document.collectedAt,
     status: document.status,
+    contentExtent: null,
     details: document.details,
   };
 }
@@ -23,5 +24,6 @@ export function documentMetadata(document: SavedDocument): DocumentMetadata {
  * The Vault's catalog records it per document and the search index stores the hash of what it holds.
  */
 export function documentHash(document: SavedDocument): string {
-  return createHash('sha256').update(JSON.stringify([documentMetadata(document), document.bodyMarkdown])).digest('hex');
+  const { contentExtent: _contentExtent, ...indexed } = documentMetadata(document);
+  return createHash('sha256').update(JSON.stringify([indexed, document.bodyMarkdown])).digest('hex');
 }

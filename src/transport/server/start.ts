@@ -1,7 +1,10 @@
 import type { FastifyInstance } from 'fastify';
-import { createHttpApp, type HttpAppOptions } from './app.js';
+import { createHttpApp, type HttpAppBaseOptions, type ServerListenerOptions } from './app.js';
 
-export type StartServerOptions = Omit<HttpAppOptions, 'allowedHosts'> & { port: number };
+export interface StartServerOptions extends HttpAppBaseOptions {
+  port: number;
+  listener?: ServerListenerOptions;
+}
 
 export interface RunningServer {
   app: FastifyInstance;
@@ -11,10 +14,10 @@ export interface RunningServer {
 }
 
 export async function startServer(options: StartServerOptions): Promise<RunningServer> {
-  const { port, ...appOptions } = options;
+  const { port, listener, ...appOptions } = options;
   const app = await createHttpApp({
     ...appOptions,
-    allowedHosts: ['127.0.0.1', 'localhost'],
+    listener: { ...listener, allowedHosts: ['127.0.0.1', 'localhost'] },
   });
   const host = '127.0.0.1';
   try {

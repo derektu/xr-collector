@@ -15,6 +15,7 @@ function youtubeDocument(details: object | null): DocumentMetadata {
     publishedAt: null,
     collectedAt: '2026-10-01T00:00:00.000Z',
     status: 'published',
+    contentExtent: null,
     details,
   };
 }

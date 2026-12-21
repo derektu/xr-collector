@@ -1,6 +1,6 @@
 import { api } from '../api/api-client.js';
 import type { ThemePreference } from '../../../shared/api/desktop-types.js';
-import { themePreferences } from '../shell/app-shell.js';
+import { THEME_PREFERENCES } from '../../../shared/api/theme-preference.js';
 import { SegmentedChoice } from '../shell/SegmentedChoice.js';
 import { SearchIndexCard } from './SearchIndexCard.js';
 import { VaultLocationSection } from '../vault/VaultLocation.js';
@@ -12,7 +12,7 @@ import { useLiveRead } from '../infra/use-changes.js';
 import type { DeviceUpdateStatus } from '../../../shared/api/update-types.js';
 
 const themeLabels: Record<ThemePreference, string> = { system: '跟隨系統', dark: '深色', light: '淺色' };
-const themeOptions = themePreferences.map((value) => ({ value, label: themeLabels[value] }));
+const themeOptions = THEME_PREFERENCES.map((value) => ({ value, label: themeLabels[value] }));
 
 export function Settings({ vaultPath, themePreference, update, onUpdate, onThemePreference, onNotice }: {
   vaultPath: string | null;

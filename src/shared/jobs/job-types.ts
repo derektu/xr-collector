@@ -11,10 +11,10 @@ export type WorkStatus =
   | { state: 'downloading' }
   | { state: 'retrying'; at: string; cause: RetryCause };
 
-export type ChannelJobTrigger = 'subscribe' | 'resume' | 'scheduled' | 'manual';
+export type CheckJobTrigger = 'subscribe' | 'resume' | 'scheduled' | 'manual';
 
-export interface ChannelJobScope {
-  trigger: ChannelJobTrigger;
+export interface CheckJobScope {
+  trigger: CheckJobTrigger;
 }
 
 export type JobKind = string;
@@ -86,30 +86,33 @@ export interface JobProgress {
 }
 
 export type ItemJobResult =
-  | { outcome: 'created' | 'existing'; documentId: string; indexed: true }
-  | { outcome: 'created' | 'existing'; documentId: string; indexed: false; indexMessage: string };
+  | { kind: 'item'; outcome: 'created' | 'existing'; documentId: string; indexed: true }
+  | { kind: 'item'; outcome: 'created' | 'existing'; documentId: string; indexed: false; indexMessage: string };
 
 export type SubscriptionJobResult =
-  | { outcome: 'created'; subscriptionId: string; followUpJobId: string }
-  | { outcome: 'existing'; subscriptionId: string };
+  | { kind: 'add'; outcome: 'created'; subscriptionId: string; followUpJobId: string }
+  | { kind: 'add'; outcome: 'existing'; subscriptionId: string };
 
 export interface CheckJobResult {
+  kind: 'check';
   outcome: 'created' | 'existing' | 'partial' | 'empty';
 }
 
+export type CompletedJobResult = ItemJobResult | SubscriptionJobResult | CheckJobResult;
+
 export interface SkippedJobResult {
+  kind: 'skipped';
   outcome: 'skipped';
   skipReason: SkipReason;
 }
 
 export interface FailedJobResult {
+  kind: 'failed';
   outcome: 'failed';
 }
 
 export type JobResult =
-  | ItemJobResult
-  | SubscriptionJobResult
-  | CheckJobResult
+  | CompletedJobResult
   | SkippedJobResult
   | FailedJobResult;
 
@@ -135,7 +138,7 @@ export interface CollectionJob {
   finishedAt: string | null;
   updatedAt: string;
   progress: JobProgress | null;
-  scope: ChannelJobScope | null;
+  scope: CheckJobScope | null;
   publishedNotBefore: string | null;
   /** On an item job: the status its document is saved with; null on other jobs. */
   documentStatus: DocumentStatus | null;

@@ -11,7 +11,7 @@ import type { Change } from '../../../../src/shared/api/changes.js';
 import type { SavedDocument } from '../../../../src/shared/documents/document-types.js';
 import { DocumentService } from '../../../../src/domain/vault/documents/document-service.js';
 import { transcriptDocument } from '../../../../src/domain/sources/youtube/server.js';
-import { createHttpApp } from '../../../../src/transport/server/app.js';
+import { createTestHttpApp } from '../../../support/api-routes.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
 import { video } from '../../../support/exchange-fixtures.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
@@ -41,7 +41,7 @@ async function setup() {
   const documents = new DocumentService(vault, { index: async (document) => { indexed.push(document); } }, {
     log: recordingLog(), recordEvent: (entry) => events.push(entry), noteChange: (change) => changes.push(change),
   });
-  const http = await createHttpApp({ sources: PRODUCT_SOURCES, documents, agentAuthorize: acceptsBearer(TOKEN) });
+  const http = await createTestHttpApp({ sources: PRODUCT_SOURCES, vault: { documents }, listener: { agentAuthorize: acceptsBearer(TOKEN) } });
   cleanup.push(() => http.close());
   const file = path.join(root, 'documents', 'youtube', 'edit0000001.md');
   return { http, clock, documents, events, changes, indexed, file };

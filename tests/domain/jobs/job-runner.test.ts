@@ -74,7 +74,7 @@ describe('JobRunner', () => {
         discoveryStarted.push(job.source.id ?? job.id);
         if (job.source.id === 'hold-discovery') {
           await holds.hold('discovery');
-          return { kind: 'completed', result: { outcome: 'empty' } };
+          return { kind: 'completed', result: { kind: 'check', outcome: 'empty' } };
         }
         const batchId = job.source.id ?? 'b';
         const childNumbers = batchId === 'a' ? ['1', '2', '3'] : ['1', '2'];
@@ -97,7 +97,7 @@ describe('JobRunner', () => {
         const id = job.source.id!;
         captureOrder.push(id);
         await holds.hold(id);
-        return { kind: 'completed', result: { outcome: 'created', documentId: `doc:${id}`, indexed: true } };
+        return { kind: 'completed', result: { kind: 'item', outcome: 'created', documentId: `doc:${id}`, indexed: true } };
       },
     };
 
@@ -156,7 +156,7 @@ describe('JobRunner', () => {
       async execute(job) {
         runs += 1;
         await holds.hold(`run-${runs}`);
-        return { kind: 'completed', result: { outcome: 'created', documentId: `doc:${job.source.id}` } };
+        return { kind: 'completed', result: { kind: 'item', outcome: 'created', documentId: `doc:${job.source.id}`, indexed: true } };
       },
     };
     const { runner } = makeRunner({ executors: new Map([['fake.item', itemExecutor]]) });
@@ -202,7 +202,7 @@ describe('JobRunner', () => {
       async execute(job) {
         runs += 1;
         await holds.hold(`${job.source.id ?? 'x'}-${runs}`);
-        return { kind: 'completed', result: { outcome: 'created' } };
+        return { kind: 'completed', result: { kind: 'check', outcome: 'created' } };
       },
     });
 
@@ -307,7 +307,7 @@ describe('JobRunner', () => {
         await holds.hold(job.source.id!);
         const reason = context.stopReason();
         if (reason) return { kind: 'skipped', reason };
-        return { kind: 'completed', result: { outcome: 'created' } };
+        return { kind: 'completed', result: { kind: 'check', outcome: 'created' } };
       },
     };
     const { runner } = makeRunner({
@@ -357,7 +357,7 @@ describe('JobRunner', () => {
       classifyFailure: () => 'skip',
       async execute(job) {
         if (job.source.id === 'bad') throw new CollectorError('bad_item', '項目壞了');
-        return { kind: 'completed', result: { outcome: 'created', documentId: 'doc:ok' } };
+        return { kind: 'completed', result: { kind: 'item', outcome: 'created', documentId: 'doc:ok', indexed: true } };
       },
     };
     const { runner } = makeRunner({
@@ -400,7 +400,7 @@ describe('JobRunner', () => {
       classifyFailure: () => 'skip',
       async execute(job) {
         await holds.hold(job.source.id!);
-        return { kind: 'completed', result: { outcome: 'created' } };
+        return { kind: 'completed', result: { kind: 'check', outcome: 'created' } };
       },
     };
     const orphanExecutor: JobExecutor = {
@@ -408,7 +408,7 @@ describe('JobRunner', () => {
       classifyFailure: () => 'skip',
       async execute(job) {
         await holds.hold(job.source.id!);
-        return { kind: 'completed', result: { outcome: 'created' } };
+        return { kind: 'completed', result: { kind: 'check', outcome: 'created' } };
       },
     };
 
@@ -450,14 +450,14 @@ describe('JobRunner', () => {
       lane: 'discovery',
       classifyFailure: () => 'skip',
       skipOnResume: async (job) => (job.source.id === 'skip-me' ? 'subscription_paused' : null),
-      async execute() { return { kind: 'completed', result: { outcome: 'empty' } }; },
+      async execute() { return { kind: 'completed', result: { kind: 'check', outcome: 'empty' } }; },
     };
     const resumedItem: JobExecutor = {
       lane: 'capture',
       classifyFailure: () => 'skip',
       async execute(job) {
         executedAfterResume.push(job.source.id!);
-        return { kind: 'completed', result: { outcome: 'created' } };
+        return { kind: 'completed', result: { kind: 'check', outcome: 'created' } };
       },
     };
 
@@ -488,7 +488,7 @@ describe('JobRunner', () => {
     runner.registerExecutor('fake.item', {
       lane: 'capture',
       classifyFailure: () => 'skip',
-      async execute() { return { kind: 'completed', result: { outcome: 'created' } }; },
+      async execute() { return { kind: 'completed', result: { kind: 'check', outcome: 'created' } }; },
     });
 
     let releaseListener!: () => void;
@@ -592,7 +592,7 @@ describe('JobRunner', () => {
         classifyFailure: () => 'skip',
         async execute(job) {
           await holds.hold(job.source.id!);
-          return { kind: 'completed', result: { outcome: 'created' } };
+          return { kind: 'completed', result: { kind: 'check', outcome: 'created' } };
         },
       }]]),
     });
@@ -630,7 +630,7 @@ describe('JobRunner', () => {
         classifyFailure: () => 'skip',
         async execute(job) {
           await holds.hold(job.source.id!);
-          return { kind: 'completed', result: { outcome: 'created' } };
+          return { kind: 'completed', result: { kind: 'check', outcome: 'created' } };
         },
       }]]),
     });
@@ -655,7 +655,7 @@ describe('JobRunner', () => {
         lane: 'capture',
         classifyFailure: () => 'skip',
         skipOnResume: async () => 'subscription_paused',
-        async execute() { return { kind: 'completed', result: { outcome: 'created' } }; },
+        async execute() { return { kind: 'completed', result: { kind: 'check', outcome: 'created' } }; },
       }]]),
     });
     second.runner.onBeforeSettle(async () => {
@@ -701,7 +701,7 @@ describe('JobRunner', () => {
           classifyFailure: () => 'skip',
           async execute(job) {
             await holds.hold(job.source.id!);
-            return { kind: 'completed', result: { outcome: 'created' } };
+            return { kind: 'completed', result: { kind: 'check', outcome: 'created' } };
           },
         }],
       ]),
@@ -764,7 +764,7 @@ describe('JobRunner', () => {
     });
     const settled = await runner.whenSettled(submitted.job.id);
     expect(settled.state).toBe('completed');
-    expect(settled.result).toStrictEqual({ outcome: 'skipped', skipReason: 'deleted' });
+    expect(settled.result).toStrictEqual({ kind: 'skipped', outcome: 'skipped', skipReason: 'deleted' });
     await runner.close();
   });
 });

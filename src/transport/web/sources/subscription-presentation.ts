@@ -1,4 +1,4 @@
-import type { ChannelJobTrigger } from '../../../shared/jobs/job-types.js';
+import type { CheckJobTrigger } from '../../../shared/jobs/job-types.js';
 import { localClock } from '../../../shared/lib/date-format.js';
 import type { Subscription, SubscriptionCheckStatus, SubscriptionSettings } from '../../../shared/subscriptions/subscription-types.js';
 import { intervalLabel } from '../../../shared/subscriptions/check-interval.js';
@@ -164,10 +164,10 @@ export function subscriptionStatusData(status: SubscriptionCheckStatus): Record<
   };
 }
 
-const TRIGGER_LABELS: Record<ChannelJobTrigger, string> = {
+const TRIGGER_LABELS: Record<CheckJobTrigger, string> = {
   subscribe: '首次收集', resume: '恢復後檢查', scheduled: '定時檢查', manual: '立即檢查',
 };
 
-export function triggerLabel(declarations: SourceDeclarations, trigger: ChannelJobTrigger | null, type?: string | null): string {
+export function triggerLabel(declarations: SourceDeclarations, trigger: CheckJobTrigger | null, type?: string | null): string {
   return (trigger && TRIGGER_LABELS[trigger]) || `${targetNoun(declarations, type)}收集`;
 }

@@ -1,5 +1,6 @@
 import type { IpcMain, WebContents } from 'electron';
-import { isThemePreference, type FileThemePreference } from './theme-preference.js';
+import { isThemePreference } from '../../../shared/api/theme-preference.js';
+import type { FileThemePreference } from './theme-preference.js';
 import type { LogWriter } from '../../../shared/log/log-types.js';
 
 export interface PageChannelOptions {

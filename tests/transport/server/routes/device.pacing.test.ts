@@ -4,7 +4,7 @@ import { PacingGate } from '../../../../src/domain/pacing/pacing-gate.js';
 import { YOUTUBE_PACING } from '../../../../src/domain/sources/youtube/server.js';
 import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
 import type { SubscriptionPreview } from '../../../../src/shared/subscriptions/subscription-types.js';
-import { createHttpApp } from '../../../../src/transport/server/app.js';
+import { createTestHttpApp } from '../../../support/api-routes.js';
 import { subscriptionCollection, subscriptionRegistry } from '../../../support/subscription-collection.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
 import { stoppedTimers } from '../../../support/timers.js';
@@ -22,7 +22,7 @@ describe('YouTube pacing over HTTP (P-T7)', () => {
       preview: (): Promise<SubscriptionPreview> => gate.run('interactive', async () => { throw new Error('not sent during a cooldown'); }),
     });
 
-    const ui = await createHttpApp({ sources: PRODUCT_SOURCES, pacing: [gate], subscriptions: subscriptionRegistry([channels]) });
+    const ui = await createTestHttpApp({ sources: PRODUCT_SOURCES, vault: { pacing: [gate], subscriptions: subscriptionRegistry([channels]) } });
     const expected = { groups: [{ group: 'youtube', label: 'YouTube', state: 'cooldown', cooldownUntil: until, level: 1, waitRangeMs: { min: 4_000, max: 12_000 } }] };
     expect((await ui.inject({ method: 'GET', url: '/api/pacing' })).json()).toEqual(expected);
 
@@ -42,7 +42,7 @@ describe('YouTube pacing over HTTP (P-T7)', () => {
 
   it('reads the request channels while the Vault is not ready', async () => {
     const gate = await PacingGate.open(YOUTUBE_PACING, { log: recordingLog(), now: () => new Date(T0), timers: stoppedTimers });
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, pacing: [gate], notReady: () => '尚未設定知識庫。' });
+    const app = await createTestHttpApp({ sources: PRODUCT_SOURCES, vault: { pacing: [gate] }, device: { notReady: () => '尚未設定知識庫。' } });
     const pacing = await app.inject({ method: 'GET', url: '/api/pacing' });
     expect(pacing.statusCode).toBe(200);
     expect(pacing.json()).toMatchObject({ groups: [{ group: 'youtube', label: 'YouTube', state: 'idle' }] });

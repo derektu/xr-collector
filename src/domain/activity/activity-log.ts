@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { appendFile, mkdir, open, readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { eventSpec, isEventType } from '../../shared/activity/event-catalog.js';
-import type { ActivityLogHealth, EventPayload, EventRecorder, EventSeverity, JobEvent, NewJobEvent } from '../../shared/activity/activity-types.js';
+import { eventSpec, isEventSeverity, isEventType } from '../../shared/activity/event-catalog.js';
+import type { ActivityLogHealth, EventPayload, EventRecorder, JobEvent, NewJobEvent } from '../../shared/activity/activity-types.js';
 import { errorCode, errorMessage } from '../../shared/lib/errors.js';
 import { isRecord } from '../../shared/lib/records.js';
 import { limitText, redact } from '../../shared/lib/redact.js';
@@ -266,12 +266,6 @@ export class ActivityLog implements EventRecorder {
     if (event.sourceTitle !== undefined) result.sourceTitle = limitText(event.sourceTitle, TITLE_LIMIT, 'head');
     return result;
   }
-}
-
-const SEVERITIES: ReadonlySet<unknown> = new Set<EventSeverity>(['debug', 'info', 'warning', 'error']);
-
-function isEventSeverity(value: unknown): value is EventSeverity {
-  return SEVERITIES.has(value);
 }
 
 function parseEvent(line: string): JobEvent | null {

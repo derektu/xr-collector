@@ -9,7 +9,7 @@ import { DocumentService } from '../../../../src/domain/vault/documents/document
 import type { SearchResponse, TranscriptSearch } from '../../../../src/shared/api/search-types.js';
 import { transcriptDocument } from '../../../../src/domain/sources/youtube/server.js';
 import { ManagedTranscriptSearch } from '../../../../src/domain/search/managed-transcript-search.js';
-import { createHttpApp } from '../../../../src/transport/server/app.js';
+import { createTestHttpApp } from '../../../support/api-routes.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
 import { video } from '../../../support/exchange-fixtures.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
@@ -40,7 +40,7 @@ async function setup(search?: { current: TranscriptSearch | null }) {
 }
 
 async function app(documents: DocumentService, search?: TranscriptSearch) {
-  const created = await createHttpApp({ sources: PRODUCT_SOURCES, documents, ...(search ? { search } : {}), agentAuthorize: acceptsBearer(TOKEN) });
+  const created = await createTestHttpApp({ sources: PRODUCT_SOURCES, vault: { documents, ...(search ? { search } : {}) }, listener: { agentAuthorize: acceptsBearer(TOKEN) } });
   cleanup.push(() => created.close());
   return created;
 }

@@ -58,7 +58,7 @@ class MemoryVault extends MemoryListing implements DocumentVault {
     const document: SavedDocument = {
       id: `youtube:${capture.videoId}`, type: 'Transcript', title: capture.title, sourceUrl: capture.sourceUrl,
       sourceType: 'youtube', sourceId: capture.videoId, publisher: { id: capture.channelId, name: capture.channelTitle },
-      publishedAt: null, collectedAt: '2026-10-15T00:00:00.000Z', updatedAt: '2026-10-15T00:00:00.000Z', status: 'published',
+      publishedAt: null, collectedAt: '2026-10-15T00:00:00.000Z', updatedAt: '2026-10-15T00:00:00.000Z', status: 'published', contentExtent: 'full',
       details: { languageCode: capture.languageCode, languageName: null, subtitleKind: 'manual' }, bodyMarkdown: capture.bodyMarkdown,
     };
     this.documents.set(capture.videoId, document);
@@ -290,7 +290,7 @@ describe('JobManager', () => {
     expect(subs.get('youtube', subscriptionId)?.lastCheckedAt).toBe(followUp.finishedAt);
 
     const existing = await manager.whenSettled((await subs.submitAdd('youtube', '@sample')).job.id);
-    expect(existing.result).toEqual({ outcome: 'existing', subscriptionId });
+    expect(existing.result).toEqual({ kind: 'add', outcome: 'existing', subscriptionId });
     expect(existing.result).not.toHaveProperty('followUpJobId');
   });
 
@@ -432,7 +432,7 @@ describe('JobManager', () => {
       scope: { trigger: 'scheduled' },
     })).job.id);
     expect(failed.state).toBe('failed');
-    expect(failed.result).toEqual({ outcome: 'failed' });
+    expect(failed.result).toEqual({ kind: 'failed', outcome: 'failed' });
     expect(failed.result).not.toHaveProperty('skipReason');
 
     const retried = await manager.retry(failed.id);

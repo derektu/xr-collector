@@ -1,10 +1,9 @@
 import type { ThemePreference } from '../../../shared/api/desktop-types.js';
+import { isThemePreference } from '../../../shared/api/theme-preference.js';
 import { readJsonFile, writeJsonFile } from '../../../shared/lib/json-file.js';
 import { isRecord } from '../../../shared/lib/records.js';
 import { SerialQueue } from '../../../shared/lib/serial.js';
 import type { LogWriter } from '../../../shared/log/log-types.js';
-
-export function isThemePreference(value: unknown): value is ThemePreference { return value === 'system' || value === 'dark' || value === 'light'; }
 
 function hasStoredTheme(value: unknown): value is { theme: ThemePreference } {
   return isRecord(value) && isThemePreference(value.theme);

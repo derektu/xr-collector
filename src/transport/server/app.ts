@@ -39,40 +39,66 @@ import { registerVaultTransferRoutes } from './routes/vault-transfer.js';
 
 export type AgentCaller = 'agent' | 'extension';
 
-export interface HttpAppOptions {
-  sources: SourceRegistry;
-  log?: LogWriter & LogReader;
-  pageLog?: LogWriter;
-  buildInfo?: BuildInfo;
-  changes?: ChangeFeed;
-  documents?: DocumentService;
-  jobs?: CollectionJobs;
-  previewItem?: ItemPreviewer;
-  providedFile?: ProvidedFileCapturer;
-  providedHtml?: ProvidedHtmlCapturer;
-  openDocument?: (documentId: string) => void;
-  uiUrl?: () => string | null;
-  activity?: ActivityAccess;
-  transfer?: VaultOperations;
-  subscriptions?: SubscriptionRegistry;
-  schedule?: ScheduleManagement;
-  search?: TranscriptSearch;
-  pacing?: readonly Pacing[];
-  connectivity?: ConnectivityAccess;
-  webRoot?: string;
-  agentAuthorize?: (header: string | undefined) => AgentCaller | null;
-  agentConnection?: AgentConnectionAccess;
-  extensionConnection?: ExtensionConnectionAccess;
-  runtimeStatus?: () => CollectorRuntimeStatus;
-  notReady?: () => string | null;
-  vaultSetup?: VaultSetup;
+export interface HttpVaultServices {
+  documents: DocumentService;
+  jobs: CollectionJobs;
+  previewItem: ItemPreviewer;
+  providedFile: ProvidedFileCapturer | null;
+  providedHtml: ProvidedHtmlCapturer;
+  transfer: VaultOperations;
+  subscriptions: SubscriptionRegistry;
+  schedule: ScheduleManagement;
+  search: TranscriptSearch;
+  pacing: readonly Pacing[];
+  activity: ActivityAccess;
+}
+
+export interface HttpDeviceServicesBase {
+  log: LogWriter & LogReader;
+  changes: ChangeFeed;
+  connectivity: ConnectivityAccess;
+  notifications: NotificationAccess;
+  runtimeStatus: () => CollectorRuntimeStatus;
+  notReady: () => string | null;
+  vaultSetup: VaultSetup;
   loginStartup?: LoginStartupAccess;
   updates?: UpdateAccess;
-  notifications?: NotificationAccess;
+}
+
+export interface HttpDeviceServices extends HttpDeviceServicesBase {
+  pageLog?: LogWriter;
+  agentConnection?: AgentConnectionAccess;
+  extensionConnection?: ExtensionConnectionAccess;
+}
+
+export interface AgentListenerOptions {
+  buildInfo?: BuildInfo;
+  openDocument?: (documentId: string) => void;
+  uiUrl?: () => string | null;
+}
+
+export interface ServerListenerOptions extends AgentListenerOptions {
+  webRoot?: string;
+  agentAuthorize?: (header: string | undefined) => AgentCaller | null;
+}
+
+export interface HttpListenerOptions extends ServerListenerOptions {
   allowedHosts?: string[];
 }
 
+export interface HttpAppBaseOptions {
+  sources: SourceRegistry;
+  vault: HttpVaultServices | null;
+  device: HttpDeviceServices;
+}
+
+export interface HttpAppOptions extends HttpAppBaseOptions {
+  listener?: HttpListenerOptions;
+}
+
 export async function createHttpApp(options: HttpAppOptions): Promise<FastifyInstance> {
+  const { sources, vault, device } = options;
+  const listener = options.listener ?? {};
   const app = Fastify({ logger: false, bodyLimit: 32 * 1024 });
   const closing = closeInOrder(app);
   // External: Fastify hands every payload to onSend after serialization, including a string it sends as
@@ -84,14 +110,14 @@ export async function createHttpApp(options: HttpAppOptions): Promise<FastifyIns
     const handsOutSecret = request.routeOptions.config.revealsSecret === true && reply.statusCode < 400;
     return handsOutSecret ? payload : maskSecrets(payload);
   });
-  const buildInfo = Object.freeze({ ...options.buildInfo ?? await loadBuildInfo() });
-  const network = networkGuard(options.connectivity);
+  const buildInfo = Object.freeze({ ...listener.buildInfo ?? await loadBuildInfo() });
+  const network = networkGuard(device.connectivity);
 
-  if (options.allowedHosts) {
+  if (listener.allowedHosts) {
     // External: Any page this computer opens can reach a server on the loopback interface, and a page
     // on another site that rebinds its own name to 127.0.0.1 still sends that name in Host.
     // https://en.wikipedia.org/wiki/DNS_rebinding
-    const names = options.allowedHosts;
+    const names = listener.allowedHosts;
     app.addHook('onRequest', async (request, reply) => {
       const address = app.server.address();
       const port = address && typeof address !== 'string' ? address.port : null;
@@ -102,8 +128,8 @@ export async function createHttpApp(options: HttpAppOptions): Promise<FastifyIns
     });
   }
 
-  if (options.agentAuthorize) {
-    const agentAuthorize = options.agentAuthorize;
+  if (listener.agentAuthorize) {
+    const agentAuthorize = listener.agentAuthorize;
     app.addHook('onRequest', async (request, reply) => {
       const caller = agentAuthorize(request.headers.authorization);
       if (caller === 'agent' || (caller === 'extension' && request.routeOptions.config.extension === true)) return;
@@ -118,24 +144,20 @@ export async function createHttpApp(options: HttpAppOptions): Promise<FastifyIns
     });
   }
 
-  if (options.notReady) {
-    const notReady = options.notReady;
-    app.addHook('onRequest', async (request, reply) => {
-      const access = request.routeOptions.config.vaultAccess;
-      if (!isApiRequest(request) || access === 'device-data') return;
-      const message = notReady();
-      if (message) {
-        return reply.code(503).send({ error: { code: 'vault_not_ready', message } });
-      }
-    });
-  }
+  app.addHook('onRequest', async (request, reply) => {
+    const access = request.routeOptions.config.vaultAccess;
+    if (!isApiRequest(request) || access === 'device-data') return;
+    const message = device.notReady();
+    if (message) {
+      return reply.code(503).send({ error: { code: 'vault_not_ready', message } });
+    }
+  });
 
-  if (options.changes) registerChangeRoutes(app, options.changes);
+  registerChangeRoutes(app, device.changes);
+  registerVaultSetupRoutes(app, device.vaultSetup);
 
-  if (options.vaultSetup) registerVaultSetupRoutes(app, options.vaultSetup);
-
-  if (options.transfer) {
-    const transfer = options.transfer;
+  if (vault !== null) {
+    const transfer = vault.transfer;
     const writes = new WeakMap<object, () => void>();
     const release = (request: object): void => {
       const leave = writes.get(request);
@@ -167,7 +189,7 @@ export async function createHttpApp(options: HttpAppOptions): Promise<FastifyIns
         const seconds = Math.max(1, Math.ceil((new Date(error.retryAt).getTime() - Date.now()) / 1000));
         void reply.header('Retry-After', String(seconds));
       }
-      void reply.status(errorStatus(options.sources, error.code)).send({
+      void reply.status(errorStatus(sources, error.code)).send({
         error: { code: error.code, message: redact(error.message), ...(error.retryAt ? { retryAt: error.retryAt } : {}) },
       });
       return;
@@ -177,76 +199,58 @@ export async function createHttpApp(options: HttpAppOptions): Promise<FastifyIns
       void reply.status(requestStatus).send({ error: { code: 'invalid_request', message: requestErrorMessage(requestStatus, error) } });
       return;
     }
-    options.log?.write({ level: 'error', source: 'server', message: `Unexpected error answering ${request.method} ${request.url}`, error });
+    device.log.write({ level: 'error', source: 'server', message: `Unexpected error answering ${request.method} ${request.url}`, error });
     void reply.status(500).send({
       error: { code: 'internal_error', message: '發生未預期的錯誤。' },
     });
   });
 
-  const activity = options.activity;
   registerDeviceRoutes(app, {
-    sources: options.sources, buildInfo, network,
-    ...(options.runtimeStatus ? { runtimeStatus: options.runtimeStatus } : {}),
-    ...(activity ? { activityHealth: () => activity.health() } : {}),
-    ...(options.notifications ? { notifications: options.notifications } : {}),
-    ...(options.updates ? { updates: options.updates } : {}),
-    ...(options.loginStartup ? { loginStartup: options.loginStartup } : {}),
-    ...(options.pacing ? { pacing: options.pacing } : {}),
+    sources,
+    buildInfo,
+    network,
+    runtimeStatus: device.runtimeStatus,
+    notifications: device.notifications,
+    ...(vault ? { activityHealth: () => vault.activity.health(), pacing: vault.pacing } : {}),
+    ...(device.updates ? { updates: device.updates } : {}),
+    ...(device.loginStartup ? { loginStartup: device.loginStartup } : {}),
   });
-  if (options.agentConnection) registerAgentRoutes(app, options.agentConnection);
-  if (options.extensionConnection) registerExtensionRoutes(app, options.extensionConnection, buildInfo, options.notReady, options.vaultSetup);
-  if (options.log) registerLogRoutes(app, options.log);
-  if (options.pageLog) registerPageLogRoute(app, options.pageLog);
-  registerSearchRoutes(app, {
-    sources: options.sources,
-    ...(options.documents ? { documents: options.documents } : {}),
-    ...(options.search ? { search: options.search } : {}),
-  });
-  if (options.documents) {
-    registerDocumentRoutes(app, {
-      sources: options.sources,
-      documents: options.documents,
-      ...(options.subscriptions ? { subscriptions: options.subscriptions } : {}),
-      ...(options.openDocument ? { openDocument: options.openDocument } : {}),
-      ...(options.uiUrl ? { uiUrl: options.uiUrl } : {}),
-    });
-  }
-  const recognizers = sourceTypeDeclarations(options.sources);
-  if (options.jobs) {
-    registerJobRoutes(app, {
-      jobs: options.jobs,
-      sources: options.sources,
-      recognizers,
-      network,
-      ...(options.subscriptions ? { subscriptions: options.subscriptions } : {}),
-    });
-  }
-  if (options.documents && options.jobs) {
-    registerPageRoutes(app, {
-      recognizers,
-      network,
-      documents: options.documents,
-      jobs: options.jobs,
-      ...(options.providedHtml ? { providedHtml: options.providedHtml } : {}),
-    });
-  }
-  if (options.documents && options.providedFile) {
-    await registerFileRoutes(app, { documents: options.documents, providedFile: options.providedFile, closing });
-  }
-  if (activity) registerActivityRoutes(app, activity);
-  if (options.schedule) registerScheduleRoutes(app, options.schedule, network);
-  registerSubscriptionRoutes(app, {
-    sources: options.sources,
-    ...(options.subscriptions ? { subscriptions: options.subscriptions } : {}),
-    network, closing,
-    recognizers,
-    ...(options.previewItem ? { previewItem: options.previewItem } : {}),
-    ...(options.schedule ? { schedule: options.schedule } : {}),
-    ...(options.documents ? { documents: options.documents } : {}),
-    ...(activity ? { activity } : {}),
-  });
+  if (device.agentConnection) registerAgentRoutes(app, device.agentConnection);
+  if (device.extensionConnection) registerExtensionRoutes(app, device.extensionConnection, buildInfo, device.notReady, device.vaultSetup);
+  registerLogRoutes(app, device.log);
+  if (device.pageLog) registerPageLogRoute(app, device.pageLog);
 
-  const webRoot = options.webRoot && existsSync(options.webRoot) ? options.webRoot : null;
+  if (vault !== null) {
+    const recognizers = sourceTypeDeclarations(sources);
+    registerSearchRoutes(app, { sources, documents: vault.documents, search: vault.search });
+    registerDocumentRoutes(app, {
+      sources,
+      documents: vault.documents,
+      subscriptions: vault.subscriptions,
+      ...(listener.openDocument ? { openDocument: listener.openDocument } : {}),
+      ...(listener.uiUrl ? { uiUrl: listener.uiUrl } : {}),
+    });
+    registerJobRoutes(app, { jobs: vault.jobs, sources, recognizers, network, subscriptions: vault.subscriptions });
+    registerPageRoutes(app, { recognizers, network, documents: vault.documents, jobs: vault.jobs, providedHtml: vault.providedHtml });
+    if (vault.providedFile) {
+      await registerFileRoutes(app, { documents: vault.documents, providedFile: vault.providedFile, closing });
+    }
+    registerActivityRoutes(app, vault.activity);
+    registerScheduleRoutes(app, vault.schedule, network);
+    registerSubscriptionRoutes(app, {
+      sources,
+      subscriptions: vault.subscriptions,
+      network,
+      closing,
+      recognizers,
+      previewItem: vault.previewItem,
+      schedule: vault.schedule,
+      documents: vault.documents,
+      activity: vault.activity,
+    });
+  }
+
+  const webRoot = listener.webRoot && existsSync(listener.webRoot) ? listener.webRoot : null;
   if (webRoot) {
     await app.register(fastifyStatic, {
       root: path.resolve(webRoot),

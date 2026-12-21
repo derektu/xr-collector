@@ -1,7 +1,7 @@
-import type { ChannelJobTrigger } from '../../shared/jobs/job-types.js';
+import type { CheckJobTrigger } from '../../shared/jobs/job-types.js';
 import type { SubscriptionRecord } from '../../shared/subscriptions/subscription-types.js';
 
-export type DispatchTrigger = Extract<ChannelJobTrigger, 'scheduled' | 'manual'>;
+export type DispatchTrigger = Extract<CheckJobTrigger, 'scheduled' | 'manual'>;
 
 export function checkAfter(start: Date, intervalMinutes: number): Date {
   return new Date(start.getTime() + intervalMinutes * 60_000);

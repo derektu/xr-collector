@@ -137,7 +137,7 @@ export class MemoryDocuments extends MemoryListing implements DocumentVault {
     const document: SavedDocument = {
       id: `youtube:${capture.key}`, type: 'Transcript', title: capture.title, sourceUrl: capture.sourceUrl,
       sourceType: 'youtube', sourceId: capture.key, publisher: capture.publisher,
-      publishedAt: capture.publishedAt, collectedAt, updatedAt: collectedAt, status: 'published',
+      publishedAt: capture.publishedAt, collectedAt, updatedAt: collectedAt, status: 'published', contentExtent: 'full',
       details: capture.details,
       bodyMarkdown: capture.bodyMarkdown,
     };

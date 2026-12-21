@@ -2,15 +2,15 @@
 // App's own page (packaged, or behind the Vite dev proxy) is refused.
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
-import { createHttpApp } from '../../../src/transport/server/app.js';
+import { createTestHttpApp, type TestHttpAppOverrides } from '../../support/api-routes.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';
 import { acceptsBearer } from '../../support/agent-access.js';
 
 const apps: FastifyInstance[] = [];
 afterEach(async () => { await Promise.all(apps.splice(0).map((app) => app.close())); });
 
-async function listening(options: Parameters<typeof createHttpApp>[0]) {
-  const app = await createHttpApp({ ...options, allowedHosts: ['127.0.0.1'] });
+async function listening(options: TestHttpAppOverrides) {
+  const app = await createTestHttpApp({ ...options, listener: { ...options.listener, allowedHosts: ['127.0.0.1'] } });
   apps.push(app);
   await app.listen({ host: '127.0.0.1', port: 0 });
   const { port } = app.server.address() as { port: number };
@@ -45,7 +45,7 @@ describe('the UI listener answers /api/ only for the App\'s own page and for too
   });
 
   it('leaves the Agent listener to its key, so an extension holding the key gets through', async () => {
-    const { app, host } = await listening({ sources: PRODUCT_SOURCES, agentAuthorize: acceptsBearer('secret') });
+    const { app, host } = await listening({ sources: PRODUCT_SOURCES, listener: { agentAuthorize: acceptsBearer('secret') } });
     const response = await app.inject({ url: '/api/health', headers: { host, 'sec-fetch-site': 'none', authorization: 'Bearer secret' } });
     expect(response.statusCode).toBe(200);
   });

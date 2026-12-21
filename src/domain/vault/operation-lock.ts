@@ -1,4 +1,5 @@
 import { CollectorError, type CollectorErrorCode } from '../../shared/lib/collector-error.js';
+import { isTransferRunning } from '../../shared/vault/transfer-status.js';
 import type {
   ExportResult, ImportResult, PartialImportFailure, RelocationResult, TransferOperation, TransferOperationCompleted,
   TransferOperationStatus, TransferRunningState,
@@ -92,7 +93,7 @@ export class VaultOperationLock {
     const reporter: OperationReporter = {
       progress: (state, message, files) => {
         const current = this.current;
-        const counts = isRunning(current) ? { completedFiles: current.completedFiles, totalFiles: current.totalFiles } : { completedFiles: 0, totalFiles: 0 };
+        const counts = isTransferRunning(current) ? { completedFiles: current.completedFiles, totalFiles: current.totalFiles } : { completedFiles: 0, totalFiles: 0 };
         this.value = {
           state, operation: run.operation, message,
           ...(files ? { completedFiles: files.completed, totalFiles: files.total } : counts),
@@ -100,7 +101,7 @@ export class VaultOperationLock {
       },
       files: (completed, total) => {
         const current = this.current;
-        if (!isRunning(current)) return;
+        if (!isTransferRunning(current)) return;
         this.value = { ...current, completedFiles: completed, totalFiles: total ?? current.totalFiles };
       },
     };
@@ -157,8 +158,4 @@ export class VaultOperationLock {
     const operation = this.value.state === 'idle' ? null : this.value.operation;
     return new CollectorError('vault_busy', operation === 'open' || operation === 'create' ? '正在切換知識庫，請等它完成後再操作。' : '正在匯出或匯入知識庫，請等它完成後再操作。');
   }
-}
-
-function isRunning(status: OperationStatus): status is Extract<OperationStatus, { state: TransferRunningState }> {
-  return status.state !== 'idle' && status.state !== 'completed' && status.state !== 'error';
 }

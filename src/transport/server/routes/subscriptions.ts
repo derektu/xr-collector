@@ -16,7 +16,22 @@ import type { NetworkGuard } from './network.js';
 import { singleValues } from './query-params.js';
 import type { ScheduleManagement } from './schedule.js';
 
-export type SubscriptionServiceView = Omit<SubscriptionService, 'planChecks'>;
+export type SubscriptionServiceView = Pick<
+  SubscriptionService,
+  | 'type'
+  | 'list'
+  | 'listSubscriptions'
+  | 'pendingSubscriptions'
+  | 'listRemovals'
+  | 'checkJobs'
+  | 'itemFailures'
+  | 'preview'
+  | 'add'
+  | 'updateSettings'
+  | 'applySettingsToAll'
+  | 'setEnabled'
+  | 'remove'
+>;
 
 export interface SubscriptionRegistry {
   of(type: string): SubscriptionServiceView | null;

@@ -1,12 +1,12 @@
 import type { DocumentSourceType, DocumentStatus } from '../../shared/documents/document-types.js';
 import type { RoleJob } from '../../shared/jobs/job-role.js';
 import type {
-  ChannelJobScope,
+  CheckJobScope,
   CollectionJob,
+  CompletedJobResult,
   JobCheckpoint,
   JobItem,
   JobPhase,
-  JobResult,
   JobSubmission,
   SkipReason,
 } from '../../shared/jobs/job-types.js';
@@ -27,12 +27,12 @@ export interface ChildJobRequest {
   source: JobSourceInput & { type: DocumentSourceType };
   documentStatus?: DocumentStatus;
   publishedNotBefore?: string;
-  scope?: ChannelJobScope;
+  scope?: CheckJobScope;
   checkpoint?: JobCheckpoint;
 }
 
 export type JobExecutionResult =
-  | { kind: 'completed'; result: JobResult }
+  | { kind: 'completed'; result: CompletedJobResult }
   | { kind: 'skipped'; reason: SkipReason }
   | { kind: 'waiting_children'; items: JobItem[] };
 
@@ -59,7 +59,7 @@ export interface EnqueueJobRequest {
   type: DocumentSourceType;
   source: JobSourceInput;
   parentId: string | null;
-  scope?: ChannelJobScope;
+  scope?: CheckJobScope;
   publishedNotBefore?: string;
   documentStatus?: DocumentStatus;
   checkpoint?: JobCheckpoint;

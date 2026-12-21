@@ -15,7 +15,7 @@ import { memoryJobRecords } from '../../../../src/app/runtime/job-records.js';
 import { PacingGate } from '../../../../src/domain/pacing/pacing-gate.js';
 import { YOUTUBE_PACING, youtubePlugin } from '../../../../src/domain/sources/youtube/server.js';
 import { DEFAULT_POLICY } from '../../../../src/domain/sources/youtube/settings.js';
-import { createHttpApp } from '../../../../src/transport/server/app.js';
+import { activityOf, createTestHttpApp } from '../../../support/api-routes.js';
 import type { ConnectivityAccess } from '../../../../src/transport/server/routes/network.js';
 import { CollectionScheduler, type ScheduleStore, type StoredSchedule } from '../../../../src/domain/subscriptions/scheduler.js';
 import { SubscriptionJobCoordinator } from '../../../../src/domain/subscriptions/subscription-job-coordinator.js';
@@ -72,7 +72,8 @@ async function world(connectivity?: ConnectivityAccess) {
   const plugins = [youtubePlugin(youtube), createFakePlugin(FAKE, fake, gates[1])];
   const documents = new DocumentService(memoryCatalogVault(new VaultFileWriter(root, SOURCES), { now }), undefined, { log: recordingLog() });
   const stores = { youtube: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'youtube', { now }), fake: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake', { now }) };
-  const store = memoryJobRecords(SOURCES, { log: recordingLog(), now }).jobs;
+  const records = memoryJobRecords(SOURCES, { log: recordingLog(), now });
+  const store = records.jobs;
   const jobs: JobManager = createJobManager({
     log: recordingLog(),
     sources: SOURCES,
@@ -109,9 +110,13 @@ async function world(connectivity?: ConnectivityAccess) {
   };
   const subscriptions = new SubscriptionServices(SOURCES, [service('youtube'), service('fake')]);
   scheduler = new CollectionScheduler(subscriptions.all(), new MemoryScheduleStore(), { log: recordingLog(), now, pollIntervalMs: 24 * 60 * 60_000 });
-  const options = { sources: SOURCES, documents, jobs, previewItem: itemPreviewer(plugins), subscriptions, schedule: scheduler, pacing: gates, ...(connectivity ? { connectivity } : {}) };
-  const ui = await createHttpApp(options);
-  const agent = await createHttpApp({ ...options, agentAuthorize: acceptsBearer(TOKEN) });
+  const options = {
+    sources: SOURCES,
+    vault: { documents, jobs, previewItem: itemPreviewer(plugins), subscriptions, schedule: scheduler, pacing: gates, activity: activityOf(records, root) },
+    ...(connectivity ? { device: { connectivity } } : {}),
+  };
+  const ui = await createTestHttpApp(options);
+  const agent = await createTestHttpApp({ ...options, listener: { agentAuthorize: acceptsBearer(TOKEN) } });
   const send = async (method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', url: string, payload?: unknown, app: FastifyInstance = agent) => {
     const response = await app.inject({
       method, url, headers: app === agent ? { authorization: `Bearer ${TOKEN}` } : {},

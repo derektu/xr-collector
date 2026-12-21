@@ -1,5 +1,6 @@
+import { assertNever } from '../lib/guards.js';
 import type { SourceDeclarations } from '../sources/source-registry.js';
-import type { ChannelJobTrigger, CollectionJob, JobProgress, JobRole, JobView } from './job-types.js';
+import type { CheckJobTrigger, CollectionJob, JobProgress, JobRole, JobView } from './job-types.js';
 import type { JobEvent } from '../activity/activity-types.js';
 
 export const INTERRUPTED_REPEATEDLY = 'interrupted_repeatedly';
@@ -22,7 +23,7 @@ export function isRole(sources: SourceDeclarations, job: CollectionJob, type: st
  */
 export type RoleView =
   | { role: 'item'; type: string; key: string | null; parentId: string | null; publisher: string | null }
-  | { role: 'check'; type: string; subscriptionId: string | null; trigger: ChannelJobTrigger | null; progress: JobProgress | null }
+  | { role: 'check'; type: string; subscriptionId: string | null; trigger: CheckJobTrigger | null; progress: JobProgress | null }
   | { role: 'add'; type: string; address: string; subscriptionId: string | null; title: string | null };
 
 function jobRole(sources: SourceDeclarations, kind: string): { type: string; role: JobRole } | null {
@@ -54,16 +55,12 @@ export function roleView(sources: SourceDeclarations, job: RoleJob): RoleView | 
     case 'add':
       return {
         role, type, address: job.source.url,
-        subscriptionId: job.result && 'subscriptionId' in job.result ? job.result.subscriptionId : job.source.id,
+        subscriptionId: job.result?.kind === 'add' ? job.result.subscriptionId : job.source.id,
         title: job.source.title,
       };
     default:
       return assertNever(role);
   }
-}
-
-export function assertNever(value: never): never {
-  throw new Error(`Unexpected value: ${String(value)}`);
 }
 
 function normalizeHttpAddress(address: string): string {

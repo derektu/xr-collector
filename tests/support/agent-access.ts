@@ -1,14 +1,15 @@
 // An Agent listener on its own, without a runtime: opens the Agent connection of a settings file and
 // starts its listener with the given server options, as the product's server does.
 import { openAgentConnection, type AgentConnectionHandle, type AgentSettingsOptions } from '../../src/app/runtime/agent-connection.js';
-import { startAgentListener, type AgentServerOptions } from '../../src/transport/server/agent-access.js';
+import { startAgentListener } from '../../src/transport/server/agent-access.js';
+import { testAgentServerOptions, type TestAgentServerOverrides } from './api-routes.js';
 import { NO_EXTENSION_KEY } from './extension.js';
 
 /** Opens the Agent connection of `settingsFile` and starts its listener when the connection offers one. */
-export async function startAgentAccess(options: AgentSettingsOptions & AgentServerOptions): Promise<AgentConnectionHandle> {
+export async function startAgentAccess(options: AgentSettingsOptions & TestAgentServerOverrides): Promise<AgentConnectionHandle> {
   const connection = await openAgentConnection(options);
   const { settingsFile: _a, skillPath: _b, preferredPort: _c, event: _e, ...server } = options;
-  await startAgentListener(connection, NO_EXTENSION_KEY, server);
+  await startAgentListener(connection, NO_EXTENSION_KEY, testAgentServerOptions(server));
   return connection.access;
 }
 

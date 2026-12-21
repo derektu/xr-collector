@@ -9,8 +9,10 @@ import { parseCursor, type Change, type ChangeBatch } from '../../../../src/shar
 import type { SearchResponse, SearchStatus, TranscriptSearch } from '../../../../src/shared/api/search-types.js';
 import type { Pacing, PacingEvent } from '../../../../src/domain/pacing/pacing-gate.js';
 import type { DiscoveredYouTubeVideo } from '../../../../src/domain/sources/youtube/adapter.js';
-import { createHttpApp } from '../../../../src/transport/server/app.js';
+import Fastify from 'fastify';
+import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
 import { startCollectorServer, type CollectorServerOptions } from '../../../../src/transport/server/collector-server.js';
+import { errorStatus } from '../../../../src/transport/server/error-status.js';
 import { registerChangeRoutes } from '../../../../src/transport/server/routes/changes.js';
 import type { DeviceUpdateStatus } from '../../../../src/shared/api/update-types.js';
 import type { UpdateAccess } from '../../../../src/domain/updates/types.js';
@@ -246,7 +248,14 @@ describe('change events', () => {
   it('answers a waiting read with the next matching changes, or nothing once the wait ends', async () => {
     const timers: Array<{ ms: number; run: () => void }> = [];
     const changes = new ChangeFeed({ log: recordingLog() });
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES });
+    const app = Fastify({ logger: false });
+    app.setErrorHandler((error, _request, reply) => {
+      if (error instanceof CollectorError) {
+        void reply.status(errorStatus(PRODUCT_SOURCES, error.code)).send({ error: { code: error.code, message: error.message } });
+        return;
+      }
+      throw error;
+    });
     cleanups.push(() => app.close());
     registerChangeRoutes(app, changes, timersAfter((ms, run) => {
       const entry = { ms, run };

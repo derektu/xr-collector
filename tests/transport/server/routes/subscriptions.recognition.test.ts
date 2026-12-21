@@ -4,9 +4,8 @@ import { INTERVAL_OPTIONS } from '../../../../src/shared/sources/collection-sett
 import { DEFAULT_POLICY } from '../../../../src/domain/sources/youtube/settings.js';
 import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
 import type { SubscriptionPreview } from '../../../../src/shared/subscriptions/subscription-types.js';
-import { createHttpApp } from '../../../../src/transport/server/app.js';
-import type { SubscriptionServiceView } from '../../../../src/transport/server/routes/subscriptions.js';
-import { subscriptionCollection, subscriptionRegistry } from '../../../support/subscription-collection.js';
+import { createTestHttpApp } from '../../../support/api-routes.js';
+import { subscriptionCollection, subscriptionRegistry, type SubscriptionCollectionStub } from '../../../support/subscription-collection.js';
 import { recognizeUrl, sourceTypeDeclarations } from '../../../../src/domain/sources/source-types.js';
 import type { SourceRegistry } from '../../../../src/shared/sources/source-registry.js';
 import { PRODUCT_SOURCES, productSourcesWith } from '../../../support/product-sources.js';
@@ -30,8 +29,8 @@ function channelsWith(previews: Record<string, { enabled: boolean } | null>, fai
   return { channels, preview };
 }
 
-async function recognize(url: unknown, channels: SubscriptionServiceView, sources: SourceRegistry = PRODUCT_SOURCES, intent?: string) {
-  const app = await createHttpApp({ sources, subscriptions: subscriptionRegistry([channels], sources) });
+async function recognize(url: unknown, channels: SubscriptionCollectionStub, sources: SourceRegistry = PRODUCT_SOURCES, intent?: string) {
+  const app = await createTestHttpApp({ sources, vault: { subscriptions: subscriptionRegistry([channels], sources) } });
   const payload = { ...(url === undefined ? {} : { url }), ...(intent === undefined ? {} : { intent }) };
   const response = await app.inject({ method: 'POST', url: '/api/url-recognitions', payload });
   await app.close();
@@ -40,7 +39,7 @@ async function recognize(url: unknown, channels: SubscriptionServiceView, source
 
 describe('source type declarations (T-01)', () => {
   it('publishes YouTube with its kinds, login need and the setting options with their defaults', async () => {
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, });
+    const app = await createTestHttpApp({ sources: PRODUCT_SOURCES, });
     const response = await app.inject({ method: 'GET', url: '/api/source-types' });
     await app.close();
 

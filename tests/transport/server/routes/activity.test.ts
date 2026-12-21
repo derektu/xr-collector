@@ -14,7 +14,7 @@ import { memoryJobRecords } from '../../../../src/app/runtime/job-records.js';
 import { startCollectorServer } from '../../../../src/transport/server/collector-server.js';
 import { UnavailableTranscriptSearch } from '../../../../src/domain/search/managed-transcript-search.js';
 import type { ActivityAccess } from '../../../../src/shared/activity/activity-types.js';
-import { createHttpApp } from '../../../../src/transport/server/app.js';
+import { createTestHttpApp } from '../../../support/api-routes.js';
 import { youtubePlugin } from '../../../../src/domain/sources/youtube/server.js';
 import { transcriptOf } from '../../../support/youtube-documents.js';
 import { withYouTube } from '../../../support/youtube-sources.js';
@@ -40,7 +40,7 @@ function services(failures: CollectorError[] = []) {
       const input = transcriptOf(document);
       const added: SavedDocument = {
         id: `youtube:${input.videoId}`, type: 'Transcript', sourceType: 'youtube', title: input.title, sourceUrl: input.sourceUrl,
-        sourceId: input.videoId, publisher: { id: null, name: 'HTTP 頻道' }, publishedAt: null, collectedAt: '2026-10-15T00:00:00.000Z', updatedAt: '2026-10-15T00:00:00.000Z', status: 'published',
+        sourceId: input.videoId, publisher: { id: null, name: 'HTTP 頻道' }, publishedAt: null, collectedAt: '2026-10-15T00:00:00.000Z', updatedAt: '2026-10-15T00:00:00.000Z', status: 'published', contentExtent: 'full',
         details: { languageCode: 'zh-Hant', languageName: null, subtitleKind: 'manual' }, bodyMarkdown: input.bodyMarkdown,
       };
       saved = added;
@@ -78,7 +78,7 @@ function services(failures: CollectorError[] = []) {
   return { documents, jobs, store, activity };
 }
 
-async function settled(app: Awaited<ReturnType<typeof createHttpApp>>, id: string, headers: Record<string, string> = {}): Promise<CollectionJob> {
+async function settled(app: Awaited<ReturnType<typeof createTestHttpApp>>, id: string, headers: Record<string, string> = {}): Promise<CollectionJob> {
   return eventually(async () => {
     const job = (await app.inject({ method: 'GET', url: `/api/jobs/${id}`, headers })).json().job as CollectionJob;
     expect(job.state).not.toMatch(/^(queued|running)$/u);
@@ -100,7 +100,7 @@ describe('activity and job routes (A-T8, A-T10)', () => {
         check: { trigger: 'scheduled', result: 'empty', created: 0, existing: 5, failed: 0, skipped: 0 },
       });
     }
-    const ui = await createHttpApp({ sources: PRODUCT_SOURCES, documents, jobs, activity });
+    const ui = await createTestHttpApp({ sources: PRODUCT_SOURCES, vault: { documents, jobs, activity } });
     cleanups.push(() => ui.close());
     const query = '/api/activity?view=summary&sourceType=youtube&subscriptionId=UC-summary&limit=1';
     const uiPage = (await ui.inject({ method: 'GET', url: query })).json();
@@ -124,7 +124,7 @@ describe('activity and job routes (A-T8, A-T10)', () => {
       sourceType: 'youtube', sourceId: 'UC-view', subscriptionId: 'UC-view', sourceTitle: '格式頻道', trigger: 'scheduled', outcome: 'empty',
       check: { trigger: 'scheduled', result: 'empty', created: 0, existing: 1, failed: 0, skipped: 0 },
     });
-    const ui = await createHttpApp({ sources: PRODUCT_SOURCES, documents, jobs, activity });
+    const ui = await createTestHttpApp({ sources: PRODUCT_SOURCES, vault: { documents, jobs, activity } });
     cleanups.push(() => ui.close());
     const read = async (query: string) => (await ui.inject({ method: 'GET', url: `/api/activity?${query}` })).json();
 
@@ -144,7 +144,7 @@ describe('activity and job routes (A-T8, A-T10)', () => {
 
   it('stays readable before a Vault is chosen', async () => {
     const { documents, jobs, activity } = services();
-    const notReady = await createHttpApp({ sources: PRODUCT_SOURCES, documents, jobs, activity, notReady: () => '尚未設定 Vault。' });
+    const notReady = await createTestHttpApp({ sources: PRODUCT_SOURCES, vault: { documents, jobs, activity }, device: { notReady: () => '尚未設定 Vault。' } });
     cleanups.push(() => notReady.close());
     expect((await notReady.inject({ method: 'GET', url: '/api/documents' })).statusCode).toBe(503);
     expect((await notReady.inject({ method: 'GET', url: '/api/activity' })).statusCode).toBe(200);
@@ -154,7 +154,7 @@ describe('activity and job routes (A-T8, A-T10)', () => {
 
   it('answers the activity, job summary and retry routes for an authorized Agent, and rejects malformed queries', async () => {
     const { documents, jobs, activity } = services([new CollectorError('no_subtitles', '這支影片沒有可取得的既有字幕。')]);
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, documents, jobs, activity, agentAuthorize: acceptsBearer('agent-token-for-tests') });
+    const app = await createTestHttpApp({ sources: PRODUCT_SOURCES, vault: { documents, jobs, activity }, listener: { agentAuthorize: acceptsBearer('agent-token-for-tests') } });
     cleanups.push(() => app.close());
     const headers = { authorization: 'Bearer agent-token-for-tests' };
     expect((await app.inject({ method: 'GET', url: '/api/activity' })).statusCode).toBe(401);

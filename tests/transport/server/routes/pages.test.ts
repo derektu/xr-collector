@@ -6,12 +6,11 @@ import { providedHtmlCapturer } from '../../../../src/domain/sources/provided-ht
 import { fetchFeed, rssPlugin } from '../../../../src/domain/sources/rss/server.js';
 import { webDefinition, webPlugin } from '../../../../src/domain/sources/web/server.js';
 import type { SourcePlugin } from '../../../../src/shared/sources/source-contract.js';
-import { createHttpApp } from '../../../../src/transport/server/app.js';
+import { anyService, createTestHttpApp } from '../../../support/api-routes.js';
 import { cleanUp, machine, open, seed, temp, type Machine } from '../../../support/exchange-fixtures.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
 import { navigationPage, paragraphsAbout, webArticle } from '../../../support/synthetic-feeds.js';
 import { youtubePlugins } from '../../../support/youtube-sources.js';
-import { anyService } from '../../../support/api-routes.js';
 
 const key = (url: string) => webDefinition.urlCollection.parseItem(url).key;
 
@@ -29,22 +28,28 @@ async function world(at: Machine, options: {
   ];
   const workspace = await open(at, { plugins });
   const online = options.online ?? (() => true);
-  const app = await createHttpApp({
+  const app = await createTestHttpApp({
     sources: PRODUCT_SOURCES,
-    documents: workspace.documents,
-    jobs: workspace.jobs,
-    providedHtml: providedHtmlCapturer(plugins),
-    subscriptions: workspace.subscriptions,
-    schedule: workspace.schedule,
-    connectivity: {
-      status: () => ({ state: online() ? 'online' : 'offline', checkedAt: null }),
-      check: async () => (online() ? 'online' : 'offline'),
-      confirm: async () => (online() ? 'online' : 'offline'),
+    vault: {
+      documents: workspace.documents,
+      jobs: workspace.jobs,
+      providedHtml: providedHtmlCapturer(plugins),
+      subscriptions: workspace.subscriptions,
+      schedule: workspace.schedule,
     },
-    extensionConnection: anyService(),
-    ...(options.openDocument ? { openDocument: options.openDocument } : {}),
-    ...(options.uiUrl ? { uiUrl: options.uiUrl } : {}),
-    ...(options.notReady ? { notReady: options.notReady } : {}),
+    device: {
+      connectivity: {
+        status: () => ({ state: online() ? 'online' : 'offline', checkedAt: null }),
+        check: async () => (online() ? 'online' : 'offline'),
+        confirm: async () => (online() ? 'online' : 'offline'),
+      },
+      extensionConnection: anyService(),
+      ...(options.notReady ? { notReady: options.notReady } : {}),
+    },
+    listener: {
+      ...(options.openDocument ? { openDocument: options.openDocument } : {}),
+      ...(options.uiUrl ? { uiUrl: options.uiUrl } : {}),
+    },
   });
   const send = async (method: 'GET' | 'POST' | 'DELETE', url: string, payload?: object | string) => {
     const response = await app.inject({

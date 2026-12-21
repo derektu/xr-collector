@@ -181,10 +181,10 @@ export function parseTrashedDocument(sources: SourceRegistry, content: string): 
   return { ...toSavedDocument(sources, metadata, body.trim()), deletedAt };
 }
 
-function metadataOf<T extends SavedDocument>(document: T): Omit<T, 'bodyMarkdown' | 'contentExtent' | 'updatedAt'> {
+function metadataOf<T extends SavedDocument>(document: T): Omit<T, 'bodyMarkdown' | 'contentExtent' | 'updatedAt'> & { contentExtent: null } {
   const { bodyMarkdown: _body, contentExtent: _extent, updatedAt: _updated, ...rest } = document;
   // External: V8 keeps a whole file's text alive while a substring sliced from it lives: https://crbug.com/v8/2869
-  return structuredClone(rest);
+  return structuredClone({ ...rest, contentExtent: null });
 }
 
 export async function listFolder(
@@ -211,9 +211,9 @@ export async function listFolder(
 
 export async function readFolder<T extends SavedDocument>(
   root: string, sources: SourceRegistry, top: string, keyOf: (relative: string) => DocumentKey | null, parseContent: (content: string) => T,
-): Promise<Array<Omit<T, 'bodyMarkdown' | 'contentExtent' | 'updatedAt'>>> {
+): Promise<Array<Omit<T, 'bodyMarkdown' | 'contentExtent' | 'updatedAt'> & { contentExtent: null }>> {
   const listed = await listFolder(root, sources, top, keyOf);
-  const documents: Array<Omit<T, 'bodyMarkdown' | 'contentExtent' | 'updatedAt'>> = [];
+  const documents: Array<Omit<T, 'bodyMarkdown' | 'contentExtent' | 'updatedAt'> & { contentExtent: null }> = [];
   for (let start = 0; start < listed.length; start += READ_CONCURRENCY) {
     const batch = await Promise.all(listed.slice(start, start + READ_CONCURRENCY).map(async ({ relative, key }) => {
       let document: T | null;

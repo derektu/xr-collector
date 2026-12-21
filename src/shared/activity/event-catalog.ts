@@ -1,4 +1,12 @@
+import { isOneOf } from '../lib/guards.js';
 import type { EventSeverity } from './activity-types.js';
+
+export const EVENT_SEVERITIES: readonly EventSeverity[] = ['debug', 'info', 'warning', 'error'];
+
+/** Whether `value` is a recognized activity event severity. */
+export function isEventSeverity(value: unknown): value is EventSeverity {
+  return isOneOf(value, EVENT_SEVERITIES);
+}
 
 /**
  * - `severity`: the severity an event of this kind is recorded with when its emitter gives none, and

@@ -1,11 +1,10 @@
 // Broken, a write lands in the Vault while an import applies, or a route answers before a Vault is ready instead of saying it is not ready.
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
-import { createHttpApp } from '../../../src/transport/server/app.js';
 import { VaultOperationLock } from '../../../src/domain/vault/operation-lock.js';
 import type { VaultOperations } from '../../../src/domain/vault/vault-operations.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';
-import { anyService, apiRoutes, appWithEveryRoute, type ApiRoute } from '../../support/api-routes.js';
+import { anyService, apiRoutes, appWithEveryRoute, createTestHttpApp, type ApiRoute } from '../../support/api-routes.js';
 
 const apps: FastifyInstance[] = [];
 afterEach(async () => { await Promise.all(apps.splice(0).map((app) => app.close())); });
@@ -21,36 +20,40 @@ describe('Vault access declared by routes', () => {
       enterWrite: () => lock.enterWrite(),
       status: () => ({ ...lock.status(), vaultPath: '/vault', relocationUnavailable: null }),
     } as unknown as VaultOperations;
-    const app = await createHttpApp({
+    const app = await createTestHttpApp({
       sources: PRODUCT_SOURCES,
-      transfer,
-      loginStartup: {
-        status: async () => ({ supported: true, enabled: false, state: 'disabled', message: 'off' }),
-        update: async (enabled) => ({ supported: true, enabled, state: enabled ? 'enabled' : 'disabled', message: 'ok' }),
+      vault: {
+        transfer,
+        documents: {
+          listDocuments: async () => ({ documents: [], total: 0, nextOffset: null }),
+          count: async () => 0,
+          rescan: async () => undefined,
+        } as never,
+        search: {
+          search: async () => ({ documents: [], total: 0, nextOffset: null }),
+          status: () => ({ state: 'ready', indexedDocuments: 0 }),
+          rebuild: async () => undefined,
+        } as never,
+        jobs: { list: () => ({ jobs: [], nextCursor: null }) } as never,
+        activity: {
+          query: async () => ({ events: [], nextCursor: null }),
+          summary: async () => ({ entries: [], nextCursor: null }),
+          group: async () => ({ group: { groupId: 'locked-group', count: 1 }, checks: [], nextCursor: null }),
+          health: () => ({ state: 'ready' }),
+        } as never,
       },
-      documents: {
-        listDocuments: async () => ({ documents: [], total: 0, nextOffset: null }),
-        count: async () => 0,
-        rescan: async () => undefined,
-      } as never,
-      search: {
-        search: async () => ({ documents: [], total: 0, nextOffset: null }),
-        status: () => ({ state: 'ready', indexedDocuments: 0 }),
-        rebuild: async () => undefined,
-      } as never,
-      jobs: { list: () => ({ jobs: [], nextCursor: null }) } as never,
-      activity: {
-        query: async () => ({ events: [], nextCursor: null }),
-        summary: async () => ({ entries: [], nextCursor: null }),
-        group: async () => ({ group: { groupId: 'locked-group', count: 1 }, checks: [], nextCursor: null }),
-        health: () => ({ state: 'ready' }),
-      } as never,
-      agentConnection: {
-        status: () => ({ state: 'available', activeUrl: 'http://127.0.0.1:7222', activePort: 7222, configured: { mode: 'auto' }, restartRequired: false, message: 'ok' }),
-        connection: () => ({ url: 'http://127.0.0.1:7222', token: 'device-key' }),
-        configure: async () => ({ state: 'available', activeUrl: 'http://127.0.0.1:7222', activePort: 7222, configured: { mode: 'auto' }, restartRequired: false, message: 'ok' }),
-        resetKey: async () => ({ url: 'http://127.0.0.1:7222', token: 'next-key' }),
-        download: async () => Buffer.from('zip'), authorize: () => true,
+      device: {
+        loginStartup: {
+          status: async () => ({ supported: true, enabled: false, state: 'disabled', message: 'off' }),
+          update: async (enabled) => ({ supported: true, enabled, state: enabled ? 'enabled' : 'disabled', message: 'ok' }),
+        },
+        agentConnection: {
+          status: () => ({ state: 'available', activeUrl: 'http://127.0.0.1:7222', activePort: 7222, configured: { mode: 'auto' }, restartRequired: false, message: 'ok' }),
+          connection: () => ({ url: 'http://127.0.0.1:7222', token: 'device-key' }),
+          configure: async () => ({ state: 'available', activeUrl: 'http://127.0.0.1:7222', activePort: 7222, configured: { mode: 'auto' }, restartRequired: false, message: 'ok' }),
+          resetKey: async () => ({ url: 'http://127.0.0.1:7222', token: 'next-key' }),
+          download: async () => Buffer.from('zip'), authorize: () => true,
+        },
       },
     });
     apps.push(app);
@@ -95,11 +98,13 @@ describe('Vault access declared by routes', () => {
     });
     let notReady: string | null = '尚未設定知識庫。';
     const app = await appWithEveryRoute({
-      notReady: () => notReady,
-      transfer: anyService({
-        enterWrite: () => lock.enterWrite(),
-        status: () => ({ ...lock.status(), vaultPath: '/vault', relocationUnavailable: null }),
-      }),
+      vault: {
+        transfer: anyService({
+          enterWrite: () => lock.enterWrite(),
+          status: () => ({ ...lock.status(), vaultPath: '/vault', relocationUnavailable: null }),
+        }),
+      },
+      device: { notReady: () => notReady },
     });
     apps.push(app);
     await app.listen({ host: '127.0.0.1', port: 0 });
@@ -160,13 +165,15 @@ describe('Vault access declared by routes', () => {
       status: () => ({ state: 'idle', vaultPath: '/vault', relocationUnavailable: null }),
     } as unknown as VaultOperations;
     let shouldFail = false;
-    const app = await createHttpApp({
+    const app = await createTestHttpApp({
       sources: PRODUCT_SOURCES,
-      transfer,
-      search: {
-        status: () => ({ state: 'ready', indexedDocuments: 0, lastRebuiltAt: null }),
-        rebuild: async () => { if (shouldFail) throw new Error('rebuild boom'); },
-      } as never,
+      vault: {
+        transfer,
+        search: {
+          status: () => ({ state: 'ready', indexedDocuments: 0, lastRebuiltAt: null }),
+          rebuild: async () => { if (shouldFail) throw new Error('rebuild boom'); },
+        } as never,
+      },
     });
     apps.push(app);
 

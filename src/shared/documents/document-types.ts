@@ -38,7 +38,8 @@ export interface DocumentMetadata {
   publishedAt: string | null;
   collectedAt: string;
   status: DocumentStatus;
-  contentExtent?: ContentExtent;
+  /** How much of the item the body holds on a full document read; null in document lists, trash and search hits. */
+  contentExtent: ContentExtent | null;
   /** Source-specific details parsed by the source plugin; null when the document carries none. */
   details: object | null;
 }
@@ -46,6 +47,7 @@ export interface DocumentMetadata {
 export interface SavedDocument extends DocumentMetadata {
   /** When the app last changed the document, else when it was collected; an edit carries it to detect a change made meanwhile. */
   updatedAt: string;
+  contentExtent: ContentExtent;
   bodyMarkdown: string;
 }
 

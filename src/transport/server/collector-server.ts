@@ -31,15 +31,38 @@ async function startHttpListeners(
   services: RuntimeServices,
   ui: { port: number; webRoot?: string; openDocument?: (documentId: string) => void },
 ): Promise<HttpListeners> {
-  const { agentConnection, extensionConnection, ...shared } = services;
+  const { agentConnection, extensionConnection } = services;
   const { access } = agentConnection;
   let server: RunningServer | null = null;
-  const openHost = ui.openDocument
-    ? { openDocument: ui.openDocument }
-    : { uiUrl: () => server?.url ?? null };
-  const agent = await startAgentListener(agentConnection, extensionConnection, { ...shared, ...openHost });
+  const sharedDevice = {
+    log: services.log,
+    changes: services.changes,
+    connectivity: services.connectivity,
+    notifications: services.notifications,
+    runtimeStatus: services.runtimeStatus,
+    notReady: services.notReady,
+    vaultSetup: services.vaultSetup,
+    ...(services.loginStartup ? { loginStartup: services.loginStartup } : {}),
+    ...(services.updates ? { updates: services.updates } : {}),
+  };
+  const sharedListener = {
+    buildInfo: services.buildInfo,
+    ...(ui.openDocument ? { openDocument: ui.openDocument } : { uiUrl: () => server?.url ?? null }),
+  };
+  const agent = await startAgentListener(agentConnection, extensionConnection, {
+    sources: services.sources,
+    vault: services.vault,
+    device: sharedDevice,
+    listener: sharedListener,
+  });
   try {
-    server = await startServer({ ...shared, ...openHost, port: ui.port, ...(ui.webRoot ? { webRoot: ui.webRoot } : {}), agentConnection: access, extensionConnection, pageLog: shared.log });
+    server = await startServer({
+      sources: services.sources,
+      vault: services.vault,
+      device: { ...sharedDevice, agentConnection: access, extensionConnection, pageLog: services.log },
+      listener: { ...sharedListener, ...(ui.webRoot ? { webRoot: ui.webRoot } : {}) },
+      port: ui.port,
+    });
   } catch (error) {
     await access.close().catch(() => undefined);
     throw error;

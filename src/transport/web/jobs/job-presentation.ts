@@ -1,5 +1,6 @@
-import type { ChannelJobTrigger, JobView } from '../../../shared/jobs/job-types.js';
-import { assertNever, roleView } from '../../../shared/jobs/job-role.js';
+import type { CheckJobTrigger, JobView } from '../../../shared/jobs/job-types.js';
+import { roleView } from '../../../shared/jobs/job-role.js';
+import { assertNever } from '../../../shared/lib/guards.js';
 import type { SourceDeclarations } from '../../../shared/sources/source-registry.js';
 import type { SourcePluginDeclaration } from '../../../shared/sources/source-contract.js';
 import { triggerLabel } from '../sources/subscription-presentation.js';
@@ -18,7 +19,7 @@ function targetOf(declarations: SourceDeclarations, job: Pick<JobView, 'source'>
 
 export type JobKindView =
   | { kind: 'item' }
-  | { kind: 'check'; trigger: ChannelJobTrigger | null }
+  | { kind: 'check'; trigger: CheckJobTrigger | null }
   | { kind: 'subscribe' }
   | { kind: 'unregistered' };
 

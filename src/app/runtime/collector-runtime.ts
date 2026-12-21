@@ -68,6 +68,20 @@ export interface CollectorRuntimeOptions {
   systemNotifications?: SystemNotificationAdapter;
 }
 
+export interface VaultServices {
+  documents: DocumentService;
+  jobs: JobManager;
+  previewItem: ItemPreviewer;
+  providedFile: ProvidedFileCapturer | null;
+  providedHtml: ProvidedHtmlCapturer;
+  transfer: VaultOperations;
+  subscriptions: SubscriptionServices;
+  schedule: CollectionScheduler;
+  search: TranscriptSearch;
+  pacing: readonly Pacing[];
+  activity: ActivityAccess;
+}
+
 export interface RuntimeServices {
   sources: SourceRegistry;
   log: LogWriter & LogReader;
@@ -77,17 +91,7 @@ export interface RuntimeServices {
   notifications: NotificationAccess;
   loginStartup?: LoginStartupAccess;
   updates?: UpdateAccess;
-  documents?: DocumentService;
-  jobs?: JobManager;
-  previewItem?: ItemPreviewer;
-  providedFile?: ProvidedFileCapturer;
-  providedHtml?: ProvidedHtmlCapturer;
-  transfer?: VaultOperations;
-  subscriptions?: SubscriptionServices;
-  schedule?: CollectionScheduler;
-  search?: TranscriptSearch;
-  pacing?: readonly Pacing[];
-  activity?: ActivityAccess;
+  vault: VaultServices | null;
   runtimeStatus: () => CollectorRuntimeStatus;
   /** Why business routes are unavailable, or null once a Vault is open. */
   notReady: () => string | null;
@@ -218,24 +222,24 @@ export class CollectorRuntime<L extends RuntimeListeners = RuntimeListeners> {
       });
       const activeState = state;
       const current = () => activeState.requireWorkspace();
-      const activity: ActivityAccess | undefined = records ? {
-        query: (query) => records.views.query(query, activeState.workspace?.activityScope() ?? { vaultPath: null }),
-        summary: (query) => records.views.summary(query, activeState.workspace?.activityScope() ?? { vaultPath: null }),
-        group: (groupId, limit, cursor, severity) => records.views.group(groupId, activeState.workspace?.activityScope() ?? { vaultPath: null }, limit, cursor, severity),
-        health: () => records.views.health(),
-      } : undefined;
-      const services = options.workspace ? {
+      const vault: VaultServices | null = options.workspace && records ? {
         documents: forwarding(() => current().documents),
         jobs: forwarding(() => current().jobs),
         previewItem: itemPreviewer(options.workspace.plugins),
-        ...(providedFile ? { providedFile } : {}),
+        providedFile,
         providedHtml: providedHtmlCapturer(options.workspace.plugins),
         transfer: forwarding(() => current().operations),
         subscriptions: forwarding(() => current().subscriptions),
         schedule: forwarding(() => current().schedule),
         search: forwarding<TranscriptSearch>(() => current().search),
-        ...(options.workspace.pacing ? { pacing: options.workspace.pacing } : {}),
-      } : {};
+        pacing,
+        activity: {
+          query: (query) => records.views.query(query, activeState.workspace?.activityScope() ?? { vaultPath: null }),
+          summary: (query) => records.views.summary(query, activeState.workspace?.activityScope() ?? { vaultPath: null }),
+          group: (groupId, limit, cursor, severity) => records.views.group(groupId, activeState.workspace?.activityScope() ?? { vaultPath: null }, limit, cursor, severity),
+          health: () => records.views.health(),
+        },
+      } : null;
       const notificationState = async () => notifications.view(await activeState.workspace?.notificationSubscriptions() ?? []);
       const notificationAccess: NotificationAccess = {
         read: notificationState,
@@ -249,9 +253,8 @@ export class CollectorRuntime<L extends RuntimeListeners = RuntimeListeners> {
         setup: (request) => activeState.setup(request),
       };
       const listeners = await listen({
-        ...services, sources, log, changes, notifications: notificationAccess, buildInfo, connectivity,
+        sources, log, changes, notifications: notificationAccess, buildInfo, connectivity, vault,
         ...(loginStartup ? { loginStartup } : {}), ...(options.updates ? { updates: options.updates } : {}),
-        ...(activity ? { activity } : {}),
         runtimeStatus: () => activeState.status(),
         notReady: () => activeState.notReady(),
         vaultSetup, agentConnection, extensionConnection,

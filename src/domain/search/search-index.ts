@@ -3,7 +3,7 @@ import type { DocumentStatus, DocumentStatusCounts, SavedDocument } from '../../
 import type { SearchHit, SearchQuery, SearchResponse } from '../../shared/api/search-types.js';
 import { NO_PUBLISHER_ID, type DocumentVersion } from '../../shared/documents/document-vault.js';
 import { documentHash, documentMetadata } from '../../shared/documents/document-hash.js';
-import { parseDocumentMetadata } from '../../shared/documents/document-metadata.js';
+import { parseDocumentMetadata, parseVersionRow } from '../../shared/documents/document-metadata.js';
 import { DOCUMENT_STATUSES } from '../../shared/documents/document-status.js';
 import { requireSqlRow, sqlNumber, sqlOneOf, sqlString } from '../../shared/lib/sqlite-rows.js';
 import { planFragmentQuery } from './fragment-query.js';
@@ -310,13 +310,6 @@ function fragmentExpression(fragment: string): string {
   const tokens: string[] = [];
   for (let i = 0; i < codes.length - 1; i += 1) tokens.push(codes[i]! + codes[i + 1]!);
   return `"${tokens.join(' ')}"`;
-}
-
-function parseVersionRow(row: Record<string, unknown>): DocumentVersion {
-  return {
-    id: sqlString(row, 'id'),
-    hash: sqlString(row, 'hash'),
-  };
 }
 
 function parseMatchedRow(row: Record<string, unknown>): MatchedRow {

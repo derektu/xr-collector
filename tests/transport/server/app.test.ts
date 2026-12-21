@@ -17,7 +17,7 @@ import type { JobManager } from '../../../src/domain/jobs/job-manager.js';
 import { createJobManager } from '../../support/job-manager.js';
 import { JobStore } from '../../../src/domain/jobs/job-store.js';
 import { memoryJobRecords } from '../../../src/app/runtime/job-records.js';
-import { createHttpApp } from '../../../src/transport/server/app.js';
+import { createTestHttpApp, startTestServer } from '../../support/api-routes.js';
 import type { CapturedTranscript } from '../../../src/domain/sources/youtube/adapter.js';
 import { youtubePlugin } from '../../../src/domain/sources/youtube/server.js';
 import { transcriptOf } from '../../support/youtube-documents.js';
@@ -61,7 +61,7 @@ function makeServices(
         sourceId: input.videoId,
         publisher: { id: input.channelId, name: input.channelTitle },
         publishedAt: input.publishedAt,
-        collectedAt: '2026-09-17T00:00:00.000Z', updatedAt: '2026-09-17T00:00:00.000Z', status: 'published',
+        collectedAt: '2026-09-17T00:00:00.000Z', updatedAt: '2026-09-17T00:00:00.000Z', status: 'published', contentExtent: 'full',
         details: { languageCode: input.languageCode, languageName: input.languageName, subtitleKind: input.subtitleKind },
         bodyMarkdown: input.bodyMarkdown,
       };
@@ -108,7 +108,7 @@ describe('HTTP app', () => {
   it('records an unexpected error with the request it answered in the program log, and answers 500 internal_error', async () => {
     const log = recordingLog();
     const failing = { group: 'youtube', status: () => { throw new Error('disk failure'); } };
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, log, pacing: [failing as never] });
+    const app = await createTestHttpApp({ sources: PRODUCT_SOURCES, vault: { pacing: [failing as never] }, device: { log } });
     const response = await app.inject({ method: 'GET', url: '/api/pacing' });
     expect(response.statusCode).toBe(500);
     expect(response.json().error.code).toBe('internal_error');
@@ -133,7 +133,7 @@ describe('HTTP app', () => {
       },
       runNow: async () => [],
     };
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, documents: makeDocumentService(), schedule });
+    const app = await createTestHttpApp({ sources: PRODUCT_SOURCES, vault: { documents: makeDocumentService(), schedule } });
 
     const read = await app.inject({ method: 'GET', url: '/api/schedule' });
     const updated = await app.inject({ method: 'PUT', url: '/api/schedule', payload: { enabled: false } });
@@ -233,7 +233,7 @@ describe('HTTP app', () => {
         return [{ job: job('run-2'), deduplicated: false }];
       },
     };
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, documents: makeDocumentService(), subscriptions: subscriptionRegistry([channels]), schedule });
+    const app = await createTestHttpApp({ sources: PRODUCT_SOURCES, vault: { documents: makeDocumentService(), subscriptions: subscriptionRegistry([channels]), schedule } });
 
     const previewed = await app.inject({
       method: 'POST', url: '/api/subscription-previews', payload: { url: '@channel-one' },
@@ -311,7 +311,7 @@ describe('HTTP app', () => {
         return { subscription: record, submission: null };
       },
     });
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, documents: makeDocumentService(), subscriptions: subscriptionRegistry([channels]) });
+    const app = await createTestHttpApp({ sources: PRODUCT_SOURCES, vault: { documents: makeDocumentService(), subscriptions: subscriptionRegistry([channels]) } });
 
     const resumed = await app.inject({
       method: 'PATCH', url: `/api/subscriptions/youtube/${record.id}`, payload: { enabled: true, settings: { backfillDays: 45 } },
@@ -335,6 +335,7 @@ describe('HTTP app', () => {
       publishedAt: '2026-09-12T00:00:00.000Z',
       collectedAt: '2026-09-17T00:00:00.000Z',
       status: 'published' as const,
+      contentExtent: null,
       details: { languageCode: 'zh-Hant', languageName: null, subtitleKind: 'manual' as const },
       snippet: '…符合<mark>條件</mark>的字幕內容…',
     };
@@ -348,7 +349,7 @@ describe('HTTP app', () => {
       },
       rebuild: async () => undefined,
     };
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, documents: makeDocumentService(), search });
+    const app = await createTestHttpApp({ sources: PRODUCT_SOURCES, vault: { documents: makeDocumentService(), search } });
 
     const response = await app.inject({
       method: 'GET',
@@ -399,7 +400,7 @@ describe('HTTP app', () => {
       remove: async () => undefined,
       rebuild: async () => undefined,
     };
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, documents: makeDocumentService(), search });
+    const app = await createTestHttpApp({ sources: PRODUCT_SOURCES, vault: { documents: makeDocumentService(), search } });
 
     const response = await app.inject({
       method: 'GET',
@@ -414,7 +415,7 @@ describe('HTTP app', () => {
 
   it('accepts a video with 202 and exposes its progress through the jobs API', async () => {
     const { documents, jobs } = makeServices();
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, documents, jobs });
+    const app = await createTestHttpApp({ sources: PRODUCT_SOURCES, vault: { documents, jobs } });
     const response = await app.inject({
       method: 'POST',
       url: '/api/items',
@@ -439,7 +440,7 @@ describe('HTTP app', () => {
   it('classifies a pasted address into a video or channel job', async () => {
     let release!: () => void;
     const { documents, jobs, subscriptions } = makeServices(undefined, new Promise<void>((resolve) => { release = resolve; }));
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, documents, jobs, subscriptions });
+    const app = await createTestHttpApp({ sources: PRODUCT_SOURCES, vault: { documents, jobs, subscriptions } });
     const submit = (url: string) => app.inject({ method: 'POST', url: '/api/submissions', payload: { url } });
 
     const video = await submit('https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123');
@@ -462,7 +463,7 @@ describe('HTTP app', () => {
 
   it('reports a capture failure on the job with a stable error code', async () => {
     const { documents, jobs } = makeServices(new CollectorError('no_subtitles', '沒有字幕'));
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, documents, jobs });
+    const app = await createTestHttpApp({ sources: PRODUCT_SOURCES, vault: { documents, jobs } });
     const response = await app.inject({
       method: 'POST',
       url: '/api/items',
@@ -485,7 +486,7 @@ describe('HTTP app', () => {
       const store = await JobStore.open(directory, PRODUCT_SOURCES, { event: () => undefined }, recordingLog());
       await writeFile(directory, '');
       const { documents, jobs } = makeServices(undefined, undefined, store);
-      const app = await createHttpApp({ sources: PRODUCT_SOURCES, documents, jobs });
+      const app = await createTestHttpApp({ sources: PRODUCT_SOURCES, vault: { documents, jobs } });
       const response = await app.inject({ method: 'POST', url: '/api/items', payload: { url: captured.sourceUrl } });
       expect(response.statusCode).toBe(500);
       expect(response.json().error.code).toBe('jobs_write_failed');
@@ -498,7 +499,7 @@ describe('HTTP app', () => {
 
   it('rejects malformed requests without accepting a job', async () => {
     const { documents, jobs } = makeServices();
-    const app = await createHttpApp({ sources: PRODUCT_SOURCES, documents, jobs });
+    const app = await createTestHttpApp({ sources: PRODUCT_SOURCES, vault: { documents, jobs } });
     const empty = await app.inject({ method: 'POST', url: '/api/items', payload: {} });
     const channelAsVideo = await app.inject({ method: 'POST', url: '/api/items', payload: { url: '@channel' } });
     const missing = await app.inject({ method: 'GET', url: '/api/jobs/unknown' });
@@ -516,32 +517,28 @@ describe('HTTP app', () => {
     await app.close();
   });
 
-  it('omits document and page routes when their required services are absent, while keeping search routes available', async () => {
-    const { documents, jobs } = makeServices();
-    const withoutDocuments = await createHttpApp({ sources: PRODUCT_SOURCES, jobs });
-    const withoutJobs = await createHttpApp({ sources: PRODUCT_SOURCES, documents });
+  it('omits Vault business routes when vault services are null while keeping device routes available', async () => {
+    const app = await createTestHttpApp({ sources: PRODUCT_SOURCES, vault: null });
     try {
-      expect((await withoutDocuments.inject({ method: 'GET', url: '/api/search/status' })).statusCode).toBe(200);
+      expect((await app.inject({ method: 'GET', url: '/api/health' })).statusCode).toBe(200);
       for (const response of [
-        await withoutDocuments.inject({ method: 'GET', url: '/api/documents' }),
-        await withoutDocuments.inject({ method: 'GET', url: '/api/trash' }),
-        await withoutDocuments.inject({ method: 'POST', url: '/api/pages', payload: { url: 'https://example.com/a', html: '<p>x</p>' } }),
-        await withoutJobs.inject({ method: 'POST', url: '/api/pages', payload: { url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', html: '<p>x</p>' } }),
+        await app.inject({ method: 'GET', url: '/api/documents' }),
+        await app.inject({ method: 'GET', url: '/api/trash' }),
+        await app.inject({ method: 'GET', url: '/api/jobs' }),
+        await app.inject({ method: 'GET', url: '/api/search/status' }),
+        await app.inject({ method: 'POST', url: '/api/pages', payload: { url: 'https://example.com/a', html: '<p>x</p>' } }),
       ]) {
         expect([response.statusCode, response.json().error.code]).toEqual([404, 'not_found']);
       }
     } finally {
-      await withoutDocuments.close();
-      await withoutJobs.close();
-      await jobs.close();
+      await app.close();
     }
   });
 });
 
 describe('Host header', () => {
   it('answers only requests addressed to the server by its loopback name and port', async () => {
-    const { startServer } = await import('../../../src/transport/server/start.js');
-    const server = await startServer({ sources: PRODUCT_SOURCES, port: 0, documents: makeDocumentService() });
+    const server = await startTestServer({ sources: PRODUCT_SOURCES, vault: { documents: makeDocumentService() }, port: 0 });
     try {
       const get = (host: string) => server.app.inject({ method: 'GET', url: '/api/health', headers: { host } });
       for (const host of [`127.0.0.1:${server.port}`, `localhost:${server.port}`, `LOCALHOST:${server.port}`]) {

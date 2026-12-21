@@ -27,6 +27,7 @@ function savedDocument(overrides: Partial<SavedDocument> = {}): SavedDocument {
     collectedAt: '2026-10-15T01:00:00.000Z',
     updatedAt: '2026-10-15T01:00:00.000Z',
     status: 'published',
+    contentExtent: 'full',
     details: null,
     bodyMarkdown: 'Body text',
     ...overrides,

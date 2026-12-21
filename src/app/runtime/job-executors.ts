@@ -83,6 +83,7 @@ function createItemExecutor(
         return {
           kind: 'completed',
           result: {
+            kind: 'item',
             outcome: captured.outcome,
             documentId: captured.document.id,
             indexed: true,
@@ -96,6 +97,7 @@ function createItemExecutor(
       return {
         kind: 'completed',
         result: {
+          kind: 'item',
           outcome: captured.outcome,
           documentId: captured.document.id,
           indexed: false,

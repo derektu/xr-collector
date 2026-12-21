@@ -1,6 +1,6 @@
 import type { VaultEventRecorder } from '../../shared/activity/activity-types.js';
 import { isRole, roleOf, subscriptionOf, workKey } from '../../shared/jobs/job-role.js';
-import type { ChannelJobTrigger, CollectionJob, JobError, JobSubmission, JobView, SkipReason } from '../../shared/jobs/job-types.js';
+import type { CheckJobTrigger, CollectionJob, JobError, JobSubmission, JobView, SkipReason } from '../../shared/jobs/job-types.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
 import type {
@@ -125,7 +125,7 @@ export class SubscriptionJobCoordinator implements SubscriptionCoordinator {
     });
   }
 
-  submitCheck(subscription: SubscriptionTarget, trigger: ChannelJobTrigger, retryOf?: string): Promise<JobSubmission> {
+  submitCheck(subscription: SubscriptionTarget, trigger: CheckJobTrigger, retryOf?: string): Promise<JobSubmission> {
     const kind = this.options.sources.jobKind(this.type, 'check');
     if (!kind) throw new Error(`Source type ${this.type} has no check jobs`);
     return this.options.jobs.submitJob({
@@ -238,8 +238,8 @@ export class SubscriptionJobCoordinator implements SubscriptionCoordinator {
         return {
           kind: 'completed',
           result: result.outcome === 'created'
-            ? { outcome: 'created', subscriptionId: result.subscription.id, followUpJobId: result.check.job.id }
-            : { outcome: 'existing', subscriptionId: result.subscription.id },
+            ? { kind: 'add', outcome: 'created', subscriptionId: result.subscription.id, followUpJobId: result.check.job.id }
+            : { kind: 'add', outcome: 'existing', subscriptionId: result.subscription.id },
         };
       },
       retry: (job, enqueue) => {

@@ -6,7 +6,7 @@ import { startCollectorServer } from '../../../../src/transport/server/collector
 import type { FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { BuildInfo } from '../../../../src/shared/api/update-types.js';
-import { createHttpApp } from '../../../../src/transport/server/app.js';
+import { createTestHttpApp } from '../../../support/api-routes.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
 import { acceptsBearer } from '../../../support/agent-access.js';
 import { recordingLog } from '../../../support/log.js';
@@ -23,8 +23,8 @@ const info: BuildInfo = {
 describe('build information HTTP contract', () => {
   it('gives UI and authorized Agent the same immutable artifact while the Vault is not ready', async () => {
     const source = { ...info };
-    const ui = await createHttpApp({ sources: PRODUCT_SOURCES, buildInfo: source, notReady: () => '尚未設定 Vault。' });
-    const agent = await createHttpApp({ sources: PRODUCT_SOURCES, buildInfo: source, notReady: () => '尚未設定 Vault。', agentAuthorize: acceptsBearer('test-secret') });
+    const ui = await createTestHttpApp({ sources: PRODUCT_SOURCES, device: { notReady: () => '尚未設定 Vault。' }, listener: { buildInfo: source } });
+    const agent = await createTestHttpApp({ sources: PRODUCT_SOURCES, device: { notReady: () => '尚未設定 Vault。' }, listener: { buildInfo: source, agentAuthorize: acceptsBearer('test-secret') } });
     apps.push(ui, agent);
     source.version = '9.9.9';
     const response = await ui.inject('/api/device/build-info');

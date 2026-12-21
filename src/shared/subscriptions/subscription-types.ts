@@ -1,7 +1,7 @@
 import type { ActivityCheckSummary } from '../activity/activity-types.js';
 import type { ConnectivityStatus } from '../api/device-types.js';
 import type { DocumentSourceType, DocumentStatus } from '../documents/document-types.js';
-import type { ChannelJobTrigger, JobError, RetryCause } from '../jobs/job-types.js';
+import type { CheckJobTrigger, JobError, RetryCause } from '../jobs/job-types.js';
 
 export interface SubscriptionBase {
   id: string;
@@ -133,14 +133,14 @@ export type SubscriptionCollectionEntry =
   | { kind: 'failed'; at: string; key: string; title: string; url: string; errorCode: string; reason: string; attempts: number; maxAttempts: number }
   | { kind: 'skipped'; at: string; key: string; title: string; url: string; errorCode: string; reason: string; attempts: number; skippedBy: 'limit' | 'failure' }
   | {
-    kind: 'check'; at: string; jobId: string; trigger: ChannelJobTrigger | null;
+    kind: 'check'; at: string; jobId: string; trigger: CheckJobTrigger | null;
     created: number; failed: number;
     /** Why the check could not list its subscription; null when it listed it. */
     error: JobError | null;
     groupId?: string;
   }
   | {
-    kind: 'check-group'; at: string; firstAt: string; groupId: string; trigger: ChannelJobTrigger;
+    kind: 'check-group'; at: string; firstAt: string; groupId: string; trigger: CheckJobTrigger;
     result: ActivityCheckSummary['result']; count: number; errorCode: string | null; message: string;
   };
 

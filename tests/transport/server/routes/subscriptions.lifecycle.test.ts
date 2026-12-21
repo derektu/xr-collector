@@ -14,7 +14,7 @@ import type { JobManager } from '../../../../src/domain/jobs/job-manager.js';
 import { createdSubscription, createJobManager } from '../../../support/job-manager.js';
 import { vaultEventRecorder } from '../../../../src/domain/activity/vault-events.js';
 import { memoryJobRecords } from '../../../../src/app/runtime/job-records.js';
-import { createHttpApp } from '../../../../src/transport/server/app.js';
+import { createTestHttpApp } from '../../../support/api-routes.js';
 import { SyntheticYouTube } from '../../../support/synthetic-youtube.js';
 import { youtubePlugin } from '../../../../src/domain/sources/youtube/server.js';
 import { eventually } from '../../../support/wait.js';
@@ -68,7 +68,7 @@ async function world(options: { failDeleting?: (id: string) => boolean } = {}) {
       return documents.delete(id);
     },
   });
-  const agent = await createHttpApp({ sources: PRODUCT_SOURCES, documents, jobs, subscriptions: new SubscriptionServices(PRODUCT_SOURCES, [channels]), agentAuthorize: acceptsBearer('agent-token') });
+  const agent = await createTestHttpApp({ sources: PRODUCT_SOURCES, vault: { documents, jobs, subscriptions: new SubscriptionServices(PRODUCT_SOURCES, [channels]) }, listener: { agentAuthorize: acceptsBearer('agent-token') } });
   const send = async (method: 'GET' | 'DELETE', url: string) => {
     const response = await agent.inject({ method, url, headers: { authorization: 'Bearer agent-token' } });
     return { status: response.statusCode, body: response.json() };
