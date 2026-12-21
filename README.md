@@ -16,6 +16,7 @@ App 以 Mac（Apple Silicon）與 Windows x64 的桌面程式發布，常駐在�
 | 文件格式、Vault 與搜尋資料 | [文件格式](docs/document-format.md)、[儲存與搜尋](docs/storage-and-search.md) |
 | 做票的專案設定、驗收計畫、驗證層級與門檻 | [做票的專案設定](docs/ticket-setup.md)、[專案驗證設定](docs/project-validation.md)、[測試說明](tests/README.md) |
 | 程式規範與共用工具索引 | [程式規範](docs/code-guidelines.md) |
+| 定期全倉程式碼巡檢的檢視面向與排查位置 | [程式碼巡檢清單](docs/code-audit-checklist.md) |
 | 發布正式版 | [Release 發布手冊](docs/release-runbook.md)、[更新來源](docs/update-source.md) |
 | App Shell 的路由、新增選單與類型擴充位置 | [App Shell 擴充點](docs/app-shell-extension.md) |
 | 各頁面的操作與更新規則 | [畫面行為](docs/web-ui.md) |

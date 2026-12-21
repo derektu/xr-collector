@@ -1,0 +1,46 @@
+name: Code audit reminder
+
+on:
+  schedule:
+    # 09:00 Monday in Taipei (UTC+8).
+    - cron: '0 1 * * 1'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Open a code-audit issue even when automatic thresholds are not met
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: code-audit-reminder
+  cancel-in-progress: false
+
+jobs:
+  remind:
+    name: Check audit cadence
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+      - name: Open or sync code-audit issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROJECT_TOKEN: ${{ secrets.NIGHTLY_PROJECT_TOKEN }}
+          PROJECT_OWNER: derektu
+          PROJECT_NUMBER: '3'
+          INITIAL_AUDIT_COMMIT: '07e8be2ab6bbeb4930c90117a2af6e2e25aa5f7c'
+          INITIAL_AUDIT_DATE: '2026-12-21'
+          MIN_SRC_COMMITS: '15'
+          MAX_DAYS_BETWEEN_AUDITS: '30'
+          FORCE_OPEN: ${{ inputs.force }}
+        run: node scripts/ci/code-audit-reminder.mjs
