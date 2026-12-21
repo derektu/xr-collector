@@ -1,6 +1,6 @@
-import { isRecord } from '../../shared/lib/records.js';
-import type { SubscriptionRecord } from '../../shared/subscriptions/subscription-types.js';
-import type { SubscriptionDefinition } from '../../shared/sources/source-contract.js';
+import { isRecord } from '../../../shared/lib/records.js';
+import type { SubscriptionRecord } from '../../../shared/subscriptions/subscription-types.js';
+import type { SubscriptionDefinition } from '../../../shared/sources/source-contract.js';
 
 export type SubscriptionFileSpec = Pick<SubscriptionDefinition, 'storage' | 'isValidSettings'>;
 

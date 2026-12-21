@@ -1,8 +1,8 @@
 // Broken, adding, checking, pausing or removing a YouTube subscription fails.
 import { describe, expect, it } from 'vitest';
-import { SubscriptionJobCoordinator } from '../../../src/domain/subscriptions/subscription-job-coordinator.js';
+import { SubscriptionJobCoordinator } from '../../../src/domain/subscriptions/checks/subscription-job-coordinator.js';
 import { SubscriptionService } from '../../../src/domain/subscriptions/subscription-service.js';
-import { applySubscriptionPatch, type SubscriptionPatch, type SubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
+import { applySubscriptionPatch, type SubscriptionPatch, type SubscriptionStore } from '../../../src/domain/subscriptions/storage/subscription-store.js';
 import { DEFAULT_POLICY } from '../../../src/domain/sources/youtube/settings.js';
 import { DocumentService } from '../../../src/domain/vault/documents/document-service.js';
 import type { DocumentVault } from '../../../src/shared/documents/document-vault.js';

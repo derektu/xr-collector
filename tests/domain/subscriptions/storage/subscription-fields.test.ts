@@ -3,11 +3,11 @@ import path from 'node:path';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { SubscriptionRecord } from '../../../src/shared/subscriptions/subscription-types.js';
-import { importedSubscription, subscriptionContent, SUBSCRIPTION_FIELDS } from '../../../src/domain/subscriptions/subscription-fields.js';
-import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
-import { VaultFileWriter } from '../../../src/domain/vault/vault-files.js';
-import { PRODUCT_SOURCES } from '../../support/product-sources.js';
+import type { SubscriptionRecord } from '../../../../src/shared/subscriptions/subscription-types.js';
+import { importedSubscription, subscriptionContent, SUBSCRIPTION_FIELDS } from '../../../../src/domain/subscriptions/storage/subscription-fields.js';
+import { JsonSubscriptionStore } from '../../../../src/domain/subscriptions/storage/subscription-store.js';
+import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
+import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
 
 const checkFailures = { count: 2, since: '2026-10-17T00:00:00.000Z', error: { code: 'network_error', message: '無法連線。' } };
 

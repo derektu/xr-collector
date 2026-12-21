@@ -17,7 +17,7 @@ describe('the seam between jobs and subscriptions', () => {
   });
 
   it('keeps the candidate rules and every other subscription module out of src/domain/jobs', () => {
-    expect(filesUnder('src/domain/subscriptions')).toContain('src/domain/subscriptions/candidates.ts');
+    expect(filesUnder('src/domain/subscriptions')).toContain('src/domain/subscriptions/checks/candidates.ts');
     expect(matchingLines('src/domain/jobs', /from '\.\.\/subscriptions\/|selectCandidates|checkPlan\(/u)).toEqual([]);
   });
 
@@ -27,7 +27,7 @@ describe('the seam between jobs and subscriptions', () => {
   });
 
   it('imports only types from src/domain/jobs into src/domain/subscriptions', () => {
-    expect(matchingLines('src/domain/subscriptions', /from '\.\.\/jobs\//u)).not.toEqual([]);
-    expect(matchingLines('src/domain/subscriptions', /from '\.\.\/jobs\//u).filter((line) => !/: import type \{/u.test(line))).toEqual([]);
+    expect(matchingLines('src/domain/subscriptions', /from '(?:\.\.\/)+jobs\//u)).not.toEqual([]);
+    expect(matchingLines('src/domain/subscriptions', /from '(?:\.\.\/)+jobs\//u).filter((line) => !/: import type \{/u.test(line))).toEqual([]);
   });
 });

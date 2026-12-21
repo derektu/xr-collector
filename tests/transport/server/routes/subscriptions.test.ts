@@ -17,11 +17,11 @@ import { YOUTUBE_PACING, youtubePlugin } from '../../../../src/domain/sources/yo
 import { DEFAULT_POLICY } from '../../../../src/domain/sources/youtube/settings.js';
 import { activityOf, createTestHttpApp } from '../../../support/api-routes.js';
 import type { ConnectivityAccess } from '../../../../src/transport/server/routes/network.js';
-import { CollectionScheduler, type ScheduleStore, type StoredSchedule } from '../../../../src/domain/subscriptions/scheduler.js';
-import { SubscriptionJobCoordinator } from '../../../../src/domain/subscriptions/subscription-job-coordinator.js';
+import { CollectionScheduler, type ScheduleStore, type StoredSchedule } from '../../../../src/domain/subscriptions/scheduling/scheduler.js';
+import { SubscriptionJobCoordinator } from '../../../../src/domain/subscriptions/checks/subscription-job-coordinator.js';
 import { SubscriptionService } from '../../../../src/domain/subscriptions/subscription-service.js';
 import { SubscriptionServices } from '../../../../src/domain/subscriptions/subscription-services.js';
-import { JsonSubscriptionStore } from '../../../../src/domain/subscriptions/subscription-store.js';
+import { JsonSubscriptionStore } from '../../../../src/domain/subscriptions/storage/subscription-store.js';
 import { createFakePlugin, FAKE, FAKE_DEFAULTS, FakeSource } from '../../../support/fake-source-plugin.js';
 import { productSourcesWith } from '../../../support/product-sources.js';
 import { SyntheticYouTube } from '../../../support/synthetic-youtube.js';

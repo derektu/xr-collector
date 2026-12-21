@@ -1,6 +1,6 @@
-import type { SourceRegistry } from '../../shared/sources/source-registry.js';
-import type { SubscriptionExchange, SubscriptionFileExchange } from '../../shared/subscriptions/subscription-exchange.js';
-import type { SubscriptionDefinition } from '../../shared/sources/source-contract.js';
+import type { SourceRegistry } from '../../../shared/sources/source-registry.js';
+import type { SubscriptionExchange, SubscriptionFileExchange } from '../../../shared/subscriptions/subscription-exchange.js';
+import type { SubscriptionDefinition } from '../../../shared/sources/source-contract.js';
 import { importedSubscription, subscriptionContent } from './subscription-fields.js';
 import { removalsFromJson, scheduleEnabledFromJson, subscriptionsFromJson, subscriptionsToJson } from './subscription-files.js';
 

@@ -1,5 +1,5 @@
-import type { CheckJobTrigger } from '../../shared/jobs/job-types.js';
-import type { SubscriptionRecord } from '../../shared/subscriptions/subscription-types.js';
+import type { CheckJobTrigger } from '../../../shared/jobs/job-types.js';
+import type { SubscriptionRecord } from '../../../shared/subscriptions/subscription-types.js';
 
 export type DispatchTrigger = Extract<CheckJobTrigger, 'scheduled' | 'manual'>;
 

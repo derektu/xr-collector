@@ -1,7 +1,7 @@
 // Broken, subscriptions miscount failed checks or failed items, pause when they should not, or keep
 // leaving out items that came back into range.
 import { describe, expect, it } from 'vitest';
-import type { CheckEnd } from '../../../src/domain/subscriptions/subscription-work.js';
+import type { CheckEnd } from '../../../../src/domain/subscriptions/checks/subscription-work.js';
 import {
   excludedItems,
   progressAfterCheck,
@@ -9,9 +9,9 @@ import {
   progressAfterItemCollected,
   progressAfterItemFailed,
   progressAfterItemOutOfRange,
-} from '../../../src/domain/subscriptions/collection-progress.js';
-import type { FailureClass } from '../../../src/shared/sources/source-contract.js';
-import type { CheckFailures, ItemFailureEntry, SubscriptionRecord } from '../../../src/shared/subscriptions/subscription-types.js';
+} from '../../../../src/domain/subscriptions/checks/collection-progress.js';
+import type { FailureClass } from '../../../../src/shared/sources/source-contract.js';
+import type { CheckFailures, ItemFailureEntry, SubscriptionRecord } from '../../../../src/shared/subscriptions/subscription-types.js';
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;

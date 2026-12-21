@@ -39,7 +39,7 @@
       "count": 2
     }
   },
-  "src/domain/subscriptions/subscription-fields.ts": {
+  "src/domain/subscriptions/storage/subscription-fields.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 1
     }

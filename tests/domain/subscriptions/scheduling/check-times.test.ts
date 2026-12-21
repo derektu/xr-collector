@@ -2,8 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   checkAfter, nextCheckAfterDispatch, nextCheckAfterIntervalChange, plannedCheck, type DispatchTrigger,
-} from '../../../src/domain/subscriptions/check-times.js';
-import type { SubscriptionRecord } from '../../../src/shared/subscriptions/subscription-types.js';
+} from '../../../../src/domain/subscriptions/scheduling/check-times.js';
+import type { SubscriptionRecord } from '../../../../src/shared/subscriptions/subscription-types.js';
 
 const time = (clock: string) => new Date(`2026-10-15T${clock}:00.000Z`);
 const iso = (clock: string) => time(clock).toISOString();

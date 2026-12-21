@@ -14,7 +14,7 @@ import { startCollectorServer, type CollectorServer, type CollectorServerOptions
 import { CollectorRuntime, type RuntimeServices } from '../../../src/app/runtime/collector-runtime.js';
 import { writeVaultMarker } from '../../../src/domain/vault/vault-directory.js';
 import { VaultSelection } from '../../../src/domain/vault/vault-selection.js';
-import { JsonScheduleStore } from '../../../src/domain/subscriptions/schedule-store.js';
+import { JsonScheduleStore } from '../../../src/domain/subscriptions/storage/schedule-store.js';
 import { manifestOf, packageBytes, zipEntries } from '../../support/package-fixtures.js';
 import { UnavailableTranscriptSearch } from '../../../src/domain/search/managed-transcript-search.js';
 import { readEventFiles } from '../../support/event-files.js';

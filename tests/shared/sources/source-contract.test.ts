@@ -15,10 +15,10 @@ import { createdSubscription, createJobManager } from '../../support/job-manager
 import { vaultEventRecorder } from '../../../src/domain/activity/vault-events.js';
 import { openJobRecords } from '../../../src/app/runtime/job-records.js';
 import { PacingGate } from '../../../src/domain/pacing/pacing-gate.js';
-import { CollectionScheduler, type ScheduleStore, type StoredSchedule } from '../../../src/domain/subscriptions/scheduler.js';
-import { SubscriptionJobCoordinator } from '../../../src/domain/subscriptions/subscription-job-coordinator.js';
+import { CollectionScheduler, type ScheduleStore, type StoredSchedule } from '../../../src/domain/subscriptions/scheduling/scheduler.js';
+import { SubscriptionJobCoordinator } from '../../../src/domain/subscriptions/checks/subscription-job-coordinator.js';
 import { SubscriptionService } from '../../../src/domain/subscriptions/subscription-service.js';
-import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/subscription-store.js';
+import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/storage/subscription-store.js';
 import { importNewVault } from '../../../src/domain/vault/exchange/vault-import.js';
 import { itemStates } from '../../../src/domain/vault/exchange/vault-merge.js';
 import { registeredFiles, registeredSource } from '../../../src/domain/vault/exchange/vault-package.js';

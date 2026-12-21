@@ -4,18 +4,18 @@
 
 | 部分 | 程式 |
 | --- | --- |
-| 排程 | `src/domain/subscriptions/scheduler.ts` |
-| 工作的排程、執行與通知 | `src/domain/jobs/job-runner.ts` 依 `job-executor.ts` 介面派工、執行與發送 `onBeforeSettle` 結案前通知；`src/domain/jobs/job-manager.ts` 提供泛用提交、條件停止、委派重試與工作看板；單篇擷取在 `src/domain/sources/item-capture.ts`，由 `src/app/runtime/job-executors.ts` 註冊為單篇執行器；訂閱新增與檢查的執行器、進度記帳與自動暫停在 `src/domain/subscriptions/subscription-job-coordinator.ts`（工作事實與結案轉換在 `subscription-work.ts`）；活動記錄的文字與嚴重度在 `src/domain/jobs/job-activity.ts` |
+| 排程 | `src/domain/subscriptions/scheduling/scheduler.ts` |
+| 工作的排程、執行與通知 | `src/domain/jobs/job-runner.ts` 依 `job-executor.ts` 介面派工、執行與發送 `onBeforeSettle` 結案前通知；`src/domain/jobs/job-manager.ts` 提供泛用提交、條件停止、委派重試與工作看板；單篇擷取在 `src/domain/sources/item-capture.ts`，由 `src/app/runtime/job-executors.ts` 註冊為單篇執行器；訂閱新增與檢查的執行器、進度記帳與自動暫停在 `src/domain/subscriptions/checks/subscription-job-coordinator.ts`（工作事實與結案轉換在 `checks/subscription-work.ts`）；活動記錄的文字與嚴重度在 `src/domain/jobs/job-activity.ts` |
 | 檢查跟隨它的項目（等待、重試、完成） | `src/domain/jobs/check-items.ts` |
 | 去重的工作鍵 | `src/domain/jobs/job-keys.ts` |
 | 佇列與 lane 的順序 | `src/domain/jobs/job-queue.ts` |
 | 重啟接續 | `src/domain/jobs/job-recovery.ts` |
-| 檢查收集哪些項目（候選規則） | `src/domain/subscriptions/candidates.ts` |
+| 檢查收集哪些項目（候選規則） | `src/domain/subscriptions/checks/candidates.ts` |
 | 等待條件與其計時器 | `src/domain/jobs/job-waits.ts` |
 | 請求通道與冷卻 | `src/domain/pacing/pacing-gate.ts` |
 | 斷網與睡眠 | `src/domain/jobs/connectivity.ts`、`src/shared/jobs/collection-pause.ts`；桌面版另有 `src/desktop/electron/sleep-watch.ts` |
-| 檢查結束、項目失敗與連續失敗的計入 | `src/domain/subscriptions/collection-progress.ts` 的規則，由 `subscription-job-coordinator.ts` 在 `onBeforeSettle` 監聽器中讀出、套用、寫回 |
-| 下次檢查時間 | `src/domain/subscriptions/check-times.ts` |
+| 檢查結束、項目失敗與連續失敗的計入 | `src/domain/subscriptions/checks/collection-progress.ts` 的規則，由 `checks/subscription-job-coordinator.ts` 在 `onBeforeSettle` 監聽器中讀出、套用、寫回 |
+| 下次檢查時間 | `src/domain/subscriptions/scheduling/check-times.ts` |
 | 狀態 | `src/shared/jobs/work-status.ts`（`workStatus`）、`src/domain/subscriptions/subscription-list.ts`（`checkStatus`） |
 
 ## 工作

@@ -1,9 +1,9 @@
 import path from 'node:path';
-import type { NoteChange } from '../../shared/api/changes.js';
-import { readJsonFile } from '../../shared/lib/json-file.js';
-import { SerialQueue } from '../../shared/lib/serial.js';
-import type { SubscriptionRecord } from '../../shared/subscriptions/subscription-types.js';
-import type { VaultFiles } from '../../shared/vault/vault-files.js';
+import type { NoteChange } from '../../../shared/api/changes.js';
+import { readJsonFile } from '../../../shared/lib/json-file.js';
+import { SerialQueue } from '../../../shared/lib/serial.js';
+import type { SubscriptionRecord } from '../../../shared/subscriptions/subscription-types.js';
+import type { VaultFiles } from '../../../shared/vault/vault-files.js';
 import {
   removalsFromJson,
   subscriptionsFromJson,

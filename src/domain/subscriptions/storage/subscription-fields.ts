@@ -1,5 +1,5 @@
-import { canonicalJson } from '../../shared/lib/canonical-json.js';
-import type { SubscriptionRecord } from '../../shared/subscriptions/subscription-types.js';
+import { canonicalJson } from '../../../shared/lib/canonical-json.js';
+import type { SubscriptionRecord } from '../../../shared/subscriptions/subscription-types.js';
 
 export const SUBSCRIPTION_FIELDS = {
   id: 'identity',

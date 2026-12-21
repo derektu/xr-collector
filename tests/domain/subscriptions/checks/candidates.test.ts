@@ -1,8 +1,8 @@
 // Broken, a check collects videos older than the range the user set.
 import { describe, expect, it } from 'vitest';
-import type { SubscriptionRecord } from '../../../src/shared/subscriptions/subscription-types.js';
-import { SyntheticYouTube } from '../../support/synthetic-youtube.js';
-import { discoverChannelVideos, type DiscoveryRange } from '../../support/youtube-discovery.js';
+import type { SubscriptionRecord } from '../../../../src/shared/subscriptions/subscription-types.js';
+import { SyntheticYouTube } from '../../../support/synthetic-youtube.js';
+import { discoverChannelVideos, type DiscoveryRange } from '../../../support/youtube-discovery.js';
 
 const NOW = new Date('2026-10-15T04:00:00.000Z');
 const DAY = 24 * 60 * 60_000;
