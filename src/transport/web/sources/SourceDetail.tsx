@@ -8,6 +8,7 @@ import type {
 import type { SourceTypeInfo } from '../../../shared/sources/source-info-types.js';
 import { api } from '../api/api-client.js';
 import { ApiError } from '../api/api-error.js';
+import { useUnmountSignal } from '../infra/lifecycle.js';
 import { useLiveRead } from '../infra/use-changes.js';
 import { CollectionSettingsFields } from './CollectionSettingsFields.js';
 import { ConfirmApplySettings } from './ConfirmApplySettings.js';
@@ -26,7 +27,16 @@ import {
 } from './source-presentation.js';
 import { subscriptionStatusData, subscriptionStatusText, subscriptionStatusTone } from './subscription-presentation.js';
 import { useSourceDeclarations } from './source-declarations.js';
-import { editSettingsForm, openSettingsForm, takeUnsent, type SettingsDraft, type SettingsForm } from './settings-form.js';
+import {
+  confirmSentSettings,
+  confirmSettings,
+  editSettingsForm,
+  hasUnsavedSettings,
+  openSettingsForm,
+  unsentSettingsPatch,
+  type SettingsDraft,
+  type SettingsForm,
+} from './settings-form.js';
 
 type State = { kind: 'loading' } | { kind: 'ready'; detail: Detail } | { kind: 'missing' } | { kind: 'error'; message: string };
 
@@ -36,6 +46,14 @@ function readState({ value, error }: { value: Detail | null; error: unknown }): 
   return value ? { kind: 'ready', detail: value } : { kind: 'loading' };
 }
 type Saving = { kind: 'idle' } | { kind: 'saving' } | { kind: 'saved' } | { kind: 'error'; message: string };
+
+type SaveSession = {
+  confirmed: SettingsDraft;
+  shown: SettingsDraft;
+  inFlight: number;
+  savedInBatch: boolean;
+  queue: Promise<void>;
+};
 
 export function SourceDetail({ type, id, sourceTypes, schedule, onBack, onOpenDocument, onOpenActivityGroup, onNotice, onRemoved }: {
   type: string;
@@ -56,7 +74,8 @@ export function SourceDetail({ type, id, sourceTypes, schedule, onBack, onOpenDo
   const [saving, setSaving] = useState<Saving>({ kind: 'idle' });
   const [form, setForm] = useState<SettingsForm | null>(null);
   const [reload, setReload] = useState(0);
-  const saveQueue = useRef<Promise<void>>(Promise.resolve());
+  const sessionRef = useRef<SaveSession | null>(null);
+  const untilUnmount = useUnmountSignal();
 
   const read = useLiveRead(['subscriptions'], (signal) => api.subscriptionDetail(type, id, signal), [type, id, reload]);
   const state = readState(read);
@@ -93,34 +112,94 @@ export function SourceDetail({ type, id, sourceTypes, schedule, onBack, onOpenDo
   const settingsForm = form ?? openSettingsForm(source.id, source.settings);
   const typedKeys = fields.filter((field) => field.input === 'number').map((field) => field.key);
 
-  function editSettings(patch: SettingsDraft): void {
-    const next = editSettingsForm(settingsForm, patch);
-    setForm(next);
-    const typed = Object.keys(patch).some((key) => typedKeys.includes(key));
-    if (typed) setSaving({ kind: 'idle' });
-    else commitSettings(next);
+  function ensureSession(): SaveSession {
+    if (sessionRef.current) return sessionRef.current;
+    const session: SaveSession = {
+      confirmed: settingsForm.confirmed,
+      shown: settingsForm.shown,
+      inFlight: 0,
+      savedInBatch: false,
+      queue: Promise.resolve(),
+    };
+    sessionRef.current = session;
+    return session;
   }
 
-  function commitSettings(current: SettingsForm = settingsForm): void {
-    if (settingsErrors(fields, current.shown).length > 0) return;
-    const { form: sent, patch: draft } = takeUnsent(current);
-    if (Object.keys(draft).length === 0) return;
+  function editSettings(patch: SettingsDraft): void {
+    const session = ensureSession();
+    const next = editSettingsForm(
+      { subscriptionId: source.id, confirmed: session.confirmed, shown: session.shown },
+      patch,
+    );
+    session.shown = next.shown;
+    setForm(next);
+    const typed = Object.keys(patch).some((key) => typedKeys.includes(key));
+    if (typed) {
+      if (session.inFlight === 0) setSaving({ kind: 'idle' });
+    } else {
+      commitSettings(next);
+    }
+  }
+
+  function commitSettings(current?: SettingsForm): void {
+    const session = ensureSession();
+    const target = current ? current.shown : session.shown;
+    if (settingsErrors(fields, target).length > 0) return;
+    if (session.inFlight === 0 && Object.keys(unsentSettingsPatch(session.confirmed, target)).length === 0) {
+      setSaving((previous) => previous.kind === 'error' ? { kind: 'idle' } : previous);
+      return;
+    }
     const declaration = declarations.subscription(source.type);
     if (!declaration) return;
-    const patch = declaration.parseSettingsPatch(draft, { allowEmpty: true });
-    setForm(sent);
+    const signal = untilUnmount();
+    if (session.inFlight === 0) session.savedInBatch = false;
+    session.inFlight += 1;
     setSaving({ kind: 'saving' });
     const send = async () => {
+      let outcome: 'saved' | 'unchanged' | 'error' = 'unchanged';
+      let failureMessage = '';
       try {
-        await api.updateSubscriptionSettings(source.type, source.id, patch);
-        setSaving({ kind: 'saved' });
+        const draft = unsentSettingsPatch(session.confirmed, target);
+        if (Object.keys(draft).length > 0) {
+          const patch = declaration.parseSettingsPatch(draft, { allowEmpty: true });
+          const updated = await api.updateSubscriptionSettings(source.type, source.id, patch);
+          session.confirmed = confirmSentSettings(session.confirmed, patch, updated.settings);
+          session.savedInBatch = true;
+          outcome = 'saved';
+        }
       } catch (error) {
-        setSaving({ kind: 'error', message: errorText(error, '無法儲存，請稍後再試。') });
+        outcome = 'error';
+        failureMessage = errorText(error, '無法儲存，請稍後再試。');
+      } finally {
+        session.inFlight -= 1;
       }
-      setReload((value) => value + 1);
+      if (signal.aborted) return;
+      if (outcome === 'saved') {
+        const confirmed = session.confirmed;
+        setForm((latest) => latest ? confirmSettings(latest, confirmed) : latest);
+      }
+      if (session.inFlight === 0) {
+        const savedInBatch = session.savedInBatch;
+        session.savedInBatch = false;
+        if (outcome === 'error') {
+          setSaving({ kind: 'error', message: failureMessage });
+        } else if (savedInBatch && Object.keys(unsentSettingsPatch(session.confirmed, session.shown)).length === 0) {
+          setSaving({ kind: 'saved' });
+        } else {
+          setSaving({ kind: 'idle' });
+        }
+      }
+      if (outcome !== 'unchanged') setReload((value) => value + 1);
     };
-    saveQueue.current = saveQueue.current.then(send);
+    session.queue = session.queue.then(send);
   }
+
+  const unsaved = hasUnsavedSettings(settingsForm);
+  const showSaved = saving.kind === 'saved' && !unsaved;
+  const canApplyAll = settingsErrors(fields, settingsForm.shown).length === 0
+    && saving.kind !== 'saving'
+    && saving.kind !== 'error'
+    && !unsaved;
 
   const returnPath = sourcePath(type, id);
 
@@ -164,9 +243,9 @@ export function SourceDetail({ type, id, sourceTypes, schedule, onBack, onOpenDo
       <div className="panel-heading">
         <h2>收集設定</h2>
         {saving.kind === 'saving' ? <span className="save-state" role="status">儲存中…</span> : null}
-        {saving.kind === 'saved' ? <span className="save-state saved" role="status" data-testid="settings-saved">已儲存</span> : null}
+        {showSaved ? <span className="save-state saved" role="status" data-testid="settings-saved">已儲存</span> : null}
         <span className="panel-spacer" />
-        <button type="button" className="button small" disabled={settingsErrors(fields, settingsForm.shown).length > 0} onClick={() => setApplying(true)}
+        <button type="button" className="button small" disabled={!canApplyAll} onClick={() => setApplying(true)}
           data-testid="apply-settings">套用到所有 {source.kindLabel}</button>
       </div>
       <div className="panel-body">
