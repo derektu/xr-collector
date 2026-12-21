@@ -1,6 +1,6 @@
 # 程式規範
 
-本 repo 的程式規則。每條標出由什麼強制；標 review 的由人工審查把關。
+本 repo 的程式規則。每條標出由什麼強制；標 review 的由人工審查把關。定期全倉程式碼巡檢的人工檢視面向見 [程式碼巡檢清單](code-audit-checklist.md)。
 
 lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](building.md#測試)。程式碼裡的 `eslint-disable` 這類 inline 指令不生效（`noInlineConfig`），本身也報錯；規則的例外只寫在 `eslint.config.ts`，集中在一處 review。
 

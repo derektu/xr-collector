@@ -114,7 +114,7 @@ nightly 需要 yt-dlp 與 Deno 的 job（Desktop 流程與打包）經由 `.gith
 
 Windows runner 在 job 開始時把 workspace 與 TEMP 加進 Defender 排除；開發者與公司的機器不改 Defender。每次 run 的 `results.json`、截圖與 server log 上傳成 artifact，保存 14 天。
 
-失敗時，report job 在帶 `nightly` label 的 open issue 留言，沒有就開一張並加入看板 Todo（以 repo secret `NIGHTLY_PROJECT_TOKEN` 寫看板）。nightly issue 排在所有新功能之前；修正照一般的票交付，PR 寫 `Closes #<nightly issue>`，merge 後手動觸發 nightly 並勾選 `report` 確認通過。
+失敗時，report job 在帶 `nightly` label 的 open issue 留言並檢查該票是否已加入看板（缺漏時自動補掛為 `Todo`，已有狀態則保留不動），沒有 open issue 就開一張並加入看板 `Todo`（以 repo secret `NIGHTLY_PROJECT_TOKEN` 寫看板）。nightly issue 排在所有新功能之前；修正照一般的票交付，PR 寫 `Closes #<nightly issue>`，merge 後手動觸發 nightly 並勾選 `report` 確認通過。
 
 ## 打包與簽章
 

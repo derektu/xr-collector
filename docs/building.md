@@ -120,8 +120,9 @@ GitHub Actions（`.github/workflows/`）的工作：
 | --- | --- | --- | --- |
 | Verify (Mac) | pull request 與 main push；純改非測試讀取的 Markdown 時不執行 | macOS 15 | `npm ci`、`npm run verify` |
 | Nightly | 每天 02:00（台北）在 main，前 26 小時沒有新 commit 時跳過；也可在任何分支手動觸發 | macOS 15 與 Windows Server 2022 | 兩平台的完整驗證與打包，各 job 見 [專案驗證設定的門檻](project-validation.md#門檻) |
+| Code audit reminder | 每週一 09:00（台北）檢查 `main`；也可手動觸發並以 `force` 強制建票 | Ubuntu | 依最近授權結案基準計算 `src/` 變動與間隔，達門檻時開立 `code-audit` issue 並同步看板 |
 
-CI 不建置正式安裝包。各層驗證在哪裡執行見 [專案驗證設定](project-validation.md#門檻)。
+`nightly.yml` 與 `code-audit-reminder.yml` 共用 repo secret `NIGHTLY_PROJECT_TOKEN`（需具備 `project` scope）將 issue 加入 GitHub Project #3 看板並設定為 `Todo`。CI 不建置正式安裝包。各層驗證在哪裡執行見 [專案驗證設定](project-validation.md#門檻)。
 
 ## 建置安裝包
 
