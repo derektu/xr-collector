@@ -305,13 +305,15 @@ describe('manual retry (A-T9)', () => {
   });
 });
 
-describe('masked job errors (A-T6)', () => {
-  it('masks credentials in the error a job keeps and shows', async () => {
-    const { manager, source, events } = setup();
-    source.captureFailures.set('lllllllllll', [new CollectorError('capture_failed', '失敗（Authorization: Bearer leaked.token）cookie=SID=x')]);
-    const failed = await manager.whenSettled((await manager.submitItem('youtube', watchUrl('lllllllllll'))).job.id);
-    expect(failed.error!.message).toBe('失敗（Authorization: [已遮蔽]）cookie: [已遮蔽]');
-    expect(JSON.stringify(await events({ jobId: failed.id }))).not.toContain('leaked.token');
+describe('job errors (A-T6)', () => {
+  it('keeps the error a job shows as the source wrote it, cut to 500 characters', async () => {
+    const { manager, source } = setup();
+    const written = 'Set-Cookie: SameSite ?key=value';
+    source.captureFailures.set('lllllllllll', [new CollectorError('capture_failed', written)]);
+    source.captureFailures.set('mmmmmmmmmmm', [new CollectorError('capture_failed', 'E'.repeat(600))]);
+    const verbatim = await manager.whenSettled((await manager.submitItem('youtube', watchUrl('lllllllllll'))).job.id);
+    const long = await manager.whenSettled((await manager.submitItem('youtube', watchUrl('mmmmmmmmmmm'))).job.id);
+    expect([verbatim.error!.message, long.error!.message.length]).toEqual([written, 500]);
   });
 });
 

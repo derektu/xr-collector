@@ -15,7 +15,7 @@ import type {
   SkippedJobResult,
 } from '../../shared/jobs/job-types.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
-import { limitText, redact } from '../../shared/lib/redact.js';
+import { limitText } from '../../shared/lib/text.js';
 import { systemTimers, type Timers } from '../../shared/lib/time.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
 import type { FailureClass } from '../../shared/sources/source-contract.js';
@@ -668,7 +668,7 @@ export class JobRunner {
         item.wait = submission.job.wait;
       } catch (error) {
         item.state = 'failed';
-        item.error = redactedJobError(error);
+        item.error = jobError(error);
       }
       return item;
     });
@@ -710,7 +710,7 @@ export class JobRunner {
     } catch (error) {
       if (await this.handledInterruption(job, error, signal)) return;
       if (this.closed) return;
-      this.failOrRetry(job, redactedJobError(error), diagnosticDetail(error));
+      this.failOrRetry(job, jobError(error), diagnosticDetail(error));
     }
   }
 
@@ -852,7 +852,7 @@ function diagnosticDetail(error: unknown): string | undefined {
   return error instanceof CollectorError && error.detail ? error.detail : undefined;
 }
 
-function redactedJobError(error: unknown): JobError {
-  if (error instanceof CollectorError) return { code: error.code, message: limitText(redact(error.message), 500, 'head') };
+function jobError(error: unknown): JobError {
+  if (error instanceof CollectorError) return { code: error.code, message: limitText(error.message, 500, 'head') };
   return { code: 'capture_failed', message: '收集失敗，請稍後再試。' };
 }

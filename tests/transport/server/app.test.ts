@@ -1,5 +1,5 @@
 // Broken, the UI and Agents cannot subscribe, collect or search, a malformed request starts a job,
-// or the server answers requests addressed to another host.
+// or the server answers requests addressed to another host, or the program log keeps a request's query.
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -24,7 +24,7 @@ import { transcriptOf } from '../../support/youtube-documents.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';
 import { subscriptionCollection, subscriptionRegistry } from '../../support/subscription-collection.js';
 import { SubscriptionRecorder } from '../../support/subscription-recorder.js';
-import { recordingLog } from '../../support/log.js';
+import { recordingLog, type RecordingLog } from '../../support/log.js';
 
 const captured: CapturedTranscript = {
   videoId: 'dQw4w9WgXcQ',
@@ -105,15 +105,23 @@ async function settledJob(app: FastifyInstance, id: string) {
 }
 
 describe('HTTP app', () => {
-  it('records an unexpected error with the request it answered in the program log, and answers 500 internal_error', async () => {
+  it.each<[string, (log: RecordingLog) => Promise<FastifyInstance>, string, string]>([
+    ['a matched route, by its pattern', async (log) => {
+      const app = await createTestHttpApp({ sources: PRODUCT_SOURCES, device: { log } });
+      app.get('/api/test/:id', async () => { throw new Error('disk failure'); });
+      return app;
+    }, '/api/test/abc?key=s3cr3t', 'Unexpected error answering GET /api/test/:id'],
+    ['a request no route matched, by its path', (log) => createTestHttpApp({
+      sources: PRODUCT_SOURCES, device: { log, notReady: () => { throw new Error('disk failure'); } },
+    }), '/api/no-such-route?key=s3cr3t', 'Unexpected error answering GET /api/no-such-route'],
+  ])('records an unexpected error on %s without the query, and answers 500 internal_error', async (_case, start, url, message) => {
     const log = recordingLog();
-    const failing = { group: 'youtube', status: () => { throw new Error('disk failure'); } };
-    const app = await createTestHttpApp({ sources: PRODUCT_SOURCES, vault: { pacing: [failing as never] }, device: { log } });
-    const response = await app.inject({ method: 'GET', url: '/api/pacing' });
+    const app = await start(log);
+    const response = await app.inject({ method: 'GET', url });
     expect(response.statusCode).toBe(500);
     expect(response.json().error.code).toBe('internal_error');
     expect(log.records).toEqual([expect.objectContaining({
-      level: 'error', source: 'server', message: 'Unexpected error answering GET /api/pacing', error: expect.objectContaining({ message: 'disk failure' }),
+      level: 'error', source: 'server', message, error: expect.objectContaining({ message: 'disk failure' }),
     })]);
     await app.close();
   });

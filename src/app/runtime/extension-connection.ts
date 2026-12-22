@@ -7,7 +7,6 @@ import type { ExtensionConnection, ExtensionKeyPrefix, ExtensionStatus } from '.
 import { errorCode, errorMessage } from '../../shared/lib/errors.js';
 import { readJsonFile, writeJsonFile } from '../../shared/lib/json-file.js';
 import { isRecord } from '../../shared/lib/records.js';
-import { protectSecret } from '../../shared/lib/redact.js';
 import { SerialQueue } from '../../shared/lib/serial.js';
 import type { AgentConnectionAccess } from './agent-connection.js';
 import { matchesBearerToken } from './bearer-auth.js';
@@ -51,7 +50,7 @@ class ExtensionConnectionService implements ExtensionConnectionAccess {
   async open(): Promise<void> {
     const saved = await this.read();
     const token = saved?.token ?? newKey();
-    this.useToken(token);
+    this.token = token;
     if (saved) await chmod(this.options.settingsFile, 0o600);
     else await this.save(token);
   }
@@ -89,7 +88,7 @@ class ExtensionConnectionService implements ExtensionConnectionAccess {
       this.connection();
       const token = newKey();
       await this.save(token);
-      this.useToken(token);
+      this.token = token;
       this.options.event?.('warning', 'device.extension_key_reset', 'Extension 金鑰已重設，既有連線資料已失效。');
       return this.connection();
     });
@@ -110,8 +109,6 @@ class ExtensionConnectionService implements ExtensionConnectionAccess {
     }
     return parseSettings(value);
   }
-
-  private useToken(token: ExtensionKey): void { this.token = token; protectSecret(token); }
 
   private save(token: ExtensionKey): Promise<void> {
     const settings: SavedExtensionSettings = { schemaVersion: 1, token };

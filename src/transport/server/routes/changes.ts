@@ -4,7 +4,6 @@ import { isApiRequest, serve } from '../api-route.js';
 import type { ChangeFeed } from '../../../app/runtime/index.js';
 import { CHANGE_KINDS, isChangeKind, parseCursor, type ChangeBatch } from '../../../shared/api/changes.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
-import { maskSecretsJson } from '../../../shared/lib/redact.js';
 import { backgroundTimers, systemTimers, type Timers } from '../../../shared/lib/time.js';
 
 export const MAX_STREAMS = 16;
@@ -47,7 +46,7 @@ export function registerChangeRoutes(app: FastifyInstance, changes: ChangeFeed, 
       'XR-Revision': changes.revision,
     });
     const send = (event: string, data: unknown) => {
-      response.write(`event: ${event}\ndata: ${maskSecretsJson(data)}\n\n`);
+      response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     };
     response.write('retry: 1000\n\n');
     send('hello', { revision: changes.revision });

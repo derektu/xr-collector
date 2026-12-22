@@ -16,3 +16,29 @@ export function resolveUrl(value: unknown, base: string, protocols?: readonly st
     return null;
   }
 }
+
+const URL_CANDIDATE = /\b[A-Za-z][A-Za-z\d+.-]{0,31}:\/\/[^\s"'<>\u{80}-\u{10FFFF}]+/gu;
+const TRAILING_PUNCTUATION = new Set(['.', ',', ':', ';', '!', '?', ')', ']']);
+
+/** Reduces every URL in `text` to its origin and path, dropping user info, query and fragment. */
+export function trimUrlsToPath(text: string): string {
+  return text.replace(URL_CANDIDATE, (candidate) => {
+    const end = endBeforeTrailingPunctuation(candidate);
+    return `${originAndPath(candidate.slice(0, end))}${candidate.slice(end)}`;
+  });
+}
+
+function endBeforeTrailingPunctuation(candidate: string): number {
+  let end = candidate.length;
+  while (end > 0 && TRAILING_PUNCTUATION.has(candidate.charAt(end - 1))) end -= 1;
+  return end;
+}
+
+function originAndPath(url: string): string {
+  const queryOrFragment = url.search(/[?#]/u);
+  const withoutQuery = queryOrFragment < 0 ? url : url.slice(0, queryOrFragment);
+  const authorityStart = withoutQuery.indexOf('://') + 3;
+  const pathStart = withoutQuery.indexOf('/', authorityStart);
+  const userInfoEnd = withoutQuery.slice(authorityStart, pathStart < 0 ? undefined : pathStart).lastIndexOf('@');
+  return userInfoEnd < 0 ? withoutQuery : withoutQuery.slice(0, authorityStart) + withoutQuery.slice(authorityStart + userInfoEnd + 1);
+}

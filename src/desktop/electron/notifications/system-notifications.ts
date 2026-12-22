@@ -2,7 +2,7 @@ import { Notification } from 'electron';
 import type { SystemNotificationAdapter } from '../../../domain/notifications/index.js';
 import type { AutoPauseNotification, NotificationAvailability } from '../../../shared/api/device-types.js';
 import { isRecord } from '../../../shared/lib/records.js';
-import { limitText, redact } from '../../../shared/lib/redact.js';
+import { limitText } from '../../../shared/lib/text.js';
 import type { NotificationTarget } from './notification-navigation.js';
 
 const LAUNCH_PREFIX = 'xr-collector-notification:';
@@ -26,8 +26,8 @@ export class ElectronSystemNotifications implements SystemNotificationAdapter {
   async show(event: AutoPauseNotification): Promise<void> {
     if (this.state.state === 'unavailable') throw new Error(this.state.message ?? '系統通知不可用。');
     try {
-      const title = redact(`訂閱已自動暫停：${event.title}`);
-      const body = redact(`連續 ${event.failureCount} 次檢查失敗。最後原因：${event.error.message}`);
+      const title = `訂閱已自動暫停：${event.title}`;
+      const body = `連續 ${event.failureCount} 次檢查失敗。最後原因：${event.error.message}`;
       const target: NotificationTarget = { vaultId: event.vaultId, sourceType: event.sourceType, subscriptionId: event.subscriptionId };
       const notification = new Notification({
         id: event.id,
@@ -47,7 +47,7 @@ export class ElectronSystemNotifications implements SystemNotificationAdapter {
         throw error;
       }
     } catch (error) {
-      this.state = { state: 'failed', message: error instanceof Error ? safeFailure(error.message) : '系統通知發送失敗。' };
+      this.state = { state: 'failed', message: error instanceof Error ? failureMessage(error.message) : '系統通知發送失敗。' };
       throw error;
     }
   }
@@ -80,7 +80,7 @@ interface DeliveryNotification {
 
 export function attemptDelivery(notification: DeliveryNotification, shown: () => void, failed: (message: string) => void): void {
   notification.once('show', shown);
-  notification.once('failed', (_event, error) => failed(safeFailure(error)));
+  notification.once('failed', (_event, error) => failed(failureMessage(error)));
   notification.show();
 }
 
@@ -97,4 +97,4 @@ function launchTarget(argument: string): NotificationTarget | null {
     return null;
   }
 }
-function safeFailure(value: string): string { return `系統通知發送失敗：${limitText(redact(value), 260, 'head')}`; }
+function failureMessage(value: string): string { return `系統通知發送失敗：${limitText(value, 260, 'head')}`; }

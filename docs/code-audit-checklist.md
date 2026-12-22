@@ -46,8 +46,8 @@
 
 - **看什麼壞味道**：
   - **擴充演練**：抽取一個合理的未來擴充（例如新增一種內容來源、新增一個訂閱設定項，或新增一種工作階段），實際沿程式碼盤點必須修改的檔案清單——檢視核心協調層是否藏有特定來源或特例的條件分支、是否被迫繞過核心契約，或改一項小規則得橫跨過多無關檔案。
-  - **橫切邊界散落而非集中**：驗證專用控制通道隔離、Agent／Extension 授權檢查、機密遮罩（`redact`）是否靠各呼叫端各自記得處理而非收斂在單一出口；畫面能力、HTTP API、[Agent Skill](../skills/xr-collector-agent/SKILL.md) 與事件目錄之間是否出現結構性不對稱。
-- **去哪裡找**：`src/shared/sources/`、`src/app/plugins/`、`src/domain/sources/`、核心協調器中針對特定來源類型的分支、`src/transport/server/`、`src/desktop/electron/`、`src/shared/lib/redact.ts` 呼叫點與 `skills/xr-collector-agent/SKILL.md`。
+  - **橫切邊界散落而非集中**：驗證專用控制通道隔離、Agent／Extension 授權檢查是否靠各呼叫端各自記得處理而非收斂在單一出口；畫面能力、HTTP API、[Agent Skill](../skills/xr-collector-agent/SKILL.md) 與事件目錄之間是否出現結構性不對稱。
+- **去哪裡找**：`src/shared/sources/`、`src/app/plugins/`、`src/domain/sources/`、核心協調器中針對特定來源類型的分支、`src/transport/server/`、`src/desktop/electron/` 與 `skills/xr-collector-agent/SKILL.md`。
 
 ### 6. 測試維護性與規則升級評估
 

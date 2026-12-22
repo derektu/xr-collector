@@ -14,7 +14,7 @@ export interface EventPayload {
   skipReason?: SkipReason;
   errorCode?: string;
   /**
-   * Masked diagnostic output, such as the end of an external tool's stderr, or the value an event
+   * Diagnostic output, such as the end of an external tool's stderr, or the value an event
    * sets, such as the new status of `document.status_changed`.
    */
   detail?: string;

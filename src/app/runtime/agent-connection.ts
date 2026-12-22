@@ -9,7 +9,6 @@ import type { EventType } from '../../shared/activity/event-catalog.js';
 import { errorCode } from '../../shared/lib/errors.js';
 import { readJsonFile, writeJsonFile } from '../../shared/lib/json-file.js';
 import { isRecord } from '../../shared/lib/records.js';
-import { protectSecret } from '../../shared/lib/redact.js';
 import { SerialQueue } from '../../shared/lib/serial.js';
 import { AGENT_PORT_RANGE } from './agent-connection-defaults.js';
 import { matchesBearerToken } from './bearer-auth.js';
@@ -74,7 +73,6 @@ class AgentConnectionService implements AgentConnectionHandle, AgentListenerCont
     this.configured = saved?.port ?? { mode: 'auto' };
     this.activeConfigured = clonePort(this.configured);
     this.token = saved?.token ?? randomBytes(32).toString('hex');
-    protectSecret(this.token);
     if (!saved) await this.save({ schemaVersion: 1, token: this.token, port: this.configured });
     else await chmod(this.settingsFile, 0o600);
   }
@@ -135,7 +133,7 @@ class AgentConnectionService implements AgentConnectionHandle, AgentListenerCont
     if (!this.server) throw new CollectorError('agent_connection_unavailable', this.unavailableMessage);
     const next = randomBytes(32).toString('hex');
     await this.save({ schemaVersion: 1, token: next, port: this.configured });
-    this.token = next; protectSecret(next);
+    this.token = next;
     this.event?.('warning', 'device.agent_connection_key_reset', 'AI 助理連線金鑰已重設，既有連線資料已失效。');
     return this.connection();
   }); }
@@ -171,7 +169,7 @@ export async function openAgentConnection(options: AgentSettingsOptions): Promis
 }
 
 function parseSettings(value: unknown): SavedAgentSettings {
-  if (!isRecord(value) || value.schemaVersion !== 1 || typeof value.token !== 'string' || !value.token || JSON.stringify(value.token) !== `"${value.token}"`) {
+  if (!isRecord(value) || value.schemaVersion !== 1 || typeof value.token !== 'string' || !value.token) {
     throw new Error('Invalid Agent settings');
   }
   return { schemaVersion: 1, token: value.token, port: validatePortSetting(value.port) };

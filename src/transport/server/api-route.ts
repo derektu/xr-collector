@@ -4,7 +4,6 @@ import type { ApiRoute, ResponseOf, RouteVaultAccess } from '../../shared/api/ap
 declare module 'fastify' {
   interface FastifyContextConfig {
     vaultAccess?: RouteVaultAccess;
-    revealsSecret?: boolean;
     extension?: boolean;
   }
 }
@@ -16,12 +15,12 @@ export type RouteHandler<Route, Generic extends RouteGenericInterface> = [Respon
 export function serve<Route extends ApiRoute<unknown, unknown, unknown>, Generic extends RouteGenericInterface = RouteGenericInterface>(
   app: FastifyInstance, route: Route, handler: RouteHandler<Route, Generic>,
 ): void {
-  const { status, revealsSecret, bodyLimit, extension } = route;
+  const { status, bodyLimit, extension } = route;
   app.route({
     method: route.method,
     url: route.path,
     ...(bodyLimit !== undefined ? { bodyLimit } : {}),
-    config: { ...(route.access ? { vaultAccess: route.access } : {}), ...(revealsSecret ? { revealsSecret } : {}), ...(extension ? { extension } : {}) },
+    config: { ...(route.access ? { vaultAccess: route.access } : {}), ...(extension ? { extension } : {}) },
     handler: async (request, reply) => {
       if (status !== undefined) void reply.code(status);
       const answer = await (handler as (request: FastifyRequest<Generic>, reply: FastifyReply) => Promise<unknown>)(request as FastifyRequest<Generic>, reply);
@@ -35,4 +34,8 @@ export function serve<Route extends ApiRoute<unknown, unknown, unknown>, Generic
 // https://fastify.dev/docs/v5.12.x/Reference/Request/
 export function isApiRequest(request: FastifyRequest): boolean {
   return (request.routeOptions.url ?? request.url).startsWith('/api/');
+}
+
+export function requestPath(request: FastifyRequest): string {
+  return request.routeOptions.url ?? request.url.replace(/\?.*$/su, '');
 }
