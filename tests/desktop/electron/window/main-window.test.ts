@@ -1,4 +1,5 @@
-// Broken, a second App instance stays running, a login launch shows a window, or a notification clicked while loading is lost.
+// Broken, a second App instance stays running, a login launch shows a window, a notification clicked while loading is lost,
+// or window.open lets non-http(s) URLs reach shell.openExternal or open a new BrowserWindow.
 import type { BrowserWindow, BrowserWindowConstructorOptions, IpcMain, WebContents } from 'electron';
 import { describe, expect, it } from 'vitest';
 import { claimLaunch, type LaunchHost } from '../../../../src/desktop/electron/desktop-launch.js';
@@ -38,10 +39,13 @@ function windows() {
   class FakeWindow {
     readonly handlers = new Map<string, ((...args: unknown[]) => void)[]>();
     readonly webContentsHandlers = new Map<string, ((...args: unknown[]) => void)[]>();
+    windowOpenHandler: ((details: { url: string }) => { action: string }) | null = null;
     readonly sent: unknown[] = [];
     shows = 0;
     readonly webContents = {
-      setWindowOpenHandler: () => undefined,
+      setWindowOpenHandler: (handler: (details: { url: string }) => { action: string }) => {
+        this.windowOpenHandler = handler;
+      },
       on: (event: string, listener: (...args: unknown[]) => void) => {
         this.webContentsHandlers.set(event, [...(this.webContentsHandlers.get(event) ?? []), listener]);
       },
@@ -71,11 +75,15 @@ const runtime: WindowRuntime = {
   activeVaultId: () => 'vault-a',
 };
 
-function mainWindow(fakes: ReturnType<typeof windows>, started: () => WindowRuntime | null = () => runtime) {
+function mainWindow(
+  fakes: ReturnType<typeof windows>,
+  started: () => WindowRuntime | null = () => runtime,
+  openExternal: (url: string) => void = () => undefined,
+) {
   return new MainWindow({
     log: recordingLog(),
     platform: 'darwin', hidden: false, size: { width: 1240, height: 820 }, preload: '/app/preload.cjs',
-    createWindow: fakes.create, focusApp: () => undefined, openExternal: () => undefined,
+    createWindow: fakes.create, focusApp: () => undefined, openExternal,
     runtime: started, quitting: () => false, sessionEnded: () => undefined, closedByPerson: () => undefined,
   });
 }
@@ -230,5 +238,27 @@ describe('Electron main login-startup wiring', () => {
     ]) {
       expect(navigate(url), url).toBe(true);
     }
+  });
+
+  it('opens only http(s) URLs externally in setWindowOpenHandler and always denies opening a new BrowserWindow', async () => {
+    const fakes = windows();
+    const opened: string[] = [];
+    const window = mainWindow(fakes, () => runtime, (url) => opened.push(url));
+    const opening = window.open(false);
+    fakes.finishLoading();
+    await opening;
+    const [page] = fakes.created;
+    expect(page!.windowOpenHandler).not.toBeNull();
+
+    for (const allowed of ['https://example.com/docs?q=1', 'http://localhost:8080/page']) {
+      expect(page!.windowOpenHandler!({ url: allowed }), allowed).toEqual({ action: 'deny' });
+    }
+    expect(opened).toEqual(['https://example.com/docs?q=1', 'http://localhost:8080/page']);
+
+    opened.length = 0;
+    for (const blocked of ['file:///etc/passwd', 'javascript:alert(1)', 'mailto:user@example.com', '', '   ', 'https:no-slashes', 'not a url']) {
+      expect(page!.windowOpenHandler!({ url: blocked }), blocked).toEqual({ action: 'deny' });
+    }
+    expect(opened).toEqual([]);
   });
 });

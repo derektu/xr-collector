@@ -18,7 +18,7 @@ await desktop.close();
 
 Electron 用產品自己的 plugin，所以 YouTube 是真的 yt-dlp；合成 YouTube 只在 Web 模式，需要合成 YouTube 的 scenario 改用 Web 模式，或在 Desktop 用真實資料。profile、Vault、Agent port、匯出與備份目錄都隔離在 `.local/verify-runs/<issue>-<本地時間>-<PID>-electron/`，`run.json` 記錄持有它的流程程序（`pid`）與 App（`appPid`）。Electron 只活在啟動它的流程程序裡，CLI 沒有 Electron 的 `launch`；流程還在跑時 `stop` 會拒絕。流程 crash 而 Electron 還活著時，`stop --run <run 目錄>` 會以 SIGTERM 關閉這個遺留的 Electron，再清掉 run 目錄。Electron 自己 crash 而流程還在時，`close()`／`relaunch()` 會先收掉它留下的程序。`close()`／`relaunch()` 在兩個平台都經 App 自己的結束流程關閉 App；60 秒內沒結束算失敗。主程序的輸出寫進 run 的 `server.log`，`close()` 時複製到證據目錄。App 有沒有顯示或隱藏視窗，背景模式以 `windowState().shown` 判斷；聚焦、最小化還原、Dock、Tray 本身需要畫面上的視窗，改用 `hidden: false`（收錄流程是 `--visible`），並在 issue 註明會跳出視窗。
 
-`launchElectron` 開啟 App 的驗證通道（`XR_COLLECTOR_VALIDATION_CONTROL=1`）：主程序在 `globalThis.__xrCollectorValidation` 提供選單列／系統匣的選單、點選單項目、視窗狀態（含 App 最後一次顯示或隱藏視窗的 `shown`）、關閉視窗與已發出的提示，函式庫的 `trayMenu`、`clickTray`、`windowState`、`shownIn`、`closeWindow`、`notifications` 經 Playwright 在主程序呼叫它。正式使用時不設這個變數，通道不存在。
+`launchElectron` 預設設定 `XR_COLLECTOR_VALIDATION_CONTROL=1`（`validationControl: true`）以開啟開發版的驗證通道：主程序在 `globalThis.__xrCollectorValidation` 提供選單列／系統匣的選單、點選單項目、視窗狀態（含 App 最後一次顯示或隱藏視窗的 `shown`）、關閉視窗與已發出的提示，函式庫的 `trayMenu`、`clickTray`、`windowState`、`shownIn`、`closeWindow`、`notifications` 經 Playwright 在主程序呼叫它。控制通道受 `!app.isPackaged` 門檻保護：未設變數的一般啟動不開啟通道，打包版無論環境變數為何一律關閉；`launchElectron` 接受 `validationControl: false` 供啟動負面檢查使用。
 
 ## 打包版
 
@@ -73,12 +73,13 @@ rm -rf "${CLONE:?}"
 
 | Scenario | 檢查 | 產品壞掉時 |
 | --- | --- | --- |
-| `STARTUP-01` | 跑的是受測程式（`isPackaged` 與種類相符；打包版從受測 App 的 `app.asar` 載入、resources 在 App 內）、profile 在 run 目錄、架構與 Node 相同，受測程式自己 bin 底下的 yt-dlp 與 Deno 可執行（打包版是 `.app/Contents/Resources/bin` 或 `.exe` 旁的 `resources\bin`，開發版是 checkout 的 `resources/bin/<平台>`） | 打包漏掉 runtime 或載入別的程式 |
+| `STARTUP-01` | 跑的是受測程式（`isPackaged` 與種類相符；打包版從受測 App 的 `app.asar` 載入、resources 在 App 內）、profile 在 run 目錄、架構與 Node 相同，受測程式自己 bin 底下的 yt-dlp 與 Deno 可執行（打包版是 `.app/Contents/Resources/bin` 或 `.exe` 旁的 `resources\bin`，開發版是 checkout 的 `resources/bin/<平台>`），且驗證控制通道關閉（開發版以 `validationControl: false` 啟動、打包版帶入 `XR_COLLECTOR_VALIDATION_CONTROL=1` 啟動，兩者主程序的 `globalThis.__xrCollectorValidation` 皆為 `undefined`） | 打包漏掉 runtime、載入別的程式，或驗證控制通道在一般／打包環境開啟 |
 | `STARTUP-02` | 主視窗讀到 server 並列出預放的文件，沒有 console error 與未捕捉的例外 | 畫面啟動時丟錯 |
 | `STARTUP-03` | `/api/health` 回 200，搜尋狀態為 `ready` | 搜尋起不來（詞庫或搜尋資料庫打不開） |
 | `STARTUP-04` | Agent API 帶金鑰回 200、不帶回 401；經 Agent 讀的 build 資訊的種類與 commit 等於受測 checkout，打包版沒有未提交內容，開發版的 `sourceDirty` 與 checkout 相同 | Agent 不驗金鑰；跑到舊的 build |
 | `STARTUP-05` | 搜尋 API 找到預放的文件 | 索引沒有建立 |
-| `STARTUP-06` | App 經自己的結束流程關閉（`close()` 的判定），App 結束後沒有命令列含有 run 目錄的程序（`close()` 在收掉任何程序之前讀取） | 關閉卡住或留下程序 |
+| `STARTUP-07` | 在 `STARTUP-05` 之後、關閉與 `STARTUP-06` 之前執行：於記憶體產生最小合法 PDF、DOCX 與 CSV，透過 Agent API 帶金鑰呼叫 `POST /api/files` 上傳入庫並進入全文搜尋，三份皆可由 `/api/search` 查到文件 ID | `utilityProcess` 或 `asarUnpack` 原生模組載入失敗，導致桌面版無法擷取檔案 |
+| `STARTUP-06` | App 經自己的結束流程關閉（`close()` 的判定），App 結束後沒有命令列含有 run 目錄的程序（`close()` 在收掉任何程序之前讀取，連同 `STARTUP-07` 使用的檔案擷取子程序一併確認） | 關閉卡住或留下程序 |
 
 開發版的 build 資訊記錄 `npm run build` 當時的 commit，build 之後才 commit 時 `STARTUP-04` 失敗，重新 build 再跑。證據預設在新的 `.local/ticket-artifacts/<issue>/<label>-<本地時間>/`（issue 預設為 `startup`，label 預設為 `development` 或 `packaged`），`--evidence` 指定時只寫該目錄。
 

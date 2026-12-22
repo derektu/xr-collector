@@ -1,5 +1,7 @@
 // Broken, local file uploads fail to save or deduplicate, overwrite user edits, bypass Agent auth,
+// accept invalid or path-traversal file names or empty uploads, leak scratch directories on abort,
 // or let non-file routes accept raw binary bodies.
+import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
@@ -7,11 +9,14 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import yazl from 'yazl';
 import { UnavailableTranscriptSearch } from '../../../../src/domain/search/managed-transcript-search.js';
+import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
 import { startCollectorServer, type CollectorServer } from '../../../../src/transport/server/collector-server.js';
+import { startTestServer } from '../../../support/api-routes.js';
 import { UNUSED_EXTENSION } from '../../../support/extension.js';
 import { recordingLog } from '../../../support/log.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
 import { bundledLexicon } from '../../../support/search.js';
+import { eventually } from '../../../support/wait.js';
 import { productPlugins } from '../../../support/youtube-sources.js';
 
 const cleanups: Array<() => Promise<unknown>> = [];
@@ -274,5 +279,106 @@ describe('POST /api/files', () => {
       expect(searchRes.total).toBeGreaterThanOrEqual(1);
       expect(searchRes.hits.some((hit) => hit.id === saved.document.id)).toBe(true);
     }
+  });
+
+  it('rejects missing, empty, dot, or dot-dot fileName values with 400 invalid_request and empty uploads with 422 no_extractable_text', async () => {
+    const { server } = await startRuntime();
+    const uiUrl = server.listeners.ui.url;
+    const body = Buffer.from('non-empty content', 'utf8');
+
+    for (const query of ['', '?fileName=', '?fileName=%20%20', '?fileName=.', '?fileName=..']) {
+      const response = await fetch(`${uiUrl}/api/files${query}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body,
+      });
+      expect(response.status, query || '(missing)').toBe(400);
+      expect((await response.json() as { error: { code: string } }).error.code, query || '(missing)').toBe('invalid_request');
+    }
+
+    const emptyUpload = await fetch(`${uiUrl}/api/files?fileName=empty.txt`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: Buffer.alloc(0),
+    });
+    expect(emptyUpload.status).toBe(422);
+    expect((await emptyUpload.json() as { error: { code: string } }).error.code).toBe('no_extractable_text');
+  });
+
+  it('sanitizes POSIX and Windows path-traversal file names down to their basename when saving', async () => {
+    const { server } = await startRuntime();
+    const uiUrl = server.listeners.ui.url;
+
+    const posix = await fetch(`${uiUrl}/api/files?fileName=${encodeURIComponent('../../evil.txt')}&status=published`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: Buffer.from('posix traversal payload', 'utf8'),
+    });
+    expect(posix.status).toBe(200);
+    const posixBody = await posix.json() as { outcome: string; document: { title: string; details: { fileName: string } } };
+    expect(posixBody).toMatchObject({ outcome: 'created', document: { title: 'evil', details: { fileName: 'evil.txt' } } });
+
+    const windows = await fetch(`${uiUrl}/api/files?fileName=${encodeURIComponent('..\\..\\evil.txt')}&status=published`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: Buffer.from('windows traversal payload', 'utf8'),
+    });
+    expect(windows.status).toBe(200);
+    const windowsBody = await windows.json() as { outcome: string; document: { title: string; details: { fileName: string } } };
+    expect(windowsBody).toMatchObject({ outcome: 'created', document: { title: 'evil', details: { fileName: 'evil.txt' } } });
+  });
+
+  it('removes the xr-file-upload scratch directory in tmpdir when the client aborts mid-extraction', async () => {
+    let captureStarted!: (filePath: string) => void;
+    const started = new Promise<string>((resolve) => { captureStarted = resolve; });
+    let captureAborted!: () => void;
+    const aborted = new Promise<void>((resolve) => { captureAborted = resolve; });
+
+    const server = await startTestServer({
+      port: 0,
+      vault: {
+        providedFile: {
+          capture: async (input, signal) => {
+            captureStarted(input.filePath);
+            return await new Promise((_, reject) => {
+              const onAbort = () => {
+                captureAborted();
+                reject(new CollectorError('aborted', '已取消。'));
+              };
+              if (signal?.aborted) {
+                onAbort();
+                return;
+              }
+              signal?.addEventListener('abort', onAbort, { once: true });
+            });
+          },
+          close: async () => undefined,
+        },
+      },
+    });
+    cleanups.push(() => server.close());
+
+    const target = new URL(`${server.url}/api/files?fileName=slow.txt`);
+    const req = http.request({
+      hostname: target.hostname,
+      port: target.port,
+      path: `${target.pathname}${target.search}`,
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+    });
+    req.on('error', () => undefined);
+    req.end(Buffer.from('in-flight content', 'utf8'));
+
+    const tempFilePath = await started;
+    const scratchDir = path.dirname(tempFilePath);
+    expect(path.dirname(scratchDir)).toBe(tmpdir());
+    expect(path.basename(scratchDir)).toMatch(/^xr-file-upload-/u);
+    expect(existsSync(scratchDir)).toBe(true);
+
+    req.destroy();
+    await aborted;
+    await eventually(() => {
+      expect(existsSync(scratchDir)).toBe(false);
+    });
   });
 });

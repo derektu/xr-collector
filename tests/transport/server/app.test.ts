@@ -1,5 +1,5 @@
 // Broken, the UI and Agents cannot subscribe, collect or search, a malformed request starts a job,
-// or the server answers requests addressed to another host, or the program log keeps a request's query.
+// security headers drop off responses, the server answers requests addressed to another host, or the program log keeps a request's query.
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -560,6 +560,35 @@ describe('Host header', () => {
       expect((await fetch(`${server.url}/api/health`)).status).toBe(200);
     } finally {
       await server.close();
+    }
+  });
+});
+
+describe('Security headers', () => {
+  const EXPECTED_CSP = "default-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'";
+
+  it('sets Cache-Control, X-Content-Type-Options, and Content-Security-Policy on both success and error responses', async () => {
+    const app = await createTestHttpApp({
+      sources: PRODUCT_SOURCES,
+      device: { log: recordingLog() },
+      vault: { documents: makeDocumentService() },
+    });
+    app.get('/api/test/boom', async () => { throw new Error('boom'); });
+    try {
+      const responses = [
+        await app.inject({ method: 'GET', url: '/api/health' }),
+        await app.inject({ method: 'GET', url: '/api/no-such-route' }),
+        await app.inject({ method: 'GET', url: '/api/search?q=x&publishedFrom=invalid' }),
+        await app.inject({ method: 'GET', url: '/api/test/boom' }),
+      ];
+      expect(responses.map((res) => res.statusCode)).toEqual([200, 404, 400, 500]);
+      for (const response of responses) {
+        expect(response.headers['cache-control']).toBe('no-store');
+        expect(response.headers['x-content-type-options']).toBe('nosniff');
+        expect(response.headers['content-security-policy']).toBe(EXPECTED_CSP);
+      }
+    } finally {
+      await app.close();
     }
   });
 });

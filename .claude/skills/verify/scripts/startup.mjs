@@ -2,12 +2,16 @@
 // Whether the Desktop app starts correctly: the checkout's development Electron, or with --app a
 // packaged app. It needs no network and touches nothing outside its run: the Vault holds one fixture
 // document before launch, and nothing is subscribed or collected. Checks, in order:
-//   STARTUP-01 the app runs the program under test with the run's profile, and its own runtimes;
+//   STARTUP-01 the app runs the program under test with the run's profile, its own runtimes, and
+//              the validation control channel closed (without the flag in development, and even
+//              with XR_COLLECTOR_VALIDATION_CONTROL=1 when packaged);
 //   STARTUP-02 the main window loads with no console error and no uncaught page error;
 //   STARTUP-03 health answers 200 and search is ready;
 //   STARTUP-04 the Agent API answers 200 with the key and 401 without it, and the build information
 //              names the commit under test;
 //   STARTUP-05 search finds the fixture document;
+//   STARTUP-07 uploading minimal PDF, DOCX and CSV via Agent POST /api/files extracts and indexes
+//              all three through the desktop worker so search finds every document ID;
 //   STARTUP-06 the app quits through its own shutdown and leaves no process mentioning the run.
 //
 // One command, no interaction, window hidden; exit code 0 only when every check passed. Run from the
@@ -23,6 +27,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { stringify } from 'yaml';
+import yazl from 'yazl';
 import { recorder } from './lib/drive.mjs';
 import { launchElectron } from './lib/electron.mjs';
 import { checkoutRoot } from './lib/paths.mjs';
@@ -48,11 +53,73 @@ async function seedVault({ vault }) {
   await writeFile(path.join(folder, `${FIXTURE.id}.md`), `---\n${stringify(metadata)}---\n\n${FIXTURE.content}\n`);
 }
 
+/** Builds a minimal single-page PDF 1.4 buffer containing ASCII `text`. */
+function makeMinimalPdf(text) {
+  const stream = `BT /F1 12 Tf 72 720 Td (${text.replace(/[()\\]/gu, '\\$&')}) Tj ET`;
+  const objects = [
+    '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj',
+    '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj',
+    '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>\nendobj',
+    `4 0 obj\n<< /Length ${Buffer.byteLength(stream, 'ascii')} >>\nstream\n${stream}\nendstream\nendobj`,
+    '5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj',
+  ];
+  const header = '%PDF-1.4\n';
+  let body = '';
+  const offsets = [0];
+  let cursor = Buffer.byteLength(header, 'ascii');
+  for (const obj of objects) {
+    offsets.push(cursor);
+    const entry = `${obj}\n`;
+    body += entry;
+    cursor += Buffer.byteLength(entry, 'ascii');
+  }
+  const xrefLines = [
+    'xref',
+    `0 ${objects.length + 1}`,
+    '0000000000 65535 f ',
+    ...offsets.slice(1).map((off) => `${String(off).padStart(10, '0')} 00000 n `),
+  ];
+  const trailer = `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${cursor}\n%%EOF\n`;
+  return Buffer.from(`${header}${body}${xrefLines.join('\n')}\n${trailer}`, 'ascii');
+}
+
+/** Builds a minimal OOXML .docx archive containing `paragraphText`. */
+function makeMinimalDocx(paragraphText) {
+  return new Promise((resolve, reject) => {
+    const zip = new yazl.ZipFile();
+    const contentTypes = `<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>`;
+    const rels = `<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>`;
+    const docXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:r><w:t>${paragraphText}</w:t></w:r></w:p>
+  </w:body>
+</w:document>`;
+    zip.addBuffer(Buffer.from(contentTypes, 'utf8'), '[Content_Types].xml');
+    zip.addBuffer(Buffer.from(rels, 'utf8'), '_rels/.rels');
+    zip.addBuffer(Buffer.from(docXml, 'utf8'), 'word/document.xml');
+    const chunks = [];
+    zip.outputStream.on('data', (chunk) => chunks.push(chunk));
+    zip.outputStream.on('end', () => resolve(Buffer.concat(chunks)));
+    zip.outputStream.on('error', reject);
+    zip.end();
+  });
+}
+
 const checkout = checkoutRoot();
 const planned = desktopTarget({ checkout, app: o.app });
 const packaged = planned.kind === 'packaged';
 const desktop = await launchElectron({
-  issue: o.issue, label: o.evidence ? o.label : (o.label ?? planned.kind), evidence: o.evidence, app: o.app, checkout, vault: 'selected', prepareVault: seedVault,
+  issue: o.issue, label: o.evidence ? o.label : (o.label ?? planned.kind), evidence: o.evidence, app: o.app, checkout, vault: 'selected',
+  validationControl: packaged, prepareVault: seedVault,
 });
 // launchElectron refuses a target that is not ready and writes the failed results.json; past it,
 // the paths below exist. The packaged app ships its runtimes in its resources, the development app
@@ -85,9 +152,14 @@ async function agent(connection, pathname, { key }) {
 
 // From here on every exit goes through shutDown, so the slot and the run folder are released.
 try {
-  await record.scenario('STARTUP-01', '啟動受測程式，profile 在 run 目錄，runtime 可執行', async ({ expect, note }) => {
+  await record.scenario('STARTUP-01', '啟動受測程式，profile 在 run 目錄，runtime 可執行且驗證控制通道關閉', async ({ expect, note }) => {
     const main = await desktop.app.evaluate(({ app }) => ({
-      packaged: app.isPackaged, appPath: app.getAppPath(), userData: app.getPath('userData'), resources: process.resourcesPath,
+      packaged: app.isPackaged,
+      appPath: app.getAppPath(),
+      userData: app.getPath('userData'),
+      resources: process.resourcesPath,
+      validationControlEnv: process.env.XR_COLLECTOR_VALIDATION_CONTROL ?? null,
+      validationControlExposed: typeof globalThis.__xrCollectorValidation !== 'undefined',
     }));
     note('main', main);
     note('target', desktop.target);
@@ -98,6 +170,13 @@ try {
     }
     expect(samePath(main.userData, desktop.profile), `profile 在 run 目錄：${main.userData}`, { id: 'startup.profile', expected: desktop.profile, actual: main.userData });
     expect(desktop.target.arch === process.arch, `受測程式的架構 ${desktop.target.arch} 與 Node 相同`, { id: 'startup.arch', expected: process.arch, actual: desktop.target.arch });
+    const expectedValidationEnv = packaged ? '1' : null;
+    expect(main.validationControlEnv === expectedValidationEnv,
+      `XR_COLLECTOR_VALIDATION_CONTROL 為 ${main.validationControlEnv ?? '未設定'}`,
+      { id: 'startup.validation-control-env', expected: expectedValidationEnv, actual: main.validationControlEnv });
+    expect(!main.validationControlExposed,
+      packaged ? '打包版即使帶入 XR_COLLECTOR_VALIDATION_CONTROL=1 仍不開啟驗證控制通道' : '一般啟動未開啟驗證控制通道',
+      { id: 'startup.validation-control-disabled', expected: false, actual: main.validationControlExposed });
     const programs = { ytdlp: path.join(ownBin, 'yt-dlp', exe('yt-dlp')), deno: path.join(ownBin, exe('deno')) };
     const versions = Object.fromEntries(Object.entries(programs).map(([name, file]) => [name,
       execFileSync(file, ['--version'], { encoding: 'utf8', timeout: 30_000 }).trim()]));
@@ -148,6 +227,47 @@ try {
     }, 'search finds the fixture', { timeout: 60_000 }).catch(() => desktop.api(`/api/search?q=${encodeURIComponent(KEYWORD)}`));
     const ids = search.hits.map((hit) => hit.id);
     expect(search.total === 1 && ids[0] === `youtube:${FIXTURE.id}`, `搜尋找到預放的文件：${ids.join('、') || '無'}`, { id: 'startup.search-hit', expected: [`youtube:${FIXTURE.id}`], actual: ids });
+  });
+
+  await record.scenario('STARTUP-07', '經 Agent API 上傳 PDF、DOCX 與 CSV 並擷取入庫可搜尋', async ({ expect, note }) => {
+    const connection = (await desktop.api('/api/device/agent/connection')).connection;
+    const samples = [
+      { kind: 'pdf', fileName: 'startup-extract.pdf', token: 'StartupPdfExtractToken2026', bytes: makeMinimalPdf('StartupPdfExtractToken2026') },
+      { kind: 'docx', fileName: 'startup-extract.docx', token: 'StartupDocxExtractToken2026', bytes: await makeMinimalDocx('啟動檢查檔案擷取 StartupDocxExtractToken2026') },
+      { kind: 'csv', fileName: 'startup-extract.csv', token: 'StartupCsvExtractToken2026', bytes: Buffer.from('項目,內容\n啟動檢查,StartupCsvExtractToken2026\n', 'utf8') },
+    ];
+    const uploaded = [];
+    for (const sample of samples) {
+      const response = await fetch(`${connection.url}/api/files?fileName=${encodeURIComponent(sample.fileName)}&status=published`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${connection.token}`,
+          'content-type': 'application/octet-stream',
+        },
+        body: new Uint8Array(sample.bytes),
+      });
+      const body = await response.json().catch(() => null);
+      const docId = body?.document?.id ?? null;
+      const created = response.status === 200 && body?.outcome === 'created' && body?.indexed === true && typeof docId === 'string';
+      uploaded.push({ kind: sample.kind, fileName: sample.fileName, status: response.status, outcome: body?.outcome ?? null, indexed: body?.indexed ?? null, id: docId });
+      expect(created, `上傳 ${sample.fileName} 回 ${response.status}（outcome=${body?.outcome}，indexed=${body?.indexed}）`, {
+        id: `startup.file-upload-${sample.kind}`,
+        expected: { status: 200, outcome: 'created', indexed: true },
+        actual: { status: response.status, outcome: body?.outcome ?? null, indexed: body?.indexed ?? null, error: body?.error ?? null },
+      });
+      if (!docId) continue;
+      const search = await waitFor(async () => {
+        const result = await desktop.api(`/api/search?q=${encodeURIComponent(sample.token)}`);
+        return result.hits.some((hit) => hit.id === docId) ? result : null;
+      }, `search finds uploaded ${sample.kind}`, { timeout: 60_000 }).catch(() => desktop.api(`/api/search?q=${encodeURIComponent(sample.token)}`));
+      const hitIds = search.hits.map((hit) => hit.id);
+      expect(hitIds.includes(docId), `搜尋找到上傳的 ${sample.fileName}（${docId}）：${hitIds.join('、') || '無'}`, {
+        id: `startup.file-search-${sample.kind}`,
+        expected: docId,
+        actual: hitIds,
+      });
+    }
+    note('uploadedFiles', uploaded);
   });
 
   await shutDown();
