@@ -1,7 +1,7 @@
 import type { VaultEventRecorder } from '../../shared/activity/activity-types.js';
 import type { DocumentMetadata } from '../../shared/documents/document-types.js';
 import type { PublisherCounts } from '../../shared/documents/document-vault.js';
-import type { JobSubmission, JobView } from '../../shared/jobs/job-types.js';
+import type { JobSubmission } from '../../shared/jobs/job-types.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import { backgroundTimers, type Timers } from '../../shared/lib/time.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
@@ -45,7 +45,7 @@ export interface SubscriptionServiceOptions {
   autoCollection: () => Promise<boolean>;
   resolveTarget: (url: string, signal: AbortSignal) => Promise<SubscriptionTarget>;
   documents: PublisherCounts;
-  deleteDocument?: (id: string) => Promise<unknown>;
+  deleteDocument: (id: string) => Promise<unknown>;
   loginRequired?: (subscription: SubscriptionRecord) => boolean;
   now?: () => Date;
   timers?: Timers;
@@ -110,10 +110,6 @@ export class SubscriptionService {
 
   async listRemovals(): Promise<SubscriptionRemoval[]> {
     return await this.store.removals?.() ?? [];
-  }
-
-  checkJobs(id: string): JobView[] {
-    return this.coordinator.checkJobs().get(id) ?? [];
   }
 
   async itemFailures(id: string): Promise<readonly ItemFailureEntry[]> {
@@ -223,8 +219,6 @@ export class SubscriptionService {
 
   async remove(id: string, options: { documents?: RemovedDocuments } = {}): Promise<SubscriptionRemovalResult> {
     const removing = options.documents ?? 'keep';
-    const deleteDocument = this.options.deleteDocument;
-    if (removing === 'delete' && !deleteDocument) throw new CollectorError('invalid_request', '這個知識庫不支援刪除文件。');
     const record = await this.store.get(id);
     if (!record || !(await this.store.remove(id))) throw subscriptionNotFound(this.options.sources, this.type);
     this.coordinator.stopSubscription(id, 'subscription_removed');
@@ -232,9 +226,9 @@ export class SubscriptionService {
     let failed = 0;
     let incomplete = false;
     try {
-      if (removing === 'delete' && deleteDocument) {
+      if (removing === 'delete') {
         for (const document of await this.subscriptionDocuments(id)) {
-          const outcome = await deleteQuietly(deleteDocument, document.id, this.options.log);
+          const outcome = await deleteQuietly(this.options.deleteDocument, document.id, this.options.log);
           if (outcome === 'deleted') deleted += 1;
           else if (outcome === 'failed') failed += 1;
         }

@@ -166,7 +166,7 @@ async function setupWithService() {
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
     recordEvent,
-    autoCollection: async () => true, resolveTarget: (url) => world.source.resolveChannel(url), documents: EMPTY_LISTING, now: clock,
+    autoCollection: async () => true, resolveTarget: (url) => world.source.resolveChannel(url), documents: EMPTY_LISTING, deleteDocument: async () => undefined, now: clock,
   });
   return { ...world, channelStore, service };
 }

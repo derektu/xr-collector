@@ -15,11 +15,11 @@ export interface PageRouteOptions {
   network: NetworkGuard;
   documents: ProvidedDocumentSaver;
   jobs: CollectionJobs;
-  providedHtml?: ProvidedHtmlCapturer;
+  providedHtml: ProvidedHtmlCapturer;
 }
 
 export function registerPageRoutes(app: FastifyInstance, options: PageRouteOptions): void {
-  const { recognizers, network, documents, jobs } = options;
+  const { recognizers, network, documents, jobs, providedHtml } = options;
   serve(app, API_ROUTES.submitPage, async (request: FastifyRequest<{ Body: unknown }>) => {
     const body = isRecord(request.body) ? request.body : {};
     const url = requiredUrl(body.url, '請提供網頁網址。');
@@ -27,9 +27,7 @@ export function registerPageRoutes(app: FastifyInstance, options: PageRouteOptio
     if (body.title !== undefined && typeof body.title !== 'string') throw new CollectorError('invalid_request', 'title 必須是文字。');
     const status = requestedStatus(body.status, 'published');
     const { type, input } = ownedAddress(recognizers, url, 'collect');
-    const captured = options.providedHtml
-      ? await options.providedHtml(type, { url: input, html: body.html, ...(body.title !== undefined ? { title: body.title } : {}) })
-      : null;
+    const captured = await providedHtml(type, { url: input, html: body.html, ...(body.title !== undefined ? { title: body.title } : {}) });
     if (captured) {
       return documents.saveProvided(captured, status);
     }

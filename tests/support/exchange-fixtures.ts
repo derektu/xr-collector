@@ -11,6 +11,10 @@ import type { TranscriptSearch } from '../../src/shared/api/search-types.js';
 import type { SubscriptionRecord } from '../../src/shared/subscriptions/subscription-types.js';
 import { VaultSelection } from '../../src/domain/vault/vault-selection.js';
 import { VaultWorkspace, type WorkspaceOptions } from '../../src/app/runtime/vault-workspace.js';
+import { ActivityLog } from '../../src/domain/activity/activity-log.js';
+import { Connectivity } from '../../src/domain/jobs/connectivity.js';
+import { JobStore } from '../../src/domain/jobs/job-store.js';
+import { CollectionPause } from '../../src/shared/jobs/collection-pause.js';
 import { ensureMarker } from './package-fixtures.js';
 import type { CapturedTranscript } from '../../src/domain/sources/youtube/adapter.js';
 import { workspaceWithYouTube, type YouTubeTestSources } from './youtube-sources.js';
@@ -22,9 +26,11 @@ import { recordingLog } from './log.js';
 
 const roots: string[] = [];
 const workspaces: VaultWorkspace[] = [];
+const connectivities: Connectivity[] = [];
 
 /** Closes the workspaces and removes the folders a test made; call from `afterEach`. */
 export async function cleanUp(): Promise<void> {
+  for (const connectivity of connectivities.splice(0)) connectivity.close();
   await Promise.all(workspaces.splice(0).map((workspace) => workspace.close().catch(() => undefined)));
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 }
@@ -110,8 +116,14 @@ export async function open(at: Machine, overrides: OpenOverrides = {}, track = t
     createSearch: async (destination) => { const search = fakeSearch(destination, sources); return { search, ready: () => search.rebuild(), close: async () => undefined }; },
     ...overrides,
   };
+  const log = overrides.log ?? recordingLog();
+  const jobStore = overrides.jobStore ?? JobStore.memory(sources, ActivityLog.memory({ log }), log);
+  const pause = overrides.pause ?? new CollectionPause();
+  const connectivity = overrides.connectivity ?? new Connectivity({ pause });
+  if (!overrides.connectivity) connectivities.push(connectivity);
   const workspace = await VaultWorkspace.open(workspaceWithYouTube({
-    sources, log: recordingLog(), root: selected ?? at.vault, selection, createdBy: 'XR Collector test',
+    sources, log, jobStore, pause, connectivity, noteChange: () => undefined, onAutoPaused: () => undefined,
+    root: selected ?? at.vault, selection, createdBy: 'XR Collector test',
     exportFolder: at.exports, backupFolder: at.backups, capture: { capture: async (target) => video(target.videoId) },
     channelSource: { resolve: async () => ({ id: 'UC123', title: '測試頻道', url: 'https://www.youtube.com/channel/UC123' }), listVideos: async () => [] },
     searchLexicon: '', searchData: path.join(at.profile, 'search'), catalogData: path.join(at.profile, 'catalog'),

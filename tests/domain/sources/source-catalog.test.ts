@@ -34,7 +34,6 @@ function collection(type: string, items: Subscription[]): CatalogSubscriptions {
     type,
     listSubscriptions: async () => items,
     itemFailures: async () => [],
-    checkJobs: () => [],
     pendingSubscriptions: async () => [],
   };
 }
@@ -46,7 +45,7 @@ describe('SourceCatalog', () => {
       of: (type) => active.find((candidate) => candidate.type === type) ?? null,
       all: () => active,
     };
-    const catalog = new SourceCatalog(PRODUCT_SOURCES, registry, EMPTY_LISTING);
+    const catalog = new SourceCatalog(PRODUCT_SOURCES, registry, EMPTY_LISTING, async () => []);
 
     expect((await catalog.list()).subscriptions.map((entry) => entry.id)).toEqual(['UC-first']);
     expect((await catalog.detail('youtube', 'UC-first')).subscription.title).toBe('第一個知識庫');

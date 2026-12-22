@@ -1,7 +1,6 @@
 import type { SourcePlugin } from '../../src/shared/sources/source-contract.js';
 import { type YouTubeCapture, type YouTubeChannelSource, youtubeSource } from '../../src/domain/sources/youtube/adapter.js';
-import type { VaultServiceOptions } from '../../src/app/runtime/collector-runtime.js';
-import type { WorkspaceOptions } from '../../src/app/runtime/vault-workspace.js';
+import type { VaultServiceOptions, WorkspaceOptions } from '../../src/app/runtime/vault-workspace.js';
 import { createFilePlugin } from '../../src/domain/sources/file/server.js';
 import { createNotePlugin } from '../../src/domain/sources/note/server.js';
 import { rssPlugin } from '../../src/domain/sources/rss/server.js';

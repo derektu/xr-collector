@@ -2,7 +2,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { SubscriptionJobCoordinator } from '../../../../src/domain/subscriptions/checks/subscription-job-coordinator.js';
 import { SubscriptionService } from '../../../../src/domain/subscriptions/subscription-service.js';
 import { SubscriptionServices } from '../../../../src/domain/subscriptions/subscription-services.js';
@@ -66,7 +66,7 @@ async function world() {
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
     recordEvent,
-    autoCollection: async () => true, resolveTarget: (url) => source.resolveChannel(url), documents: documentService, now,
+    autoCollection: async () => true, resolveTarget: (url) => source.resolveChannel(url), documents: documentService, deleteDocument: (id) => documentService.delete(id), now,
   });
   const app = await createTestHttpApp({ sources: PRODUCT_SOURCES, vault: { documents: documentService, jobs, previewItem: itemPreviewer(plugins), subscriptions: new SubscriptionServices(PRODUCT_SOURCES, [channels]), activity: activityOf(records, root) }, listener: { agentAuthorize: acceptsBearer('agent-token') } });
   const get = async (url: string) => {
@@ -78,7 +78,7 @@ async function world() {
     return jobs.whenSettled(createdSubscription(added).followUpJobId);
   };
   const advance = (ms: number) => { clock.now = new Date(clock.now.getTime() + ms); };
-  return { root, clock, source, documents, jobs, coordinator, channels, app, get, subscribe, advance };
+  return { root, clock, source, documents, jobs, channels, app, get, subscribe, advance };
 }
 
 describe('source list (T-06, T-08)', () => {
@@ -142,17 +142,15 @@ describe('source list (T-06, T-08)', () => {
 
   it('keeps the error through a later interrupted job, which says nothing about the source', async () => {
     const w = await world();
-    const id = w.source.addChannel('alpha');
+    w.source.addChannel('alpha');
     await w.subscribe('alpha');
     w.source.discoveryFailure = new CollectorError('network_error', '無法連線到 YouTube。');
-    const failed = await w.jobs.whenSettled((await w.channels.startRun({ trigger: 'manual' }))[0]!.job.id);
-    const history = w.coordinator.checkJobs.bind(w.coordinator);
-    vi.spyOn(w.coordinator, 'checkJobs').mockImplementation(() => {
-      const jobs = history();
-      const interrupted = { ...failed, id: 'interrupted-run', state: 'interrupted' as const, error: { code: 'interrupted', message: '服務停止時工作尚未完成。' } };
-      jobs.set(id, [interrupted, ...(jobs.get(id) ?? [])]);
-      return jobs;
-    });
+    await w.jobs.whenSettled((await w.channels.startRun({ trigger: 'manual' }))[0]!.job.id);
+    const release = await w.jobs.hold();
+    const [second] = await w.channels.startRun({ trigger: 'manual' });
+    await w.jobs.close('服務停止時工作尚未完成。', 'shutdown');
+    release();
+    expect(w.jobs.get(second!.job.id)).toMatchObject({ state: 'interrupted', error: { code: 'interrupted' } });
 
     expect((await w.get('/api/subscriptions')).body.subscriptions[0]).toMatchObject({ status: 'error', lastError: { code: 'network_error' } });
     await w.app.close();

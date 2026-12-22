@@ -137,7 +137,7 @@ describe('source presentation (T-09)', () => {
     expect(collectionRow({ kind: 'skipped', ...item, attempts: 3, skippedBy: 'limit' })).toEqual({ kind: 'skipped', title: item.title, skippedBy: 'limit', attempts: 3 });
     expect(collectionRow({ kind: 'skipped', ...item, reason: 'gone', attempts: 1, skippedBy: 'failure' })).toEqual({ kind: 'skipped', title: item.title, skippedBy: 'failure', reason: 'gone' });
     expect(collectionRow({ kind: 'failed', ...item, title: '', maxAttempts: 3 })).toMatchObject({ title: 'youtube.com/watch?v=v1' });
-    const check = { kind: 'check' as const, at, jobId: 'j', trigger: 'scheduled' as const, created: 0, failed: 0, error: null };
+    const check = { kind: 'check' as const, at, jobId: 'j', groupId: 'g', trigger: 'scheduled' as const, created: 0, failed: 0, error: null };
     expect(collectionRow(check)).toEqual({ kind: 'check', outcome: 'empty' });
     expect(collectionRow({ ...check, created: 2 })).toEqual({ kind: 'check', outcome: 'collected', parts: [{ result: 'created', count: 2 }] });
     expect(collectionRow({ ...check, trigger: 'manual', failed: 1 })).toEqual({ kind: 'check', outcome: 'collected', parts: [{ result: 'failed', count: 1 }] });

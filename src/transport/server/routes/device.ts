@@ -3,7 +3,7 @@ import { API_ROUTES } from '../../../shared/api/api-routes.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
 import { findUnknownKey, isRecord } from '../../../shared/lib/records.js';
 import type { ActivityLogHealth } from '../../../shared/activity/activity-types.js';
-import type { CollectorRuntimeStatus, NotificationAccess, NotificationState } from '../../../shared/api/device-types.js';
+import type { CollectorRuntimeStatus, NotificationAccess } from '../../../shared/api/device-types.js';
 import { unavailableLoginStartup, type LoginStartupAccess } from '../../../shared/api/login-startup.js';
 import type { SourceRegistry } from '../../../shared/sources/source-registry.js';
 import type { BuildInfo, DeviceUpdateStatus, UpdateSelection } from '../../../shared/api/update-types.js';
@@ -16,27 +16,22 @@ export interface DeviceRouteOptions {
   sources: SourceRegistry;
   buildInfo: BuildInfo;
   network: NetworkGuard;
-  runtimeStatus?: () => CollectorRuntimeStatus;
+  runtimeStatus: () => CollectorRuntimeStatus;
   activityHealth?: () => ActivityLogHealth;
-  notifications?: NotificationAccess;
+  notifications: NotificationAccess;
   updates?: UpdateAccess;
   loginStartup?: LoginStartupAccess;
   pacing?: readonly Pacing[];
 }
 
 export function registerDeviceRoutes(app: FastifyInstance, options: DeviceRouteOptions): void {
-  const { buildInfo, network } = options;
-  let fallbackNotifications: NotificationState = { enabled: true, availability: 'unavailable', availabilityMessage: '系統通知僅能在桌面 App 使用。', active: [] };
-  const notifications: NotificationAccess = options.notifications ?? {
-    read: async () => fallbackNotifications,
-    update: async (enabled) => (fallbackNotifications = { ...fallbackNotifications, enabled }),
-  };
+  const { buildInfo, network, notifications } = options;
 
   serve(app, API_ROUTES.health, async () => {
-    const runtime = options.runtimeStatus?.();
+    const runtime = options.runtimeStatus();
     return {
-      status: runtime && runtime.state !== 'ready' ? 'unavailable' as const : 'ok' as const,
-      ...(runtime ? { runtime } : {}),
+      status: runtime.state !== 'ready' ? 'unavailable' as const : 'ok' as const,
+      runtime,
       connectivity: network.status(),
       ...(options.activityHealth ? { activityLog: options.activityHealth() } : {}),
     };

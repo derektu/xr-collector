@@ -63,7 +63,7 @@ import { rss2, atom, page, webArticle, navigationPage, paragraphsAbout } from '.
 import { UpdateService } from '../../../../src/domain/updates/update-service.js';
 import { backgroundTimers, systemTimers } from '../../../../src/shared/lib/time.js';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
-import type { VaultServiceOptions } from '../../../../src/app/runtime/collector-runtime.js';
+import type { VaultServiceOptions } from '../../../../src/app/runtime/vault-workspace.js';
 import type { CollectorServerOptions } from '../../../../src/transport/server/collector-server.js';
 import type { GatePriority, PacingGateOptions } from '../../../../src/domain/pacing/pacing-gate.js';
 import type { ConnectivityOptions } from '../../../../src/domain/jobs/connectivity.js';

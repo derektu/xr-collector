@@ -108,6 +108,7 @@ function setup(source: Partial<YouTubeSource> = {}, fixedNow?: Date) {
     autoCollection: async () => true,
     resolveTarget: async () => { throw new Error('not used'); },
     documents: EMPTY_LISTING,
+    deleteDocument: async () => undefined,
     ...(fixedNow ? { now: () => fixedNow } : {}),
   });
   return { store, jobs, channels };

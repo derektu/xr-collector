@@ -1,6 +1,5 @@
 import type { JobListQuery } from '../../shared/api/api-routes.js';
 import type { DocumentStatus } from '../../shared/documents/document-types.js';
-import type { CollectionPause } from '../../shared/jobs/collection-pause.js';
 import { isRetryable, jobView, roleOf } from '../../shared/jobs/job-role.js';
 import type {
   CollectionJob,
@@ -13,65 +12,30 @@ import type {
   SkipReason,
 } from '../../shared/jobs/job-types.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
-import type { Timers } from '../../shared/lib/time.js';
-import type { LogWriter } from '../../shared/log/log-types.js';
-import type { SourceRegistry } from '../../shared/sources/source-registry.js';
-import type { Pacing } from '../pacing/index.js';
-import type { Connectivity } from './connectivity.js';
 import { retryRequestedEvent } from './job-activity.js';
 import { failedJobs, jobOverview, jobPage, jobSummary } from './job-board.js';
 import type { JobExecutor } from './job-executor.js';
 import {
   JobRunner,
   type EnqueueJobRequest,
-  type JobLimits,
+  type JobRunnerOptions,
   type JobSettlingListener,
-  type RetryPolicy,
 } from './job-runner.js';
-import type { JobStore } from './job-store.js';
 
 export type { JobLimits, RetryPolicy } from './job-runner.js';
 export { DEFAULT_JOB_LIMITS, DEFAULT_RETRY_POLICY } from './job-runner.js';
 
-export interface JobManagerOptions {
-  vaultPath: string;
-  vaultId: string;
-  store: JobStore;
-  sources: SourceRegistry;
-  executors?: ReadonlyMap<string, JobExecutor>;
-  log: LogWriter;
+export interface JobManagerOptions extends JobRunnerOptions {
   /** Checks whether a document already exists in the Vault, used by failed-job board filtering. */
   hasDocument: (type: string, key: string) => Promise<boolean>;
-  limits?: Partial<JobLimits>;
-  retry?: Partial<RetryPolicy>;
-  now?: () => Date;
-  createId?: () => string;
-  timers?: Timers;
-  pacing?: readonly Pacing[];
-  pause?: CollectionPause;
-  connectivity?: Pick<Connectivity, 'confirm'>;
 }
 
 export class JobManager {
   private readonly runner: JobRunner;
 
   constructor(private readonly options: JobManagerOptions) {
-    this.runner = new JobRunner({
-      vaultPath: options.vaultPath,
-      vaultId: options.vaultId,
-      store: options.store,
-      sources: options.sources,
-      ...(options.executors ? { executors: options.executors } : {}),
-      log: options.log,
-      ...(options.limits ? { limits: options.limits } : {}),
-      ...(options.retry ? { retry: options.retry } : {}),
-      ...(options.now ? { now: options.now } : {}),
-      ...(options.createId ? { createId: options.createId } : {}),
-      ...(options.timers ? { timers: options.timers } : {}),
-      ...(options.pacing ? { pacing: options.pacing } : {}),
-      ...(options.pause ? { pause: options.pause } : {}),
-      ...(options.connectivity ? { connectivity: options.connectivity } : {}),
-    });
+    const { hasDocument: _hasDocument, ...runnerOptions } = options;
+    this.runner = new JobRunner(runnerOptions);
   }
 
   get vaultPath(): string { return this.runner.vaultPath; }
@@ -113,10 +77,6 @@ export class JobManager {
 
   yieldKey(key: string): void {
     this.runner.yieldKey(key);
-  }
-
-  storedJobs(): CollectionJob[] {
-    return this.runner.stored();
   }
 
   unfinishedJobs(): CollectionJob[] {

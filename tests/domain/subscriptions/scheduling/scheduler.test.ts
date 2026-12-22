@@ -83,7 +83,7 @@ async function world(schedule: StoredSchedule = { enabled: true }, pause?: Colle
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
     recordEvent,
-    autoCollection: () => scheduler.isEnabled(), resolveTarget: (url) => source.resolveChannel(url), documents: documentService, now,
+    autoCollection: () => scheduler.isEnabled(), resolveTarget: (url) => source.resolveChannel(url), documents: documentService, deleteDocument: (id) => documentService.delete(id), now,
   });
   scheduler = new CollectionScheduler([channels], scheduleStore, {
     log: recordingLog(),

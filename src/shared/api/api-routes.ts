@@ -101,7 +101,7 @@ function streamOrFileRoute<const Method extends HttpMethod, const Path extends s
 
 export interface HealthResponse {
   status: 'ok' | 'unavailable';
-  runtime?: CollectorRuntimeStatus;
+  runtime: CollectorRuntimeStatus;
   connectivity: ConnectivityStatus;
   activityLog?: ActivityLogHealth;
 }

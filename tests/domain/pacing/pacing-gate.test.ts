@@ -187,6 +187,7 @@ describe('YouTube request channel (P-T3)', () => {
       recordEvent: () => undefined,
       autoCollection: async () => true,
       documents: EMPTY_LISTING,
+      deleteDocument: async () => undefined,
       timers: timersAfter((ms, run) => { timeouts.push({ ms, run }); return () => undefined; }),
       resolveTarget: (url, signal) => gate.run('interactive', async () => {
         previewRequests += 1;

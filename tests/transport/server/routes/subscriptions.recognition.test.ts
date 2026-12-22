@@ -25,7 +25,7 @@ function channelsWith(previews: Record<string, { enabled: boolean } | null>, fai
       autoCollection: true,
     };
   });
-  const channels = subscriptionCollection('youtube', { preview, listSubscriptions: async () => [], checkJobs: () => [] });
+  const channels = subscriptionCollection('youtube', { preview, listSubscriptions: async () => [] });
   return { channels, preview };
 }
 
@@ -196,7 +196,7 @@ describe('URL recognition (T-02 to T-05)', () => {
     const preview = vi.fn(async (): Promise<SubscriptionPreview> => {
       throw new CollectorError('invalid_subscription', '這個網址沒有 RSS feed。');
     });
-    const feeds = subscriptionCollection('rss', { preview, listSubscriptions: async () => [], checkJobs: () => [] });
+    const feeds = subscriptionCollection('rss', { preview, listSubscriptions: async () => [] });
     const recognition = (await recognize(input, feeds, PRODUCT_SOURCES, 'subscribe')).json().recognition;
 
     expect(preview).toHaveBeenCalledWith(resolved, expect.any(AbortSignal));
@@ -212,7 +212,7 @@ describe('URL recognition (T-02 to T-05)', () => {
     const preview = vi.fn(async (): Promise<SubscriptionPreview> => ({
       type: 'rss', target, subscription: null, settings: { intervalMinutes: 60, backfillDays: 30, backfillMaxItems: 10, documentStatus: 'published' }, autoCollection: true,
     }));
-    const feeds = subscriptionCollection('rss', { preview, listSubscriptions: async () => [], checkJobs: () => [] });
+    const feeds = subscriptionCollection('rss', { preview, listSubscriptions: async () => [] });
     const recognition = (await recognize('https://example.com/', feeds, PRODUCT_SOURCES, 'subscribe')).json().recognition;
 
     expect(recognition).toMatchObject({

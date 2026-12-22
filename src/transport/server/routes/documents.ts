@@ -22,25 +22,22 @@ export type DocumentServiceView = Pick<
 
 export interface SearchRouteOptions {
   sources: SourceRegistry;
-  documents?: Pick<DocumentServiceView, 'count' | 'rescan'>;
-  search?: TranscriptSearch;
+  documents: Pick<DocumentServiceView, 'count' | 'rescan'>;
+  search: TranscriptSearch;
 }
 
 export interface DocumentRouteOptions {
   sources: SourceRegistry;
   documents: DocumentServiceView;
-  subscriptions?: SubscriptionRegistry;
+  subscriptions: SubscriptionRegistry;
   openDocument?: (documentId: string) => void;
   uiUrl?: () => string | null;
 }
 
 export function registerSearchRoutes(app: FastifyInstance, options: SearchRouteOptions): void {
-  const { sources } = options;
+  const { sources, documents, search } = options;
 
   serve(app, API_ROUTES.search, async (request: FastifyRequest<{ Querystring: Record<string, unknown> }>) => {
-    if (!options.search) {
-      throw new CollectorError('search_unavailable', '搜尋服務尚未啟用。');
-    }
     const parameters = singleValues(request.query);
     const query = typeof parameters.q === 'string' ? trimSearchQueryWhitespace(parameters.q) : '';
     const { publishedFrom, publishedTo } = parameters;
@@ -58,7 +55,7 @@ export function registerSearchRoutes(app: FastifyInstance, options: SearchRouteO
     if (page.offset % page.limit !== 0) {
       throw new CollectorError('invalid_request', '搜尋的 offset 必須是 limit 的整數倍。');
     }
-    return options.search.search({
+    return search.search({
       query,
       ...documentFilter(sources, parameters),
       ...(publishedFrom ? { publishedFrom } : {}),
@@ -67,27 +64,16 @@ export function registerSearchRoutes(app: FastifyInstance, options: SearchRouteO
     });
   });
 
-  const searchStatus = async (): Promise<SearchStatusReport> => {
-    const status = options.search?.status() ?? {
-      state: 'error' as const,
-      indexedDocuments: 0,
-      lastRebuiltAt: null,
-      message: '搜尋服務尚未啟用。',
-    };
-    return {
-      ...status,
-      vaultDocuments: await options.documents?.count() ?? 0,
-    };
-  };
+  const searchStatus = async (): Promise<SearchStatusReport> => ({
+    ...search.status(),
+    vaultDocuments: await documents.count(),
+  });
 
   serve(app, API_ROUTES.searchStatus, async () => ({ status: await searchStatus() }));
 
   serve(app, API_ROUTES.rebuildSearch, async () => {
-    if (!options.search) {
-      throw new CollectorError('search_unavailable', '搜尋服務尚未啟用。');
-    }
-    await options.documents?.rescan();
-    await options.search.rebuild();
+    await documents.rescan();
+    await search.rebuild();
     return { status: await searchStatus() };
   });
 }
@@ -101,7 +87,7 @@ export function registerDocumentRoutes(app: FastifyInstance, options: DocumentRo
 
   serve(app, API_ROUTES.documentSources, async () => {
     const byType: Record<string, TypeSubscriptions> = {};
-    for (const collection of subscriptions?.all() ?? []) {
+    for (const collection of subscriptions.all()) {
       byType[collection.type] = { subscriptions: await collection.list(), removals: await collection.listRemovals() };
     }
     return { sources: documentSources(sources, await documents.publishers(), byType) };
