@@ -1,7 +1,7 @@
 // Broken, after an import replaces the Vault, turning automatic collection off leaves subscriptions checking on their own.
 import { memoryCatalogVault } from '../../support/document-vault-stubs.js';
 import { afterEach, describe, expect, it } from 'vitest';
-import { transcriptDocument } from '../../../src/domain/sources/youtube/server.js';
+import { transcriptDocument } from '../../support/youtube-documents.js';
 import { VaultFileWriter } from '../../../src/domain/vault/vault-files.js';
 import { packageBytes } from '../../support/package-fixtures.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';

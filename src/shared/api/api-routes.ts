@@ -238,8 +238,6 @@ export const API_ROUTES = {
   removeSubscription: json<SubscriptionRemoval, undefined, { documents?: 'keep' | 'delete' }>()({ method: 'DELETE', path: '/api/subscriptions/:type/:id' }),
 } as const;
 
-export type ApiRouteName = keyof typeof API_ROUTES;
-
 /** The path of `route` with each `:name` replaced by its encoded value in `params`. */
 export function routePath<Path extends string>(
   route: { path: Path },

@@ -17,21 +17,16 @@ export interface JobRecordsOptions extends Pick<ActivityLogOptions, 'log' | 'tim
 }
 
 export async function openJobRecords(directory: string, sources: SourceDeclarations, options: JobRecordsOptions): Promise<JobRecords> {
-  const activity = await ActivityLog.open(directory, activityOptions(options));
-  return records(await JobStore.open(directory, sources, activity, options.log, options.now, options.noteChange), activity);
+  const activity = await ActivityLog.open(directory, activityLogOptions(options));
+  return assembleJobRecords(await JobStore.open(directory, sources, activity, options.log, options.now, options.noteChange), activity);
 }
 
-export function memoryJobRecords(sources: SourceDeclarations, options: Pick<JobRecordsOptions, 'log' | 'now' | 'noteChange'>): JobRecords {
-  const activity = ActivityLog.memory(activityOptions(options));
-  return records(JobStore.memory(sources, activity, options.log, options.now, options.noteChange), activity);
-}
-
-function activityOptions(options: JobRecordsOptions): ActivityLogOptions {
+export function activityLogOptions(options: JobRecordsOptions): ActivityLogOptions {
   const { noteChange, ...activity } = options;
   return { ...activity, onRecorded: () => noteChange?.({ kind: 'activity' }) };
 }
 
-function records(jobs: JobStore, activity: ActivityLog): JobRecords {
+export function assembleJobRecords(jobs: JobStore, activity: ActivityLog): JobRecords {
   return {
     jobs, activity,
     views: new ActivityViews(activity, { sourceTitle: (id) => jobs.sourceTitle(id) }),

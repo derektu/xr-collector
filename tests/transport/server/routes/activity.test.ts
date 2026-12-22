@@ -10,7 +10,7 @@ import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
 import type { CollectionJob } from '../../../../src/shared/jobs/job-types.js';
 import type { SavedDocument } from '../../../../src/shared/documents/document-types.js';
 import { createJobManager } from '../../../support/job-manager.js';
-import { memoryJobRecords } from '../../../../src/app/runtime/job-records.js';
+import { memoryJobRecords } from '../../../support/job-records.js';
 import { startCollectorServer } from '../../../../src/transport/server/collector-server.js';
 import { UnavailableTranscriptSearch } from '../../../../src/domain/search/managed-transcript-search.js';
 import type { ActivityAccess } from '../../../../src/shared/activity/activity-types.js';

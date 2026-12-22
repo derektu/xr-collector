@@ -18,7 +18,7 @@ import { machineName, registeredFiles, registeredSource } from '../../../src/dom
 import { VaultFileWriter } from '../../../src/domain/vault/vault-files.js';
 import type { VaultWorkspace } from '../../../src/app/runtime/vault-workspace.js';
 import type { ImportMode, ImportPreview } from '../../../src/shared/vault/vault-types.js';
-import { transcriptDocument } from '../../../src/domain/sources/youtube/server.js';
+import { transcriptDocument } from '../../support/youtube-documents.js';
 import { bundledLexicon } from '../../support/search.js';
 import { channel, cleanUp, exportFile, fileOf, importFile, machine, open, seed, settings, temp, video, type Machine, type OpenOverrides } from '../../support/exchange-fixtures.js';
 import { manifestOf, tampered, zipEntries } from '../../support/package-fixtures.js';

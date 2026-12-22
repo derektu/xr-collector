@@ -16,7 +16,7 @@ import { Connectivity } from '../../../../src/domain/jobs/connectivity.js';
 import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
 import { isRecord } from '../../../../src/shared/lib/records.js';
 import type { NewJobEvent } from '../../../../src/shared/activity/activity-types.js';
-import { memoryJobRecords } from '../../../../src/app/runtime/job-records.js';
+import { memoryJobRecords } from '../../../support/job-records.js';
 import { MemoryDocuments, SyntheticYouTube } from '../../../support/synthetic-youtube.js';
 import type { CollectionPolicy } from '../../../../src/domain/sources/youtube/settings.js';
 import type { SubscriptionSettings } from '../../../../src/shared/subscriptions/subscription-types.js';

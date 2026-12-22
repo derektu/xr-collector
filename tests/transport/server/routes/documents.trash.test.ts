@@ -7,7 +7,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DocumentService } from '../../../../src/domain/vault/documents/document-service.js';
 import type { SearchResponse, TranscriptSearch } from '../../../../src/shared/api/search-types.js';
-import { transcriptDocument } from '../../../../src/domain/sources/youtube/server.js';
+import { transcriptDocument } from '../../../support/youtube-documents.js';
 import { ManagedTranscriptSearch } from '../../../../src/domain/search/managed-transcript-search.js';
 import { createTestHttpApp } from '../../../support/api-routes.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';

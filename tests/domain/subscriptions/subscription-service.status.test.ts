@@ -14,7 +14,7 @@ import { workStatus } from '../../../src/shared/jobs/work-status.js';
 import type { JobManager } from '../../../src/domain/jobs/job-manager.js';
 import { createdSubscription, createJobManager } from '../../support/job-manager.js';
 import { vaultEventRecorder } from '../../../src/domain/activity/vault-events.js';
-import { memoryJobRecords } from '../../../src/app/runtime/job-records.js';
+import { memoryJobRecords } from '../../support/job-records.js';
 import { MemoryDocuments, SyntheticYouTube } from '../../support/synthetic-youtube.js';
 import { youtubePlugin } from '../../../src/domain/sources/youtube/server.js';
 import { eventually } from '../../support/wait.js';

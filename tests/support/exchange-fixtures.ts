@@ -18,7 +18,7 @@ import { CollectionPause } from '../../src/shared/jobs/collection-pause.js';
 import { ensureMarker } from './package-fixtures.js';
 import type { CapturedTranscript } from '../../src/domain/sources/youtube/adapter.js';
 import { workspaceWithYouTube, type YouTubeTestSources } from './youtube-sources.js';
-import { transcriptDocument } from '../../src/domain/sources/youtube/server.js';
+import { transcriptDocument } from './youtube-documents.js';
 import { VaultFileWriter } from '../../src/domain/vault/vault-files.js';
 import type { SourceRegistry } from '../../src/shared/sources/source-registry.js';
 import { PRODUCT_SOURCES } from './product-sources.js';

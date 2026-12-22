@@ -20,7 +20,7 @@ import { UnavailableTranscriptSearch } from '../../../src/domain/search/managed-
 import { readEventFiles } from '../../support/event-files.js';
 import type { CapturedTranscript } from '../../../src/domain/sources/youtube/adapter.js';
 import { withYouTube, type YouTubeTestSources } from '../../support/youtube-sources.js';
-import { transcriptDocument } from '../../../src/domain/sources/youtube/server.js';
+import { transcriptDocument } from '../../support/youtube-documents.js';
 import { eventually } from '../../support/wait.js';
 import { IDLE_CHILD_SOURCE } from '../../support/idle-process.js';
 import { portBelowEphemeralRange } from '../../support/ports.js';
@@ -41,6 +41,12 @@ async function connectionOf(runtime: CollectorServer): Promise<{ url: string; to
   const response = await fetch(`${runtime.listeners.ui.url}/api/device/agent/connection`);
   expect(response.status).toBe(200);
   return ((await response.json()) as { connection: { url: string; token: string } }).connection;
+}
+
+async function vaultSetupOf(runtime: CollectorServer): Promise<ReturnType<RuntimeServices['vaultSetup']['status']>> {
+  const response = await fetch(`${runtime.listeners.ui.url}/api/vault/setup`);
+  expect(response.status).toBe(200);
+  return ((await response.json()) as { vault: ReturnType<RuntimeServices['vaultSetup']['status']> }).vault;
 }
 
 async function options(
@@ -144,7 +150,7 @@ describe('CollectorRuntime', () => {
       state: 'not_ready', vaultPath: null,
       message: expect.stringContaining('找不到先前使用的知識庫目錄'),
     });
-    expect(runtime.vaultStatus()).toMatchObject({ state: 'not_ready', failure: { path: setup.vaultPath } });
+    expect(await vaultSetupOf(runtime)).toMatchObject({ state: 'not_ready', failure: { path: setup.vaultPath } });
     const entries = await readdir(setup.value.profilePath);
     expect(entries).toContain('vault-selection.json');
     expect(entries).not.toContain('vault');
@@ -577,8 +583,10 @@ describe('CollectorRuntime start and stop order', () => {
     let duringListenStatus: ReturnType<RuntimeServices['vaultSetup']['status']> | null = null;
     let duringListenCheck: Awaited<ReturnType<RuntimeServices['vaultSetup']['checkNew']>> | null = null;
     let duringListenSetup: Awaited<ReturnType<RuntimeServices['vaultSetup']['setup']>> | null = null;
+    let vaultSetup: RuntimeServices['vaultSetup'] | null = null;
 
     const runtime = await CollectorRuntime.start(runtimeOptions, async (services: RuntimeServices) => {
+      vaultSetup = services.vaultSetup;
       duringListenStatus = services.vaultSetup.status();
       duringListenCheck = await services.vaultSetup.checkNew(setup.root, 'early-vault');
       expect(services.notReady()).not.toBeNull();
@@ -593,7 +601,7 @@ describe('CollectorRuntime start and stop order', () => {
     expect(duringListenCheck).toEqual({ path: path.join(setup.root, 'early-vault'), problem: null });
     expect(duringListenSetup).toMatchObject({ vault: { state: 'ready', vaultPath: path.join(setup.root, 'early-vault') }, documentCount: 0 });
     expect(runtime.status()).toMatchObject({ state: 'ready', vaultPath: path.join(setup.root, 'early-vault') });
-    expect(runtime.vaultStatus()).toMatchObject({ state: 'ready', vaultPath: path.join(setup.root, 'early-vault') });
+    expect(vaultSetup!.status()).toMatchObject({ state: 'ready', vaultPath: path.join(setup.root, 'early-vault') });
 
     await runtime.close();
     expect(pacingClosed).toHaveBeenCalledOnce();
@@ -770,7 +778,7 @@ describe('CollectorRuntime Vault setup', () => {
     const setup = await selected();
     await writeFile(path.join(setup.value.profilePath, 'vault-selection.json'), '{');
     const damagedSelection = await startCollectorServer(setup.value);
-    expect(damagedSelection.vaultStatus()).toMatchObject({ state: 'not_ready', failure: { reason: expect.stringContaining('損壞') } });
+    expect(await vaultSetupOf(damagedSelection)).toMatchObject({ state: 'not_ready', failure: { reason: expect.stringContaining('損壞') } });
     await damagedSelection.close();
 
     await mkdir(path.join(setup.vaultPath, 'settings'), { recursive: true });
@@ -779,7 +787,7 @@ describe('CollectorRuntime Vault setup', () => {
     await writeFile(path.join(setup.value.profilePath, 'vault-selection.json'), JSON.stringify({ path: setup.vaultPath }));
     const damagedVault = await startCollectorServer(setup.value);
     cleanups.push(() => damagedVault.close());
-    expect(damagedVault.vaultStatus()).toMatchObject({ state: 'not_ready', failure: { path: setup.vaultPath, reason: expect.stringContaining('格式錯誤') } });
+    expect(await vaultSetupOf(damagedVault)).toMatchObject({ state: 'not_ready', failure: { path: setup.vaultPath, reason: expect.stringContaining('格式錯誤') } });
     expect(setup.closeSearch).not.toHaveBeenCalled();
   });
 

@@ -1,6 +1,6 @@
 // Broken, one large subscription blocks others, duplicate work runs twice, retries or cancellations fail, or interrupted work does not resume.
 import { describe, expect, it } from 'vitest';
-import { memoryJobRecords } from '../../../src/app/runtime/job-records.js';
+import { memoryJobRecords } from '../../support/job-records.js';
 import type { JobExecutor } from '../../../src/domain/jobs/job-executor.js';
 import { JobRunner, type JobLimits, type JobSettlement, type RetryPolicy } from '../../../src/domain/jobs/job-runner.js';
 import { JobStore } from '../../../src/domain/jobs/job-store.js';

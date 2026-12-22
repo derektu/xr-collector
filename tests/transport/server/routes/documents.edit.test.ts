@@ -10,7 +10,7 @@ import type { NewJobEvent } from '../../../../src/shared/activity/activity-types
 import type { Change } from '../../../../src/shared/api/changes.js';
 import type { SavedDocument } from '../../../../src/shared/documents/document-types.js';
 import { DocumentService } from '../../../../src/domain/vault/documents/document-service.js';
-import { transcriptDocument } from '../../../../src/domain/sources/youtube/server.js';
+import { transcriptDocument } from '../../../support/youtube-documents.js';
 import { createTestHttpApp } from '../../../support/api-routes.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
 import { video } from '../../../support/exchange-fixtures.js';

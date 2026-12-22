@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestHttpApp } from '../../../support/api-routes.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
-import { transcriptDocument } from '../../../../src/domain/sources/youtube/server.js';
+import { transcriptDocument } from '../../../support/youtube-documents.js';
 import { cleanUp, fileOf, machine, open, seed, temp, video } from '../../../support/exchange-fixtures.js';
 import { ensureMarker, packageBytes } from '../../../support/package-fixtures.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';

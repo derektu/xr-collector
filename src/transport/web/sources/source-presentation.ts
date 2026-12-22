@@ -70,16 +70,8 @@ export function timeSpanText(span: TimeSpan): string {
   return `${rangeEndDay(span.start)} ${span.start.time}–${rangeEndDay(span.end)} ${span.end.time}`;
 }
 
-export function summaryTimeRange(first: string, last: string, now: Date = new Date()): string {
-  return timeSpanText(timeSpan(first, last, now));
-}
-
 function isYesterday(date: Date, now: Date): boolean {
   return sameLocalDay(date, new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1));
-}
-
-export function calendarDate(value: string): string {
-  return localDate(new Date(value));
 }
 
 export interface SourceListState {

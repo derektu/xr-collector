@@ -9,7 +9,7 @@ import {
   documentIdFromPath, documentKeyFromId, documentKeyFromPath, documentPath, documentPathFromId,
 } from '../../../../src/domain/vault/documents/document-paths.js';
 import { packagePath } from '../../../../src/domain/vault/exchange/vault-package.js';
-import { transcriptDocument } from '../../../../src/domain/sources/youtube/server.js';
+import { transcriptDocument } from '../../../support/youtube-documents.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
 

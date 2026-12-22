@@ -1,7 +1,9 @@
 import { systemTimers, type Timers } from '../../../shared/lib/time.js';
 
-const STARTUP_DELAY_MS = 30_000;
-const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1_000;
+export const updateCheckTiming = {
+  startupDelayMs: 30_000,
+  intervalMs: 24 * 60 * 60 * 1_000,
+} as const;
 
 export interface UpdateCheckSchedulerOptions {
   check(): Promise<unknown>;
@@ -23,7 +25,7 @@ export function startUpdateCheckScheduler(options: UpdateCheckSchedulerOptions):
   const attempt = async (): Promise<boolean> => {
     if (isStopped() || !options.available() || running) return false;
     running = options.check();
-    try { await running; } finally { running = null; if (!isStopped()) arm(CHECK_INTERVAL_MS); }
+    try { await running; } finally { running = null; if (!isStopped()) arm(updateCheckTiming.intervalMs); }
     return true;
   };
   const arm = (delay: number, startup = false) => {
@@ -49,14 +51,12 @@ export function startUpdateCheckScheduler(options: UpdateCheckSchedulerOptions):
   const dueIn = () => {
     const value = attemptTime();
     if (value === null) return 0;
-    return Math.max(0, CHECK_INTERVAL_MS - (now() - value));
+    return Math.max(0, updateCheckTiming.intervalMs - (now() - value));
   };
 
-  arm(STARTUP_DELAY_MS, true);
+  arm(updateCheckTiming.startupDelayMs, true);
   return {
     wake: async () => dueIn() === 0 ? attempt() : false,
     stop: () => { stopped = true; cancelTimer?.(); cancelTimer = null; },
   };
 }
-
-export const updateCheckTiming = { startupDelayMs: STARTUP_DELAY_MS, intervalMs: CHECK_INTERVAL_MS };

@@ -1,7 +1,6 @@
 import { isRecord } from '../../../shared/lib/records.js';
 import { defineSource } from '../../../shared/sources/define-source.js';
 import type {
-  CapturedDocument,
   CapturedItem,
   FailureClass,
   ListedItem,
@@ -122,10 +121,6 @@ export function transcriptItem(transcript: CapturedTranscript): CapturedItem<You
     contentExtent: 'full',
     details,
   };
-}
-
-export function transcriptDocument(transcript: CapturedTranscript): CapturedDocument<YouTubeDocumentMetadata> {
-  return { sourceType: youtubeDefinition.id, ...transcriptItem(transcript) };
 }
 
 function listedItem(video: DiscoveredYouTubeVideo): ListedItem {

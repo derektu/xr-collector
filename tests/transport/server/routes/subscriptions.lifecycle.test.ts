@@ -13,7 +13,7 @@ import { DocumentService } from '../../../../src/domain/vault/documents/document
 import type { JobManager } from '../../../../src/domain/jobs/job-manager.js';
 import { createdSubscription, createJobManager } from '../../../support/job-manager.js';
 import { vaultEventRecorder } from '../../../../src/domain/activity/vault-events.js';
-import { memoryJobRecords } from '../../../../src/app/runtime/job-records.js';
+import { memoryJobRecords } from '../../../support/job-records.js';
 import { createTestHttpApp } from '../../../support/api-routes.js';
 import { SyntheticYouTube } from '../../../support/synthetic-youtube.js';
 import { youtubePlugin } from '../../../../src/domain/sources/youtube/server.js';

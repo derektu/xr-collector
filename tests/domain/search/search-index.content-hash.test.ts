@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { transcriptDocument } from '../../../src/domain/sources/youtube/server.js';
+import { transcriptDocument } from '../../support/youtube-documents.js';
 import { documentHash } from '../../../src/shared/documents/document-hash.js';
 import { VaultFileWriter } from '../../../src/domain/vault/vault-files.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';

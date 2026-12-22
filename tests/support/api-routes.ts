@@ -48,13 +48,33 @@ export function apiRoutes(app: FastifyInstance): ApiRoute[] {
 }
 
 /**
- * A service whose every method answers an empty object, so a route's handler runs without its real
- * service. Not a thenable, so a handler that awaits it gets the service itself.
+ * A typed service stub whose unconfigured methods throw explicitly instead of returning silent `{}`.
+ * Not a thenable, so callers that await a returned service receive the stub itself.
  */
-export function anyService(fields: Record<string, unknown> = {}): never {
+export function serviceStub<T extends object>(fields: Partial<NoInfer<T>> = {}): T {
   return new Proxy(fields, {
-    get: (target, key) => key in target ? target[key as string] : key === 'then' ? undefined : () => Promise.resolve({}),
-  }) as never;
+    get: (target, key) => {
+      if (Object.hasOwn(target, key)) return target[key as keyof Partial<T>];
+      if (key === 'then') return undefined;
+      return () => {
+        throw new Error(`Unexpected call to stubbed service method "${String(key)}"`);
+      };
+    },
+  }) as T;
+}
+
+/**
+ * A typed permissive stub for route-enumeration tests where every route handler must execute without
+ * real backing services; overrides are still checked against `Partial<T>`.
+ */
+export function permissiveService<T extends object>(fields: Partial<NoInfer<T>> = {}): T {
+  return new Proxy(fields, {
+    get: (target, key) => {
+      if (Object.hasOwn(target, key)) return target[key as keyof Partial<T>];
+      if (key === 'then') return undefined;
+      return () => Promise.resolve({});
+    },
+  }) as T;
 }
 
 const EMPTY_ACTIVITY_HEALTH: ActivityLogHealth = { dropped: 0, lastFailureAt: null, lastError: null, skippedLines: 0 };
@@ -91,7 +111,7 @@ function defaultDeviceServices(overrides: Partial<HttpDeviceServices> = {}): Htt
     log,
     changes: new ChangeFeed({ log }),
     connectivity: ONLINE_CONNECTIVITY,
-    notifications: anyService(),
+    notifications: serviceStub(),
     runtimeStatus: () => ({
       state: 'ready',
       instanceId: 'test-instance',
@@ -100,28 +120,31 @@ function defaultDeviceServices(overrides: Partial<HttpDeviceServices> = {}): Htt
       message: '服務已就緒。',
     }),
     notReady: () => null,
-    vaultSetup: anyService(),
+    vaultSetup: serviceStub({
+      status: () => ({ state: 'ready', vaultPath: '/test-vault', newVault: { location: '/test', name: 'Vault' } }),
+    }),
     ...overrides,
   };
 }
 
 function defaultVaultServices(overrides: Partial<HttpVaultServices> = {}): HttpVaultServices {
   return {
-    documents: anyService({
+    documents: serviceStub({
       publishers: async () => [],
       publisherDocuments: async () => [],
       count: async () => 0,
+      rescan: async () => undefined,
     }),
-    jobs: anyService(),
+    jobs: serviceStub(),
     previewItem: async () => null,
     providedFile: null,
     providedHtml: async () => null,
-    transfer: anyService({
+    transfer: serviceStub({
       enterWrite: () => () => undefined,
       status: () => ({ state: 'idle', message: '', vaultPath: '/test-vault', relocationUnavailable: null }),
     }),
     subscriptions: { of: () => null, all: () => [], startChecks: async () => [] },
-    schedule: anyService(),
+    schedule: serviceStub(),
     search: new UnavailableTranscriptSearch('搜尋服務尚未啟用。'),
     pacing: [],
     activity: defaultActivity(),
@@ -194,21 +217,38 @@ export function appWithEveryRoute(overrides: TestHttpAppOverrides = {}): Promise
   return createTestHttpApp({
     ...overrides,
     vault: overrides.vault === null ? null : {
-      providedFile: anyService(),
-      subscriptions: anyService({
-        of: () => anyService({ type: 'youtube' }),
-        all: () => [anyService({ type: 'youtube' })],
+      documents: permissiveService({
+        publishers: async () => [],
+        publisherDocuments: async () => [],
+        count: async () => 0,
+        rescan: async () => undefined,
+        trash: permissiveService(),
+      }),
+      jobs: permissiveService(),
+      providedFile: permissiveService(),
+      transfer: permissiveService({
+        enterWrite: () => () => undefined,
+        status: () => ({ state: 'idle', message: '', vaultPath: '/test-vault', relocationUnavailable: null }),
+      }),
+      subscriptions: permissiveService({
+        of: () => permissiveService({ type: 'youtube' }),
+        all: () => [permissiveService({ type: 'youtube' })],
         startChecks: async () => [],
       }),
-      pacing: [anyService({ group: 'youtube' })],
+      schedule: permissiveService(),
+      pacing: [permissiveService({ group: 'youtube' })],
       ...overrides.vault,
     },
     device: {
-      loginStartup: anyService(),
-      updates: anyService(),
-      pageLog: anyService(),
-      agentConnection: anyService({ download: async () => Buffer.from('zip') }),
-      extensionConnection: anyService(),
+      notifications: permissiveService(),
+      vaultSetup: permissiveService({
+        status: () => ({ state: 'ready', vaultPath: '/test-vault', newVault: { location: '/test', name: 'Vault' } }),
+      }),
+      loginStartup: permissiveService(),
+      updates: permissiveService(),
+      pageLog: permissiveService(),
+      agentConnection: permissiveService({ download: async () => Buffer.from('zip') }),
+      extensionConnection: permissiveService(),
       ...overrides.device,
     },
   });

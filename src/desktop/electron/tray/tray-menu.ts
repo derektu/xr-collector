@@ -80,10 +80,6 @@ const separator = { kind: 'separator' } as const;
 const open = { kind: 'action', action: 'open', label: { text: 'open' } } as const;
 const quit = { kind: 'action', action: 'quit', label: { text: 'quit' } } as const;
 
-export function trayMenu(state: TrayState | null, now: Date = new Date()): TrayMenu {
-  return trayMenuText(trayModel(state, now));
-}
-
 export function trayMenuText(model: TrayModel): TrayMenu {
   const label = (value: TrayLabel) => trayLabelText(value);
   return {

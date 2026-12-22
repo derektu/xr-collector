@@ -7,7 +7,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { documentSources } from '../../../src/domain/sources/index.js';
 import { VaultFileWriter } from '../../../src/domain/vault/vault-files.js';
-import { transcriptDocument } from '../../../src/domain/sources/youtube/server.js';
+import { transcriptDocument } from '../../support/youtube-documents.js';
 import { video } from '../../support/exchange-fixtures.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';
 
