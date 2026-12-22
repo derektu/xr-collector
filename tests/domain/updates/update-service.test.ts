@@ -124,6 +124,16 @@ describe('downloading an update', () => {
     expect(events).toContain('device.update_download_failed: sha512 checksum mismatch');
   });
 
+  it('keeps only the origin and path of a URL in the updater\'s words, since a release download redirects to a signed address', async () => {
+    const { service, updater, events } = await open();
+    await service.check();
+    const failed = service.download({ version: offer.version });
+    updater.downloads[0]!.fail(new Error('Cannot download "https://objects.example.test/release.zip?X-Amz-Signature=s3cr3t", status 403'));
+    const detail = 'Cannot download "https://objects.example.test/release.zip", status 403';
+    expect(await failed).toMatchObject({ error: { code: 'update_download_failed', detail } });
+    expect(events).toContain(`device.update_download_failed: ${detail}`);
+  });
+
   it('downloads only the version the person chose', async () => {
     const { service } = await open();
     await expect(service.download({ version: offer.version })).rejects.toMatchObject({ code: 'update_not_available' });

@@ -74,6 +74,7 @@ lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](buildin
 |---|---|
 | `src` 裡只有 log 模組（`src/domain/log`）用 `console`（含經 `globalThis`、`window`、`global`、`self`）。其他程式從呼叫端拿 `LogWriter`（`src/shared/log/log-types.ts`）並呼叫 `write`，由組裝處（`src/transport/server/main.ts`、`src/desktop/electron/main.ts`）傳入；log 模組把每筆同時印到 stdout／stderr。畫面經 `src/transport/web/api/page-log.ts` 的 `logPageProblem` 寫 | lint；log 模組是 `eslint.config.ts` 裡的例外 |
 | 測試傳入 `tests/support/log.ts` 的 `recordingLog()`，檢查 `records`，不攔 `console` | review |
+| log、錯誤訊息與診斷輸出在寫的地方就不放金鑰、query string、網址帳密或請求帶入的值；出口不做遮蔽。規則與已知限制見 [架構](architecture.md#機密資料) | review |
 
 ## Comment
 
@@ -128,10 +129,10 @@ lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](buildin
 | `src/shared/lib/errors.ts` | Browser-safe | `errorCode`（安全取錯誤碼）、`errorMessage`（日誌用訊息）、`errorText`（UI 預設退回文案） |
 | `src/shared/lib/serial.ts` | Browser-safe | `SerialQueue`（FIFO 單線非同步寫入鏈，含 `idle()`）與 `throwFirstRejection`（`Promise.allSettled` 重拋首錯） |
 | `src/shared/lib/date-format.ts` | Browser-safe | 本地日期時間原語：`pad2`、`localDate`、`localMonthDay`、`localClock`、`localDateTime`、`sameLocalDay` |
-| `src/shared/lib/url.ts` | Browser-safe | `isHttpUrl` 與 `resolveUrl`（去除空白後解析相對網址並可限協定） |
+| `src/shared/lib/url.ts` | Browser-safe | `isHttpUrl`、`resolveUrl`（去除空白後解析相對網址並可限協定）與 `trimUrlsToPath`（文字中的每個網址只留 origin 與 pathname） |
 | `src/shared/lib/canonical-json.ts` | Browser-safe | `canonicalJson`：依 key 排序產生穩定 JSON 字串 |
 | `src/shared/lib/collector-error.ts` | Browser-safe | `CollectorError` 與核心錯誤碼型別 `CoreErrorCode`／`CollectorErrorCode` |
-| `src/shared/lib/redact.ts` | Browser-safe | `protectSecret`、`maskSecrets`、`redact`、`maskSecretsJson`、`limitText`：機密遮罩與截斷 |
+| `src/shared/lib/text.ts` | Browser-safe | `limitText`：依字元數截斷文字，保留開頭或結尾 |
 | `src/shared/lib/time.ts` | Browser-safe | `Timers`、`systemTimers`、`backgroundTimers`、`deadline`、`waitUntil` |
 | `src/shared/lib/json-file.ts` | Node-only | `readJsonFile`、`writeJsonFile`、`writeTextFile`、`replaceFile`（含 Windows `EPERM` 重試） |
 | `src/shared/lib/sqlite-rows.ts` | Node-only | `requireSqlRow`、`sqlString`、`sqlNullableString`、`sqlNumber`、`sqlOneOf`：SQLite 列驗證 |

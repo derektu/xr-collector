@@ -1,5 +1,4 @@
 import { errorMessage } from '../../shared/lib/errors.js';
-import { redact } from '../../shared/lib/redact.js';
 import type { LogInput, LogLevel, LogPage, LogQuery, LogReader, LogRecord, LogWriter } from '../../shared/log/log-types.js';
 import { LogFiles, MAX_LOG_FILE_BYTES } from './log-files.js';
 import { readLog } from './log-reader.js';
@@ -46,8 +45,8 @@ function toRecord(input: LogInput, time: Date): LogRecord {
   const fullMessage = error === undefined ? message : `${message}: ${errorMessage(error)}`;
   const fullStack = stack ?? (error instanceof Error ? error.stack : undefined);
   return {
-    time: time.toISOString(), level, source, message: redact(fullMessage),
-    ...(fullStack === undefined ? {} : { stack: redact(fullStack) }),
+    time: time.toISOString(), level, source, message: fullMessage,
+    ...(fullStack === undefined ? {} : { stack: fullStack }),
   };
 }
 

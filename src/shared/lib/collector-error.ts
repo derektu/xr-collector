@@ -48,7 +48,7 @@ export type CoreErrorCode =
 
 export class CollectorError extends Error {
   readonly code: CollectorErrorCode;
-  /** Diagnostic output of an external tool, such as its stderr; masked and shortened before it is recorded. */
+  /** Diagnostic output of an external tool, such as its stderr, without query strings or credentials; shortened before it is recorded. */
   readonly detail: string | undefined;
   readonly retryAt: string | undefined;
 

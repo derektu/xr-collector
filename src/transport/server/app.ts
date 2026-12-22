@@ -6,7 +6,6 @@ import type { Socket } from 'node:net';
 import path from 'node:path';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { maskSecrets, redact } from '../../shared/lib/redact.js';
 import type { LoginStartupAccess } from '../../shared/api/login-startup.js';
 import { loadBuildInfo, type UpdateAccess } from '../../domain/updates/index.js';
 import type { SourceRegistry } from '../../shared/sources/source-registry.js';
@@ -26,7 +25,7 @@ import { registerDeviceRoutes } from './routes/device.js';
 import { registerDocumentRoutes, registerSearchRoutes } from './routes/documents.js';
 import { registerExtensionRoutes } from './routes/extension.js';
 import { registerFileRoutes } from './routes/files.js';
-import { isApiRequest } from './api-route.js';
+import { isApiRequest, requestPath } from './api-route.js';
 import { sentByOwnPageOrTool } from './own-page.js';
 import { registerJobRoutes, type CollectionJobs } from './routes/jobs.js';
 import { registerLogRoutes, registerPageLogRoute } from './routes/logs.js';
@@ -101,15 +100,6 @@ export async function createHttpApp(options: HttpAppOptions): Promise<FastifyIns
   const listener = options.listener ?? {};
   const app = Fastify({ logger: false, bodyLimit: 32 * 1024 });
   const closing = closeInOrder(app);
-  // External: Fastify hands every payload to onSend after serialization, including a string it sends as
-  // text/plain without calling a serializer and the answers of the not-found and error handlers.
-  // https://github.com/fastify/fastify/blob/v5.12.7/lib/reply.js (Reply.prototype.send)
-  // https://fastify.dev/docs/v5.12.x/Reference/Hooks/#onsend
-  app.addHook('onSend', async (request, reply, payload) => {
-    if (typeof payload !== 'string') return payload;
-    const handsOutSecret = request.routeOptions.config.revealsSecret === true && reply.statusCode < 400;
-    return handsOutSecret ? payload : maskSecrets(payload);
-  });
   const buildInfo = Object.freeze({ ...listener.buildInfo ?? await loadBuildInfo() });
   const network = networkGuard(device.connectivity);
 
@@ -190,7 +180,7 @@ export async function createHttpApp(options: HttpAppOptions): Promise<FastifyIns
         void reply.header('Retry-After', String(seconds));
       }
       void reply.status(errorStatus(sources, error.code)).send({
-        error: { code: error.code, message: redact(error.message), ...(error.retryAt ? { retryAt: error.retryAt } : {}) },
+        error: { code: error.code, message: error.message, ...(error.retryAt ? { retryAt: error.retryAt } : {}) },
       });
       return;
     }
@@ -199,7 +189,7 @@ export async function createHttpApp(options: HttpAppOptions): Promise<FastifyIns
       void reply.status(requestStatus).send({ error: { code: 'invalid_request', message: requestErrorMessage(requestStatus, error) } });
       return;
     }
-    device.log.write({ level: 'error', source: 'server', message: `Unexpected error answering ${request.method} ${request.url}`, error });
+    device.log.write({ level: 'error', source: 'server', message: `Unexpected error answering ${request.method} ${requestPath(request)}`, error });
     void reply.status(500).send({
       error: { code: 'internal_error', message: '發生未預期的錯誤。' },
     });

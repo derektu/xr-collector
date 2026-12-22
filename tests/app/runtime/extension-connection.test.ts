@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentConnectionStatus } from '../../../src/shared/api/device-types.js';
-import { maskSecrets } from '../../../src/shared/lib/redact.js';
 
 const writeHook = vi.hoisted(() => ({ current: null as ((filePath: string, value: unknown, options?: { mode?: number }) => Promise<void>) | null }));
 vi.mock('../../../src/shared/lib/json-file.js', async (original) => {
@@ -59,12 +58,11 @@ async function shipVersion(folder: string, version: string): Promise<void> {
 }
 
 describe('the Extension connection', () => {
-  it('keeps one key across restarts, private to its owner and masked in every answer', async () => {
+  it('keeps one key across restarts, private to its owner', async () => {
     const { open, options } = await setup();
     const first = (await open()).connection();
     expect(first).toEqual({ url: 'http://127.0.0.1:7222', token: expect.stringMatching(/^xr-extension-[0-9a-f]{64}$/u) });
     if (process.platform !== 'win32') expect((await stat(options.settingsFile)).mode & 0o777).toBe(0o600);
-    expect(maskSecrets(first.token)).not.toContain(first.token);
     expect((await open()).connection().token).toBe(first.token);
   });
 

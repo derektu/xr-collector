@@ -1,11 +1,11 @@
-// Broken, the activity page misses or repeats events, keeps them past 30 days, or shows a secret.
+// Broken, the activity page misses or repeats events, keeps them past 30 days, rewrites what a source wrote, or fills
+// with text too long to read.
 import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ActivityLog, RETENTION_DAYS } from '../../../src/domain/activity/activity-log.js';
 import { ActivityViews } from '../../../src/domain/activity/activity-views.js';
-import { limitText, protectSecret, redact } from '../../../src/shared/lib/redact.js';
 import type { CollectionJob } from '../../../src/shared/jobs/job-types.js';
 import type { JobEvent } from '../../../src/shared/activity/activity-types.js';
 import { readEventFiles } from '../../support/event-files.js';
@@ -286,40 +286,24 @@ describe('filters (A-T5)', () => {
   });
 });
 
-describe('masking (A-T6)', () => {
-  it('masks credentials and shortens long text on disk and in answers, stored entries included', async () => {
+describe('text limits (A-T6)', () => {
+  it('keeps text that looks like a credential as the source wrote it, and shortens long text on disk and in answers', async () => {
     const directory = await tempDirectory();
     const clock = new Clock(new Date('2026-10-15T06:00:00.000Z'));
-    const token = 'a'.repeat(64);
-    const secretMessage = `請求失敗 Authorization: Bearer sk-live-123 Cookie: SID=abc; HSID=def https://x.test/v?id=1&token=t0p&sig=s1g agent ${token}`;
-    await mkdir(path.join(directory, 'events'), { recursive: true });
-    await writeFile(path.join(directory, 'events', '2026-10-15.jsonl'), lines([event('2026-10-15T01:00:00.000Z', { message: `stored agent ${token}` })]));
     const log = await ActivityLog.open(directory, { log: recordingLog(), now: () => clock.now });
-    protectSecret(token);
-    log.record(event('2026-10-15T02:00:00.000Z', { severity: 'error', message: secretMessage, detail: `${'x'.repeat(10_000)}\nERROR: cookie=SECRET; Authorization: Basic Zm9vOmJhcg== ${token}` }));
-    log.record(event('2026-10-15T03:00:00.000Z', { message: '長'.repeat(2000) }));
+    const verbatim = { sourceTitle: 'Understanding Bearer JWT', message: 'Set-Cookie: SameSite 說明', detail: 'GET https://example.test/feed?key=value' };
+    log.record(event('2026-10-15T02:00:00.000Z', verbatim));
+    log.record(event('2026-10-15T03:00:00.000Z', { message: '長'.repeat(2000), detail: `${'x'.repeat(10_000)}\nERROR: stopped` }));
     await log.flush();
 
-    const disk = JSON.stringify((await readEventFiles(directory)).filter((entry) => !entry.message.startsWith('stored')));
-    const answer = JSON.stringify((await new ActivityViews(log).query({}, { vaultPath: VAULT })).events);
-    for (const text of [disk, answer]) {
-      for (const secret of ['sk-live-123', 'SID=abc', 't0p', 's1g', token, 'SECRET', 'Zm9vOmJhcg==']) expect(text).not.toContain(secret);
-      expect(text).toContain('[已遮蔽]');
+    const answer = (await new ActivityViews(log).query({}, { vaultPath: VAULT })).events;
+    for (const events of [await readEventFiles(directory), answer]) {
+      expect(events.find((entry) => entry.message === verbatim.message)).toMatchObject(verbatim);
+      const long = events.find((entry) => entry.message.startsWith('長'))!;
+      expect([[...long.message].length, [...long.detail!].length]).toEqual([500, 2000]);
+      expect(long.detail!.endsWith('ERROR: stopped')).toBe(true);
     }
-    expect(answer).toContain('stored agent [已遮蔽]');
-    const [long, masked] = (await new ActivityViews(log).query({}, { vaultPath: VAULT })).events;
-    expect([...long!.message].length).toBe(500);
-    expect([...masked!.detail!].length).toBe(2000);
-    expect(masked!.detail!.endsWith('[已遮蔽]')).toBe(true);
     await log.close();
-  });
-
-  it('keeps ordinary text and the start or end of long text', () => {
-    expect(redact('無法連線到 YouTube，請稍後再試。')).toBe('無法連線到 YouTube，請稍後再試。');
-    expect(redact('https://www.youtube.com/watch?v=abc&list=PL1')).toBe('https://www.youtube.com/watch?v=abc&list=PL1');
-    expect(redact('失敗（Authorization: Bearer abc.def）請重試')).toBe('失敗（Authorization: [已遮蔽]）請重試');
-    expect(limitText('abcdef', 4, 'head')).toBe('abc…');
-    expect(limitText('abcdef', 4, 'tail')).toBe('…def');
   });
 });
 

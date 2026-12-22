@@ -1,4 +1,4 @@
-// Broken, an Agent connection whose key cannot be saved still accepts requests, or a saved key that masking cannot find keeps the Agent from connecting.
+// Broken, an Agent connection whose key cannot be saved still accepts requests.
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -30,14 +30,6 @@ describe('an Agent connection without settings', () => {
     expectTypeOf(opened.listener).toEqualTypeOf<AgentListenerControl | null>();
     expect(opened.listener).toBeNull();
     for (const header of ['Bearer ', `Bearer ${KEY}`, undefined]) expect(opened.access.authorize(header)).toBe(false);
-  });
-
-  it('replaces a saved key that masking could not find in JSON, so the connection still starts', async () => {
-    const settingsFile = path.join(await temp(), 'agent-settings.json');
-    await writeFile(settingsFile, JSON.stringify({ schemaVersion: 1, token: 'quote"inside-key', port: { mode: 'auto' } }));
-    const opened = await open(settingsFile);
-    expect(opened.listener).not.toBeNull();
-    expect(JSON.parse(await readFile(settingsFile, 'utf8')).token).toBe(KEY);
   });
 
   it('offers the listener once the settings are saved', async () => {

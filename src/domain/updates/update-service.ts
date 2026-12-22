@@ -5,6 +5,7 @@ import type {
   DeviceUpdateStatus, DeviceUpdateStatusBase, UpdateError, UpdateInstallResult, UpdateOffer, UpdateSelection,
 } from '../../shared/api/update-types.js';
 import { errorCode } from '../../shared/lib/errors.js';
+import { trimUrlsToPath } from '../../shared/lib/url.js';
 import { readJsonFile, writeJsonFile } from '../../shared/lib/json-file.js';
 import { isRecord } from '../../shared/lib/records.js';
 import { SerialQueue } from '../../shared/lib/serial.js';
@@ -351,5 +352,5 @@ function parseState(value: unknown): SavedUpdateState {
 
 function messageOf(error: unknown, fallback: string): string {
   const firstLine = error instanceof Error ? error.message.split('\n')[0]?.trim() : '';
-  return firstLine || fallback;
+  return firstLine ? trimUrlsToPath(firstLine) : fallback;
 }

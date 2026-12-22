@@ -5,7 +5,7 @@ import { eventSpec, isEventSeverity, isEventType } from '../../shared/activity/e
 import type { ActivityLogHealth, EventPayload, EventRecorder, JobEvent, NewJobEvent } from '../../shared/activity/activity-types.js';
 import { errorCode, errorMessage } from '../../shared/lib/errors.js';
 import { isRecord } from '../../shared/lib/records.js';
-import { limitText, redact } from '../../shared/lib/redact.js';
+import { limitText } from '../../shared/lib/text.js';
 import { SerialQueue } from '../../shared/lib/serial.js';
 import { backgroundTimers, type Timers } from '../../shared/lib/time.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
@@ -93,7 +93,7 @@ export class ActivityLog implements EventRecorder {
   }
 
   record(entry: JobEvent): void {
-    const event = this.maskWithCurrentSecrets(entry);
+    const event = withinLimits(entry);
     const directory = this.directory;
     if (!directory) {
       this.memory.push(event);
@@ -122,8 +122,7 @@ export class ActivityLog implements EventRecorder {
   async read(scope: ActivityScope): Promise<JobEvent[]> {
     const cutoff = this.retentionStart().toISOString();
     return (await this.readAll())
-      .filter((event) => event.timestamp >= cutoff && inScope(event, scope))
-      .map((event) => this.maskWithCurrentSecrets(event));
+      .filter((event) => event.timestamp >= cutoff && inScope(event, scope));
   }
 
   async purge(): Promise<void> {
@@ -194,7 +193,7 @@ export class ActivityLog implements EventRecorder {
         this.healthValue = {
           dropped: this.healthValue.dropped + batch.length,
           lastFailureAt: this.now().toISOString(),
-          lastError: redact(errorMessage(error)),
+          lastError: errorMessage(error),
         };
         this.options.log.write({ level: 'error', source: 'activity', message: 'Activity log write failed; its events are dropped', error });
       }
@@ -259,13 +258,13 @@ export class ActivityLog implements EventRecorder {
     this.cache.set(file, cached);
     return cached.events;
   }
+}
 
-  private maskWithCurrentSecrets(event: JobEvent): JobEvent {
-    const result: JobEvent = { ...event, message: limitText(redact(event.message), MESSAGE_LIMIT, 'head') };
-    if (event.detail !== undefined) result.detail = limitText(redact(event.detail), DETAIL_LIMIT, 'tail');
-    if (event.sourceTitle !== undefined) result.sourceTitle = limitText(event.sourceTitle, TITLE_LIMIT, 'head');
-    return result;
-  }
+function withinLimits(event: JobEvent): JobEvent {
+  const result: JobEvent = { ...event, message: limitText(event.message, MESSAGE_LIMIT, 'head') };
+  if (event.detail !== undefined) result.detail = limitText(event.detail, DETAIL_LIMIT, 'tail');
+  if (event.sourceTitle !== undefined) result.sourceTitle = limitText(event.sourceTitle, TITLE_LIMIT, 'head');
+  return result;
 }
 
 function parseEvent(line: string): JobEvent | null {

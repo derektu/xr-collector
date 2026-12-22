@@ -35,7 +35,7 @@ describe('test paths', () => {
     const tested = ['src/domain/jobs/job-queue.ts', 'src/transport/server/app.ts', 'src/transport/web/documents/MarkdownBody.tsx', 'src/transport/web/electron.d.ts', 'scripts/lib/owned-directory-lock.mjs'];
     expect(misplacedTests([
       'tests/domain/jobs/job-queue.test.ts',
-      'tests/transport/server/app.masking.test.ts',
+      'tests/transport/server/app.vault-access.test.ts',
       'tests/transport/web/documents/MarkdownBody.test.ts',
       'tests/scripts/lib/owned-directory-lock.race.test.ts',
       'tests/transport/web/electron.test.ts',

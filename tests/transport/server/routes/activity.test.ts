@@ -188,7 +188,7 @@ describe('activity and job routes (A-T8, A-T10)', () => {
     expect((await app.inject({ method: 'GET', url: '/api/jobs/summary?since=today', headers })).statusCode).toBe(400);
   });
 
-  it('serves every device event from a runtime with no Vault yet, masking the Agent token', async () => {
+  it('serves every device event from a runtime with no Vault yet', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'xr-activity-runtime-'));
     cleanups.push(() => rm(root, { recursive: true, force: true }));
     const runtime = await startCollectorServer({
@@ -210,14 +210,13 @@ describe('activity and job routes (A-T8, A-T10)', () => {
     await mkdir(path.join(root, 'jobs', 'events'), { recursive: true });
     await writeFile(path.join(root, 'jobs', 'events', `${today.slice(0, 10)}.jsonl`), `${JSON.stringify({
       eventId: 'old-vault', timestamp: today, severity: 'error', eventType: 'vault.transfer_failed',
-      message: `合併失敗 token ${token}`, vaultPath: '/vaults/elsewhere', jobId: null,
+      message: '合併失敗', vaultPath: '/vaults/elsewhere', jobId: null,
     })}\n`);
 
     const ui = await fetch(`${runtime.listeners.ui.url}/api/activity`);
     expect(ui.status).toBe(200);
     const body = await ui.json() as { events: Array<{ eventId: string; message: string }> };
     expect(body.events.map((event) => event.eventId)).toEqual(['old-vault']);
-    expect(body.events[0]!.message).not.toContain(token);
     const agent = await fetch(`${url}/api/activity`, { headers: { authorization: `Bearer ${token}` } });
     expect(agent.status).toBe(200);
   });

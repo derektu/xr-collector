@@ -1,11 +1,10 @@
-// Broken, a user misses that a subscription paused itself, gets a backlog of notifications, or sees
-// a secret in one.
+// Broken, a user misses that a subscription paused itself, gets a backlog of notifications, or sees a
+// rewritten or overlong reason in one.
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { SubscriptionRecord } from '../../../src/shared/subscriptions/subscription-types.js';
-import { protectSecret } from '../../../src/shared/lib/redact.js';
 import { NotificationCenter, type SystemNotificationAdapter } from '../../../src/domain/notifications/notification-center.js';
 import { notificationNavigation } from '../../../src/desktop/electron/notifications/notification-navigation.js';
 import { recordingLog } from '../../support/log.js';
@@ -50,21 +49,20 @@ describe('auto-pause notification center (#136)', () => {
     expect(center.view([]).availability).toBe('unavailable');
   });
 
-  it('masks and bounds the title and error it shows', async () => {
+  it('shows the title and error as the source wrote them, cut to fit a notification', async () => {
     const { show, adapter: system } = adapter();
-    const agentToken = 'f'.repeat(64);
-    protectSecret(agentToken);
-    const unsafe = record();
-    unsafe.title = `Cookie: session=top-secret ${'T'.repeat(200)}`;
-    unsafe.checkFailures!.error = { code: 'network_error', message: `agent ${agentToken} Authorization: Bearer abcdefghijklmnop https://example.test/?access_token=very-secret ${'E'.repeat(500)}` };
+    const shownRecord = record();
+    shownRecord.title = 'Understanding Bearer JWT';
+    shownRecord.checkFailures!.error = { code: 'network_error', message: 'Set-Cookie: SameSite ?key=value' };
+    const longRecord = { ...record('2026-10-28T02:00:00.000Z'), title: 'T'.repeat(200) };
+    longRecord.checkFailures = { ...longRecord.checkFailures!, error: { code: 'network_error', message: 'E'.repeat(500) } };
     const center = await NotificationCenter.open(await profile(), recordingLog(), system);
-    await center.recordAutoPause('vault-a', 'youtube', unsafe);
-    const shown = show.mock.calls[0]![0];
-    for (const secret of [agentToken, 'top-secret', 'abcdefghijklmnop', 'very-secret']) expect(JSON.stringify(shown)).not.toContain(secret);
-    expect(shown.error.message.startsWith('agent [已遮蔽] Authorization: [已遮蔽]')).toBe(true);
-    expect(shown.title.length).toBeLessThanOrEqual(120);
-    expect(shown.error.message.length).toBeLessThanOrEqual(300);
-    expect(center.view([{ vaultId: 'vault-a', sourceType: 'youtube', subscription: unsafe }]).active).toEqual([shown]);
+    await center.recordAutoPause('vault-a', 'youtube', shownRecord);
+    await center.recordAutoPause('vault-a', 'youtube', longRecord);
+    const [verbatim, long] = show.mock.calls.map(([notification]) => notification);
+    expect(verbatim).toMatchObject({ title: shownRecord.title, error: shownRecord.checkFailures!.error });
+    expect([long!.title.length, long!.error.message.length]).toEqual([120, 300]);
+    expect(center.view([{ vaultId: 'vault-a', sourceType: 'youtube', subscription: shownRecord }]).active).toEqual([verbatim]);
   });
 
   it('lists the auto-paused subscriptions of the current Vault as active, and opens one only in its own Vault', async () => {

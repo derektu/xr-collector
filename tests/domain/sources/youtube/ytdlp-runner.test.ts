@@ -1,4 +1,5 @@
-// Broken, yt-dlp runs without its JS runtime arguments or request channel, or its failures are reported with the wrong cause.
+// Broken, yt-dlp runs without its JS runtime arguments or request channel, its failures are reported with the wrong cause,
+// or a signed media URL from its output reaches the activity log.
 import { describe, expect, it } from 'vitest';
 import type { RequestChannel } from '../../../../src/shared/sources/source-contract.js';
 import { classifyYtDlpError, YtDlpRunner } from '../../../../src/domain/sources/youtube/ytdlp-runner.js';
@@ -114,5 +115,19 @@ describe('classifyYtDlpError (P-T2)', () => {
     const tail = 'Z'.repeat(4000);
     const error = classifyYtDlpError(new Error('Command failed'), `${'A'.repeat(500)}${tail}`);
     expect(error.detail).toBe(tail);
+  });
+
+  it('keeps only the origin and path of each URL in the diagnostic detail, since a query can carry a signed token', () => {
+    const error = classifyYtDlpError(
+      new Error('Command failed'),
+      'ERROR: unable to download https://rr1.googlevideo.test/videoplayback?expire=1&sig=s3cr3t: HTTP Error 403',
+    );
+    expect(error.detail).toBe('ERROR: unable to download https://rr1.googlevideo.test/videoplayback: HTTP Error 403');
+  });
+
+  it('trims URLs before keeping the tail, so a URL cut by the 4000-character limit leaves no query behind', () => {
+    const stderr = `${'A'.repeat(500)}\nERROR: https://rr1.googlevideo.test/videoplayback?sig=${'S'.repeat(4000)}\nERROR: stopped`;
+    const error = classifyYtDlpError(new Error('Command failed'), stderr);
+    expect(error.detail).toBe(`${'A'.repeat(500)}\nERROR: https://rr1.googlevideo.test/videoplayback\nERROR: stopped`);
   });
 });

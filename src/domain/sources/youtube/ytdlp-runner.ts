@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
+import { trimUrlsToPath } from '../../../shared/lib/url.js';
 import type { RequestChannel } from '../../../shared/sources/source-contract.js';
 import type { RequestOptions } from './adapter.js';
 
@@ -78,7 +79,7 @@ export function classifyYtDlpError(
   }
 
   const details = `${error.message}\n${stderr}`;
-  const diagnostic = stderr.trim() ? { detail: stderr.trim().slice(-STDERR_TAIL_CHARS) } : {};
+  const diagnostic = stderr.trim() ? { detail: trimUrlsToPath(stderr.trim()).slice(-STDERR_TAIL_CHARS) } : {};
   if (/http error 429|too many requests|confirm you['’]re not a bot|rate-limited by youtube/i.test(details)) {
     return new CollectorError('rate_limited', 'YouTube 暫時限制連線。', {
       cause: error, ...diagnostic,

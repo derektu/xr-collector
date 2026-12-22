@@ -12,8 +12,7 @@ export type LogSource =
 
 /**
  * One log record, as written one JSON object per line to `<profile>/logs/collector.jsonl`. `time` is an ISO 8601 UTC
- * timestamp; `stack` is the stack trace of the error the record reports, when it has one. Known secrets and credential
- * patterns are masked in `message` and `stack`.
+ * timestamp; `stack` is the stack trace of the error the record reports, when it has one.
  */
 export interface LogRecord {
   time: string;

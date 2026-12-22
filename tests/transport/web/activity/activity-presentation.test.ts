@@ -102,18 +102,18 @@ describe('activity presentation', () => {
     expect(summaryRange(last, last)).toBe(logTime(last));
   });
 
-  it('builds diagnostics in time order with error codes and masked detail', () => {
+  it('builds diagnostics in time order with error codes and detail lines', () => {
     const error = { code: 'network_error', message: 'unreachable' };
     const failed = job({ state: 'failed', error, retry: { attempts: 3, maxAttempts: 3, nextAttemptAt: null, lastError: error } });
     const events: JobEvent[] = [
-      { ...base, eventId: 'b', timestamp: '2026-10-15T05:00:09.000Z', severity: 'error', eventType: 'job.failed', errorCode: 'network_error', message: 'unreachable', detail: 'ERROR: timed out\nCookie: [masked]' },
+      { ...base, eventId: 'b', timestamp: '2026-10-15T05:00:09.000Z', severity: 'error', eventType: 'job.failed', errorCode: 'network_error', message: 'unreachable', detail: 'ERROR: timed out\nRetrying' },
       { ...base, eventId: 'a', timestamp: '2026-10-15T05:00:00.000Z', severity: 'info', eventType: 'job.accepted', message: 'accepted' },
     ];
     const report = diagnostics(failed, events);
     expect(report).toMatchObject({ id: 'job-1', state: 'failed', error, retry: { attempts: 3, maxAttempts: 3 }, resumedCount: null, retryOf: null, retriedBy: null });
     expect(report.events).toEqual([
       { timestamp: '2026-10-15T05:00:00.000Z', level: 'INFO', eventType: 'job.accepted', errorCode: null, message: 'accepted', detail: [] },
-      { timestamp: '2026-10-15T05:00:09.000Z', level: 'ERROR', eventType: 'job.failed', errorCode: 'network_error', message: 'unreachable', detail: ['ERROR: timed out', 'Cookie: [masked]'] },
+      { timestamp: '2026-10-15T05:00:09.000Z', level: 'ERROR', eventType: 'job.failed', errorCode: 'network_error', message: 'unreachable', detail: ['ERROR: timed out', 'Retrying'] },
     ]);
     const resumed = { resumedCount: 0, uncleanStops: 0, lastInterruptedAt: '2026-10-15T04:00:00.000Z', lastResumedAt: null, lastStop: 'shutdown' as const };
     expect(diagnostics(job({ recovery: resumed, retryOf: 'job-0', retriedBy: 'job-2' }), [])).toMatchObject({ resumedCount: 0, retryOf: 'job-0', retriedBy: 'job-2' });
