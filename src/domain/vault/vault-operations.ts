@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, rm, stat } from 'node:fs/promises';
+import { mkdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { NewJobEvent } from '../../shared/activity/activity-types.js';
 import type { EventType } from '../../shared/activity/event-catalog.js';
@@ -7,7 +7,8 @@ import type { NoteChange } from '../../shared/api/changes.js';
 import type { TranscriptSearch } from '../../shared/api/search-types.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import { errorCode } from '../../shared/lib/errors.js';
-import { replaceFile } from '../../shared/lib/json-file.js';
+import { placeNewFile, replaceFile } from '../../shared/lib/json-file.js';
+import { waitUntil } from '../../shared/lib/time.js';
 import type { SourceRegistry } from '../../shared/sources/source-registry.js';
 import type {
   ChangeCounts, ExportCompletedStatus, ExportResult, ExportSuggestion, ImportMode, ImportPreview, ImportResult, PartialImportFailure,
@@ -61,7 +62,7 @@ export interface VaultOperationsOptions {
   log: LogWriter;
 }
 
-interface Preview { value: ImportPreview; comparison: Comparison; file: string }
+interface Preview { value: ImportPreview; comparison: Comparison; file: string; digest: string }
 
 class PartialImport extends Error {
   constructor(readonly mode: ImportMode, readonly backupPath: string, cause: unknown) {
@@ -136,9 +137,20 @@ export class VaultOperations {
         const temporary = `${target}.${randomUUID()}.tmp`;
         try {
           await this.pack(temporary, new Date(), reporter);
-          await replaceFile(temporary, target);
+          if (overwrite) {
+            await replaceFile(temporary, target);
+          } else {
+            try {
+              await placeNewFile(temporary, target);
+            } catch (error) {
+              if (errorCode(error) === 'EEXIST') {
+                throw new CollectorError('file_exists', `「${path.basename(target)}」已經存在。要取代它，請確認覆寫。`);
+              }
+              throw error;
+            }
+          }
         } finally {
-          await rm(temporary, { force: true });
+          await removeTemporary(temporary, this.options.log);
         }
         const result: ExportResult = { exportPath: target, exportBytes: (await stat(target)).size };
         const message = `已匯出：${target}`;
@@ -176,7 +188,7 @@ export class VaultOperations {
             package: { fileName: path.basename(source), exportedAt: exportedAt ?? null, machine: from?.machine ?? null },
             merge: comparison.merge, replace: comparison.replace, localNewer: comparison.localNewer,
           };
-          this.preview = { value, comparison, file: source };
+          this.preview = { value, comparison, file: source, digest: reader.digest };
           return { value, message: '比對完成。' };
         } finally {
           reader.close();
@@ -223,23 +235,33 @@ export class VaultOperations {
     await mkdir(folder, { recursive: true });
     const now = new Date();
     const name = backupFileName(now);
-    let target = path.join(folder, name);
-    for (let index = 2; await exists(target); index += 1) target = path.join(folder, name.replace(/\.zip$/u, ` (${index}).zip`));
-    const temporary = `${target}.${randomUUID()}.tmp`;
+    const temporary = `${path.join(folder, name)}.${randomUUID()}.tmp`;
     try {
       await this.pack(temporary, now, reporter);
-      await replaceFile(temporary, target);
+      return await placeUniqueFile(temporary, folder, name);
     } finally {
-      await rm(temporary, { force: true });
+      await removeTemporary(temporary, this.options.log);
     }
-    return target;
   }
 
   private async importOnce(preview: Preview, mode: ImportMode, reporter: OperationReporter): Promise<{ value: void; message: string; result: ImportResult }> {
     const root = this.host.current().vault.root;
     reporter.progress('validating', '正在檢查本機資料…');
-    const reader = await openPackage(preview.file, this.options.sources);
+    let reader: PackageReader;
     try {
+      reader = await openPackage(preview.file, this.options.sources);
+    } catch (error) {
+      const code = errorCode(error);
+      if (code === 'ENOENT' || code === 'EISDIR') {
+        throw new CollectorError('invalid_request', '匯出檔在比對後已變更，請重新選擇匯入檔。');
+      }
+      throw error;
+    }
+    try {
+      if (reader.digest !== preview.digest) {
+        throw new CollectorError('invalid_request', '匯出檔在比對後已變更，請重新選擇匯入檔。');
+      }
+      await checkPackageContent(reader, this.options.sources);
       const comparison = await this.compare(reader);
       const changes = await planChanges(this.options.sources, vaultFiles(root), reader, chosenKeys(comparison, mode), new Date().toISOString());
       const counts = mode === 'replace' ? comparison.replace : comparison.merge;
@@ -398,9 +420,35 @@ function changeSummary(counts: ChangeCounts): string {
   return [part('文件', counts.documents), part('訂閱', counts.subscriptions)].filter(Boolean).join('；') || '沒有變更';
 }
 
-async function exists(target: string): Promise<boolean> {
-  try { await lstat(target); return true; } catch (error) {
-    if (errorCode(error) === 'ENOENT') return false;
-    throw error;
+const TEMP_CLEANUP_RETRY = { interval: 50, timeout: 1_270 };
+
+async function removeTemporary(file: string, log: LogWriter): Promise<void> {
+  try {
+    await waitUntil(async () => {
+      await rm(file, { force: true });
+      return true;
+    }, {
+      ...TEMP_CLEANUP_RETRY,
+      label: `${file} to be removable`,
+      retryOn: (error) => {
+        const code = errorCode(error);
+        return code === 'EPERM' || code === 'EBUSY';
+      },
+    });
+  } catch (error) {
+    log.write({ level: 'warn', source: 'vault', message: `Removing temporary export file failed: ${file}`, error });
+  }
+}
+
+async function placeUniqueFile(temporary: string, folder: string, name: string): Promise<string> {
+  for (let index = 1; ; index += 1) {
+    const candidate = index === 1 ? name : name.replace(/\.zip$/u, ` (${index}).zip`);
+    const target = path.join(folder, candidate);
+    try {
+      await placeNewFile(temporary, target);
+      return target;
+    } catch (error) {
+      if (errorCode(error) !== 'EEXIST') throw error;
+    }
   }
 }

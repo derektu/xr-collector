@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { constants, copyFile, link, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { errorCode } from './errors.js';
 import { waitUntil } from './time.js';
@@ -48,4 +48,17 @@ export async function replaceFile(temporaryPath: string, filePath: string): Prom
     await rename(temporaryPath, filePath);
     return true;
   }, { ...REPLACE_RETRY, label: `${filePath} to be replaceable`, retryOn: (error) => errorCode(error) === 'EPERM' });
+}
+
+/**
+ * Places a finished temporary file at `filePath` without overwriting an existing file, throwing `EEXIST`
+ * when `filePath` already exists. Leaves `temporaryPath` behind so callers clean it up in a `finally` block.
+ */
+export async function placeNewFile(temporaryPath: string, filePath: string): Promise<void> {
+  try {
+    await link(temporaryPath, filePath);
+  } catch (error) {
+    if (errorCode(error) === 'EEXIST') throw error;
+    await copyFile(temporaryPath, filePath, constants.COPYFILE_EXCL);
+  }
 }

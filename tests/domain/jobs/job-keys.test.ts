@@ -55,8 +55,19 @@ describe('pausing or removing a subscription makes its check in progress yield t
     ['a new check takes the key while the old one still runs', [take('c', 'k'), yieldStoppedCheck('k'), take('d', 'k')], 'd'],
     ['the old check leaving keeps the new one', [take('c', 'k'), yieldStoppedCheck('k'), take('d', 'k'), release('c')], 'd'],
     ['the old check ending and recorded keeps the new one', [take('c', 'k'), yieldStoppedCheck('k'), take('d', 'k'), holdUntilRecorded('c'), release('c'), recorded('c'), release('c')], 'd'],
-    ['an old check ending after it yielded holds the free key until recorded', [take('c', 'k'), yieldStoppedCheck('k'), holdUntilRecorded('c'), release('c')], 'c'],
+    ['an old check ending after it yielded does not reclaim the free key', [take('c', 'k'), yieldStoppedCheck('k'), holdUntilRecorded('c'), release('c')], undefined],
   ])('%s', (_name, steps, holder) => {
     expect(holderAfter(steps, 'k')).toBe(holder);
+  });
+
+  it('keeps tracking awaitsRecord for a yielded check until recorded', () => {
+    const keys = new JobKeys();
+    keys.take('c', 'k');
+    keys.yieldStoppedCheck('k');
+    keys.holdUntilRecorded('c');
+    keys.release('c');
+    expect(keys.awaitsRecord('c')).toBe(true);
+    keys.recorded('c');
+    expect(keys.awaitsRecord('c')).toBe(false);
   });
 });

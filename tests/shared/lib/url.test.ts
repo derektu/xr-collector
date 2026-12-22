@@ -31,6 +31,11 @@ describe('url helpers', () => {
     ['stops at full-width punctuation and text', '（https://a.test/p?x=1）下載失敗。https://b.test/?y=2。', '（https://a.test/p）下載失敗。https://b.test/。'],
     ['matches the scheme in any case', 'HTTPS://user@A.TEST/P?X=1', 'HTTPS://A.TEST/P'],
     ['keeps a long run of trailing punctuation as text', `https://a.test/p?x=1${'.'.repeat(50_000)}`, `https://a.test/p${'.'.repeat(50_000)}`],
+    ['drops query and fragment after a non-ASCII path', 'GET https://example.test/報告/2026?token=SECRET#top failed', 'GET https://example.test/報告/2026 failed'],
+    ['drops query after an internationalized domain name', 'GET https://台灣.example/feed?k=SECRET failed', 'GET https://台灣.example/feed failed'],
+    ['drops a query containing non-ASCII parameter values and fragment', 'GET https://example.test/search?q=台灣&token=SECRET#frag failed', 'GET https://example.test/search failed'],
+    ['drops user info and query on an IDN with a non-ASCII path', 'see https://user:pass@台灣.example/報告?k=SECRET', 'see https://台灣.example/報告'],
+    ['stops at CJK brackets and quotes around a non-ASCII URL', '「https://example.com/報告?key=SECRET」（https://台灣.example/a?x=1）《https://台灣.example/檔?k=SECRET》“https://example.com/路徑?token=SECRET”', '「https://example.com/報告」（https://台灣.example/a）《https://台灣.example/檔》“https://example.com/路徑”'],
   ])('trimUrlsToPath %s', (_case, text, expected) => {
     expect(trimUrlsToPath(text)).toBe(expected);
   });

@@ -17,7 +17,7 @@ export function resolveUrl(value: unknown, base: string, protocols?: readonly st
   }
 }
 
-const URL_CANDIDATE = /\b[A-Za-z][A-Za-z\d+.-]{0,31}:\/\/[^\s"'<>\u{80}-\u{10FFFF}]+/gu;
+const URL_CANDIDATE = /\b[A-Za-z][A-Za-z\d+.-]{0,31}:\/\/[^\s"'<>\u3000-\u303F\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF65\u2014\u2018\u2019\u201C\u201D\u2026]+/gu;
 const TRAILING_PUNCTUATION = new Set(['.', ',', ':', ';', '!', '?', ')', ']']);
 
 /** Reduces every URL in `text` to its origin and path, dropping user info, query and fragment. */
