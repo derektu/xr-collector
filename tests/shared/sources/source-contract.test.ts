@@ -129,6 +129,7 @@ async function world(options: { retry?: { maxAttempts: number; delaysMs: number[
   const w = {
     root, jobsDirectory, clock, sources, gates, timers, indexed,
     get jobs() { return current.jobs; },
+    get records() { return current.records; },
     get documents() { return current.documents; },
     get vault() { return current.vault; },
     get stores() { return current.stores; },
@@ -613,7 +614,7 @@ describe('failed items of a type the core does not name (N69-T5–T7)', () => {
     await w.close();
   });
 
-  it('builds the collection record from documents, failures and finished checks, newest first, a check before the items of the same instant since it ends after them (N69-T7)', async () => {
+  it('builds the collection record from documents, failures and activity check summaries, newest first, a check before the items of the same instant since it ends after them (N69-T7)', async () => {
     const { collectionRecord, COLLECTION_LIMIT } = await import('../../../src/domain/sources/source-catalog.js');
     const w = await world();
     const [failing, gone, ok] = w.sources.fake.addFeed('r', w.clock.now, [1, 2, 3]);
@@ -624,7 +625,12 @@ describe('failed items of a type the core does not name (N69-T5–T7)', () => {
     await w.service('fake').setEnabled('r', false);
     const failures = await w.service('fake').itemFailures('r');
     const documents = (await everyDocument(w.documents)).filter((document) => document.publisher?.id === 'r');
-    const record = collectionRecord(SOURCES, 'fake', failures, documents, w.service('fake').checkJobs('r'));
+    const page = await w.records.views.summary(
+      { view: 'summary', sourceType: 'fake', subscriptionId: 'r', limit: 30 },
+      { vaultPath: w.root, vaultId: 'vault-id' },
+    );
+    const summaries = page.entries.filter((entry) => entry.kind === 'check');
+    const record = collectionRecord(SOURCES, 'fake', failures, documents, summaries);
     expect(record.map((entry) => entry.kind === 'check' ? `check:${entry.created}/${entry.failed}` : `${entry.kind}:${'key' in entry ? entry.key : undefined}`)).toEqual([
       'check:0/1', `failed:${failing}`, 'check:1/2', `collected:${ok}`, `skipped:${gone}`,
     ]);

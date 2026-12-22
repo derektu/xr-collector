@@ -88,6 +88,7 @@ async function world(onAutoPaused?: (type: FakeType, subscription: SubscriptionR
         autoCollection: async () => true,
         resolveTarget: (url, signal) => plugin.urlCollection.subscription.resolveTarget(url, { priority: 'interactive', signal }),
         documents,
+        deleteDocument: (id) => documents.delete(id),
         now,
       });
     };

@@ -27,7 +27,7 @@ import { openAgentConnection, type AgentConnectionHandle, type OpenedAgentConnec
 import { DEVELOPMENT_AGENT_PORT } from './agent-connection-defaults.js';
 import { openExtensionConnection, type ExtensionConnectionAccess } from './extension-connection.js';
 import { DeviceVaults, type DocumentService, type VaultOperations } from '../../domain/vault/index.js';
-import { VaultWorkspace, type WorkspaceOptions } from './vault-workspace.js';
+import { VaultWorkspace, type VaultServiceOptions, type WorkspaceServices } from './vault-workspace.js';
 import type { Pacing } from '../../domain/pacing/index.js';
 import {
   itemPreviewer, providedFileCapturer, providedHtmlCapturer,
@@ -39,11 +39,6 @@ import type { EventType } from '../../shared/activity/event-catalog.js';
 import type { CollectorRuntimeState, CollectorRuntimeStatus, NotificationAccess } from '../../shared/api/device-types.js';
 import type { LogReader, LogWriter } from '../../shared/log/log-types.js';
 
-
-export type VaultServiceOptions = Omit<
-  WorkspaceOptions,
-  'root' | 'selection' | 'createdBy' | 'pause' | 'connectivity' | 'sources' | 'log' | 'jobStore' | 'fixedLocation' | 'noteChange' | 'onAutoPaused'
->;
 
 export interface CollectorRuntimeOptions {
   buildInfo?: BuildInfo;
@@ -477,8 +472,6 @@ function forwarding<T extends object>(target: () => T): T {
     },
   });
 }
-
-type WorkspaceServices = VaultServiceOptions & Required<Pick<WorkspaceOptions, 'sources' | 'log' | 'jobStore' | 'pause' | 'connectivity' | 'noteChange' | 'onAutoPaused'>>;
 
 function recordDeviceEvent(records: JobRecords | null, severity: 'info' | 'warning' | 'error', eventType: EventType, message: string, errorCode?: string): void {
   records?.activity.event({ severity, eventType, message, vaultPath: null, jobId: null, ...(errorCode ? { errorCode } : {}) });

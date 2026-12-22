@@ -1,5 +1,5 @@
 import type { DocumentStatus } from '../../../shared/documents/document-types.js';
-import { INTERRUPTED_REPEATEDLY, isRole, jobView, roleOf, roleView, subscriptionOf } from '../../../shared/jobs/job-role.js';
+import { INTERRUPTED_REPEATEDLY, isRole, roleOf, roleView, subscriptionOf } from '../../../shared/jobs/job-role.js';
 import type { CollectionJob, JobError, JobSubmission, JobView, SkipReason, WorkStatus } from '../../../shared/jobs/job-types.js';
 import { workStatus } from '../../../shared/jobs/work-status.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
@@ -137,17 +137,6 @@ export function checkEndFromSettlement(
       counted: !settlement.stopped && isSourceFailure(settlement.error),
     },
   };
-}
-
-export function checkJobsBySubscription(sources: SourceDeclarations, stored: readonly CollectionJob[], type: string): Map<string, JobView[]> {
-  const bySubscription = new Map<string, JobView[]>();
-  for (const job of stored) {
-    if (!isRole(sources, job, type, 'check') || !job.source.id) continue;
-    const jobs = bySubscription.get(job.source.id) ?? [];
-    jobs.push(jobView(job));
-    bySubscription.set(job.source.id, jobs);
-  }
-  return bySubscription;
 }
 
 export function subscriptionWork(unfinished: readonly CollectionJob[], type: string, context: UnfinishedWorkContext): SubscriptionWorkReport {

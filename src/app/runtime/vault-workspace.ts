@@ -19,14 +19,14 @@ import {
   SubscriptionServices,
   type SchedulerOptions,
 } from '../../domain/subscriptions/index.js';
-import { JobStore, type Connectivity, type JobManager, type RetryPolicy } from '../../domain/jobs/index.js';
+import type { Connectivity, JobManager, JobStore, RetryPolicy } from '../../domain/jobs/index.js';
 import { assembleJobManager } from './job-executors.js';
 import type { Pacing } from '../../domain/pacing/index.js';
 import type { CollectionPause } from '../../shared/jobs/collection-pause.js';
 import type { SourcePlugin } from '../../shared/sources/source-contract.js';
 import { throwFirstRejection } from '../../shared/lib/serial.js';
 import { backgroundTimers, type Timers } from '../../shared/lib/time.js';
-import { ActivityLog, vaultEventRecorder } from '../../domain/activity/index.js';
+import { vaultEventRecorder } from '../../domain/activity/index.js';
 import { startSearchRuntime, type SearchRuntime } from '../../domain/search/index.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
 import type { VaultEventRecorder } from '../../shared/activity/activity-types.js';
@@ -41,29 +41,37 @@ interface Bundle {
   runtime: SearchRuntime;
   stopPurging?: () => void;
 }
-export interface WorkspaceOptions {
-  root: string;
-  selection: VaultSelection;
+export interface VaultServiceOptions {
   exportFolder: string;
   backupFolder: string;
-  createdBy: string;
-  sources: SourceRegistry;
-  log: LogWriter;
   plugins: readonly SourcePlugin[];
   searchLexicon: string;
   searchData: string;
   catalogData: string;
   createSearch?: (root: string, statusChanged: () => void) => Promise<SearchRuntime>;
-  jobStore?: JobStore;
   pacing?: readonly Pacing[];
-  pause?: CollectionPause;
-  connectivity?: Connectivity;
   jobRetry?: Partial<RetryPolicy>;
   jobTimers?: Timers;
   scheduleTimer?: SchedulerOptions['setTimer'];
+}
+
+export interface WorkspaceRuntimeServices {
+  sources: SourceRegistry;
+  log: LogWriter;
+  jobStore: JobStore;
+  pause: CollectionPause;
+  connectivity: Connectivity;
+  noteChange: NoteChange;
+  onAutoPaused: (vaultId: string, sourceType: string, subscription: SubscriptionRecord) => void | Promise<void>;
+}
+
+export type WorkspaceServices = VaultServiceOptions & WorkspaceRuntimeServices;
+
+export interface WorkspaceOptions extends WorkspaceServices {
+  root: string;
+  selection: VaultSelection;
+  createdBy: string;
   fixedLocation?: boolean;
-  noteChange?: NoteChange;
-  onAutoPaused?: (vaultId: string, sourceType: string, subscription: SubscriptionRecord) => void | Promise<void>;
 }
 
 export class VaultWorkspace {
@@ -78,23 +86,21 @@ export class VaultWorkspace {
 
   private constructor(
     private readonly options: WorkspaceOptions,
-    private readonly jobStore: JobStore,
-    private readonly noteChange: NoteChange,
     initial: Bundle,
   ) {
     this.current = initial;
     this.operations = new VaultOperations({
       sources: options.sources, selection: options.selection,
       exportFolder: options.exportFolder, backupFolder: options.backupFolder, createdBy: options.createdBy,
-      noteChange: this.noteChange, log: options.log,
+      noteChange: options.noteChange, log: options.log,
       ...(options.fixedLocation ? { fixedLocation: options.fixedLocation } : {}),
     }, {
       current: () => ({ vault: this.current.vault, search: this.current.runtime.search }),
       hold: () => this.current.jobs.hold(),
       idle: () => this.current.schedule.idle(),
       suspend: (value) => this.current.schedule.setSuspended(value),
-      event: (entry) => this.jobStore.event(entry),
-      flushJobs: () => this.jobStore.flush(),
+      event: (entry) => this.options.jobStore.event(entry),
+      flushJobs: () => this.options.jobStore.flush(),
       reloadSchedule: () => this.reloadSchedule(),
       prepare: (root) => this.prepare(root),
     });
@@ -111,11 +117,9 @@ export class VaultWorkspace {
   activeVaultPath(): string { return this.current.vault.root; }
 
   static async open(options: WorkspaceOptions): Promise<VaultWorkspace> {
-    const jobStore = options.jobStore ?? JobStore.memory(options.sources, ActivityLog.memory({ log: options.log }), options.log);
-    const noteChange: NoteChange = (change) => options.noteChange?.(change);
-    const initial = await makeBundle(options.root, options, jobStore, noteChange);
+    const initial = await makeBundle(options.root, options);
     try {
-      const workspace = new VaultWorkspace(options, jobStore, noteChange, initial);
+      const workspace = new VaultWorkspace(options, initial);
       await initial.jobs.resume();
       await initial.schedule.start();
       workspace.startPurging();
@@ -133,7 +137,7 @@ export class VaultWorkspace {
   }
 
   private async prepare(root: string) {
-    const candidate = await makeBundle(root, this.options, this.jobStore, this.noteChange);
+    const candidate = await makeBundle(root, this.options);
     const discard = async () => {
       await this.step('Candidate schedule shutdown failed', () => candidate.schedule.close());
       await this.step('Candidate jobs shutdown failed', () => candidate.jobs.close());
@@ -177,7 +181,7 @@ export class VaultWorkspace {
   private async reloadSchedule(): Promise<void> {
     await this.current.schedule.close();
     for (const service of this.current.subscriptions.all()) await service.planChecks({ overdue: false });
-    this.current.schedule = makeScheduler(this.current, this.options, this.noteChange);
+    this.current.schedule = makeScheduler(this.current, this.options);
     this.current.schedule.setSuspended(true);
     await this.current.schedule.start();
   }
@@ -200,7 +204,8 @@ export class VaultWorkspace {
   }
 }
 
-async function makeBundle(root: string, options: WorkspaceOptions, jobStore: JobStore, noteChange: NoteChange): Promise<Bundle> {
+async function makeBundle(root: string, options: WorkspaceOptions): Promise<Bundle> {
+  const { jobStore, noteChange } = options;
   const vault = await openVault(root, { sources: options.sources, log: options.log, catalogData: options.catalogData });
   const searchChanged = () => noteChange({ kind: 'search' });
   let runtime: SearchRuntime;
@@ -225,13 +230,12 @@ async function makeBundle(root: string, options: WorkspaceOptions, jobStore: Job
     plugins,
     documents,
     log: options.log,
+    pause: options.pause,
+    connectivity: options.connectivity,
     ...(options.jobRetry ? { retry: options.jobRetry } : {}),
     ...(options.jobTimers ? { timers: options.jobTimers } : {}),
     ...(options.pacing ? { pacing: options.pacing } : {}),
-    ...(options.pause ? { pause: options.pause } : {}),
-    ...(options.connectivity ? { connectivity: options.connectivity } : {}),
   });
-  const onAutoPaused = options.onAutoPaused;
   const autoCollection = () => bundle.schedule.isEnabled();
   const services = plugins.filter(subscribes).map((plugin) => {
     const store = new JsonSubscriptionStore(vault.files, plugin.id, { noteChange });
@@ -247,7 +251,7 @@ async function makeBundle(root: string, options: WorkspaceOptions, jobStore: Job
       listSubscriptionItems: (target, context) => subscription.listSubscriptionItems(target, context),
       isKnownDocument: (key) => documents.isKnown({ sourceType: plugin.id, sourceId: key }),
       recentTarget: (url) => recentTargets.get(plugin.id, url),
-      ...(onAutoPaused ? { onAutoPaused: (record) => onAutoPaused(vault.vaultId, plugin.id, record) } : {}),
+      onAutoPaused: (record) => options.onAutoPaused(vault.vaultId, plugin.id, record),
     });
     coordinator.attach();
     return new SubscriptionService(plugin.id, store, coordinator, {
@@ -271,17 +275,18 @@ async function makeBundle(root: string, options: WorkspaceOptions, jobStore: Job
   });
   const subscriptions = new SubscriptionServices(options.sources, services);
   const partial = { vault, runtime, documents, subscriptions, jobs, recordEvent };
-  const bundle: Bundle = { ...partial, schedule: makeScheduler(partial, options, noteChange) };
+  const bundle: Bundle = { ...partial, schedule: makeScheduler(partial, options) };
   return bundle;
 }
 
 function makeScheduler(
-  bundle: Pick<Bundle, 'vault' | 'subscriptions' | 'recordEvent'>, { pause, scheduleTimer, log }: Pick<WorkspaceOptions, 'pause' | 'scheduleTimer' | 'log'>, noteChange: NoteChange,
+  bundle: Pick<Bundle, 'vault' | 'subscriptions' | 'recordEvent'>,
+  { pause, scheduleTimer, log, noteChange }: Pick<WorkspaceOptions, 'pause' | 'scheduleTimer' | 'log' | 'noteChange'>,
 ): CollectionScheduler {
   return new CollectionScheduler(bundle.subscriptions.all(), new JsonScheduleStore(bundle.vault.files, noteChange), {
     log,
     recordEvent: bundle.recordEvent,
-    ...(pause ? { pause } : {}),
+    pause,
     ...(scheduleTimer ? { setTimer: scheduleTimer } : {}),
   });
 }

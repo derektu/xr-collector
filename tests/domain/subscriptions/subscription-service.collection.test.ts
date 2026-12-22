@@ -74,7 +74,7 @@ async function world(options: { capture?: number; discovery?: number; maxQueued?
       log: recordingLog(),
       sources: PRODUCT_SOURCES,
       recordEvent,
-      autoCollection: async () => true, resolveTarget: (url) => source.resolveChannel(url), documents: documentService, now,
+      autoCollection: async () => true, resolveTarget: (url) => source.resolveChannel(url), documents: documentService, deleteDocument: (id) => documentService.delete(id), now,
     });
     return { channelStore, jobs, channels };
   };

@@ -23,7 +23,6 @@ export type SubscriptionServiceView = Pick<
   | 'listSubscriptions'
   | 'pendingSubscriptions'
   | 'listRemovals'
-  | 'checkJobs'
   | 'itemFailures'
   | 'preview'
   | 'add'
@@ -41,24 +40,20 @@ export interface SubscriptionRegistry {
 
 export interface SubscriptionRouteOptions {
   sources: SourceRegistry;
-  subscriptions?: SubscriptionRegistry;
+  subscriptions: SubscriptionRegistry;
   recognizers: readonly SourceTypeDeclaration[];
-  previewItem?: ItemPreviewer;
+  previewItem: ItemPreviewer;
   network: NetworkGuard;
   closing: AbortSignal;
-  schedule?: ScheduleManagement;
-  documents?: PublisherCounts;
-  activity?: ActivityAccess;
+  schedule: ScheduleManagement;
+  documents: PublisherCounts;
+  activity: ActivityAccess;
 }
 
-const NO_DOCUMENTS: PublisherCounts = { publishers: async () => [], publisherDocuments: async () => [] };
-
 export function registerSubscriptionRoutes(app: FastifyInstance, options: SubscriptionRouteOptions): void {
-  const { sources, subscriptions, recognizers, network, closing } = options;
+  const { sources, subscriptions, recognizers, network, closing, schedule, documents, activity } = options;
 
   serve(app, API_ROUTES.sourceTypes, async () => ({ sourceTypes: sources.list.map(sourceTypeInfo) }));
-
-  if (!subscriptions) return;
 
   const collectionOf = (type: string): { collection: SubscriptionServiceView; subscription: SubscriptionDeclaration; targetNoun: string } => {
     const collection = subscriptions.of(type);
@@ -129,34 +124,28 @@ export function registerSubscriptionRoutes(app: FastifyInstance, options: Subscr
     }
     await network.confirmOnline();
     if (listed === undefined) {
-      if (!options.schedule) throw new CollectorError('invalid_request', '沒有可檢查的訂閱。');
-      const submissions = await options.schedule.runNow();
+      const submissions = await schedule.runNow();
       return { submissions };
     }
     const submissions = await subscriptions.startChecks(listed);
     return { submissions };
   });
 
-  const activity = options.activity;
-  const summarize = activity ? activity.summary.bind(activity) : undefined;
-  const catalog = new SourceCatalog(sources, subscriptions, options.documents ?? NO_DOCUMENTS,
-    summarize ? async (type, id) => {
-      const summaries: ActivityCheckSummary[] = [];
-      let cursor: string | undefined;
-      do {
-        const page = await summarize({ view: 'summary', sourceType: type, subscriptionId: id, limit: 100, ...(cursor ? { cursor } : {}) });
-        summaries.push(...page.entries.filter((entry) => entry.kind === 'check'));
-        cursor = page.nextCursor ?? undefined;
-      } while (cursor && summaries.length < 30);
-      return summaries.slice(0, 30);
-    } : undefined);
+  const catalog = new SourceCatalog(sources, subscriptions, documents, async (type, id) => {
+    const summaries: ActivityCheckSummary[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await activity.summary({ view: 'summary', sourceType: type, subscriptionId: id, limit: 100, ...(cursor ? { cursor } : {}) });
+      summaries.push(...page.entries.filter((entry) => entry.kind === 'check'));
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor && summaries.length < 30);
+    return summaries.slice(0, 30);
+  });
   const previewSubscription = (type: string, url: string): Promise<SubscriptionPreview> =>
     network.confirmingNetwork(() => collectionOf(type).collection.preview(url, closing));
 
-  const previewItem = async (type: string, ref: ItemRef): Promise<ItemPreview | null> => {
-    const preview = options.previewItem;
-    return preview ? network.confirmingNetwork(() => preview(type, ref, closing)) : null;
-  };
+  const previewItem = async (type: string, ref: ItemRef): Promise<ItemPreview | null> =>
+    network.confirmingNetwork(() => options.previewItem(type, ref, closing));
 
   serve(app, API_ROUTES.recognizeUrl, async (request: FastifyRequest<{ Body: { url?: unknown; intent?: unknown } | undefined }>) => {
     const url = requiredUrl(request.body?.url, '請貼上要加入的網址。');

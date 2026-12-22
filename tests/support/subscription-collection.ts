@@ -29,7 +29,6 @@ export function subscriptionCollection(type: string, methods: Partial<Omit<Subsc
     remove: unused('remove'),
     checkable: unused('checkable'),
     startRun: unused('startRun'),
-    checkJobs: unused('checkJobs'),
     ...methods,
   };
 }

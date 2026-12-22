@@ -1,6 +1,6 @@
 import type { VaultEventRecorder } from '../../../shared/activity/activity-types.js';
 import { isRole, roleOf, subscriptionOf, workKey } from '../../../shared/jobs/job-role.js';
-import type { CheckJobTrigger, CollectionJob, JobError, JobSubmission, JobView, SkipReason } from '../../../shared/jobs/job-types.js';
+import type { CheckJobTrigger, CollectionJob, JobError, JobSubmission, SkipReason } from '../../../shared/jobs/job-types.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
 import type { LogWriter } from '../../../shared/log/log-types.js';
 import type {
@@ -36,7 +36,6 @@ import type { SubscriptionCoordinator, SubscriptionJobHost } from './subscriptio
 import type { SubscriptionPatch, SubscriptionStore } from '../storage/subscription-store.js';
 import {
   checkEndFromSettlement,
-  checkJobsBySubscription,
   discoveredEvent,
   isSourceFailure,
   requireCheckable,
@@ -97,10 +96,6 @@ export class SubscriptionJobCoordinator implements SubscriptionCoordinator {
       live: (job) => this.options.jobs.liveView(job),
       parentOf: (id) => this.options.jobs.parentOf(id),
     });
-  }
-
-  checkJobs(): Map<string, JobView[]> {
-    return checkJobsBySubscription(this.options.sources, this.options.jobs.storedJobs(), this.type);
   }
 
   async submitAdd(url: string, settings?: SubscriptionSettings): Promise<JobSubmission> {

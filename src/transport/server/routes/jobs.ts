@@ -17,7 +17,7 @@ export interface JobRouteOptions {
   sources: SourceRegistry;
   recognizers: readonly SourceTypeDeclaration[];
   network: NetworkGuard;
-  subscriptions?: SubscriptionRegistry;
+  subscriptions: SubscriptionRegistry;
 }
 
 export function registerJobRoutes(app: FastifyInstance, options: JobRouteOptions): void {
@@ -31,7 +31,7 @@ export function registerJobRoutes(app: FastifyInstance, options: JobRouteOptions
     if (!collection) throw new CollectorError('unsupported_url', '目前還不支援這個網站的網址。');
     const classified = collection.classify(input);
     if (classified.kind === 'item') return await jobs.submitItem(type, classified.ref.url, status);
-    const service = subscriptions?.of(type);
+    const service = subscriptions.of(type);
     if (!service) throw new CollectorError('invalid_subscription', collection.prompts.subscriptionInputHint);
     return await service.add(classified.url);
   });

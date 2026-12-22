@@ -87,7 +87,7 @@ async function world(options: { maxAttempts?: number; capture?: number } = {}) {
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
     recordEvent,
-    autoCollection: async () => autoCheck, resolveTarget: (url) => source.resolveChannel(url), documents: documentService, now,
+    autoCollection: async () => autoCheck, resolveTarget: (url) => source.resolveChannel(url), documents: documentService, deleteDocument: (id) => documentService.delete(id), now,
   });
   const subscribe = async (name: string): Promise<{ id: string; first: JobView }> => {
     const added = await jobs.whenSettled((await channels.add(`@${name}`)).job.id);

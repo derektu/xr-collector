@@ -137,7 +137,7 @@ export type SubscriptionCollectionEntry =
     created: number; failed: number;
     /** Why the check could not list its subscription; null when it listed it. */
     error: JobError | null;
-    groupId?: string;
+    groupId: string;
   }
   | {
     kind: 'check-group'; at: string; firstAt: string; groupId: string; trigger: CheckJobTrigger;

@@ -11,7 +11,6 @@ export interface SubscriptionJobHost {
   submitJob(request: EnqueueJobRequest): Promise<JobSubmission>;
   stopMatching(predicate: (job: CollectionJob) => boolean, reason: SkipReason, options?: { running?: boolean }): void;
   yieldKey(key: string): void;
-  storedJobs(): CollectionJob[];
   unfinishedJobs(): CollectionJob[];
   liveView<T extends JobView>(job: T): T;
   parentOf(id: string): CollectionJob | undefined;
@@ -20,7 +19,6 @@ export interface SubscriptionJobHost {
 
 export interface SubscriptionCoordinator {
   work(): SubscriptionWorkReport;
-  checkJobs(): ReadonlyMap<string, JobView[]>;
   submitAdd(url: string, settings?: SubscriptionSettings): Promise<JobSubmission>;
   submitCheck(subscription: SubscriptionTarget, trigger: CheckJobTrigger, retryOf?: string): Promise<JobSubmission>;
   dispatchChecks(selected: readonly SubscriptionRecord[], trigger: DispatchTrigger): Promise<JobSubmission[]>;
