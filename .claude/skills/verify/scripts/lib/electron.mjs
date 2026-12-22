@@ -109,18 +109,41 @@ function recordApp(record, current) {
 }
 
 /**
+ * Builds the isolated environment passed to Electron. The caller's XR_COLLECTOR_* variables are
+ * stripped first via cleanEnv(). XR_COLLECTOR_VALIDATION_CONTROL is set only when
+ * `validationControl` is true (default), letting startup checks verify the channel stays off
+ * without the flag.
+ */
+export function electronLaunchEnv({
+  baseEnv = cleanEnv(), profile, agentPort, documents, size = '1280x900', hidden = true, validationControl = true,
+}) {
+  return {
+    ...baseEnv,
+    XR_COLLECTOR_PROFILE: profile,
+    XR_COLLECTOR_AGENT_PORT: String(agentPort),
+    // Exports and backups keep the product's folder names, inside the run.
+    XR_COLLECTOR_EXPORT_DIR: path.join(documents, 'XR Collector 匯出'),
+    XR_COLLECTOR_BACKUP_DIR: path.join(documents, 'XR Collector 備份'),
+    XR_COLLECTOR_VALIDATION_WINDOW_SIZE: size,
+    ...(validationControl ? { XR_COLLECTOR_VALIDATION_CONTROL: '1' } : {}),
+    ...(hidden ? { XR_COLLECTOR_VALIDATION_HIDDEN: '1' } : {}),
+  };
+}
+
+/**
  * Prepares an isolated profile and launches the Desktop app hidden. Options: issue (required), label,
  * evidence (an explicit evidence folder, missing or empty; see claimEvidence), app (a packaged app;
  * the development Electron otherwise), checkout, vault ('selected' creates a Vault and selects it in
  * the profile, so moving and opening another Vault stay available, and needs the checkout's
- * dist/node; 'none' starts at Onboarding), size, hidden. Returns { app, window, ...record, relaunch(),
- * close() }; record.target names the program under test. relaunch() quits and starts again with the
- * same profile; close({ keep }) quits, copies the app's output into the evidence folder, releases the
- * slot and removes the scratch folder unless `keep`.
+ * dist/node; 'none' starts at Onboarding), size, hidden, validationControl (defaults to true so
+ * development flows can query tray/window state; set false for negative startup checks). Returns
+ * { app, window, ...record, relaunch(), close() }; record.target names the program under test.
+ * relaunch() quits and starts again with the same profile; close({ keep }) quits, copies the app's
+ * output into the evidence folder, releases the slot and removes the scratch folder unless `keep`.
  */
 export async function launchElectron({
   issue, label, evidence: explicitEvidence, app: appPath, checkout = checkoutRoot(), vault = 'selected', size = '1280x900', hidden = true,
-  prepareVault,
+  validationControl = true, prepareVault,
 } = {}) {
   if (!issue) throw new Error('launchElectron needs an issue (number or label) for the evidence folder');
   if (!['selected', 'none'].includes(vault)) throw new Error(`vault must be selected or none, not ${vault}`);
@@ -159,17 +182,7 @@ export async function launchElectron({
   await mkdir(documents, { recursive: true });
 
   // The shell's own XR_COLLECTOR_* settings (a fixed Vault, ports) would break isolation.
-  const env = {
-    ...cleanEnv(),
-    XR_COLLECTOR_PROFILE: profile,
-    XR_COLLECTOR_AGENT_PORT: String(ports.agent),
-    // Exports and backups keep the product's folder names, inside the run.
-    XR_COLLECTOR_EXPORT_DIR: path.join(documents, 'XR Collector 匯出'),
-    XR_COLLECTOR_BACKUP_DIR: path.join(documents, 'XR Collector 備份'),
-    XR_COLLECTOR_VALIDATION_WINDOW_SIZE: size,
-    XR_COLLECTOR_VALIDATION_CONTROL: '1',
-    ...(hidden ? { XR_COLLECTOR_VALIDATION_HIDDEN: '1' } : {}),
-  };
+  const env = electronLaunchEnv({ profile, agentPort: ports.agent, documents, size, hidden, validationControl });
   // run.json names this flow process as the holder, so stop leaves a live run alone, and the app's
   // PID, whose command line carries the run marker, so stop can end an app a crashed flow left behind.
   const record = {

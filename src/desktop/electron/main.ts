@@ -23,7 +23,7 @@ import { registerDesktopDialogs } from './window/desktop-dialogs.js';
 import { appIdOf, windowSize } from './desktop-environment.js';
 import { MainWindow } from './window/main-window.js';
 import { registerPageChannels } from './window/page-channels.js';
-import { exposeValidationControl } from './validation-control.js';
+import { exposeValidationControl, isValidationControlEnabled } from './validation-control.js';
 import { watchSleep } from './sleep-watch.js';
 import { electronWorkerSpawner } from './file-worker-spawner.js';
 
@@ -38,7 +38,7 @@ const appId = appIdOf(JSON.parse(readFileSync(path.join(app.getAppPath(), 'packa
 
 const validationHidden = process.env.XR_COLLECTOR_VALIDATION_HIDDEN === '1';
 if (validationHidden) app.dock?.hide();
-const validationControl = process.env.XR_COLLECTOR_VALIDATION_CONTROL === '1';
+const validationControl = isValidationControlEnabled(process.env, app.isPackaged);
 const validationNotifications: { id?: string; title: string; content: string }[] = [];
 
 // External: Windows shows an app's notifications only when its Start menu shortcut carries the same AppUserModelID.

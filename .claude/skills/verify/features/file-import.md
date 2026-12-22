@@ -17,7 +17,7 @@
 
 - 去重依據原始檔案位元組的 SHA-256 前 16 碼，測新建須改變檔案內容；與加入網址共用同頁上次正式／草稿選擇，重整回正式。
 - `POST /api/files` 只收 `application/octet-stream` 搭配 `fileName`（必填）與 `status` query，拒收 JSON 路徑。
-- Electron 打包後實際透過 `utilityProcess` 隔離執行擷取，打包驗證須於 Mac 與 Windows 實測 PDF 與 Office 檔案。
+- Electron 打包後實際透過 `utilityProcess` 隔離執行擷取，`startup.mjs` 的 `STARTUP-07` 在開發版與 Mac／Windows 打包版自動上傳 PDF、DOCX 與 CSV 驗證擷取入庫與搜尋。
 
 ## Regression flows
 

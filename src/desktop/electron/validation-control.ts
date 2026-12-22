@@ -15,6 +15,13 @@ declare global {
   var __xrCollectorValidation: unknown;
 }
 
+export function isValidationControlEnabled(
+  env: Readonly<Record<string, string | undefined>>,
+  packaged: boolean,
+): boolean {
+  return !packaged && env.XR_COLLECTOR_VALIDATION_CONTROL === '1';
+}
+
 export function exposeValidationControl(options: ValidationControlOptions): void {
   const { tray, window } = options;
   globalThis.__xrCollectorValidation = {

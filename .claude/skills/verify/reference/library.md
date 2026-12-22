@@ -31,7 +31,7 @@
 | `waitFor(check, label, { timeout })` | 輪詢等待狀態 |
 | `observeFor(ms)` | 具名的觀察窗：證明一段時間內某件事沒有發生（例如閒置的畫面不讀取） |
 | `channel()`、`articles()`、`defaultCatalog()`、`REAL` | 合成資料與真實 smoke 來源 |
-| `launchElectron({ issue, label, evidence, app, vault, hidden })`、`stubDialogs(app, { open, save })`、`recordOpenExternal(app)` | 原生 Desktop（見 [Desktop](desktop.md)） |
+| `launchElectron({ issue, label, evidence, app, vault, hidden, validationControl })`、`stubDialogs(app, { open, save })`、`recordOpenExternal(app)` | 原生 Desktop（見 [Desktop](desktop.md)） |
 | `trayMenu(app)`、`trayShown(app)`（`{ menu, reads, reading }`）、`clickTray(app, action)`、`windowState(app)`、`closeWindow(app)`、`notifications(app)`；handle 的 `api()`、`launchAgain()`、`exited()` | 選單列／系統匣與視窗（驗證通道，見 [features/tray.md](../features/tray.md)） |
 
 ## CLI 單步操作
