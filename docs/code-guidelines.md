@@ -134,7 +134,7 @@ lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](buildin
 | `src/shared/lib/collector-error.ts` | Browser-safe | `CollectorError` 與核心錯誤碼型別 `CoreErrorCode`／`CollectorErrorCode` |
 | `src/shared/lib/text.ts` | Browser-safe | `limitText`：依字元數截斷文字，保留開頭或結尾 |
 | `src/shared/lib/time.ts` | Browser-safe | `Timers`、`systemTimers`、`backgroundTimers`、`deadline`、`waitUntil` |
-| `src/shared/lib/json-file.ts` | Node-only | `readJsonFile`、`writeJsonFile`、`writeTextFile`、`replaceFile`（含 Windows `EPERM` 重試） |
+| `src/shared/lib/json-file.ts` | Node-only | `readJsonFile`、`writeJsonFile`、`writeTextFile`、`replaceFile`（含 Windows `EPERM` 重試）、`placeNewFile`（不覆蓋放置新檔） |
 | `src/shared/lib/sqlite-rows.ts` | Node-only | `requireSqlRow`、`sqlString`、`sqlNullableString`、`sqlNumber`、`sqlOneOf`：SQLite 列驗證 |
 | `src/shared/lib/worker-process-types.ts` | 型別專用 | 隔離子程序契約 `WorkerProcess`、`WorkerSpawner` |
 

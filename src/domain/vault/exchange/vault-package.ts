@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { createReadStream, createWriteStream, existsSync } from 'node:fs';
+import { close as closeFile, createReadStream, createWriteStream, existsSync, open as openFile } from 'node:fs';
 import { lstat, mkdir, open, readFile, rm } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import path from 'node:path';
@@ -168,6 +168,7 @@ export async function writePackage(
 }
 
 export interface PackageReader {
+  digest: string;
   manifest: PackageManifest;
   has(file: string): boolean;
   paths(): string[];
@@ -176,12 +177,46 @@ export interface PackageReader {
   close(): void;
 }
 
+function openFd(file: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    openFile(file, 'r', (error, fd) => {
+      if (error) reject(error);
+      else resolve(fd);
+    });
+  });
+}
+
+function closeFd(fd: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    closeFile(fd, (error) => {
+      if (error) reject(error);
+      else resolve();
+    });
+  });
+}
+
+async function fdSha256(fd: number): Promise<string> {
+  const hash = createHash('sha256');
+  await pipeline(createReadStream('', { fd, start: 0, autoClose: false }), async (source: AsyncIterable<Buffer>) => {
+    for await (const chunk of source) hash.update(chunk);
+  });
+  return hash.digest('hex');
+}
+
 export async function openPackage(file: string, sources: SourceRegistry): Promise<PackageReader> {
+  const fd = await openFd(file);
+  let digest: string;
   let zip: yauzl.ZipFile;
   try {
-    zip = await yauzl.openPromise(file, { lazyEntries: true, autoClose: false, strictFileNames: true, validateEntrySizes: true });
-  } catch {
-    invalid('這不是 XR Collector 的匯出檔（無法以 zip 讀取）。');
+    digest = await fdSha256(fd);
+    try {
+      zip = await yauzl.fromFdPromise(fd, { lazyEntries: true, autoClose: false, strictFileNames: true, validateEntrySizes: true });
+    } catch {
+      invalid('這不是 XR Collector 的匯出檔（無法以 zip 讀取）。');
+    }
+  } catch (error) {
+    await closeFd(fd).catch(() => undefined);
+    throw error;
   }
   try {
     const entries = new Map<string, yauzl.Entry>();
@@ -220,6 +255,7 @@ export async function openPackage(file: string, sources: SourceRegistry): Promis
       if (measure.size !== row.size || measure.hash.digest('hex') !== row.sha256) invalid(`匯出檔的內容與 manifest 不一致：${row.path}`);
     };
     return {
+      digest,
       manifest,
       has: (name) => rows.has(name),
       paths: () => [...rows.keys()],

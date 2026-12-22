@@ -34,6 +34,10 @@ export class JobKeys {
   }
 
   yieldStoppedCheck(checkKey: string): void {
+    const holder = this.holderOf.get(checkKey);
     this.holderOf.delete(checkKey);
+    if (holder !== undefined && this.keyOf.get(holder) === checkKey) {
+      this.keyOf.delete(holder);
+    }
   }
 }

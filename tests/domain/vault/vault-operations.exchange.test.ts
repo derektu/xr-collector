@@ -1,6 +1,6 @@
 // Broken, an import between two Vaults loses or brings back documents and subscriptions, drops local content instead of
 // moving it into the trash, previews counts it does not apply, or a failed import leaves the Vault half changed without a backup.
-import { existsSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { everyDocument, memoryCatalogVault } from '../../support/document-vault-stubs.js';
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -13,15 +13,17 @@ import { DocumentService } from '../../../src/domain/vault/documents/document-se
 import { PURGED_FILE } from '../../../src/domain/vault/documents/purged-documents.js';
 import { readVaultId, VAULT_MARKER } from '../../../src/domain/vault/vault-directory.js';
 import { importNewVault } from '../../../src/domain/vault/exchange/vault-import.js';
+import { backupFileName } from '../../../src/domain/vault/exchange/transfer-files.js';
 import { itemStates } from '../../../src/domain/vault/exchange/vault-merge.js';
 import { machineName, registeredFiles, registeredSource } from '../../../src/domain/vault/exchange/vault-package.js';
 import { VaultFileWriter } from '../../../src/domain/vault/vault-files.js';
+import type { VaultOperations } from '../../../src/domain/vault/vault-operations.js';
 import type { VaultWorkspace } from '../../../src/app/runtime/vault-workspace.js';
 import type { ImportMode, ImportPreview } from '../../../src/shared/vault/vault-types.js';
 import { transcriptDocument } from '../../support/youtube-documents.js';
 import { bundledLexicon } from '../../support/search.js';
 import { channel, cleanUp, exportFile, fileOf, importFile, machine, open, seed, settings, temp, video, type Machine, type OpenOverrides } from '../../support/exchange-fixtures.js';
-import { manifestOf, tampered, zipEntries } from '../../support/package-fixtures.js';
+import { manifestOf, packageOf, tampered, zipEntries } from '../../support/package-fixtures.js';
 import { eventually } from '../../support/wait.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';
 import { recordingLog } from '../../support/log.js';
@@ -457,6 +459,42 @@ describe('the export before an import (X77-A11)', () => {
     expect(await items(a.vault)).toEqual(before);
     expect(await workFolders(a.vault)).toEqual([]);
   });
+
+  it('picks an incremented backup filename without overwriting a colliding file created during backup', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2030-05-01T12:00:00.000Z'));
+    try {
+      const { a, b } = await pair();
+      await changeB(b.vault);
+      const file = await exportFrom(b, 'b-1');
+      const expectedName = backupFileName(new Date());
+      await mkdir(a.backups, { recursive: true });
+      const colliding = path.join(a.backups, expectedName);
+      let operations: VaultOperations | null = null;
+      let planted = false;
+      const backup = await using(a, async (workspace) => {
+        operations = workspace.operations;
+        const { status } = await importFile(workspace, file);
+        if (status.state !== 'completed' || status.operation !== 'import') throw new Error(`Expected completed import, got ${status.state}`);
+        return status.result.backupPath;
+      }, {
+        noteChange: () => {
+          if (planted || !operations) return;
+          const status = operations.status();
+          if (status.state === 'exporting' && status.operation === 'import' && status.message === '正在匯出…') {
+            planted = true;
+            writeFileSync(colliding, 'existing-backup');
+          }
+        },
+      });
+      expect(planted).toBe(true);
+      expect(await readFile(colliding, 'utf8')).toBe('existing-backup');
+      expect(path.basename(backup)).toBe(expectedName.replace(/\.zip$/u, ' (2).zip'));
+      expect((await readdir(a.backups)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('an import that fails while it applies (X77-A12)', () => {
@@ -482,6 +520,64 @@ describe('an import that fails while it applies (X77-A12)', () => {
       const afterFailure = workspace.operations.status();
       expect(afterFailure).toMatchObject({ state: 'error', operation: 'import', errorCode: 'invalid_request', partialImport: null });
       expect('result' in afterFailure).toBe(false);
+      expect(await workFolders(a.vault)).toEqual([]);
+    });
+    expect(await items(a.vault)).toEqual(before);
+  });
+
+  it('refuses an import as changed when the file is replaced with a semantically invalid package after preview, leaving the Vault unchanged and writing no backup', async () => {
+    const { a, file, before } = await prepared();
+    await using(a, async (workspace) => {
+      const preview = await workspace.operations.previewImport(file);
+      const invalidPackage = await packageOf([
+        {
+          path: `documents/youtube/${D5}.md`,
+          data: '---\ncollector:\n  collected_at: 2030-01-01T00:00:00.000Z\n---\n\nmissing required metadata\n',
+        },
+      ]);
+      await writeFile(file, invalidPackage);
+      workspace.operations.applyImport(preview.id, 'merge');
+      await workspace.operations.finished();
+      expect(workspace.operations.status()).toMatchObject({
+        state: 'error', operation: 'import', errorCode: 'invalid_request', partialImport: null,
+      });
+      expect(existsSync(a.backups)).toBe(false);
+      expect(await workFolders(a.vault)).toEqual([]);
+    });
+    expect(await items(a.vault)).toEqual(before);
+  });
+
+  it('refuses an import as changed when the file is replaced with another valid package or removed after preview, leaving the Vault unchanged and writing no backup', async () => {
+    const { a, b, file, before } = await prepared();
+    await add(b.vault, X);
+    const replacement = await exportFrom(b, 'b-2');
+    await using(a, async (workspace) => {
+      const preview = await workspace.operations.previewImport(file);
+      await writeFile(file, await readFile(replacement));
+      workspace.operations.applyImport(preview.id, 'merge');
+      await workspace.operations.finished();
+      expect(workspace.operations.status()).toMatchObject({
+        state: 'error',
+        operation: 'import',
+        errorCode: 'invalid_request',
+        message: '匯出檔在比對後已變更，請重新選擇匯入檔。',
+        partialImport: null,
+      });
+      expect(existsSync(a.backups)).toBe(false);
+      expect(await workFolders(a.vault)).toEqual([]);
+
+      const previewBeforeRemove = await workspace.operations.previewImport(file);
+      await rm(file);
+      workspace.operations.applyImport(previewBeforeRemove.id, 'merge');
+      await workspace.operations.finished();
+      expect(workspace.operations.status()).toMatchObject({
+        state: 'error',
+        operation: 'import',
+        errorCode: 'invalid_request',
+        message: '匯出檔在比對後已變更，請重新選擇匯入檔。',
+        partialImport: null,
+      });
+      expect(existsSync(a.backups)).toBe(false);
       expect(await workFolders(a.vault)).toEqual([]);
     });
     expect(await items(a.vault)).toEqual(before);
@@ -612,6 +708,30 @@ describe('an export', () => {
       }
       expect(existsSync(path.join(a.root, 'no-such-folder'))).toBe(false);
     });
+  });
+
+  it('fails with file_exists, preserves the existing file, and removes the temp file when a file appears at the target path during export without overwrite', async () => {
+    const { a } = await pair();
+    await mkdir(a.exports, { recursive: true });
+    const target = path.join(a.exports, 'raced-export.zip');
+    let operations: VaultOperations | null = null;
+    let planted = false;
+    await using(a, async (workspace) => {
+      operations = workspace.operations;
+      await expect(workspace.operations.exportTo(target, false)).rejects.toMatchObject({ code: 'file_exists' });
+    }, {
+      noteChange: () => {
+        if (planted || !operations) return;
+        const status = operations.status();
+        if (status.state === 'exporting' && status.operation === 'export') {
+          planted = true;
+          writeFileSync(target, 'pre-existing-content');
+        }
+      },
+    });
+    expect(planted).toBe(true);
+    expect(await readFile(target, 'utf8')).toBe('pre-existing-content');
+    expect((await readdir(a.exports)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
   });
 });
 

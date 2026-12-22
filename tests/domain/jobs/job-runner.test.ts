@@ -767,4 +767,56 @@ describe('JobRunner', () => {
     expect(settled.result).toStrictEqual({ kind: 'skipped', outcome: 'skipped', skipReason: 'deleted' });
     await runner.close();
   });
+
+  it('does not deduplicate a new check into a stopped check that yielded its key and is waiting in onBeforeSettle', async () => {
+    const holds = new HeldCaptures();
+    const { runner } = makeRunner({
+      executors: new Map<string, JobExecutor>([
+        ['fake.check', {
+          lane: 'discovery',
+          dedupeKey: (job) => `check:${job.source.id ?? job.source.url}`,
+          classifyFailure: () => 'skip',
+          async execute(job, context) {
+            await holds.hold(job.id);
+            const reason = context.stopReason();
+            if (reason) return { kind: 'skipped', reason };
+            return { kind: 'completed', result: { kind: 'check', outcome: 'empty' } };
+          },
+        }],
+      ]),
+      limits: { discovery: 2 },
+    });
+
+    let enteredListener!: () => void;
+    let releaseListener!: () => void;
+    const listenerEntered = new Promise<void>((resolve) => { enteredListener = resolve; });
+    const first = await runner.submit({
+      kind: 'fake.check', type: 'fake',
+      source: { id: 'sub-1', url: 'https://example.test/sub-1', title: 'Sub 1' }, parentId: null,
+    });
+    runner.onBeforeSettle(async (settlement) => {
+      if (settlement.job.id !== first.job.id) return;
+      enteredListener();
+      await new Promise<void>((resolve) => { releaseListener = resolve; });
+    });
+
+    await holds.started(first.job.id);
+    runner.stop(first.job.id, 'subscription_paused');
+    runner.yieldKey('check:sub-1');
+    holds.release(first.job.id);
+    await listenerEntered;
+
+    const second = await runner.submit({
+      kind: 'fake.check', type: 'fake',
+      source: { id: 'sub-1', url: 'https://example.test/sub-1', title: 'Sub 1' }, parentId: null,
+    });
+    expect(second.deduplicated).toBe(false);
+    expect(second.job.id).not.toBe(first.job.id);
+
+    await holds.started(second.job.id);
+    holds.release(second.job.id);
+    releaseListener();
+    await Promise.all([runner.whenSettled(first.job.id), runner.whenSettled(second.job.id)]);
+    await runner.close();
+  });
 });

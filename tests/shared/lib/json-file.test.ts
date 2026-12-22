@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { readJsonFile, writeJsonFile } from '../../../src/shared/lib/json-file.js';
+import { placeNewFile, readJsonFile, writeJsonFile } from '../../../src/shared/lib/json-file.js';
 import { windowsPowerShellEnvironment } from '../../../scripts/lib/windows-powershell.mjs';
 
 const holders: ChildProcess[] = [];
@@ -55,5 +55,32 @@ describe.skipIf(process.platform !== 'win32')('writeJsonFile while another proce
     await holder.release();
     await writeJsonFile(file, { value: 'new' });
     expect(await readJsonFile(file)).toEqual({ value: 'new' });
+  });
+});
+
+describe('placeNewFile', () => {
+  it('places a temporary file at a new target path and leaves the temporary file for caller cleanup', async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), 'xr-place-file-'));
+    directories.push(directory);
+    const temporary = path.join(directory, 'export.zip.tmp');
+    const target = path.join(directory, 'export.zip');
+    await writeFile(temporary, 'new-package-bytes');
+
+    await placeNewFile(temporary, target);
+
+    expect(await readFile(target, 'utf8')).toBe('new-package-bytes');
+    expect(await readFile(temporary, 'utf8')).toBe('new-package-bytes');
+  });
+
+  it('throws EEXIST and keeps existing target contents intact when the target already exists', async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), 'xr-place-file-'));
+    directories.push(directory);
+    const temporary = path.join(directory, 'export.zip.tmp');
+    const target = path.join(directory, 'export.zip');
+    await writeFile(temporary, 'replacement-bytes');
+    await writeFile(target, 'original-bytes');
+
+    await expect(placeNewFile(temporary, target)).rejects.toMatchObject({ code: 'EEXIST' });
+    expect(await readFile(target, 'utf8')).toBe('original-bytes');
   });
 });
