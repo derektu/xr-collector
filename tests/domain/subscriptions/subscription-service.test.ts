@@ -11,7 +11,7 @@ import type { SubscriptionRecord } from '../../../src/shared/subscriptions/subsc
 import type { JobManager } from '../../../src/domain/jobs/job-manager.js';
 import { createJobManager } from '../../support/job-manager.js';
 import { vaultEventRecorder } from '../../../src/domain/activity/vault-events.js';
-import { memoryJobRecords } from '../../../src/app/runtime/job-records.js';
+import { memoryJobRecords } from '../../support/job-records.js';
 import type { YouTubeSource } from '../../../src/domain/sources/youtube/adapter.js';
 import { youtubePlugin } from '../../../src/domain/sources/youtube/server.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';

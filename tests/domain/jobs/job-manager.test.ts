@@ -13,7 +13,8 @@ import { ActivityLog } from '../../../src/domain/activity/index.js';
 import type { JobLimits } from '../../../src/domain/jobs/job-manager.js';
 import { createdSubscription, createJobManager } from '../../support/job-manager.js';
 import { JobStore } from '../../../src/domain/jobs/job-store.js';
-import { memoryJobRecords, openJobRecords, type JobRecords } from '../../../src/app/runtime/job-records.js';
+import { openJobRecords, type JobRecords } from '../../../src/app/runtime/job-records.js';
+import { memoryJobRecords } from '../../support/job-records.js';
 import type { DiscoveredYouTubeVideo, ResolvedYouTubeChannel, YouTubeSource, CapturedTranscript } from '../../../src/domain/sources/youtube/adapter.js';
 import { readEventFiles } from '../../support/event-files.js';
 import type {

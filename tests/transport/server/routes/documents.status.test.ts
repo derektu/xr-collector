@@ -9,7 +9,7 @@ import type { NewJobEvent } from '../../../../src/shared/activity/activity-types
 import type { Change } from '../../../../src/shared/api/changes.js';
 import { DocumentService } from '../../../../src/domain/vault/documents/document-service.js';
 import type { SearchResponse, TranscriptSearch } from '../../../../src/shared/api/search-types.js';
-import { transcriptDocument } from '../../../../src/domain/sources/youtube/server.js';
+import { transcriptDocument } from '../../../support/youtube-documents.js';
 import { ManagedTranscriptSearch } from '../../../../src/domain/search/managed-transcript-search.js';
 import type { SqliteSearchBackend } from '../../../../src/domain/search/sqlite-search-backend.js';
 import { createTestHttpApp } from '../../../support/api-routes.js';

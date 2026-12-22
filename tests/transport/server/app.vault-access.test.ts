@@ -4,7 +4,7 @@ import type { FastifyInstance } from 'fastify';
 import { VaultOperationLock } from '../../../src/domain/vault/operation-lock.js';
 import type { VaultOperations } from '../../../src/domain/vault/vault-operations.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';
-import { anyService, apiRoutes, appWithEveryRoute, createTestHttpApp, type ApiRoute } from '../../support/api-routes.js';
+import { apiRoutes, appWithEveryRoute, createTestHttpApp, permissiveService, type ApiRoute } from '../../support/api-routes.js';
 
 const apps: FastifyInstance[] = [];
 afterEach(async () => { await Promise.all(apps.splice(0).map((app) => app.close())); });
@@ -99,7 +99,7 @@ describe('Vault access declared by routes', () => {
     let notReady: string | null = '尚未設定知識庫。';
     const app = await appWithEveryRoute({
       vault: {
-        transfer: anyService({
+        transfer: permissiveService({
           enterWrite: () => lock.enterWrite(),
           status: () => ({ ...lock.status(), vaultPath: '/vault', relocationUnavailable: null }),
         }),

@@ -16,7 +16,7 @@ import {
   ensureMarker, manifestOf, packageBytes, packageFiles, packageOf, sha, tampered, unpackBytes, zipOf,
 } from '../../../support/package-fixtures.js';
 import type { CapturedTranscript } from '../../../../src/domain/sources/youtube/adapter.js';
-import { transcriptDocument } from '../../../../src/domain/sources/youtube/server.js';
+import { transcriptDocument } from '../../../support/youtube-documents.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
 import { recordingLog } from '../../../support/log.js';

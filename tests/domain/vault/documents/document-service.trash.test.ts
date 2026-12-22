@@ -23,7 +23,7 @@ import type {
 } from '../../../../src/domain/sources/youtube/url.js';
 import { youtubePlugin } from '../../../../src/domain/sources/youtube/server.js';
 import type { SubscriptionTarget } from '../../../../src/shared/sources/source-contract.js';
-import { transcriptDocument } from '../../../../src/domain/sources/youtube/server.js';
+import { transcriptDocument } from '../../../support/youtube-documents.js';
 import { SubscriptionRecorder } from '../../../support/subscription-recorder.js';
 import { HeldCaptures } from '../../../support/held-captures.js';
 import { youtubeKey } from '../../../support/youtube-documents.js';

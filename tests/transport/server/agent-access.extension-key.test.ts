@@ -8,7 +8,7 @@ import { openAgentConnection } from '../../../src/app/runtime/agent-connection.j
 import { openExtensionConnection } from '../../../src/app/runtime/extension-connection.js';
 import { startAgentListener } from '../../../src/transport/server/agent-access.js';
 import { API_ROUTES, routePath } from '../../../src/shared/api/api-routes.js';
-import { anyService, testAgentServerOptions } from '../../support/api-routes.js';
+import { permissiveService, testAgentServerOptions } from '../../support/api-routes.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';
 import { recordingLog } from '../../support/log.js';
 
@@ -24,8 +24,14 @@ async function listener() {
     folder: path.join(root, 'extension'), agent: agent.access });
   await startAgentListener(agent, extension, testAgentServerOptions({
     sources: PRODUCT_SOURCES,
-    vault: { documents: anyService(), jobs: anyService(), search: anyService(), schedule: anyService(), activity: anyService() },
-    device: { log: anyService(), vaultSetup: anyService(), notifications: anyService() },
+    vault: {
+      documents: permissiveService({ trash: permissiveService() }),
+      jobs: permissiveService(),
+      search: permissiveService(),
+      schedule: permissiveService(),
+      activity: permissiveService(),
+    },
+    device: { log: permissiveService(), vaultSetup: permissiveService(), notifications: permissiveService() },
   }));
   const { url } = agent.access.connection();
   const send = (route: { method: string; path: string }, token: string) => fetch(`${url}${routePath(route, { id: 'x', type: 'x', groupId: 'x' } as never)}`, {

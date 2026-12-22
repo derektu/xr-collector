@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { isTransferRunning } from '../../../../src/shared/vault/transfer-status.js';
 import {
-  changes, exportTime, fileManager, fileName, fileProgress, hasChanges, importApplyOutcome, relocationOutcome, sizeLabel, switchesVault,
+  changes, exportTime, fileManager, fileName, fileProgress, hasChanges, importApplyOutcome, relocationOutcome, switchesVault,
 } from '../../../../src/transport/web/vault/transfer-presentation.js';
 
 const counts = (documents: Partial<Record<'added' | 'updated' | 'removed', number>>, subscriptions: Partial<Record<'added' | 'updated' | 'removed', number>> = {}) => ({
@@ -10,13 +10,6 @@ const counts = (documents: Partial<Record<'added' | 'updated' | 'removed', numbe
 });
 
 describe('export and import presentation', () => {
-  it('names sizes', () => {
-    expect(sizeLabel(512)).toBe('512 B');
-    expect(sizeLabel(2048)).toBe('2.0 KB');
-    expect(sizeLabel(5.5 * 1024 * 1024)).toBe('5.5 MB');
-    expect(sizeLabel(3 * 1024 ** 3)).toBe('3.0 GB');
-  });
-
   it('reports progress while a transfer runs, counting files only while an import writes them', () => {
     expect(isTransferRunning({ state: 'waiting', operation: 'import', message: '', completedFiles: 0, totalFiles: 0 })).toBe(true);
     expect(isTransferRunning({ state: 'completed', operation: 'preview', message: '' })).toBe(false);

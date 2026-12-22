@@ -6,7 +6,7 @@ import { DocumentService } from '../../../src/domain/vault/documents/document-se
 import type { DocumentVault } from '../../../src/shared/documents/document-vault.js';
 import { EMPTY_LISTING, withoutDocumentChanges } from '../../support/document-vault-stubs.js';
 import { createJobManager } from '../../support/job-manager.js';
-import { memoryJobRecords } from '../../../src/app/runtime/job-records.js';
+import { memoryJobRecords } from '../../support/job-records.js';
 import { youtubePlugin } from '../../../src/domain/sources/youtube/server.js';
 import { SubscriptionRecorder } from '../../support/subscription-recorder.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';

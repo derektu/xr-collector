@@ -16,7 +16,7 @@ import type { DocumentStatus } from '../../../src/shared/documents/document-type
 import type { JobManager } from '../../../src/domain/jobs/job-manager.js';
 import { createJobManager } from '../../support/job-manager.js';
 import { JobStore } from '../../../src/domain/jobs/job-store.js';
-import { memoryJobRecords } from '../../../src/app/runtime/job-records.js';
+import { memoryJobRecords } from '../../support/job-records.js';
 import { createTestHttpApp, startTestServer } from '../../support/api-routes.js';
 import type { CapturedTranscript } from '../../../src/domain/sources/youtube/adapter.js';
 import { youtubePlugin } from '../../../src/domain/sources/youtube/server.js';

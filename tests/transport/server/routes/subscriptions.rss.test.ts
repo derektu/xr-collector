@@ -5,7 +5,7 @@ import { fetchPage, webPlugin } from '../../../../src/domain/sources/web/server.
 import type { SourcePlugin } from '../../../../src/shared/sources/source-contract.js';
 import { activityOf, createTestHttpApp } from '../../../support/api-routes.js';
 import { recordingLog } from '../../../support/log.js';
-import { memoryJobRecords } from '../../../../src/app/runtime/job-records.js';
+import { memoryJobRecords } from '../../../support/job-records.js';
 import { itemPreviewer } from '../../../../src/domain/sources/item-preview.js';
 import { page, rss2, SyntheticFeeds } from '../../../support/synthetic-feeds.js';
 import { youtubePlugins } from '../../../support/youtube-sources.js';

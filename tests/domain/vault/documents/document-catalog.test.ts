@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
-import { transcriptDocument } from '../../../../src/domain/sources/youtube/server.js';
+import { transcriptDocument } from '../../../support/youtube-documents.js';
 import { ManagedTranscriptSearch, type SearchBackend } from '../../../../src/domain/search/managed-transcript-search.js';
 import { catalogFile } from '../../../../src/domain/vault/documents/catalog-file.js';
 import { DocumentService } from '../../../../src/domain/vault/documents/document-service.js';

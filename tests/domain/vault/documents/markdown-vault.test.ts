@@ -6,7 +6,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { MarkdownVault, parseDocument } from '../../../../src/domain/vault/documents/markdown-vault.js';
 import type { CapturedTranscript } from '../../../../src/domain/sources/youtube/adapter.js';
-import { transcriptDocument } from '../../../../src/domain/sources/youtube/server.js';
+import { transcriptDocument } from '../../../support/youtube-documents.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
 import type { SourceDefinition } from '../../../../src/shared/sources/source-contract.js';
 import { PRODUCT_SOURCES, productSourcesWith } from '../../../support/product-sources.js';

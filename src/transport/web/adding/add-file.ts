@@ -17,8 +17,6 @@ export type FileEntry = FileEntryBase & (
   | { status: 'failed'; errorLabel: string; errorReason: string }
 );
 
-export type FileEntryStatus = FileEntry['status'];
-
 export const UPLOAD_CONCURRENCY = 2;
 
 export function fileImportConfig(declarations: SourceDeclarations): {

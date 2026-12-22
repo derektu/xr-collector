@@ -5,7 +5,8 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Change } from '../../../src/shared/api/changes.js';
 import type { CollectionJob } from '../../../src/shared/jobs/job-types.js';
-import { memoryJobRecords, openJobRecords } from '../../../src/app/runtime/job-records.js';
+import { openJobRecords } from '../../../src/app/runtime/job-records.js';
+import { memoryJobRecords } from '../../support/job-records.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';
 import { recordingLog } from '../../support/log.js';
 

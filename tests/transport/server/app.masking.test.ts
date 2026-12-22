@@ -5,7 +5,7 @@ import { ChangeFeed } from '../../../src/app/runtime/change-feed.js';
 import { formatCursor } from '../../../src/shared/api/changes.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import { protectSecret } from '../../../src/shared/lib/redact.js';
-import { anyService, appWithEveryRoute, createTestHttpApp } from '../../support/api-routes.js';
+import { appWithEveryRoute, createTestHttpApp, serviceStub } from '../../support/api-routes.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';
 import { recordingLog } from '../../support/log.js';
 
@@ -20,12 +20,19 @@ afterEach(async () => {
 async function start(changes = new ChangeFeed({ log: recordingLog() })): Promise<FastifyInstance> {
   const app = await appWithEveryRoute({
     vault: {
-      transfer: anyService({ enter: () => () => undefined }),
+      transfer: serviceStub({ enterWrite: () => () => undefined }),
     },
     device: {
       changes,
-      agentConnection: anyService({
-        status: () => ({ state: 'available', message: `金鑰 ${SECRET}` }),
+      agentConnection: serviceStub({
+        status: () => ({
+          state: 'available',
+          activeUrl: 'http://127.0.0.1:1',
+          activePort: 1,
+          configured: { mode: 'auto' },
+          restartRequired: false,
+          message: `金鑰 ${SECRET}`,
+        }),
         connection: () => ({ url: 'http://127.0.0.1:1', token: SECRET }),
         resetKey: async () => ({ url: 'http://127.0.0.1:1', token: SECRET }),
         download: async () => Buffer.from(`zip ${SECRET}`),
@@ -86,14 +93,23 @@ describe('HTTP answers', () => {
     expect(connection.headers['content-type']).toBe('application/json; charset=utf-8');
     expect(connection.json().connection.token).toBe(SECRET);
     expect((await app.inject({ method: 'POST', url: '/api/device/agent/key/reset' })).json().connection.token).toBe(SECRET);
-    expect((await app.inject({ method: 'GET', url: '/api/device/agent' })).json()).toEqual({ agent: { state: 'available', message: '金鑰 [已遮蔽]' } });
+    expect((await app.inject({ method: 'GET', url: '/api/device/agent' })).json()).toEqual({
+      agent: {
+        state: 'available',
+        activeUrl: 'http://127.0.0.1:1',
+        activePort: 1,
+        configured: { mode: 'auto' },
+        restartRequired: false,
+        message: '金鑰 [已遮蔽]',
+      },
+    });
     expect((await app.inject({ method: 'GET', url: '/api/device/agent/skill' })).body).toBe(`zip ${SECRET}`);
   });
 
   it('mask known secrets in an error answer of the connection data', async () => {
     const app = await appWithEveryRoute({
       device: {
-        agentConnection: anyService({ connection: () => { throw new CollectorError('agent_connection_unavailable', `無法使用 ${SECRET}`); } }),
+        agentConnection: serviceStub({ connection: () => { throw new CollectorError('agent_connection_unavailable', `無法使用 ${SECRET}`); } }),
       },
     });
     apps.push(app);

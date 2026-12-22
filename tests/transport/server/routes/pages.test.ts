@@ -6,7 +6,7 @@ import { providedHtmlCapturer } from '../../../../src/domain/sources/provided-ht
 import { fetchFeed, rssPlugin } from '../../../../src/domain/sources/rss/server.js';
 import { webDefinition, webPlugin } from '../../../../src/domain/sources/web/server.js';
 import type { SourcePlugin } from '../../../../src/shared/sources/source-contract.js';
-import { anyService, createTestHttpApp } from '../../../support/api-routes.js';
+import { createTestHttpApp, serviceStub } from '../../../support/api-routes.js';
 import { cleanUp, machine, open, seed, temp, type Machine } from '../../../support/exchange-fixtures.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
 import { navigationPage, paragraphsAbout, webArticle } from '../../../support/synthetic-feeds.js';
@@ -43,7 +43,7 @@ async function world(at: Machine, options: {
         check: async () => (online() ? 'online' : 'offline'),
         confirm: async () => (online() ? 'online' : 'offline'),
       },
-      extensionConnection: anyService(),
+      extensionConnection: serviceStub(),
       ...(options.notReady ? { notReady: options.notReady } : {}),
     },
     listener: {

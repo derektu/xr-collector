@@ -1,7 +1,14 @@
 import type { NewDocument } from '../../src/shared/documents/document-vault.js';
 import type { CapturedTranscript } from '../../src/domain/sources/youtube/adapter.js';
-import { youtubeDetails } from '../../src/domain/sources/youtube/shared.js';
+import { transcriptItem, youtubeDefinition } from '../../src/domain/sources/youtube/server.js';
+import { youtubeDetails, type YouTubeDocumentMetadata } from '../../src/domain/sources/youtube/shared.js';
 import type { DocumentKey } from '../../src/shared/documents/document-types.js';
+import type { CapturedDocument } from '../../src/shared/sources/source-contract.js';
+
+/** Wraps a captured YouTube transcript as a `CapturedDocument` for Vault test fixtures. */
+export function transcriptDocument(transcript: CapturedTranscript): CapturedDocument<YouTubeDocumentMetadata> {
+  return { sourceType: youtubeDefinition.id, ...transcriptItem(transcript) };
+}
 
 /** The YouTube transcript a captured document carries, for in-memory Vaults that store transcripts. */
 export function transcriptOf(document: NewDocument): CapturedTranscript {

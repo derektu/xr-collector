@@ -290,12 +290,6 @@ export class CollectorRuntime<L extends RuntimeListeners = RuntimeListeners> {
     };
   }
 
-  checkNew(location: unknown, name: unknown): Promise<NewVaultCheck> { return this.state.checkNew(location, name); }
-
-  vaultStatus(): VaultSetupStatus { return this.state.vaultStatus(); }
-
-  setup(request: VaultSetupRequest): Promise<VaultSetupResult> { return this.state.setup(request); }
-
   status(): CollectorRuntimeStatus { return this.state.status(); }
 
   close(): Promise<void> {

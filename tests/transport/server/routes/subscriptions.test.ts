@@ -11,7 +11,7 @@ import type { JobManager } from '../../../../src/domain/jobs/job-manager.js';
 import { createJobManager } from '../../../support/job-manager.js';
 import { vaultEventRecorder } from '../../../../src/domain/activity/vault-events.js';
 import { itemPreviewer } from '../../../../src/domain/sources/item-preview.js';
-import { memoryJobRecords } from '../../../../src/app/runtime/job-records.js';
+import { memoryJobRecords } from '../../../support/job-records.js';
 import { PacingGate } from '../../../../src/domain/pacing/pacing-gate.js';
 import { YOUTUBE_PACING, youtubePlugin } from '../../../../src/domain/sources/youtube/server.js';
 import { DEFAULT_POLICY } from '../../../../src/domain/sources/youtube/settings.js';
