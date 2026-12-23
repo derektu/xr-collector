@@ -152,8 +152,13 @@ type Call = <T>(command: CmdKey<T>, payload?: T) => boolean;
 function toggleList(ctx: Ctx, state: EditorState, wanted: ListFormat, call: Call): void {
   const at = listAt(state);
   if (wanted === 'task') {
-    if (!at) call(wrapInBulletListCommand.key);
-    markTask(ctx, at?.task ? null : false);
+    if (at?.task) {
+      markTask(ctx, null);
+      return;
+    }
+    if (at?.container === 'ordered') call(liftListItemCommand.key);
+    if (!at || at.container === 'ordered') call(wrapInBulletListCommand.key);
+    markTask(ctx, false);
     return;
   }
   if (at?.task) markTask(ctx, null);

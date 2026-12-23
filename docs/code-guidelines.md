@@ -102,7 +102,7 @@ lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](buildin
 
 | 規則 | 強制 |
 |---|---|
-| `strict`、`noUncheckedIndexedAccess` 與 `exactOptionalPropertyTypes` 在 Node／測試（`tsconfig.node.json`、`tsconfig.tests.json`）與 Web／Extension（`tsconfig.web.json`）皆開啟 | tsconfig |
+| `strict`、`noUncheckedIndexedAccess` 與 `exactOptionalPropertyTypes` 在 Node／測試（`tsconfig.node.json`、`tsconfig.tests.json`、`tsconfig.tests.web.json`）與 Web／Extension（`tsconfig.web.json`）皆開啟 | tsconfig |
 | 不用 `any`；用 `unknown` 加型別判斷，或寫出實際型別。範圍是所有 lint 的檔案 | lint（`no-restricted-syntax`） |
 | 不用 `@ts-ignore`、`@ts-expect-error`、`@ts-nocheck`。範圍是 `src/` 與 `tests/` | lint（`xr-collector/comment-policy`） |
 | 禁用鏈式雙重轉型（如 `x as unknown as T`、`(x as unknown) as T`）、不安全型別斷言（含對 `JSON.parse`、`yaml.parse`、`response.json()`、`workerData` 或 `unknown` 直接 `as T`）與不改變型別的多餘斷言；外部或 `unknown` 資料以 type guard 或 parser 函式驗證，或調整型別讓兩端自然相容。範例：`isRecord`（`src/shared/lib/records.ts`）、`subscriptionsFromJson`（`src/domain/subscriptions/storage/subscription-files.ts`）。範圍是 `src/**` | lint（`xr-collector/no-double-assertion`、`@typescript-eslint/no-unsafe-type-assertion`、`@typescript-eslint/no-unnecessary-type-assertion`；既有基準線見 `eslint-suppressions.json`） |

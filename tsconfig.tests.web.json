@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.tests.json",
+  "compilerOptions": {
+    "module": "ESNext",
+    "moduleResolution": "Bundler"
+  },
+  "include": ["src/transport/web/electron.d.ts", "tests/transport/web/documents/markdown-editor.property.test.ts"],
+  "exclude": []
+}

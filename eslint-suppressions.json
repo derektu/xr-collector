@@ -44,11 +44,6 @@
       "count": 1
     }
   },
-  "src/domain/vault/documents/markdown-blocks.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 19
-    }
-  },
   "src/shared/sources/collection-settings.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 1
