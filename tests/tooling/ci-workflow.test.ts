@@ -1,12 +1,12 @@
 // Guards the developer and the user's data: CI could upload a Vault or a profile, ship other nightly targets
-// than `package:*` delivers, or run text a pull request sets.
+// than `package:*` delivers, run text a pull request sets, or let a pull request behind main merge.
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 
 type Step = { name?: string; run?: string; uses?: string; with?: Record<string, unknown> };
-type Job = { steps?: Step[]; strategy?: { matrix?: { include?: Array<{ target?: string }> } } };
+type Job = { name?: string; needs?: string | string[]; if?: string; steps?: Step[]; strategy?: { matrix?: { include?: Array<{ target?: string }> } } };
 
 const root = path.resolve(import.meta.dirname, '../..');
 const workflowDir = path.join(root, '.github/workflows');
@@ -15,6 +15,7 @@ const workflows = readdirSync(workflowDir).filter((name) => /\.ya?ml$/u.test(nam
   jobs: Object.entries((parse(readFileSync(path.join(workflowDir, name), 'utf8')) as { jobs: Record<string, Job> }).jobs),
 }));
 const steps = workflows.flatMap(({ name, jobs }) => jobs.flatMap(([job, { steps: list = [] }]) => list.map((step) => ({ at: `${name} ${job} ${step.name ?? step.uses ?? step.run}`, step }))));
+const ci = parse(readFileSync(path.join(workflowDir, 'ci.yml'), 'utf8')) as { on: { pull_request: Record<string, unknown> }; jobs: Record<string, Job> };
 const scripts = (JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as { scripts: Record<string, string> }).scripts;
 
 describe('CI workflows', () => {
@@ -38,5 +39,23 @@ describe('CI workflows', () => {
   it('passes pull request and dispatch text to run scripts only through the environment', () => {
     const untrusted = /\$\{\{[^}]*\b(github\.event\.|github\.head_ref|inputs\.)/u;
     for (const { at, step } of steps) if (step.run) expect(step.run, at).not.toMatch(untrusted);
+  });
+
+  it('reports Classify changes, the check main requires, on every pull request to main', () => {
+    expect(ci.on.pull_request).toEqual({ branches: ['main'] });
+    const required = Object.values(ci.jobs).find((job) => job.name === 'Classify changes');
+    expect(required).toBeDefined();
+    expect(required?.if).toBeUndefined();
+    expect(required?.needs).toBeUndefined();
+  });
+
+  it('runs Verify (Mac) unless the classification job reports Markdown only, also when that job fails, and always on dispatch', () => {
+    const [classifier] = Object.entries(ci.jobs).find(([, job]) => job.steps?.some((step) => step.run?.includes('scripts/ci/code-change.mjs'))) ?? [];
+    const verify = Object.values(ci.jobs).find((job) => job.name === 'Verify (Mac)');
+    expect(classifier).toBeDefined();
+    expect([verify?.needs].flat()).toContain(classifier);
+    expect(verify?.if).toContain('!cancelled()');
+    expect(verify?.if).toContain("github.event_name == 'workflow_dispatch'");
+    expect(verify?.if).toContain(`needs.${classifier}.outputs.code != 'false'`);
   });
 });

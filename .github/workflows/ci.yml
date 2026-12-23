@@ -1,13 +1,12 @@
 name: CI
 
 # The pull request gate: unit and integration tests, typecheck and build on a Mac, plus the verify
-# skill's own tests when the change touches its scripts. Windows, the E2E flows, the startup check
-# A change to Markdown alone does not run the gate; the Agent skill and verify feature map are
-# Markdown that tests read, so they run the gate like code.
+# skill's own tests when the change touches its scripts. Every pull request to main runs the
+# workflow; scripts/ci/code-change.mjs decides whether the change needs the Mac job, which a change
+# to Markdown that no test reads skips. Windows, the E2E flows and the startup check run in nightly.yml.
 on:
   pull_request:
     branches: [main]
-    paths: ['**', '!**/*.md', 'skills/xr-collector-agent/SKILL.md', '.claude/skills/verify/features/*.md']
   workflow_dispatch:
 
 permissions:
@@ -18,14 +17,37 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Classify changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.classify.outputs.code }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+      - name: Classify the changed files
+        id: classify
+        run: node scripts/ci/code-change.mjs HEAD^1 HEAD >> "$GITHUB_OUTPUT"
+
   verify:
     name: Verify (Mac)
+    needs: changes
+    # External: a job skipped by its `if` reports success and does not block a pull request, even as a
+    # required check; an `if` without a status check function gets a default `success()`, so a failed
+    # needed job would skip this one.
+    # https://docs.github.com/en/actions/writing-workflows/choosing-when-your-workflow-runs/using-conditions-to-control-job-execution
+    # https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#status-check-functions
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.code != 'false') }}
     runs-on: macos-15
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          # The parent commit: the base branch of a pull request's merge commit, or main's previous commit.
           fetch-depth: 2
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
