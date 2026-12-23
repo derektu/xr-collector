@@ -43,18 +43,32 @@ export function editFrontmatter(frontmatter: string, edit: DocumentEdit): string
   }
   const updatedPair = pairOf(collector, 'updated_at');
   const collectedPair = pairOf(collector, 'collected_at');
-  if (edit.updatedAt !== undefined) {
-    edits.push(updatedPair ? valueEdit(frontmatter, updatedPair, edit.updatedAt)
-      : lineAfter(frontmatter, collectedPair ?? collector.items.at(-1), `updated_at: ${scalar(edit.updatedAt)}`));
-  }
-  if (edit.deletedAt !== undefined) {
-    const deletedPair = pairOf(collector, 'deleted_at');
-    if (edit.deletedAt === null) {
-      if (deletedPair) edits.push(lineRemoval(frontmatter, deletedPair));
-    } else {
-      edits.push(deletedPair ? valueEdit(frontmatter, deletedPair, edit.deletedAt)
-        : lineAfter(frontmatter, (edit.updatedAt === undefined ? updatedPair : undefined) ?? collectedPair ?? collector.items.at(-1),
-          `deleted_at: ${scalar(edit.deletedAt)}`));
+  const deletedPair = pairOf(collector, 'deleted_at');
+  const updatedLine = edit.updatedAt !== undefined ? `updated_at: ${scalar(edit.updatedAt)}` : null;
+  const updatedInsert = updatedLine !== null && !updatedPair
+    ? lineAfter(frontmatter, collectedPair ?? collector.items.at(-1), updatedLine)
+    : null;
+  const deletedRemoval = edit.deletedAt === null && deletedPair
+    ? lineRemoval(frontmatter, deletedPair)
+    : null;
+  const mergedRestore = updatedLine !== null && updatedInsert && deletedRemoval && deletedPair
+    ? mergeAdjacentRestore(frontmatter, deletedPair, updatedInsert, deletedRemoval, updatedLine)
+    : null;
+
+  if (mergedRestore) {
+    edits.push(mergedRestore);
+  } else {
+    if (edit.updatedAt !== undefined) {
+      edits.push(updatedPair ? valueEdit(frontmatter, updatedPair, edit.updatedAt) : updatedInsert);
+    }
+    if (edit.deletedAt !== undefined) {
+      if (edit.deletedAt === null) {
+        if (deletedPair) edits.push(deletedRemoval);
+      } else {
+        edits.push(deletedPair ? valueEdit(frontmatter, deletedPair, edit.deletedAt)
+          : lineAfter(frontmatter, (edit.updatedAt === undefined ? updatedPair : undefined) ?? collectedPair ?? collector.items.at(-1),
+            `deleted_at: ${scalar(edit.deletedAt)}`));
+      }
     }
   }
   const validEdits = edits.filter((textEdit): textEdit is TextEdit => textEdit !== null);
@@ -64,30 +78,91 @@ export function editFrontmatter(frontmatter: string, edit: DocumentEdit): string
   for (const textEdit of validEdits.sort((left, right) => right.start - left.start)) {
     text = `${text.slice(0, textEdit.start)}${textEdit.text}${text.slice(textEdit.end)}`;
   }
-  return holds(text, edit) ? text : rewritten(frontmatter, edit);
+  return holds(frontmatter, text, edit) ? text : rewritten(frontmatter, edit);
 }
 
 function rewritten(frontmatter: string, edit: DocumentEdit): string {
+  const expected = expectedValue(frontmatter, edit);
   const document = parseDocument(frontmatter);
   if (edit.title !== undefined) document.set('title', edit.title);
   if (edit.status !== undefined) document.set('status', edit.status);
   if (edit.updatedAt !== undefined) document.setIn(['collector', 'updated_at'], edit.updatedAt);
   if (edit.deletedAt === null) document.deleteIn(['collector', 'deleted_at']);
   else if (edit.deletedAt !== undefined) document.setIn(['collector', 'deleted_at'], edit.deletedAt);
-  return document.toString({ lineWidth: 0 }).trimEnd();
+  try {
+    const candidate = document.toString({ lineWidth: 0 }).trimEnd();
+    if (!expected.ok) return candidate;
+    const parsed = parseYamlJs(candidate);
+    if (parsed.ok && sameYamlValue(parsed.value, expected.value)) return candidate;
+  } catch {
+    if (!expected.ok) throw new Error('Frontmatter root must be a mapping');
+  }
+  return stringify(expected.value, { lineWidth: 0 }).trimEnd();
 }
 
-function holds(text: string, edit: DocumentEdit): boolean {
+function holds(original: string, text: string, edit: DocumentEdit): boolean {
+  const actual = parseYamlJs(text);
+  if (!actual.ok) return false;
+  const expected = expectedValue(original, edit);
+  if (!expected.ok) return false;
+  return sameYamlValue(actual.value, expected.value);
+}
+
+function expectedValue(original: string, edit: DocumentEdit): { ok: true; value: Record<string, unknown> } | { ok: false } {
+  const parsed = parseYamlJs(original);
+  if (!parsed.ok || !isRecord(parsed.value)) return { ok: false };
+  const next: Record<string, unknown> = { ...parsed.value };
+  if (edit.title !== undefined) next.title = edit.title;
+  if (edit.status !== undefined) next.status = edit.status;
+  if (edit.updatedAt !== undefined || edit.deletedAt !== undefined) {
+    const collector: Record<string, unknown> = isRecord(next.collector) ? { ...next.collector } : {};
+    if (edit.updatedAt !== undefined) collector.updated_at = edit.updatedAt;
+    if (edit.deletedAt === null) delete collector.deleted_at;
+    else if (edit.deletedAt !== undefined) collector.deleted_at = edit.deletedAt;
+    next.collector = collector;
+  }
+  return { ok: true, value: next };
+}
+
+function parseYamlJs(text: string): { ok: true; value: unknown } | { ok: false } {
   const document = parseDocument(text);
-  if (document.errors.length > 0) return false;
-  const raw: unknown = document.toJS();
-  const value = isRecord(raw) ? raw : null;
-  const collector = value && isRecord(value.collector) ? value.collector : null;
-  if (edit.title !== undefined && value?.title !== edit.title) return false;
-  if (edit.status !== undefined && value?.status !== edit.status) return false;
-  if (edit.updatedAt !== undefined && collector?.updated_at !== edit.updatedAt) return false;
-  if (edit.deletedAt === null) return collector !== null && !('deleted_at' in collector);
-  return edit.deletedAt === undefined || collector?.deleted_at === edit.deletedAt;
+  if (document.errors.length > 0) return { ok: false };
+  try {
+    return { ok: true, value: document.toJS() };
+  } catch {
+    return { ok: false };
+  }
+}
+
+function sameYamlValue(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (left instanceof Date && right instanceof Date) return left.getTime() === right.getTime();
+  if (Array.isArray(left) && Array.isArray(right)) {
+    return left.length === right.length && left.every((item, index) => sameYamlValue(item, right[index]));
+  }
+  if (isRecord(left) && isRecord(right)) {
+    const leftKeys = Object.keys(left);
+    const rightKeys = Object.keys(right);
+    if (leftKeys.length !== rightKeys.length) return false;
+    return leftKeys.every((key) => Object.hasOwn(right, key) && sameYamlValue(left[key], right[key]));
+  }
+  return false;
+}
+
+function mergeAdjacentRestore(
+  source: string,
+  deletedPair: Pair,
+  updatedInsert: TextEdit,
+  deletedRemoval: TextEdit,
+  line: string,
+): TextEdit | null {
+  if (updatedInsert.start < deletedRemoval.start || updatedInsert.start > deletedRemoval.end) return null;
+  const keyStart = isScalar(deletedPair.key) ? deletedPair.key.range?.[0] : undefined;
+  if (keyStart === undefined) return null;
+  const lineStart = source.lastIndexOf('\n', keyStart - 1) + 1;
+  const indent = source.slice(lineStart, keyStart);
+  const trailingNewline = source.indexOf('\n', keyStart) >= 0 ? '\n' : '';
+  return { start: lineStart, end: deletedRemoval.end, text: `${indent}${line}${trailingNewline}` };
 }
 
 function pairOf(map: YAMLMap, key: string): Pair | undefined {
