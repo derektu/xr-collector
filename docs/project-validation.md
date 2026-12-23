@@ -28,7 +28,7 @@ XR Collector 怎麼證明一張票做對了：驗收計畫、指令、驗證層�
 - 外層程序（`scripts/verify.mjs` 或 `flows run` 的 supervisor）本身被 SIGKILL 時無法收拾；連同子孫程序一起結束的呼叫端不受影響。
 - Desktop 流程在 `electron.launch` 之後、記下 App 的 PID 之前卡在同步迴圈時，supervisor 找不到那個 Electron，在 Mac 上會留下來。
 
-只改 Markdown 的修改不跑 `npm run verify`，CI 也不執行，只確認連結有效與呈現正確。`skills/xr-collector-agent/SKILL.md` 與 `.claude/skills/verify/features/*.md` 例外：測試會讀它們，改動時照常跑 `npm run verify` 與 CI（純改這兩類 Markdown 時本機不需另跑全部 E2E 回歸流程）。同一次修改含有其他檔案時照常跑。
+只改 Markdown 的修改不跑 `npm run verify`，只確認連結有效與呈現正確；CI 照常執行，但略過 `Verify (Mac)`，GitHub 把略過的 job 視為通過。`skills/xr-collector-agent/SKILL.md`、`.claude/skills/verify/features/*.md` 與 `docs/code-guidelines.md` 例外：測試會讀它們，改動時照常跑 `npm run verify`，CI 也執行 `Verify (Mac)`（純改這幾份 Markdown 時本機不需另跑全部 E2E 回歸流程）。CI 依 `scripts/ci/code-change.mjs` 判斷改動是否只有 Markdown。同一次修改含有其他檔案時照常跑。
 
 **測試的等待**：可直接等的 promise 就等它，其餘經 `tests/support/wait.ts` 的共用 helper 輪詢，上限統一 10 秒。Vitest 的 `testTimeout` 與 `hookTimeout` 統一 30 秒。由什麼強制見 [程式規範](code-guidelines.md#時間與非同步)。證明「某件事沒有發生」時，等產品排在那件事之後的步驟，再斷言；要證明某個狀態在一段時間內不變時，觀察窗寫成具名的取樣並註明為什麼需要。審查新測試時，把被測那段程式拿掉，測試必須失敗。發現新的不穩定寫法且界線明確時，補進 lint 或 `tests/tooling/test-waits.test.ts`，並在錯誤訊息寫出該怎麼改。
 
@@ -92,7 +92,7 @@ SSH 登入的 Windows session 0 可以完成開發版與打包版的背景模式
 
 **merge 門檻**分兩部分，都通過才 merge：
 
-- **CI**：Mac 一個 job，`npm ci`、`npm run verify`，改到 verify skill 的 `scripts/` 或 `tests/` 時加跑 `npm run test:verify-skill`。
+- **CI**：Mac 一個 job（`Verify (Mac)`），`npm ci`、`npm run verify`，改到 verify skill 的 `scripts/` 或 `tests/` 時加跑 `npm run test:verify-skill`。main 的分支保護只接受以最新 main 為基礎的 PR，admin 也一樣，所以落後 main 的 PR 要 rebase，讓 CI 在新的組合上重跑才能 merge。GitHub 只在有必須通過的檢查時執行這條規則，main 指定的是 `Classify changes`：它在 Ubuntu 上幾秒跑完，GitHub 的 Mac runner 不足時也會回報。`Verify (Mac)` 沒通過時 GitHub 不會擋下 merge，merge 前自行確認它的結果。
 - **本機全部回歸流程**：rebase 到最新 main 之後、merge 之前，在受驗的 checkout 跑全部已收錄流程（Web 與 Desktop，Desktop 為背景模式，不跳視窗）。在 Mac 上約 2.5 分鐘。跨功能的版面互動（改 A 的版面蓋到 B 的按鈕）按功能挑流程時最容易漏，所以 merge 前不挑、全跑。
 
 ```sh
