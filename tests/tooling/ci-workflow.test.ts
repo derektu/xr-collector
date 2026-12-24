@@ -1,12 +1,13 @@
 // Guards the developer and the user's data: CI could upload a Vault or a profile, ship other nightly targets
-// than `package:*` delivers, run text a pull request sets, or let a pull request behind main merge.
+// than `package:*` delivers, run text a pull request sets, let a pull request behind main merge, or silently
+// turn nightly property tests back into a fixed PR seed.
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 
-type Step = { name?: string; run?: string; uses?: string; with?: Record<string, unknown> };
-type Job = { name?: string; needs?: string | string[]; if?: string; steps?: Step[]; strategy?: { matrix?: { include?: Array<{ target?: string }> } } };
+type Step = { name?: string; run?: string; uses?: string; with?: Record<string, unknown>; env?: Record<string, string> };
+type Job = { name?: string; needs?: string | string[]; if?: string; env?: Record<string, string>; steps?: Step[]; strategy?: { matrix?: { include?: Array<{ target?: string }> } } };
 
 const root = path.resolve(import.meta.dirname, '../..');
 const workflowDir = path.join(root, '.github/workflows');
@@ -15,7 +16,8 @@ const workflows = readdirSync(workflowDir).filter((name) => /\.ya?ml$/u.test(nam
   jobs: Object.entries((parse(readFileSync(path.join(workflowDir, name), 'utf8')) as { jobs: Record<string, Job> }).jobs),
 }));
 const steps = workflows.flatMap(({ name, jobs }) => jobs.flatMap(([job, { steps: list = [] }]) => list.map((step) => ({ at: `${name} ${job} ${step.name ?? step.uses ?? step.run}`, step }))));
-const ci = parse(readFileSync(path.join(workflowDir, 'ci.yml'), 'utf8')) as { on: { pull_request: Record<string, unknown> }; jobs: Record<string, Job> };
+const ci = parse(readFileSync(path.join(workflowDir, 'ci.yml'), 'utf8')) as { on: { pull_request: Record<string, unknown> }; env?: Record<string, string>; jobs: Record<string, Job> };
+const nightly = parse(readFileSync(path.join(workflowDir, 'nightly.yml'), 'utf8')) as { jobs: Record<string, Job> };
 const scripts = (JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as { scripts: Record<string, string> }).scripts;
 
 describe('CI workflows', () => {
@@ -57,5 +59,17 @@ describe('CI workflows', () => {
     expect(verify?.if).toContain('!cancelled()');
     expect(verify?.if).toContain("github.event_name == 'workflow_dispatch'");
     expect(verify?.if).toContain(`needs.${classifier}.outputs.code != 'false'`);
+  });
+
+  it('runs nightly verify with random property-test exploration and an increased run count, while PR CI keeps the fixed seed', () => {
+    const nightlyVerify = nightly.jobs.verify?.steps?.find((step) => step.run === 'npm run verify');
+    expect(nightlyVerify?.env?.PBT_RANDOM).toBe('1');
+    expect(nightlyVerify?.env?.PBT_RUNS).toBe('500');
+
+    const prVerify = ci.jobs.verify?.steps?.find((step) => step.run === 'npm run verify');
+    expect(prVerify).toBeDefined();
+    expect(ci.env?.PBT_RANDOM).toBeUndefined();
+    expect(ci.jobs.verify?.env?.PBT_RANDOM).toBeUndefined();
+    expect(prVerify?.env?.PBT_RANDOM).toBeUndefined();
   });
 });
