@@ -1,6 +1,6 @@
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { parse, stringify } from 'yaml';
+import { parse } from 'yaml';
 import { documentId } from '../../../shared/documents/document-id.js';
 import { storedDocumentStatus } from '../../../shared/documents/document-status.js';
 import type {
@@ -13,17 +13,13 @@ import { isRecord } from '../../../shared/lib/records.js';
 import type { SourceDefinition } from '../../../shared/sources/source-contract.js';
 import type { SourceRegistry } from '../../../shared/sources/source-registry.js';
 import type { CatalogEntry, FileStamp } from './document-catalog.js';
-import { editDocumentText, type DocumentEdit } from './document-edit.js';
+import {
+  RESERVED_COLLECTOR_KEYS, editDocumentText, stringifyFrontmatter, type DocumentEdit,
+} from './document-edit.js';
 import { documentKeyFromPath } from './document-paths.js';
 import { splitFrontmatter } from './frontmatter.js';
 
 export const READ_CONCURRENCY = 16;
-
-const RESERVED_COLLECTOR_KEYS = new Set([
-  'id', 'source', 'source_id', 'publisher', 'publisher_id',
-  'published_at', 'collected_at', 'updated_at', 'content_extent',
-  'source_tags', 'deleted_at',
-]);
 
 interface ListedFile {
   relative: string;
@@ -161,7 +157,7 @@ export function serializeDocument(
     collector,
   };
   const body = capture.bodyMarkdown.trim();
-  return `---\n${stringify(metadata, { lineWidth: 0 }).trimEnd()}\n---\n\n${body}\n`;
+  return `---\n${stringifyFrontmatter(metadata)}\n---\n\n${body}\n`;
 }
 
 export function parseDocument(sources: SourceRegistry, content: string): SavedDocument {
