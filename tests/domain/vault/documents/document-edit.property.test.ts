@@ -1,4 +1,4 @@
-// Broken, in-place frontmatter edits or document serialization drop custom fields, corrupt YAML structure, or diverge from full rewrite.
+// Broken, rewriting frontmatter on edit drops custom fields, breaks YAML aliases, alters untouched body bytes, or shifts unrelated lines in App-written documents.
 import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { parseDocument as parseYamlDocument, stringify } from 'yaml';
@@ -40,24 +40,7 @@ const yamlSafeStringArb = fc.oneof(
 
 const singleLineTextArb = yamlSafeStringArb.filter((value) => !value.includes('\n') && !value.includes('\r'));
 
-interface BuiltFrontmatter {
-  yaml: string;
-  extraRootKeys: string[];
-  extraCollectorKeys: string[];
-}
-
-function formatBlockEntry(indent: string, key: string, value: unknown, comment?: string): string {
-  if (value === undefined) return `${indent}${key}:${comment ? `  ${comment}` : ''}`;
-  const rendered = stringify(value, { lineWidth: 0 }).trimEnd();
-  if (rendered.includes('\n')) {
-    const indented = rendered.split('\n').map((line) => `${indent}  ${line}`).join('\n');
-    return `${indent}${key}:\n${indented}`;
-  }
-  return `${indent}${key}: ${rendered}${comment ? `  ${comment}` : ''}`;
-}
-
-const frontmatterArb: fc.Arbitrary<BuiltFrontmatter> = fc.record({
-  indent: fc.constantFrom('  ', '    '),
+const frontmatterArb: fc.Arbitrary<string> = fc.record({
   flow: fc.boolean(),
   title: fc.oneof(singleLineTextArb, fc.constant<string | undefined>(undefined)),
   hasStatus: fc.boolean(),
@@ -67,9 +50,6 @@ const frontmatterArb: fc.Arbitrary<BuiltFrontmatter> = fc.record({
   hasUpdatedAt: fc.boolean(),
   emptyUpdatedAt: fc.boolean(),
   hasDeletedAt: fc.boolean(),
-  deletedAtLast: fc.boolean(),
-  trailingNewline: fc.boolean(),
-  withComments: fc.boolean(),
   extraRoot: fc.dictionary(
     fc.constantFrom('aliases', 'custom_tag', 'rating', '中文備註'),
     fc.oneof(singleLineTextArb, fc.integer({ min: 0, max: 100 }), fc.array(singleLineTextArb, { maxLength: 2 })),
@@ -80,77 +60,29 @@ const frontmatterArb: fc.Arbitrary<BuiltFrontmatter> = fc.record({
     fc.oneof(singleLineTextArb, fc.record({ language_code: fc.constantFrom('zh-Hant', 'en'), kind: fc.constantFrom('manual', 'auto') })),
     { maxKeys: 3 },
   ),
-  orderSeed: fc.integer({ min: 0, max: 1000 }),
 }).map((spec) => {
-  const collectorEntries: Array<[string, unknown, string | undefined]> = spec.hasDeletedAt && !spec.hasCollectedAt && !spec.hasUpdatedAt && Object.keys(spec.extraCollector).length === 0
-    ? [['deleted_at', '2026-03-01T00:00:00.000Z', spec.withComments ? '# trashed' : undefined]]
-    : [
-      ['id', 'youtube:prop0001', spec.withComments ? '# doc id' : undefined],
-      ['source', 'youtube', undefined],
-      ['source_id', 'prop0001', undefined],
-    ];
-  if (collectorEntries.length > 1) {
-    if (spec.hasCollectedAt) collectorEntries.push(['collected_at', '2026-01-01T00:00:00.000Z', undefined]);
-    if (spec.hasUpdatedAt) {
-      collectorEntries.push(['updated_at', spec.emptyUpdatedAt ? undefined : '2026-02-01T00:00:00.000Z', undefined]);
-    }
-    for (const [key, value] of Object.entries(spec.extraCollector)) {
-      collectorEntries.push([key, value, undefined]);
-    }
-    if (spec.hasDeletedAt) {
-      collectorEntries.push(['deleted_at', '2026-03-01T00:00:00.000Z', spec.withComments ? '# trashed' : undefined]);
-    }
-  }
-  if (!spec.deletedAtLast) {
-    const shift = collectorEntries.length > 0 ? spec.orderSeed % collectorEntries.length : 0;
-    collectorEntries.push(...collectorEntries.splice(0, shift));
-  }
-
-  const collectorObject: Record<string, unknown> = {};
-  for (const [key, value] of collectorEntries) collectorObject[key] = value ?? null;
-
-  const rootEntries: Array<[string, unknown, string | undefined]> = [
-    ['type', 'Transcript', undefined],
-    ['title', spec.title, spec.withComments ? '# title comment' : undefined],
-  ];
-  if (spec.hasStatus) {
-    rootEntries.push(['status', spec.emptyStatus ? undefined : spec.status, spec.withComments ? '# status comment' : undefined]);
-  }
-  for (const [key, value] of Object.entries(spec.extraRoot)) {
-    rootEntries.push([key, value, undefined]);
-  }
-
-  if (spec.flow) {
-    const fullRoot: Record<string, unknown> = {};
-    for (const [key, value] of rootEntries) fullRoot[key] = value ?? null;
-    fullRoot.collector = collectorObject;
-    const jsonLine = JSON.stringify(fullRoot);
-    return {
-      yaml: spec.trailingNewline ? `${jsonLine}\n` : jsonLine,
-      extraRootKeys: Object.keys(spec.extraRoot),
-      extraCollectorKeys: Object.keys(spec.extraCollector),
+  const collector: Record<string, unknown> = spec.hasDeletedAt && !spec.hasCollectedAt && !spec.hasUpdatedAt && Object.keys(spec.extraCollector).length === 0
+    ? { deleted_at: '2026-03-01T00:00:00.000Z' }
+    : {
+      id: 'youtube:prop0001',
+      source: 'youtube',
+      source_id: 'prop0001',
+      ...(spec.hasCollectedAt ? { collected_at: '2026-01-01T00:00:00.000Z' } : {}),
+      ...(spec.hasUpdatedAt ? { updated_at: spec.emptyUpdatedAt ? null : '2026-02-01T00:00:00.000Z' } : {}),
+      ...spec.extraCollector,
+      ...(spec.hasDeletedAt ? { deleted_at: '2026-03-01T00:00:00.000Z' } : {}),
     };
-  }
 
-  const rootLines: string[] = [];
-  if (spec.withComments) rootLines.push('# generated frontmatter');
-  const collectorLineBlock = [
-    'collector:',
-    ...collectorEntries.map(([key, value, comment]) => formatBlockEntry(spec.indent, key, value, comment)),
-  ].join('\n');
-
-  const formattedRoots = rootEntries.map(([key, value, comment]) => formatBlockEntry('', key, value, comment));
-  const insertAt = spec.deletedAtLast ? formattedRoots.length : spec.orderSeed % (formattedRoots.length + 1);
-  formattedRoots.splice(insertAt, 0, collectorLineBlock);
-  rootLines.push(...formattedRoots);
-
-  const yaml = rootLines.join('\n') + (spec.trailingNewline ? '\n' : '');
-  return {
-    yaml,
-    extraRootKeys: Object.keys(spec.extraRoot),
-    extraCollectorKeys: Object.keys(spec.extraCollector),
+  const root: Record<string, unknown> = {
+    type: 'Transcript',
+    title: spec.title ?? null,
+    ...(spec.hasStatus ? { status: spec.emptyStatus ? null : spec.status } : {}),
+    ...spec.extraRoot,
+    collector,
   };
-}).filter(({ yaml }) => {
+
+  return spec.flow ? JSON.stringify(root) : stringify(root, { lineWidth: 0 }).trimEnd();
+}).filter((yaml) => {
   const parsed = parseYamlDocument(yaml);
   return parsed.errors.length === 0 && !/(?:^|\n)---(?:\n|$)/u.test(yaml);
 });
@@ -179,10 +111,14 @@ function referenceRewrite(frontmatter: string, edit: DocumentEdit): unknown {
   return parseYamlDocument(doc.toString({ lineWidth: 0 }).trimEnd()).toJS();
 }
 
+function stripChangedLines(text: string, patterns: readonly RegExp[]): string {
+  return text.split('\n').filter((line) => !patterns.some((pattern) => pattern.test(line))).join('\n');
+}
+
 describe('editFrontmatter properties', () => {
-  it('always produces valid YAML isomorphic to a full AST rewrite with zero loss of untouched or custom keys', async () => {
+  it('always produces valid YAML isomorphic to a full rewrite with zero loss of untouched or custom keys', async () => {
     await fc.assert(
-      fc.property(frontmatterArb, documentEditArb, ({ yaml }, edit) => {
+      fc.property(frontmatterArb, documentEditArb, (yaml, edit) => {
         const actual = editFrontmatter(yaml, edit);
         const parsed = parseYamlDocument(actual);
         expect(parsed.errors).toEqual([]);
@@ -199,7 +135,7 @@ describe('editFrontmatter properties', () => {
       '',
     );
     await fc.assert(
-      fc.property(frontmatterArb, documentEditArb, bodyArb, ({ yaml }, edit, body) => {
+      fc.property(frontmatterArb, documentEditArb, bodyArb, (yaml, edit, body) => {
         const source = `---\n${yaml}\n---\n${body}`;
         const updated = editDocumentText(source, edit);
         expect(updated).not.toBeNull();
@@ -214,31 +150,7 @@ describe('editFrontmatter properties', () => {
     );
   });
 
-  it('restores deleted_at with updatedAt in place for both last-line and mid-collector positions without reformatting flow collections or comments', async () => {
-    await fc.assert(
-      fc.property(timestampArb, timestampArb, fc.boolean(), fc.boolean(), (deletedAt, updatedAt, hasCollectedAt, hasTrailingFields) => {
-        const lines = [
-          'type: Transcript',
-          '# kept comment',
-          "title: 'single'",
-          'tags: [a, b]',
-          'collector:',
-          '  id: youtube:prop0001',
-          ...(hasCollectedAt ? ['  collected_at: 2026-01-01T00:00:00.000Z'] : []),
-          `  deleted_at: ${deletedAt}`,
-          ...(hasTrailingFields ? ['  content_extent: full', '  source_tags: []'] : []),
-        ];
-        const source = lines.join('\n');
-        const edited = editFrontmatter(source, { deletedAt: null, updatedAt });
-        expect(edited).toContain('# kept comment');
-        expect(edited).toContain('tags: [a, b]');
-        expect(parseYamlDocument(edited).toJS()).toEqual(referenceRewrite(source, { deletedAt: null, updatedAt }));
-      }),
-      propertyOptions(100),
-    );
-  });
-
-  it('rejects in-place replacement when mutating an anchored title would silently alter an aliased sibling key', () => {
+  it('expands anchored title aliases so mutating title preserves the aliased sibling value', () => {
     const source = [
       'type: Transcript',
       'title: &t old',
@@ -261,8 +173,8 @@ describe('editFrontmatter properties', () => {
     });
   });
 
-  it('resolves aliases cleanly instead of throwing when removing an anchored deleted_at referenced elsewhere', () => {
-    const source = [
+  it('resolves aliases cleanly instead of throwing when removing an anchored deleted_at or mutating an anchored collector', () => {
+    const deletedAlias = [
       'type: Transcript',
       'title: old',
       'collector:',
@@ -270,22 +182,35 @@ describe('editFrontmatter properties', () => {
       '  deleted_at: &d 2026-01-01T00:00:00.000Z',
       'other: *d',
     ].join('\n');
-    const edited = editFrontmatter(source, { deletedAt: null });
-    const parsed = parseYamlDocument(edited);
-    expect(parsed.errors).toEqual([]);
-    expect(parsed.toJS()).toEqual({
+    const editedDeleted = editFrontmatter(deletedAlias, { deletedAt: null });
+    expect(parseYamlDocument(editedDeleted).errors).toEqual([]);
+    expect(parseYamlDocument(editedDeleted).toJS()).toEqual({
       type: 'Transcript',
       title: 'old',
       collector: { id: 'youtube:x' },
       other: '2026-01-01T00:00:00.000Z',
     });
+
+    const collectorAlias = [
+      'type: Transcript',
+      'title: old',
+      'collector: &c',
+      '  id: youtube:x',
+      '  deleted_at: 2026-01-01T00:00:00.000Z',
+      'snapshot: *c',
+    ].join('\n');
+    const editedCollector = editFrontmatter(collectorAlias, { deletedAt: null, updatedAt: '2026-02-01T00:00:00.000Z' });
+    expect(parseYamlDocument(editedCollector).errors).toEqual([]);
+    expect(parseYamlDocument(editedCollector).toJS()).toEqual({
+      type: 'Transcript',
+      title: 'old',
+      collector: { id: 'youtube:x', updated_at: '2026-02-01T00:00:00.000Z' },
+      snapshot: { id: 'youtube:x', deleted_at: '2026-01-01T00:00:00.000Z' },
+    });
   });
 });
 
 describe('document-file serializeDocument and parseDocument properties', () => {
-  const noteDefinition = PRODUCT_SOURCES.require('note');
-  const youtubeDefinition = PRODUCT_SOURCES.require('youtube');
-
   const nonEmptySafeStringArb = yamlSafeStringArb.filter((value) => value.length > 0);
   const bodyMarkdownArb = fc.array(
     fc.constantFrom(
@@ -300,8 +225,8 @@ describe('document-file serializeDocument and parseDocument properties', () => {
   ).map((parts) => parts.join('\n\n'));
 
   const newDocSpecArb = fc.record({
-    sourceType: fc.constantFrom<'note' | 'youtube'>('note', 'youtube'),
-    key: fc.stringMatching(/^[a-zA-Z0-9_-]{4,12}$/u),
+    sourceType: fc.constantFrom<'youtube' | 'rss' | 'web' | 'note' | 'file'>('youtube', 'rss', 'web', 'note', 'file'),
+    key: fc.stringMatching(/^[0-9a-f]{16}$/u),
     sourceUrl: fc.option(fc.constantFrom('https://example.com/a', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'), { nil: null }),
     title: yamlSafeStringArb,
     publisher: fc.option(
@@ -318,46 +243,58 @@ describe('document-file serializeDocument and parseDocument properties', () => {
     languageCode: fc.constantFrom('zh-Hant', 'en', 'ja'),
     languageName: fc.option(fc.constantFrom('Chinese (Traditional)', 'English', 'Japanese'), { nil: null }),
     subtitleKind: fc.constantFrom<'manual' | 'automatic'>('manual', 'automatic'),
+    fileName: fc.constantFrom('report.pdf', 'notes.md', '季度簡報.pptx'),
+    originalFormat: fc.constantFrom('.pdf', '.md', '.pptx'),
+    sizeBytes: fc.integer({ min: 1, max: 50_000_000 }),
     bodyMarkdown: bodyMarkdownArb,
+  }).map((spec) => {
+    const key = spec.sourceType === 'youtube' ? spec.key.slice(0, 11) : spec.key;
+    const details = spec.sourceType === 'youtube'
+      ? { languageCode: spec.languageCode, languageName: spec.languageName, subtitleKind: spec.subtitleKind }
+      : spec.sourceType === 'file'
+        ? { fileName: spec.fileName, originalFormat: spec.originalFormat, sizeBytes: spec.sizeBytes }
+        : null;
+    const capture: NewDocument = {
+      sourceType: spec.sourceType,
+      key,
+      sourceUrl: spec.sourceType === 'note' || spec.sourceType === 'file' ? null : spec.sourceUrl,
+      title: spec.title,
+      publisher: spec.sourceType === 'note' || spec.sourceType === 'file' ? null : spec.publisher,
+      publishedAt: spec.sourceType === 'note' || spec.sourceType === 'file' ? null : spec.publishedAt,
+      contentExtent: spec.contentExtent,
+      details,
+      bodyMarkdown: spec.bodyMarkdown,
+    };
+    return {
+      capture,
+      definition: PRODUCT_SOURCES.require(spec.sourceType),
+      id: `${spec.sourceType}:${key}`,
+      status: spec.status,
+      collectedAt: spec.collectedAt,
+    };
   });
 
   it('round-trips serialized documents through parseDocument without losing fields or body', async () => {
     await fc.assert(
-      fc.property(newDocSpecArb, (spec) => {
-        const definition = spec.sourceType === 'youtube' ? youtubeDefinition : noteDefinition;
-        const details = spec.sourceType === 'youtube'
-          ? { languageCode: spec.languageCode, languageName: spec.languageName, subtitleKind: spec.subtitleKind }
-          : null;
-        const capture: NewDocument = {
-          sourceType: spec.sourceType,
-          key: spec.key,
-          sourceUrl: spec.sourceUrl,
-          title: spec.title,
-          publisher: spec.publisher,
-          publishedAt: spec.publishedAt,
-          contentExtent: spec.contentExtent,
-          details,
-          bodyMarkdown: spec.bodyMarkdown,
-        };
-        const id = `${spec.sourceType}:${spec.key}`;
-        const text = serializeDocument(definition, capture, id, { status: spec.status, collectedAt: spec.collectedAt });
+      fc.property(newDocSpecArb, ({ capture, definition, id, status, collectedAt }) => {
+        const text = serializeDocument(definition, capture, id, { status, collectedAt });
         const parsed = parseDocument(PRODUCT_SOURCES, text);
 
         expect(parsed).toEqual({
           id,
           type: definition.item.documentType,
-          sourceType: spec.sourceType,
-          sourceId: spec.key,
-          sourceUrl: spec.sourceUrl,
-          title: spec.title,
-          publisher: spec.publisher,
-          publishedAt: spec.publishedAt,
-          collectedAt: spec.collectedAt,
-          updatedAt: spec.collectedAt,
-          status: spec.status,
-          contentExtent: spec.contentExtent,
-          details,
-          bodyMarkdown: spec.bodyMarkdown.replace(/\r\n/gu, '\n').trim(),
+          sourceType: capture.sourceType,
+          sourceId: capture.key,
+          sourceUrl: capture.sourceUrl,
+          title: capture.title,
+          publisher: capture.publisher,
+          publishedAt: capture.publishedAt,
+          collectedAt,
+          updatedAt: collectedAt,
+          status,
+          contentExtent: capture.contentExtent,
+          details: capture.details,
+          bodyMarkdown: capture.bodyMarkdown.replace(/\r\n/gu, '\n').trim(),
         });
       }),
       propertyOptions(100),
@@ -366,41 +303,65 @@ describe('document-file serializeDocument and parseDocument properties', () => {
 
   it('round-trips trash and restore metadata edits through parseTrashedDocument and parseDocument', async () => {
     await fc.assert(
-      fc.property(newDocSpecArb, timestampArb, timestampArb, (spec, deletedAt, restoredAt) => {
-        const definition = spec.sourceType === 'youtube' ? youtubeDefinition : noteDefinition;
-        const details = spec.sourceType === 'youtube'
-          ? { languageCode: spec.languageCode, languageName: spec.languageName, subtitleKind: spec.subtitleKind }
-          : null;
-        const id = `${spec.sourceType}:${spec.key}`;
-        const original = serializeDocument(definition, {
-          sourceType: spec.sourceType,
-          key: spec.key,
-          sourceUrl: spec.sourceUrl,
-          title: spec.title,
-          publisher: spec.publisher,
-          publishedAt: spec.publishedAt,
-          contentExtent: spec.contentExtent,
-          details,
-          bodyMarkdown: spec.bodyMarkdown,
-        }, id, { status: spec.status, collectedAt: spec.collectedAt });
+      fc.property(newDocSpecArb, timestampArb, timestampArb, ({ capture, definition, id, status, collectedAt }, deletedAt, restoredAt) => {
+        const original = serializeDocument(definition, capture, id, { status, collectedAt });
 
         const trashedText = editDocumentText(original, { deletedAt });
         expect(trashedText).not.toBeNull();
         if (trashedText === null) return;
         const trashed = parseTrashedDocument(PRODUCT_SOURCES, trashedText);
         expect(trashed.deletedAt).toBe(deletedAt);
-        expect(trashed.title).toBe(spec.title);
-        expect(trashed.bodyMarkdown).toBe(spec.bodyMarkdown.replace(/\r\n/gu, '\n').trim());
+        expect(trashed.title).toBe(capture.title);
+        expect(trashed.bodyMarkdown).toBe(capture.bodyMarkdown.replace(/\r\n/gu, '\n').trim());
 
         const restoredText = editDocumentText(trashedText, { deletedAt: null, updatedAt: restoredAt });
         expect(restoredText).not.toBeNull();
         if (restoredText === null) return;
         const restored = parseDocument(PRODUCT_SOURCES, restoredText);
         expect(restored.updatedAt).toBe(restoredAt);
-        expect(restored.title).toBe(spec.title);
-        expect(restored.bodyMarkdown).toBe(spec.bodyMarkdown.replace(/\r\n/gu, '\n').trim());
+        expect(restored.title).toBe(capture.title);
+        expect(restored.bodyMarkdown).toBe(capture.bodyMarkdown.replace(/\r\n/gu, '\n').trim());
         expect(() => parseTrashedDocument(PRODUCT_SOURCES, restoredText)).toThrow();
       }),
+      propertyOptions(100),
+    );
+  });
+
+  it('changes only the edited lines on App-written documents across status, title, trash and restore edits', async () => {
+    const singleLineDocArb = newDocSpecArb.filter(({ capture }) => !capture.title.includes('\n'));
+    await fc.assert(
+      fc.property(
+        singleLineDocArb,
+        statusArb,
+        singleLineTextArb,
+        timestampArb,
+        timestampArb,
+        ({ capture, definition, id, status, collectedAt }, nextStatus, nextTitle, updatedAt, deletedAt) => {
+          const original = serializeDocument(definition, capture, id, { status, collectedAt });
+
+          const statusEdited = editDocumentText(original, { status: nextStatus, updatedAt });
+          expect(statusEdited).not.toBeNull();
+          if (statusEdited === null) return;
+          expect(stripChangedLines(statusEdited, [/^status: /u, /^ {2}updated_at: /u]))
+            .toBe(stripChangedLines(original, [/^status: /u, /^ {2}updated_at: /u]));
+
+          const titleEdited = editDocumentText(original, { title: nextTitle, updatedAt });
+          expect(titleEdited).not.toBeNull();
+          if (titleEdited === null) return;
+          expect(stripChangedLines(titleEdited, [/^title: /u, /^ {2}updated_at: /u]))
+            .toBe(stripChangedLines(original, [/^title: /u, /^ {2}updated_at: /u]));
+
+          const trashed = editDocumentText(original, { deletedAt });
+          expect(trashed).not.toBeNull();
+          if (trashed === null) return;
+          expect(stripChangedLines(trashed, [/^ {2}deleted_at: /u])).toBe(original);
+
+          const restored = editDocumentText(trashed, { deletedAt: null, updatedAt });
+          expect(restored).not.toBeNull();
+          if (restored === null) return;
+          expect(stripChangedLines(restored, [/^ {2}updated_at: /u])).toBe(original);
+        },
+      ),
       propertyOptions(100),
     );
   });
