@@ -167,7 +167,8 @@ describe('deleting moves the document into the trash, and restoring brings it ba
     await w.collect(manager, a);
     await w.collect(manager, b);
     w.tick();
-    await w.documents.setStatus(`youtube:${a}`, 'draft');
+    const loaded = await w.documents.read(`youtube:${a}`);
+    await w.documents.setStatus(`youtube:${a}`, 'draft', loaded.revision);
     const original = await readFile(documentFile(w.root, a), 'utf8');
     w.tick();
 
@@ -478,7 +479,7 @@ function wrapVault(
     publisherDocuments: (type, id) => base.publisherDocuments(type, id),
     versions: () => base.versions(),
     rescan: () => base.rescan(),
-    writeEdit: (id, edit) => base.writeEdit(id, edit),
+    writeEdit: (id, edit, options) => base.writeEdit(id, edit, options),
     now: () => base.now(),
     ...overrides.vault,
     trash: {

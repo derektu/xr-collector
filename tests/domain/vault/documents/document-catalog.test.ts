@@ -173,8 +173,8 @@ describe('the document catalog while the App writes', () => {
     const steps: Array<{ write: string; act: () => Promise<unknown>; titles: string[]; drafts: number; channel: number }> = [
       { write: 'collect', act: () => documents.save(transcriptDocument(video('aaaaaaaaaa2', { channelId: 'UC-a' }))), titles: ['影片 aaaaaaaaaa2', '影片 aaaaaaaaaa1'], drafts: 0, channel: 2 },
       { write: 'create a note', act: async () => { note = (await documents.createNote({ title: '筆記', bodyMarkdown: '內容', status: 'draft' })).id; }, titles: ['筆記', '影片 aaaaaaaaaa2', '影片 aaaaaaaaaa1'], drafts: 1, channel: 2 },
-      { write: 'edit', act: async () => documents.updateContent(note, { title: '改過的筆記', updatedAt: (await documents.read(note)).updatedAt }), titles: ['改過的筆記', '影片 aaaaaaaaaa2', '影片 aaaaaaaaaa1'], drafts: 1, channel: 2 },
-      { write: 'change the status', act: () => documents.setStatus(note, 'published'), titles: ['改過的筆記', '影片 aaaaaaaaaa2', '影片 aaaaaaaaaa1'], drafts: 0, channel: 2 },
+      { write: 'edit', act: async () => documents.updateContent(note, { title: '改過的筆記', revision: (await documents.read(note)).revision }), titles: ['改過的筆記', '影片 aaaaaaaaaa2', '影片 aaaaaaaaaa1'], drafts: 1, channel: 2 },
+      { write: 'change the status', act: async () => documents.setStatus(note, 'published', (await documents.read(note)).revision), titles: ['改過的筆記', '影片 aaaaaaaaaa2', '影片 aaaaaaaaaa1'], drafts: 0, channel: 2 },
       { write: 'delete', act: () => documents.delete('youtube:aaaaaaaaaa1'), titles: ['改過的筆記', '影片 aaaaaaaaaa2'], drafts: 0, channel: 1 },
       { write: 'restore', act: () => documents.trash.restore('youtube:aaaaaaaaaa1'), titles: ['改過的筆記', '影片 aaaaaaaaaa2', '影片 aaaaaaaaaa1'], drafts: 0, channel: 2 },
       { write: 'delete again', act: () => documents.delete('youtube:aaaaaaaaaa2'), titles: ['改過的筆記', '影片 aaaaaaaaaa1'], drafts: 0, channel: 1 },

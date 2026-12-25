@@ -306,7 +306,9 @@ function DocumentActions({ document: item, onDeleted, onStatusChanged, onFailed 
   useDismiss(menuOpen, menu, () => setMenuOpen(false));
 
   function changeStatus(): void {
-    api.setDocumentStatus(item.id, item.status === 'draft' ? 'published' : 'draft')
+    const nextStatus = item.status === 'draft' ? 'published' : 'draft';
+    api.readDocument(item.id)
+      .then((current) => api.setDocumentStatus(item.id, nextStatus, current.revision))
       .then(onStatusChanged, (error: unknown) => onFailed(errorText(error, '無法變更文件狀態。')));
   }
 

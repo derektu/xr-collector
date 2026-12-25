@@ -1,7 +1,7 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import type { DocumentListPage, DocumentVersion, PublisherDocuments } from '../../../shared/documents/document-vault.js';
 import { NO_PUBLISHER_ID } from '../../../shared/documents/document-vault.js';
-import type { DocumentFilter, DocumentMetadata, DocumentStatus, DocumentStatusCounts, SavedDocument } from '../../../shared/documents/document-types.js';
+import type { DocumentFilter, DocumentMetadata, DocumentRecord, DocumentStatus, DocumentStatusCounts } from '../../../shared/documents/document-types.js';
 import { documentHash, documentMetadata } from '../../../shared/documents/document-hash.js';
 import { parseDocumentMetadata, parseVersionRow } from '../../../shared/documents/document-metadata.js';
 import { DOCUMENT_STATUSES } from '../../../shared/documents/document-status.js';
@@ -13,7 +13,7 @@ export interface FileStamp {
 }
 
 export interface CatalogEntry {
-  document: SavedDocument;
+  document: DocumentRecord;
   tags: string[];
   stamp: FileStamp;
 }

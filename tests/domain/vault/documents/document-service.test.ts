@@ -43,7 +43,7 @@ class MemoryVault extends MemoryListing implements DocumentVault {
       sourceId: capture.videoId,
       publisher: { id: capture.channelId, name: capture.channelTitle },
       publishedAt: capture.publishedAt,
-      collectedAt: '2026-09-17T00:00:00.000Z', updatedAt: '2026-09-17T00:00:00.000Z', status: 'published', contentExtent: 'full',
+      collectedAt: '2026-09-17T00:00:00.000Z', updatedAt: '2026-09-17T00:00:00.000Z', revision: 'rev-test', status: 'published', contentExtent: 'full',
       details: { languageCode: capture.languageCode, languageName: capture.languageName, subtitleKind: capture.subtitleKind },
       bodyMarkdown: capture.bodyMarkdown,
     };

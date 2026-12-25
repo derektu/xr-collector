@@ -175,12 +175,12 @@ export async function run({ instance, page, record, waitFor }) {
     expect(saved, '離開時儲存：到文件頁，檔案有修改', { id: 'edit.leave.save', expected: true, actual: saved });
   });
 
-  await record.scenario('EDIT-5', '編輯中文件被別處修改：儲存時顯示錯誤，修改保留，檔案是別處寫入的版本', async ({ expect, shot }) => {
+  await record.scenario('EDIT-5', '編輯中或切狀態時文件被別處或外部直接改檔：拒絕覆蓋並可透過捨棄或重試恢復', async ({ expect, shot }) => {
     await open();
     await typeAtEnd('potions', ' 畫面上的修改');
     await waitFor(dirty, 'dirty before the other change');
     const { document } = await instance.api(`/api/documents/${encodeURIComponent(id)}`);
-    await instance.api(`/api/documents/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ bodyMarkdown: 'Agent 寫入的版本。\n', updatedAt: document.updatedAt }) });
+    await instance.api(`/api/documents/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ bodyMarkdown: 'Agent 寫入的版本。\n', revision: document.revision }) });
     const written = await stored();
     await by('reader-save').click();
     await by('reader-save-problem').waitFor();
@@ -193,10 +193,45 @@ export async function run({ instance, page, record, waitFor }) {
     const shown = await editorText();
     expect(shown.includes('Agent 寫入的版本') && !shown.includes('畫面上的修改'), '捨棄後顯示別處寫入的版本',
       { id: 'edit.conflict.discard', expected: 'Agent 寫入的版本', actual: shown.slice(0, 80) });
+
+    await typeAtEnd('Agent 寫入的版本', ' 外部衝突前打的字');
+    await waitFor(dirty, 'dirty before external disk edit');
+    const externalEdit = (await stored()).replace('Agent 寫入的版本。', '外部直接改寫的版本。');
+    await writeText(file, externalEdit);
+    await by('reader-save').click();
+    await by('reader-save-problem').waitFor();
+    const afterExternalSave = { dirty: await dirty(), text: (await editorText()).includes('外部衝突前打的字'), file: (await stored()) === externalEdit };
+    expect(afterExternalSave.dirty && afterExternalSave.text && afterExternalSave.file, '外部直接改檔無變動通知時，儲存仍回衝突並保留雙方內容',
+      { id: 'edit.external-conflict.save', expected: { dirty: true, text: true, file: true }, actual: afterExternalSave });
+    await by('reader-discard').click();
+    await paragraph('外部直接改寫的版本').waitFor();
+    await typeAtEnd('外部直接改寫的版本', ' 恢復後再存');
+    await waitFor(dirty, 'dirty after editing recovered external version');
+    await by('reader-save').click();
+    await waitFor(async () => !(await dirty()) && await by('reader-status').count() === 1, 'saved after recovering from external edit');
+    const recoveredFile = await stored();
+    expect(bodyOf(recoveredFile).includes('外部直接改寫的版本。 恢復後再存'), '捨棄載入磁碟最新版後再編輯可成功儲存',
+      { id: 'edit.external-conflict.recover-save', expected: '外部直接改寫的版本。 恢復後再存', actual: bodyOf(recoveredFile) });
+
+    const externalForStatus = recoveredFile.replace('外部直接改寫的版本。 恢復後再存', '外部改寫後切狀態。');
+    await writeText(file, externalForStatus);
+    await by('reader-status').click();
+    await by('reader-status-problem').waitFor();
+    await paragraph('外部改寫後切狀態').waitFor();
+    const statusConflict = { file: (await stored()) === externalForStatus, editorSynced: (await editorText()).includes('外部改寫後切狀態。') };
+    expect(statusConflict.file && statusConflict.editorSynced, '外部直接改檔後切換狀態顯示衝突、保留原檔並同步最新內容',
+      { id: 'edit.external-conflict.status', expected: { file: true, editorSynced: true }, actual: statusConflict });
+    await by('reader-status').click();
+    await waitFor(async () => await by('reader-draft-chip').count() === 1 && await by('reader-status-problem').count() === 0, 'status toggled after conflict sync');
+    const draftedExternal = await stored();
+    expect(draftedExternal.includes('\nstatus: draft\n') && bodyOf(draftedExternal).includes('外部改寫後切狀態。'), '同步後再次切換狀態成功且保留外部修改內容',
+      { id: 'edit.external-conflict.recover-status', expected: { status: 'draft', body: '外部改寫後切狀態。' }, actual: draftedExternal });
+    await by('reader-status').click();
+    await waitFor(async () => await by('reader-draft-chip').count() === 0, 'restored published status for next scenario');
   });
 
   await record.scenario('EDIT-6', '儲存途中再改的標題保留為未儲存；確認框開著時存好後「儲存」直接離開；編輯中文件被刪除時離開不再詢問', async ({ expect, shot }) => {
-    await open('Agent 寫入的版本');
+    await open('外部改寫後切狀態');
     let release;
     const held = new Promise((resolve) => { release = resolve; });
     const documentPath = `/api/documents/${encodeURIComponent(id)}`;
@@ -226,8 +261,8 @@ export async function run({ instance, page, record, waitFor }) {
     const left = await by('page-documents').count();
     expect(left === 1, '存好之後按「儲存」直接離開', { id: 'edit.leave.saved-meanwhile', expected: 1, actual: left });
 
-    await open('Agent 寫入的版本');
-    await typeAtEnd('Agent 寫入的版本', ' 刪除前的字');
+    await open('外部改寫後切狀態');
+    await typeAtEnd('外部改寫後切狀態', ' 刪除前的字');
     await waitFor(dirty, 'dirty before the document is deleted elsewhere');
     await instance.api(documentPath, { method: 'DELETE' });
     await by('reader-restore').waitFor();

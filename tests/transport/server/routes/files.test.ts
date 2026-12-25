@@ -107,7 +107,7 @@ describe('POST /api/files', () => {
       body: rawText,
     });
     expect(first.status).toBe(200);
-    const created = await first.json() as { outcome: string; indexed: boolean; indexMessage?: string; document: { id: string; type: string; sourceType: string; title: string; status: string; sourceUrl: null; publisher: null; updatedAt: string; details: { fileName: string; originalFormat: string; sizeBytes: number } } };
+    const created = await first.json() as { outcome: string; indexed: boolean; indexMessage?: string; document: { id: string; type: string; sourceType: string; title: string; status: string; sourceUrl: null; publisher: null; updatedAt: string; revision: string; details: { fileName: string; originalFormat: string; sizeBytes: number } } };
     expect(created.outcome).toBe('created');
     expect(created.indexed).toBe(false);
     expect(created.indexMessage).toEqual(expect.any(String));
@@ -125,7 +125,7 @@ describe('POST /api/files', () => {
     const edited = await fetch(`${uiUrl}/api/documents/${encodeURIComponent(created.document.id)}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: '使用者已修改的標題', updatedAt: created.document.updatedAt }),
+      body: JSON.stringify({ title: '使用者已修改的標題', revision: created.document.revision }),
     });
     expect(edited.status).toBe(200);
 

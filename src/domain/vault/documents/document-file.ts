@@ -1,10 +1,11 @@
+import { createHash } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { parse } from 'yaml';
 import { documentId } from '../../../shared/documents/document-id.js';
 import { storedDocumentStatus } from '../../../shared/documents/document-status.js';
 import type {
-  ContentExtent, DocumentKey, DocumentMetadata, DocumentStatus, SavedDocument, TrashedDocument,
+  ContentExtent, DocumentKey, DocumentMetadata, DocumentRecord, DocumentStatus, SavedDocument, TrashedDocument,
 } from '../../../shared/documents/document-types.js';
 import type { NewDocument } from '../../../shared/documents/document-vault.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
@@ -95,7 +96,11 @@ function parseFrontmatter(sources: SourceRegistry, content: string): { metadata:
   };
 }
 
-function toSavedDocument(sources: SourceRegistry, metadata: ParsedFrontmatter, bodyMarkdown: string): SavedDocument {
+export function documentRevision(content: string): string {
+  return createHash('sha256').update(content, 'utf8').digest('hex');
+}
+
+function toDocumentRecord(sources: SourceRegistry, metadata: ParsedFrontmatter, bodyMarkdown: string): DocumentRecord {
   const sourceType = metadata.collector.source;
   const details = sources.require(sourceType).frontmatter.read(metadata.collector.raw);
   return {
@@ -116,6 +121,13 @@ function toSavedDocument(sources: SourceRegistry, metadata: ParsedFrontmatter, b
     contentExtent: metadata.collector.contentExtent,
     details,
     bodyMarkdown,
+  };
+}
+
+function toSavedDocument(sources: SourceRegistry, metadata: ParsedFrontmatter, bodyMarkdown: string, content: string): SavedDocument {
+  return {
+    ...toDocumentRecord(sources, metadata, bodyMarkdown),
+    revision: documentRevision(content),
   };
 }
 
@@ -162,23 +174,25 @@ export function serializeDocument(
 
 export function parseDocument(sources: SourceRegistry, content: string): SavedDocument {
   const { metadata, body } = parseFrontmatter(sources, content);
-  return toSavedDocument(sources, metadata, body.trim());
+  return toSavedDocument(sources, metadata, body.trim(), content);
 }
 
 export function parseCatalogEntry(sources: SourceRegistry, content: string, stamp: FileStamp): CatalogEntry {
   const { metadata, body } = parseFrontmatter(sources, content);
-  return { document: toSavedDocument(sources, metadata, body.trim()), tags: metadata.tags, stamp };
+  return { document: toDocumentRecord(sources, metadata, body.trim()), tags: metadata.tags, stamp };
 }
 
 export function parseTrashedDocument(sources: SourceRegistry, content: string): TrashedDocument {
   const { metadata, body } = parseFrontmatter(sources, content);
   const deletedAt = metadata.collector.deletedAt;
   if (deletedAt === null) throw new Error('A trashed document has no deletion time');
-  return { ...toSavedDocument(sources, metadata, body.trim()), deletedAt };
+  return { ...toDocumentRecord(sources, metadata, body.trim()), deletedAt };
 }
 
-function metadataOf<T extends SavedDocument>(document: T): Omit<T, 'bodyMarkdown' | 'contentExtent' | 'updatedAt'> & { contentExtent: null } {
-  const { bodyMarkdown: _body, contentExtent: _extent, updatedAt: _updated, ...rest } = document;
+function metadataOf<T extends DocumentMetadata & { bodyMarkdown: string; updatedAt: string; revision?: string }>(
+  document: T,
+): Omit<T, 'bodyMarkdown' | 'contentExtent' | 'updatedAt' | 'revision'> & { contentExtent: null } {
+  const { bodyMarkdown: _body, contentExtent: _extent, updatedAt: _updated, revision: _revision, ...rest } = document;
   // External: V8 keeps a whole file's text alive while a substring sliced from it lives: https://crbug.com/v8/2869
   return structuredClone({ ...rest, contentExtent: null });
 }
@@ -205,11 +219,11 @@ export async function listFolder(
   return listed;
 }
 
-export async function readFolder<T extends SavedDocument>(
+export async function readFolder<T extends DocumentMetadata & { bodyMarkdown: string; updatedAt: string; revision?: string }>(
   root: string, sources: SourceRegistry, top: string, keyOf: (relative: string) => DocumentKey | null, parseContent: (content: string) => T,
-): Promise<Array<Omit<T, 'bodyMarkdown' | 'contentExtent' | 'updatedAt'> & { contentExtent: null }>> {
+): Promise<Array<Omit<T, 'bodyMarkdown' | 'contentExtent' | 'updatedAt' | 'revision'> & { contentExtent: null }>> {
   const listed = await listFolder(root, sources, top, keyOf);
-  const documents: Array<Omit<T, 'bodyMarkdown' | 'contentExtent' | 'updatedAt'> & { contentExtent: null }> = [];
+  const documents: Array<Omit<T, 'bodyMarkdown' | 'contentExtent' | 'updatedAt' | 'revision'> & { contentExtent: null }> = [];
   for (let start = 0; start < listed.length; start += READ_CONCURRENCY) {
     const batch = await Promise.all(listed.slice(start, start + READ_CONCURRENCY).map(async ({ relative, key }) => {
       let document: T | null;

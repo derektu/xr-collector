@@ -1,3 +1,4 @@
+import type { DocumentStatusChange } from '../../../shared/api/api-routes.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
 import { isRecord } from '../../../shared/lib/records.js';
 import type { DocumentContentEdit, DocumentFilter, DocumentStatus, NewNote } from '../../../shared/documents/document-types.js';
@@ -58,9 +59,21 @@ function requestedTitle(title: unknown): string {
   return title.trim();
 }
 
+function requestedRevision(value: unknown): string {
+  if (typeof value !== 'string' || value.trim() === '') {
+    throw new CollectorError('invalid_request', 'revision 必填：讀取文件時拿到的 revision。');
+  }
+  return value;
+}
+
+export function requestedStatusChange(body: unknown): DocumentStatusChange {
+  const { status, revision } = bodyFields(body);
+  return { status: requestedStatus(status), revision: requestedRevision(revision) };
+}
+
 export function requestedContentEdit(body: unknown): DocumentContentEdit {
-  const { title, bodyMarkdown, status, updatedAt } = bodyFields(body);
-  if (typeof updatedAt !== 'string') throw new CollectorError('invalid_request', 'updatedAt 必填：讀取文件時拿到的 updatedAt。');
+  const { title, bodyMarkdown, status, revision } = bodyFields(body);
+  const expectedRevision = requestedRevision(revision);
   const editedTitle = title === undefined ? undefined : requestedTitle(title);
   if (bodyMarkdown !== undefined && typeof bodyMarkdown !== 'string') throw new CollectorError('invalid_request', 'bodyMarkdown 必須是文字。');
   const editedStatus = status === undefined ? undefined : requestedStatus(status);
@@ -71,7 +84,7 @@ export function requestedContentEdit(body: unknown): DocumentContentEdit {
     ...(editedTitle !== undefined ? { title: editedTitle } : {}),
     ...(bodyMarkdown !== undefined ? { bodyMarkdown } : {}),
     ...(editedStatus !== undefined ? { status: editedStatus } : {}),
-    updatedAt,
+    revision: expectedRevision,
   };
 }
 

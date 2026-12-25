@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
-import type { DocumentMetadata, SavedDocument } from './document-types.js';
+import type { DocumentMetadata, DocumentRecord } from './document-types.js';
 
 /** The metadata a document shows in lists and search results, its fields in a fixed order. */
-export function documentMetadata(document: SavedDocument): DocumentMetadata {
+export function documentMetadata(document: DocumentMetadata): DocumentMetadata {
   return {
     id: document.id,
     type: document.type,
@@ -23,7 +23,7 @@ export function documentMetadata(document: SavedDocument): DocumentMetadata {
  * The hash of a document's metadata and body: equal hashes mean equal content in lists and search.
  * The Vault's catalog records it per document and the search index stores the hash of what it holds.
  */
-export function documentHash(document: SavedDocument): string {
+export function documentHash(document: DocumentRecord): string {
   const { contentExtent: _contentExtent, ...indexed } = documentMetadata(document);
   return createHash('sha256').update(JSON.stringify([indexed, document.bodyMarkdown])).digest('hex');
 }

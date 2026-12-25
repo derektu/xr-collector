@@ -107,7 +107,7 @@ export interface EnabledSetting { enabled: boolean }
 export interface PathRequest { path: string }
 export interface NewVaultRequest { location: string; name: string }
 export interface SubscriptionKey { type: string; id: string }
-export interface DocumentStatusChange { status: DocumentStatus }
+export interface DocumentStatusChange { status: DocumentStatus; revision: string }
 /** A note to create; `status` is `draft` when left out. */
 export interface NoteRequest { title: string; bodyMarkdown: string; status?: DocumentStatus }
 const DOCUMENT_EDIT_LIMIT = 8 * 1024 * 1024;

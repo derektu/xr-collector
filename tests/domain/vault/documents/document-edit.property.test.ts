@@ -3,7 +3,7 @@ import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { parseDocument as parseYamlDocument, stringify } from 'yaml';
 import { editDocumentText, editFrontmatter, type DocumentEdit } from '../../../../src/domain/vault/documents/document-edit.js';
-import { parseDocument, parseTrashedDocument, serializeDocument } from '../../../../src/domain/vault/documents/document-file.js';
+import { documentRevision, parseDocument, parseTrashedDocument, serializeDocument } from '../../../../src/domain/vault/documents/document-file.js';
 import type { ContentExtent, DocumentStatus } from '../../../../src/shared/documents/document-types.js';
 import type { NewDocument } from '../../../../src/shared/documents/document-vault.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
@@ -291,6 +291,7 @@ describe('document-file serializeDocument and parseDocument properties', () => {
           publishedAt: capture.publishedAt,
           collectedAt,
           updatedAt: collectedAt,
+          revision: documentRevision(text),
           status,
           contentExtent: capture.contentExtent,
           details: capture.details,
@@ -311,6 +312,7 @@ describe('document-file serializeDocument and parseDocument properties', () => {
         if (trashedText === null) return;
         const trashed = parseTrashedDocument(PRODUCT_SOURCES, trashedText);
         expect(trashed.deletedAt).toBe(deletedAt);
+        expect(trashed).not.toHaveProperty('revision');
         expect(trashed.title).toBe(capture.title);
         expect(trashed.bodyMarkdown).toBe(capture.bodyMarkdown.replace(/\r\n/gu, '\n').trim());
 
@@ -319,6 +321,7 @@ describe('document-file serializeDocument and parseDocument properties', () => {
         if (restoredText === null) return;
         const restored = parseDocument(PRODUCT_SOURCES, restoredText);
         expect(restored.updatedAt).toBe(restoredAt);
+        expect(restored.revision).toBe(documentRevision(restoredText));
         expect(restored.title).toBe(capture.title);
         expect(restored.bodyMarkdown).toBe(capture.bodyMarkdown.replace(/\r\n/gu, '\n').trim());
         expect(() => parseTrashedDocument(PRODUCT_SOURCES, restoredText)).toThrow();

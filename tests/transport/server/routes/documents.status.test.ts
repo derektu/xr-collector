@@ -102,18 +102,24 @@ describe('document status over HTTP', () => {
     const { root, documents, events, changes } = await setup();
     const http = await app(documents);
     const before = await readFile(filePath(root, 'ch1aaaaaaa2'), 'utf8');
+    const initial = (await documents.read('youtube:ch1aaaaaaa2')).revision;
 
-    const refused = await http.inject({ method: 'PUT', url: statusPath('youtube:ch1aaaaaaa2'), payload: { status: 'draft' } });
+    const refused = await http.inject({ method: 'PUT', url: statusPath('youtube:ch1aaaaaaa2'), payload: { status: 'draft', revision: initial } });
     expect([refused.statusCode, refused.json().error.code]).toEqual([401, 'unauthorized']);
     expect(await readFile(filePath(root, 'ch1aaaaaaa2'), 'utf8')).toBe(before);
 
     for (const id of ['youtube:ch1aaaaaaa2', 'youtube:ch1aaaaaaa3', 'youtube:ch2aaaaaaa1', 'youtube:handwritten']) {
-      const drafted = await http.inject({ method: 'PUT', url: statusPath(id), headers: agent, payload: { status: 'draft' } });
+      const current = await documents.read(id);
+      const drafted = await http.inject({ method: 'PUT', url: statusPath(id), headers: agent, payload: { status: 'draft', revision: current.revision } });
       expect(drafted.statusCode).toBe(200);
       expect(drafted.json().document).toMatchObject({ id, status: 'draft', bodyMarkdown: expect.any(String) });
+      expect(drafted.json().document.revision).toMatch(/^[0-9a-f]{64}$/u);
+      expect(drafted.json().document.revision).not.toBe(current.revision);
     }
-    const published = await http.inject({ method: 'PUT', url: statusPath('youtube:ch1aaaaaaa3'), headers: agent, payload: { status: 'published' } });
+    const draftedThree = await documents.read('youtube:ch1aaaaaaa3');
+    const published = await http.inject({ method: 'PUT', url: statusPath('youtube:ch1aaaaaaa3'), headers: agent, payload: { status: 'published', revision: draftedThree.revision } });
     expect(published.json().document.status).toBe('published');
+    expect(published.json().document.revision).not.toBe(draftedThree.revision);
     expect((await http.inject({ url: '/api/documents/youtube%3Ach1aaaaaaa2', headers: agent })).json().document.status).toBe('draft');
 
     const drafts = (await http.inject({ url: '/api/documents?status=draft', headers: agent })).json();
@@ -141,33 +147,73 @@ describe('document status over HTTP', () => {
     const old = new Date('2020-01-01T00:00:00Z');
     await utimes(file, old, old);
     const [text, { mtimeMs }] = [await readFile(file, 'utf8'), await stat(file)];
+    const { revision } = await documents.read('youtube:ch1aaaaaaa1');
 
-    const same = await http.inject({ method: 'PUT', url: statusPath('youtube:ch1aaaaaaa1'), headers: agent, payload: { status: 'published' } });
-    expect([same.statusCode, same.json().document.status]).toEqual([200, 'published']);
+    const same = await http.inject({ method: 'PUT', url: statusPath('youtube:ch1aaaaaaa1'), headers: agent, payload: { status: 'published', revision } });
+    expect([same.statusCode, same.json().document.status, same.json().document.revision]).toEqual([200, 'published', revision]);
     expect(await readFile(file, 'utf8')).toBe(text);
     expect((await stat(file)).mtimeMs).toBe(mtimeMs);
     expect({ indexed, changes, events }).toEqual({ indexed: [], changes: [], events: [] });
   });
 
-  it('answers invalid_request for any other status and names a missing or deleted document', async () => {
+  it('rejects status changes with document_changed after external disk modification (even for same status) and under concurrent writes', async () => {
+    const { root, documents, events } = await setup();
+    const http = await app(documents);
+    const id = 'youtube:ch1aaaaaaa1';
+    const file = filePath(root, 'ch1aaaaaaa1');
+    const loaded = await documents.read(id);
+
+    const external = (await readFile(file, 'utf8')).replace('半導體產業', '外部改寫且保留 updated_at');
+    await writeFile(file, external);
+
+    const flipStale = await http.inject({ method: 'PUT', url: statusPath(id), headers: agent, payload: { status: 'draft', revision: loaded.revision } });
+    expect([flipStale.statusCode, flipStale.json().error.code]).toEqual([409, 'document_changed']);
+    const sameStatusStale = await http.inject({ method: 'PUT', url: statusPath(id), headers: agent, payload: { status: 'published', revision: loaded.revision } });
+    expect([sameStatusStale.statusCode, sameStatusStale.json().error.code]).toEqual([409, 'document_changed']);
+    expect(await readFile(file, 'utf8')).toBe(external);
+    expect(events).toEqual([]);
+
+    const fresh = await documents.read(id);
+    const [first, second] = await Promise.all([
+      http.inject({ method: 'PUT', url: statusPath(id), headers: agent, payload: { status: 'draft', revision: fresh.revision } }),
+      http.inject({ method: 'PUT', url: statusPath(id), headers: agent, payload: { status: 'draft', revision: fresh.revision } }),
+    ]);
+    const sorted = [first, second].sort((a, b) => a.statusCode - b.statusCode);
+    expect(sorted[0]!.statusCode).toBe(200);
+    expect(sorted[0]!.json().document.revision).not.toBe(fresh.revision);
+    expect([sorted[1]!.statusCode, sorted[1]!.json().error.code]).toEqual([409, 'document_changed']);
+  });
+
+  it('answers invalid_request for any other status or missing revision and names a missing or deleted document', async () => {
     const { documents } = await setup();
     const search = { status: () => ({ state: 'ready' as const, indexedDocuments: 6, lastRebuiltAt: null }), index: async () => undefined,
       remove: async () => undefined, rebuild: async () => undefined,
       search: async (): Promise<SearchResponse> => ({ hits: [], total: 0, statusCounts: { draft: 0, published: 0 }, offset: 0, limit: 50 }) };
     const http = await app(documents, search);
-    for (const payload of [{ status: 'trash' }, { status: 'Draft' }, {}, { status: null }]) {
+    const { revision } = await documents.read('youtube:ch1aaaaaaa1');
+    for (const payload of [
+      { status: 'trash', revision },
+      { status: 'Draft', revision },
+      { revision },
+      { status: null, revision },
+      { status: 'draft' },
+      { status: 'draft', revision: '' },
+      { status: 'draft', revision: '   ' },
+      { status: 'draft', revision: 42 },
+      {},
+    ]) {
       const response = await http.inject({ method: 'PUT', url: statusPath('youtube:ch1aaaaaaa1'), headers: agent, payload });
-      expect([response.statusCode, response.json().error.code]).toEqual([400, 'invalid_request']);
+      expect([response.statusCode, response.json().error.code], JSON.stringify(payload)).toEqual([400, 'invalid_request']);
     }
     for (const url of ['/api/documents?status=trash', '/api/documents?status=', '/api/search?q=orchard&status=all', '/api/documents?status=draft&status=published']) {
       const response = await http.inject({ url, headers: agent });
       expect([response.statusCode, response.json().error.code], url).toEqual([400, 'invalid_request']);
     }
 
-    const missing = await http.inject({ method: 'PUT', url: statusPath('youtube:zzzzzzzzzzz'), headers: agent, payload: { status: 'draft' } });
+    const missing = await http.inject({ method: 'PUT', url: statusPath('youtube:zzzzzzzzzzz'), headers: agent, payload: { status: 'draft', revision } });
     expect([missing.statusCode, missing.json().error.code]).toEqual([404, 'document_not_found']);
     await documents.delete('youtube:ch2aaaaaaa2');
-    const deleted = await http.inject({ method: 'PUT', url: statusPath('youtube:ch2aaaaaaa2'), headers: agent, payload: { status: 'draft' } });
+    const deleted = await http.inject({ method: 'PUT', url: statusPath('youtube:ch2aaaaaaa2'), headers: agent, payload: { status: 'draft', revision } });
     expect([deleted.statusCode, deleted.json().error.code]).toEqual([404, 'document_deleted']);
   });
 });
@@ -201,8 +247,10 @@ describe('document status in search', () => {
       expect(response.statusCode, url).toBe(200);
       return response.json() as SearchResponse;
     };
-    const put = async (id: string, status: string) =>
-      expect((await http.inject({ method: 'PUT', url: statusPath(id), headers: agent, payload: { status } })).statusCode).toBe(200);
+    const put = async (id: string, status: string) => {
+      const { revision } = await documents.read(id);
+      expect((await http.inject({ method: 'PUT', url: statusPath(id), headers: agent, payload: { status, revision } })).statusCode).toBe(200);
+    };
     for (const id of ['youtube:ch1aaaaaaa2', 'youtube:ch2aaaaaaa1', 'youtube:handwritten']) await put(id, 'draft');
 
     const byStatus = async (filters: string) => {

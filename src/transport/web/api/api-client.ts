@@ -263,8 +263,8 @@ export const api = {
   async updateDocument(id: string, edit: DocumentContentEdit): Promise<SavedDocument> {
     return (await call(API_ROUTES.updateDocument, { params: { id }, body: edit })).document;
   },
-  async setDocumentStatus(id: string, status: DocumentStatus): Promise<SavedDocument> {
-    return (await call(API_ROUTES.setDocumentStatus, { params: { id }, body: { status } })).document;
+  async setDocumentStatus(id: string, status: DocumentStatus, revision: string): Promise<SavedDocument> {
+    return (await call(API_ROUTES.setDocumentStatus, { params: { id }, body: { status, revision } })).document;
   },
 
   deleteDocument(id: string): Promise<DocumentDeletion> {

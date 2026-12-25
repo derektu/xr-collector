@@ -2,7 +2,7 @@
 // publish saves the content but not the status or the other way round, a trashed document changes, or an
 // unauthorized request edits a document.
 import { memoryCatalogVault } from '../../../support/document-vault-stubs.js';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -52,9 +52,10 @@ describe('editing a document over HTTP', () => {
     const { http, clock, events, changes, indexed, file } = await setup();
     const loaded = (await http.inject({ url: documentUrl(ID), headers: agent })).json().document as SavedDocument;
     expect(loaded.updatedAt).toBe(loaded.collectedAt);
+    expect(loaded.revision).toMatch(/^[0-9a-f]{64}$/u);
     const before = await readFile(file, 'utf8');
 
-    const refused = await http.inject({ method: 'PATCH', url: documentUrl(ID), payload: { title: '未授權', updatedAt: loaded.updatedAt } });
+    const refused = await http.inject({ method: 'PATCH', url: documentUrl(ID), payload: { title: '未授權', revision: loaded.revision } });
     expect([refused.statusCode, refused.json().error.code]).toEqual([401, 'unauthorized']);
     expect(await readFile(file, 'utf8')).toBe(before);
 
@@ -62,10 +63,12 @@ describe('editing a document over HTTP', () => {
     const long = `${'長段落。'.repeat(20_000)}`;
     const saved = await http.inject({
       method: 'PATCH', url: documentUrl(ID), headers: agent,
-      payload: { title: '  新標題  ', bodyMarkdown: `\\>> 第一段 \\[music]。\n\n${long}\n`, updatedAt: loaded.updatedAt },
+      payload: { title: '  新標題  ', bodyMarkdown: `\\>> 第一段 \\[music]。\n\n${long}\n`, revision: loaded.revision },
     });
     expect(saved.statusCode).toBe(200);
     expect(saved.json().document).toMatchObject({ id: ID, title: '新標題', updatedAt: '2026-11-02T00:00:00.000Z', bodyMarkdown: `\\>\\> 第一段 \\[music\\]。\n\n${long}` });
+    expect(saved.json().document.revision).toMatch(/^[0-9a-f]{64}$/u);
+    expect(saved.json().document.revision).not.toBe(loaded.revision);
 
     const text = await readFile(file, 'utf8');
     expect(text).toContain('\ntitle: 新標題\n');
@@ -85,10 +88,11 @@ describe('editing a document over HTTP', () => {
 
     const resent = await http.inject({
       method: 'PATCH', url: documentUrl(ID), headers: agent,
-      payload: { title: loaded.title, bodyMarkdown: '\\>> 第一段 \\[music]。\n\n第二段。\n', updatedAt: loaded.updatedAt },
+      payload: { title: loaded.title, bodyMarkdown: '\\>> 第一段 \\[music]。\n\n第二段。\n', revision: loaded.revision },
     });
     expect(resent.statusCode).toBe(200);
     expect(resent.json().document.updatedAt).toBe(loaded.updatedAt);
+    expect(resent.json().document.revision).toBe(loaded.revision);
     expect(await readFile(file, 'utf8')).toBe(before);
     expect([indexed, changes, events]).toEqual([[], [], []]);
   });
@@ -97,24 +101,63 @@ describe('editing a document over HTTP', () => {
     const { http, clock, documents, file } = await setup();
     const loaded = await documents.read(ID);
     clock.now = new Date('2026-11-02T00:00:00.000Z');
-    await documents.updateContent(ID, { bodyMarkdown: '別處的修改。', updatedAt: loaded.updatedAt });
+    await documents.updateContent(ID, { bodyMarkdown: '別處的修改。', revision: loaded.revision });
     const newer = await readFile(file, 'utf8');
 
-    const stale = await http.inject({ method: 'PATCH', url: documentUrl(ID), headers: agent, payload: { bodyMarkdown: '舊版本的修改。', updatedAt: loaded.updatedAt } });
+    const stale = await http.inject({ method: 'PATCH', url: documentUrl(ID), headers: agent, payload: { bodyMarkdown: '舊版本的修改。', revision: loaded.revision } });
     expect([stale.statusCode, stale.json().error.code]).toEqual([409, 'document_changed']);
     expect(await readFile(file, 'utf8')).toBe(newer);
   });
 
+  it('rejects edits after an external disk modification even when updated_at stays unchanged or the edit matches current content', async () => {
+    const { http, documents, file, events, indexed } = await setup();
+    const loaded = await documents.read(ID);
+    const external = (await readFile(file, 'utf8')).replace('第二段。', '外部直接改寫的第二段。');
+    await writeFile(file, external);
+
+    const changedEdit = await http.inject({
+      method: 'PATCH', url: documentUrl(ID), headers: agent,
+      payload: { bodyMarkdown: '\\>\\> 第一段 \\[music\\]。\n\n舊版修改。', revision: loaded.revision },
+    });
+    expect([changedEdit.statusCode, changedEdit.json().error.code]).toEqual([409, 'document_changed']);
+
+    const noopEdit = await http.inject({
+      method: 'PATCH', url: documentUrl(ID), headers: agent,
+      payload: { title: loaded.title, status: loaded.status, revision: loaded.revision },
+    });
+    expect([noopEdit.statusCode, noopEdit.json().error.code]).toEqual([409, 'document_changed']);
+    expect(await readFile(file, 'utf8')).toBe(external);
+    expect([events, indexed]).toEqual([[], []]);
+  });
+
+  it('allows only the first concurrent edit with the same revision and rejects the second with document_changed', async () => {
+    const { http, documents, file } = await setup();
+    const loaded = await documents.read(ID);
+
+    const [first, second] = await Promise.all([
+      http.inject({ method: 'PATCH', url: documentUrl(ID), headers: agent, payload: { title: '並發修改一', revision: loaded.revision } }),
+      http.inject({ method: 'PATCH', url: documentUrl(ID), headers: agent, payload: { title: '並發修改二', revision: loaded.revision } }),
+    ]);
+
+    const sorted = [first, second].sort((a, b) => a.statusCode - b.statusCode);
+    expect(sorted[0]!.statusCode).toBe(200);
+    expect(sorted[0]!.json().document.revision).not.toBe(loaded.revision);
+    expect([sorted[1]!.statusCode, sorted[1]!.json().error.code]).toEqual([409, 'document_changed']);
+    const winnerTitle = sorted[0]!.json().document.title as string;
+    expect(await readFile(file, 'utf8')).toContain(`\ntitle: ${winnerTitle}\n`);
+  });
+
   it('writes content and status in one write when an edit publishes, recording the edit and the status change', async () => {
     const { http, clock, documents, events, indexed, file } = await setup();
-    await documents.setStatus(ID, 'draft');
+    const initial = await documents.read(ID);
+    await documents.setStatus(ID, 'draft', initial.revision);
     events.length = 0;
     indexed.length = 0;
     const draft = await documents.read(ID);
     clock.now = new Date('2026-11-03T00:00:00.000Z');
 
     const published = await http.inject({
-      method: 'PATCH', url: documentUrl(ID), headers: agent, payload: { title: '發布的標題', status: 'published', updatedAt: draft.updatedAt },
+      method: 'PATCH', url: documentUrl(ID), headers: agent, payload: { title: '發布的標題', status: 'published', revision: draft.revision },
     });
 
     expect(published.statusCode).toBe(200);
@@ -132,7 +175,7 @@ describe('editing a document over HTTP', () => {
     clock.now = new Date('2026-11-03T00:00:00.000Z');
 
     const drafted = await http.inject({
-      method: 'PATCH', url: documentUrl(ID), headers: agent, payload: { title: loaded.title, status: 'draft', updatedAt: loaded.updatedAt },
+      method: 'PATCH', url: documentUrl(ID), headers: agent, payload: { title: loaded.title, status: 'draft', revision: loaded.revision },
     });
 
     expect(drafted.json().document).toMatchObject({ status: 'draft', updatedAt: '2026-11-03T00:00:00.000Z' });
@@ -144,14 +187,15 @@ describe('editing a document over HTTP', () => {
 
   it('leaves content and status alone when an edit that publishes started from an older version', async () => {
     const { http, clock, documents, file } = await setup();
-    await documents.setStatus(ID, 'draft');
+    const initial = await documents.read(ID);
+    await documents.setStatus(ID, 'draft', initial.revision);
     const loaded = await documents.read(ID);
     clock.now = new Date('2026-11-04T00:00:00.000Z');
-    await documents.updateContent(ID, { bodyMarkdown: '別處的修改。', updatedAt: loaded.updatedAt });
+    await documents.updateContent(ID, { bodyMarkdown: '別處的修改。', revision: loaded.revision });
     const newer = await readFile(file, 'utf8');
 
     const stale = await http.inject({
-      method: 'PATCH', url: documentUrl(ID), headers: agent, payload: { bodyMarkdown: '舊版本的修改。', status: 'published', updatedAt: loaded.updatedAt },
+      method: 'PATCH', url: documentUrl(ID), headers: agent, payload: { bodyMarkdown: '舊版本的修改。', status: 'published', revision: loaded.revision },
     });
 
     expect([stale.statusCode, stale.json().error.code]).toEqual([409, 'document_changed']);
@@ -163,13 +207,25 @@ describe('editing a document over HTTP', () => {
     const { http, documents } = await setup();
     const trashed = await documents.read('youtube:edit0000002');
     await documents.delete(trashed.id);
-    const deleted = await http.inject({ method: 'PATCH', url: documentUrl(trashed.id), headers: agent, payload: { title: '改', updatedAt: trashed.updatedAt } });
+    const deleted = await http.inject({ method: 'PATCH', url: documentUrl(trashed.id), headers: agent, payload: { title: '改', revision: trashed.revision } });
     expect([deleted.statusCode, deleted.json().error.code]).toEqual([404, 'document_deleted']);
-    const missing = await http.inject({ method: 'PATCH', url: documentUrl('youtube:zzzzzzzzzzz'), headers: agent, payload: { title: '改', updatedAt: trashed.updatedAt } });
+    const missing = await http.inject({ method: 'PATCH', url: documentUrl('youtube:zzzzzzzzzzz'), headers: agent, payload: { title: '改', revision: trashed.revision } });
     expect([missing.statusCode, missing.json().error.code]).toEqual([404, 'document_not_found']);
 
-    const { updatedAt } = await documents.read(ID);
-    for (const payload of [{ title: '改' }, { updatedAt }, { title: ' ', updatedAt }, { title: '兩\n行', updatedAt }, { title: 1, updatedAt }, { bodyMarkdown: null, updatedAt }, { status: 'final', updatedAt }]) {
+    const { revision } = await documents.read(ID);
+    for (const payload of [
+      { title: '改' },
+      { title: '改', revision: '' },
+      { title: '改', revision: '   ' },
+      { title: '改', revision: 123 },
+      { title: '改', updatedAt: '2026-11-01T00:00:00.000Z' },
+      { revision },
+      { title: ' ', revision },
+      { title: '兩\n行', revision },
+      { title: 1, revision },
+      { bodyMarkdown: null, revision },
+      { status: 'final', revision },
+    ]) {
       const response = await http.inject({ method: 'PATCH', url: documentUrl(ID), headers: agent, payload });
       expect([response.statusCode, response.json().error.code], JSON.stringify(payload)).toEqual([400, 'invalid_request']);
     }
