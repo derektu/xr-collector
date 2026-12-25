@@ -80,9 +80,10 @@ export interface DocumentVault {
   rescan(): Promise<void>;
   /**
    * Writes a visible document's new title, body and status in one file write and stamps its change time.
+   * Refuses with `document_changed` when the file's current revision differs from `options.expectedRevision`.
    * Top-level Markdown blocks the new body shares with the file keep their bytes in the file.
    */
-  writeEdit(id: string, edit: DocumentWrite): Promise<SavedDocument>;
+  writeEdit(id: string, edit: DocumentWrite, options: { expectedRevision: string }): Promise<SavedDocument>;
   trash: DocumentTrash;
   now: () => Date;
 }

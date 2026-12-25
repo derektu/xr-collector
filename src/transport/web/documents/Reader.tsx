@@ -81,7 +81,7 @@ export function Reader({ id, initial, backLabel, guard, leaving, onBack, onTrash
       setState(outcome.value);
       onTrashed(outcome.value.kind === 'trashed');
       if (outcome.value.kind !== 'ready') guard.forget(owner);
-      if (outcome.value.kind === 'ready' && !dirty && outcome.value.document.updatedAt !== base?.updatedAt) startFrom(outcome.value.document);
+      if (outcome.value.kind === 'ready' && !dirty && outcome.value.document.revision !== base?.revision) startFrom(outcome.value.document);
       return;
     }
     const { error } = outcome;
@@ -93,7 +93,7 @@ export function Reader({ id, initial, backLabel, guard, leaving, onBack, onTrash
   const situation: EditSituation | null = state.kind === 'new' ? { kind: 'new-note' }
     : state.kind === 'ready' ? { kind: 'document', status: state.document.status, dirty } : null;
 
-  function isSubscribed(document: SavedDocument): boolean {
+  function isSubscribed(document: SavedDocument | TrashedDocument): boolean {
     return document.publisher?.id ? subscribed.has(`${document.sourceType}:${document.publisher.id}`) : false;
   }
 
@@ -127,6 +127,7 @@ export function Reader({ id, initial, backLabel, guard, leaving, onBack, onTrash
     guard.mark(owner, 'title', false);
     editor.current?.reset(document.bodyMarkdown);
     setSaving({ kind: 'idle' });
+    setStatusChange({ kind: 'idle' });
   }
 
   function editTitle(value: string): void {
@@ -135,9 +136,39 @@ export function Reader({ id, initial, backLabel, guard, leaving, onBack, onTrash
     guard.mark(owner, 'title', title !== (base?.title ?? ''));
   }
 
-  function failed(error: unknown): void {
-    setSaving({ kind: 'failed', message: errorText(error, '無法儲存，請稍後再試。') });
+  async function refreshOnConflict(docId: string, resetIfClean: boolean, signal: AbortSignal): Promise<void> {
+    let latest: ReaderState;
+    try {
+      latest = await readEither(docId, signal);
+    } catch {
+      return;
+    }
+    if (signal.aborted) return;
+    if (latest.kind === 'ready') {
+      setState(latest);
+      onTrashed(false);
+      if (resetIfClean && guard.edits(owner).size === 0) {
+        setBase(latest.document);
+        setTitleDraft(null);
+        editor.current?.reset(latest.document.bodyMarkdown);
+      }
+      return;
+    }
+    if (resetIfClean && guard.edits(owner).size === 0) {
+      setState(latest);
+      onTrashed(latest.kind === 'trashed');
+      guard.forget(owner);
+    }
+  }
+
+  async function failed(error: unknown): Promise<void> {
     if (leaving) guard.stay();
+    const unmounted = untilUnmount();
+    if (id !== null && error instanceof ApiError && error.code === 'document_changed') {
+      await refreshOnConflict(id, false, unmounted);
+      if (unmounted.aborted) return;
+    }
+    setSaving({ kind: 'failed', message: errorText(error, '無法儲存，請稍後再試。') });
   }
 
   function save(button: SaveButton, then?: () => void): void {
@@ -151,7 +182,7 @@ export function Reader({ id, initial, backLabel, guard, leaving, onBack, onTrash
     if (title === '') return;
     const draft = edits.has('body') ? editor.current?.draft() : undefined;
     const edit: DocumentContentEdit = {
-      updatedAt: base.updatedAt,
+      revision: base.revision,
       ...(title !== base.title ? { title } : {}),
       ...(draft ? { bodyMarkdown: draft.markdown } : {}),
       ...(button.status !== base.status ? { status: button.status } : {}),
@@ -199,11 +230,17 @@ export function Reader({ id, initial, backLabel, guard, leaving, onBack, onTrash
 
   function changeStatus(document: SavedDocument): void {
     setStatusChange({ kind: 'running' });
-    api.setDocumentStatus(document.id, document.status === 'draft' ? 'published' : 'draft').then((changed) => {
+    const unmounted = untilUnmount();
+    api.setDocumentStatus(document.id, document.status === 'draft' ? 'published' : 'draft', document.revision).then((changed) => {
+      if (unmounted.aborted) return;
       setState({ kind: 'ready', document: changed });
       setBase(changed);
       setStatusChange({ kind: 'idle' });
-    }, (error: unknown) => {
+    }, async (error: unknown) => {
+      if (error instanceof ApiError && error.code === 'document_changed') {
+        await refreshOnConflict(document.id, true, unmounted);
+        if (unmounted.aborted) return;
+      }
       setStatusChange({ kind: 'failed', message: errorText(error, '無法變更文件狀態。') });
     });
   }

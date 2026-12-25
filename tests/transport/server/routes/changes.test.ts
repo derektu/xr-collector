@@ -189,7 +189,8 @@ describe('change events', () => {
     await events.change((change) => change.kind === 'document' && change.id === 'youtube:chgvideo001', 'check collected its video');
 
     const singleDocument = (change: Change) => change.kind === 'document' && change.id === 'youtube:chgsingle01';
-    await another(async () => expect((await send('PUT', '/api/documents/youtube%3Achgsingle01/status', { status: 'draft' })).status).toBe(200),
+    const single = (await (await fetch(`${ui}/api/documents/youtube%3Achgsingle01`)).json()).document as { revision: string };
+    await another(async () => expect((await send('PUT', '/api/documents/youtube%3Achgsingle01/status', { status: 'draft', revision: single.revision })).status).toBe(200),
       singleDocument, 'document status changed');
 
     await another(async () => expect((await send('DELETE', '/api/documents/youtube:chgsingle01')).status).toBe(200),

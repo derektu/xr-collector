@@ -300,11 +300,16 @@ export class DocumentService implements DocumentCollector {
     return new CollectorError('document_not_found', '找不到這份文件。');
   }
 
-  setStatus(id: string, status: DocumentStatus): Promise<SavedDocument> {
+  /**
+   * Changes a document's status; refuses with `document_changed`, writing nothing,
+   * when the file's revision no longer matches `revision`.
+   */
+  setStatus(id: string, status: DocumentStatus, revision: string): Promise<SavedDocument> {
     return this.exclusive(id, async () => {
       const current = await this.read(id);
+      if (current.revision !== revision) throw new CollectorError('document_changed', '文件已在別處修改，無法儲存。');
       if (current.status === status) return current;
-      const document = await this.vault.writeEdit(id, { status });
+      const document = await this.vault.writeEdit(id, { status }, { expectedRevision: revision });
       await this.indexChanged(document, `「${document.title}」的狀態已變更，搜尋索引更新失敗，可稍後重建索引。`);
       this.noted(id);
       this.statusChanged(document);
@@ -314,12 +319,12 @@ export class DocumentService implements DocumentCollector {
 
   /**
    * Writes a new title, body and status in one write; refuses with `document_changed`, writing nothing,
-   * when the document changed after `edit.updatedAt`.
+   * when the file's revision no longer matches `edit.revision`.
    */
   updateContent(id: string, edit: DocumentContentEdit): Promise<SavedDocument> {
     return this.exclusive(id, async () => {
       const current = await this.read(id);
-      if (current.updatedAt !== edit.updatedAt) throw new CollectorError('document_changed', '文件已在別處修改，無法儲存。');
+      if (current.revision !== edit.revision) throw new CollectorError('document_changed', '文件已在別處修改，無法儲存。');
       const contentChanged = !leavesUnchanged(current, edit);
       const status = edit.status !== undefined && edit.status !== current.status ? edit.status : undefined;
       if (!contentChanged && status === undefined) return current;
@@ -327,7 +332,7 @@ export class DocumentService implements DocumentCollector {
         ...(contentChanged && edit.title !== undefined ? { title: edit.title } : {}),
         ...(contentChanged && edit.bodyMarkdown !== undefined ? { bodyMarkdown: edit.bodyMarkdown } : {}),
         ...(status !== undefined ? { status } : {}),
-      });
+      }, { expectedRevision: edit.revision });
       await this.indexChanged(document, `「${document.title}」已儲存，搜尋索引更新失敗，可稍後重建索引。`);
       this.noted(id);
       if (contentChanged) this.options.recordEvent?.({ eventType: 'document.edited', message: `已儲存「${document.title}」。`, ...subjectOf(document) });
@@ -419,7 +424,7 @@ function leavesUnchanged(current: SavedDocument, edit: DocumentContentEdit): boo
   return sameTitle && sameBody;
 }
 
-function subjectOf(document: SavedDocument): { documentId: string; sourceId: string; sourceTitle: string; namesSource: true } {
+function subjectOf(document: Pick<DocumentMetadata, 'id' | 'sourceId' | 'title'>): { documentId: string; sourceId: string; sourceTitle: string; namesSource: true } {
   return { documentId: document.id, sourceId: document.sourceId, sourceTitle: document.title, namesSource: true };
 }
 

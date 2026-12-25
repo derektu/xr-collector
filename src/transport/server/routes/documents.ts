@@ -8,7 +8,7 @@ import type { SearchStatusReport, TranscriptSearch } from '../../../shared/api/s
 import type { SourceRegistry } from '../../../shared/sources/source-registry.js';
 import { serve } from '../api-route.js';
 import { isTrashRetentionDays, TRASH_RETENTION_DAYS } from '../../../shared/documents/trash-retention.js';
-import { documentFilter, isCalendarDate, pagination, requestedContentEdit, requestedNote, requestedStatus, singleValues } from './query-params.js';
+import { documentFilter, isCalendarDate, pagination, requestedContentEdit, requestedNote, requestedStatusChange, singleValues } from './query-params.js';
 import type { SubscriptionRegistry } from './subscriptions.js';
 
 export type DocumentTrashView = Omit<DocumentTrashService, 'purgeExpired' | 'purgeEveryDay'>;
@@ -105,9 +105,10 @@ export function registerDocumentRoutes(app: FastifyInstance, options: DocumentRo
     document: await documents.updateContent(request.params.id, requestedContentEdit(request.body)),
   }));
 
-  serve(app, API_ROUTES.setDocumentStatus, async (request: FastifyRequest<{ Params: { id: string }; Body: { status?: unknown } | null }>) => ({
-    document: await documents.setStatus(request.params.id, requestedStatus(request.body?.status)),
-  }));
+  serve(app, API_ROUTES.setDocumentStatus, async (request: FastifyRequest<{ Params: { id: string }; Body: unknown }>) => {
+    const { status, revision } = requestedStatusChange(request.body);
+    return { document: await documents.setStatus(request.params.id, status, revision) };
+  });
 
   serve(app, API_ROUTES.openDocument, async (request: FastifyRequest<{ Params: { id: string } }>) => {
     const document = await documents.read(request.params.id);

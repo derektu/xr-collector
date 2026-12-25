@@ -11,8 +11,9 @@ import { SerialQueue } from '../../../shared/lib/serial.js';
 import type { SourceRegistry } from '../../../shared/sources/source-registry.js';
 import type { VaultFiles } from '../../../shared/vault/vault-files.js';
 import { DocumentCatalog, type CatalogChange, type CatalogEntry, type FileStamp } from './document-catalog.js';
+import { editDocumentText } from './document-edit.js';
 import {
-  DocumentFileError, READ_CONCURRENCY, editedFile, listFolder, parseCatalogEntry, parseDocument, readEveryDocument, readOptional, serializeDocument,
+  DocumentFileError, READ_CONCURRENCY, documentRevision, listFolder, parseCatalogEntry, parseDocument, readEveryDocument, readOptional, serializeDocument,
 } from './document-file.js';
 import { documentIdFromPath, documentKeyFromId, documentKeyFromPath, documentPath } from './document-paths.js';
 import { MarkdownTrash } from './document-trash.js';
@@ -97,16 +98,22 @@ export class MarkdownVault implements DocumentVault {
     return readOptional(this.absolute(documentPath(key)), (content) => parseDocument(this.sources, content), this.readText);
   }
 
-  async writeEdit(id: string, edit: DocumentWrite): Promise<SavedDocument> {
+  async writeEdit(id: string, edit: DocumentWrite, options: { expectedRevision: string }): Promise<SavedDocument> {
     const key = documentKeyFromId(this.sources, id);
     if (!key) throw new Error(`Not a document ID: ${id}`);
     await this.scannedOnce();
     return this.exclusive(async () => {
-      const text = await editedFile(this.rootDir, documentPath(key), { ...edit, updatedAt: this.now().toISOString() });
-      if (text === null) throw new DocumentFileError(documentPath(key));
+      const relative = documentPath(key);
+      const current = await readOptional(this.absolute(relative), (text) => text, this.readText);
+      if (current === null) throw new DocumentFileError(relative);
+      if (documentRevision(current) !== options.expectedRevision) {
+        throw new CollectorError('document_changed', '文件已在別處修改，無法儲存。');
+      }
+      const text = editDocumentText(current, { ...edit, updatedAt: this.now().toISOString() });
+      if (text === null) throw new DocumentFileError(relative);
       const document = parseDocument(this.sources, text);
-      await this.files.writeText(documentPath(key), text);
-      await this.record(documentPath(key), text);
+      await this.files.writeText(relative, text);
+      await this.record(relative, text);
       return document;
     });
   }

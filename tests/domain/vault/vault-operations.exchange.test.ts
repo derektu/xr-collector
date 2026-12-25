@@ -58,7 +58,9 @@ async function modify(root: string, id: string, text: string, when: string) {
   await writeFile(file, `---\n${stringify(metadata, { lineWidth: 0 }).trimEnd()}\n---\n\n${body!.trim()}\n${text}\n`);
 }
 async function setStatus(root: string, id: string, status: 'draft' | 'published', when: string) {
-  await new DocumentService(memoryCatalogVault(files(root), { now: () => new Date(when) }), undefined, { log: recordingLog() }).setStatus(`youtube:${id}`, status);
+  const documents = new DocumentService(memoryCatalogVault(files(root), { now: () => new Date(when) }), undefined, { log: recordingLog() });
+  const current = await documents.read(`youtube:${id}`);
+  await documents.setStatus(`youtube:${id}`, status, current.revision);
 }
 async function remove(root: string, id: string, when: string) {
   await new DocumentService(memoryCatalogVault(files(root), { now: () => new Date(when) }), undefined, { log: recordingLog() }).delete(`youtube:${id}`);

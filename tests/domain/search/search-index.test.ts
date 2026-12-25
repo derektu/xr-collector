@@ -36,6 +36,7 @@ function sampleDocument(id: string): SavedDocument {
     publishedAt: '2026-10-01T00:00:00.000Z',
     collectedAt: '2026-10-02T00:00:00.000Z',
     updatedAt: '2026-10-02T00:00:00.000Z',
+    revision: 'rev-test',
     status: 'published',
     contentExtent: 'full',
     details: null,

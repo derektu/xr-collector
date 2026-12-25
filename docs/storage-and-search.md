@@ -25,7 +25,7 @@ Vault 是正式資料，文件目錄與搜尋索引是可從 Vault 重建的衍�
 | 匯出檔 | 預設匯出目錄（`<文件>/XR Collector 匯出`，可由 `XR_COLLECTOR_EXPORT_DIR` 指定）或使用者選的位置；不屬於任何 Vault |
 | 匯入前備份 | 備份目錄（`<文件>/XR Collector 備份`，可由 `XR_COLLECTOR_BACKUP_DIR` 指定）；不屬於任何 Vault |
 
-Vault 檔案採用標準 Markdown／JSON 格式以保留純文字可讀性，並只由 XR Collector（UI 與授權 API）寫入；在 App 以外新增、修改、改名或刪除 Vault 內的檔案不受支援。資料不以 Git 歷史或同步 server 協調寫入，同一份 Vault 同一時間只由一個 XR Collector 實例寫入，外部同步工具不提供多機並行寫入的一致性保證。
+Vault 檔案採用標準 Markdown／JSON 格式以保留純文字可讀性，並只由 XR Collector（UI 與授權 API）寫入；在 App 以外新增、修改、改名或刪除 Vault 內的檔案不受支援。所有文件與垃圾桶寫入均經由 `VaultFiles` 原子寫檔並於獨佔寫入鎖內執行，文件編輯與狀態變更並以內容 `revision` 檢查衝突（見 [文件格式](document-format.md#修改)）。資料不以 Git 歷史或同步 server 協調寫入，同一份 Vault 同一時間只由一個 XR Collector 實例寫入，外部同步工具不提供多機並行寫入的一致性保證。
 
 ## Vault 目錄與選址
 

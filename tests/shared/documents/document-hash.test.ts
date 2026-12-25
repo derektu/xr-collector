@@ -15,6 +15,7 @@ function baseDocument(overrides: Partial<SavedDocument> = {}): SavedDocument {
     publishedAt: '2026-10-01T00:00:00.000Z',
     collectedAt: '2026-10-02T00:00:00.000Z',
     updatedAt: '2026-10-03T00:00:00.000Z',
+    revision: 'a'.repeat(64),
     status: 'published',
     contentExtent: 'full',
     details: { languageCode: 'zh-Hant', languageName: '繁體中文', subtitleKind: 'manual' },
@@ -34,6 +35,7 @@ describe('documentMetadata and documentHash', () => {
     expect(withDetails).not.toHaveProperty('youtube');
     expect(withDetails).not.toHaveProperty('bodyMarkdown');
     expect(withDetails).not.toHaveProperty('updatedAt');
+    expect(withDetails).not.toHaveProperty('revision');
 
     const withoutDetails = documentMetadata(baseDocument({ sourceType: 'note', type: 'Note', details: null }));
     expect(withoutDetails.details).toBeNull();
@@ -48,6 +50,7 @@ describe('documentMetadata and documentHash', () => {
       contentExtent: 'summary',
       status: first.status,
       updatedAt: '2026-10-09T00:00:00.000Z',
+      revision: 'b'.repeat(64),
       collectedAt: first.collectedAt,
       publishedAt: first.publishedAt,
       publisher: { name: '測試頻道', id: 'UC-1' },

@@ -5,9 +5,10 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parse, parseDocument as parseYamlDocument } from 'yaml';
 import { editDocumentText, editFrontmatter } from '../../../../src/domain/vault/documents/document-edit.js';
-import { serializeDocument } from '../../../../src/domain/vault/documents/document-file.js';
+import { documentRevision, parseDocument, parseTrashedDocument, readEveryDocument, serializeDocument } from '../../../../src/domain/vault/documents/document-file.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
 import type { NewDocument } from '../../../../src/shared/documents/document-vault.js';
+import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
 import { memoryCatalogVault } from '../../../support/document-vault-stubs.js';
 import { video } from '../../../support/exchange-fixtures.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
@@ -139,16 +140,20 @@ describe('frontmatter rewrite on App-written documents', () => {
     expect(frontmatterOf(original)).toMatchObject({ status: 'published', collector: { collected_at: saved.collectedAt } });
 
     clock.now = new Date('2026-11-02T00:00:00.000Z');
-    expect((await vault.writeEdit(saved.id, { status: 'draft' })).status).toBe('draft');
+    const draftedDoc = await vault.writeEdit(saved.id, { status: 'draft' }, { expectedRevision: saved.revision });
+    expect(draftedDoc.status).toBe('draft');
     const drafted = await readFile(file, 'utf8');
+    expect(draftedDoc.revision).toBe(documentRevision(drafted));
     expect(stripLines(drafted, /^status: |^ {2}updated_at: /u)).toBe(stripLines(original, /^status: |^ {2}updated_at: /u));
     expect(drafted.split('\n').length).toBe(original.split('\n').length + 1);
     expect(frontmatterOf(drafted)).toMatchObject({ status: 'draft', collector: { updated_at: '2026-11-02T00:00:00.000Z' } });
     expect(drafted).toContain(`  collected_at: ${saved.collectedAt}\n  updated_at: 2026-11-02T00:00:00.000Z\n`);
 
     clock.now = new Date('2026-11-03T00:00:00.000Z');
-    expect((await vault.writeEdit(saved.id, { status: 'published' })).status).toBe('published');
+    const publishedDoc = await vault.writeEdit(saved.id, { status: 'published' }, { expectedRevision: draftedDoc.revision });
+    expect(publishedDoc.status).toBe('published');
     const published = await readFile(file, 'utf8');
+    expect(publishedDoc.revision).toBe(documentRevision(published));
     expect(stripLines(published, /^status: |^ {2}updated_at: /u)).toBe(stripLines(original, /^status: |^ {2}updated_at: /u));
     expect(published.split('\n').length).toBe(drafted.split('\n').length);
     expect(frontmatterOf(published)).toMatchObject({ status: 'published', collector: { updated_at: '2026-11-03T00:00:00.000Z' } });
@@ -208,7 +213,7 @@ describe('unknown fields, edge formats and combined edits', () => {
     await mkdir(path.dirname(file), { recursive: true });
     await writeFile(file, WITH_UNKNOWN_FIELDS);
 
-    await vault.writeEdit('youtube:custom00001', { status: 'draft' });
+    await vault.writeEdit('youtube:custom00001', { status: 'draft' }, { expectedRevision: documentRevision(WITH_UNKNOWN_FIELDS) });
     const drafted = await readFile(file, 'utf8');
     expect(bodyOf(drafted)).toBe(bodyOf(WITH_UNKNOWN_FIELDS));
     expect(frontmatterOf(drafted)).toEqual({
@@ -305,8 +310,9 @@ describe('unknown fields, edge formats and combined edits', () => {
     await mkdir(path.dirname(file), { recursive: true });
     await writeFile(file, WITH_UNKNOWN_FIELDS.replaceAll('custom00001', 'crlf0000001').replaceAll('\n', '\r\n'));
 
-    expect(await vault.read('youtube:crlf0000001')).toMatchObject({ status: 'published', title: 'It\'s "quoted"' });
-    expect((await vault.writeEdit('youtube:crlf0000001', { status: 'draft' })).status).toBe('draft');
+    const initial = await vault.read('youtube:crlf0000001');
+    expect(initial).toMatchObject({ status: 'published', title: 'It\'s "quoted"' });
+    expect((await vault.writeEdit('youtube:crlf0000001', { status: 'draft' }, { expectedRevision: initial!.revision })).status).toBe('draft');
     expect(await vault.read('youtube:crlf0000001')).toMatchObject({ status: 'draft', title: 'It\'s "quoted"' });
   });
 
@@ -325,7 +331,7 @@ describe('unknown fields, edge formats and combined edits', () => {
       title: '新的標題: 有冒號',
       status: 'published',
       bodyMarkdown: '正文第一行\n**粗體** 與 `code`\n\n改過的最後一行\n',
-    });
+    }, { expectedRevision: saved.revision });
     const text = await readFile(file, 'utf8');
 
     expect(updated).toMatchObject({
@@ -342,5 +348,47 @@ describe('unknown fields, edge formats and combined edits', () => {
     expect(stripLines(text.slice(0, text.indexOf('\n---\n')), /^title: |^status: |^ {2}updated_at: /u))
       .toBe(stripLines(original.slice(0, original.indexOf('\n---\n')), /^title: |^status: |^ {2}updated_at: /u));
     expect(bodyOf(text)).toBe('\n正文第一行\n**粗體** 與 `code`\n\n改過的最後一行\n');
+  });
+
+  it('computes 64-char SHA-256 revision on SavedDocument, omits it on metadata and trash, and verifies revision in a single read inside writeEdit', async () => {
+    const clock = { now: new Date('2026-11-08T00:00:00.000Z') };
+    const root = await mkdtemp(path.join(tmpdir(), 'xr-revision-lock-'));
+    roots.push(root);
+    let reads = 0;
+    const vault = memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES), {
+      now: () => clock.now,
+      readText: async (filePath) => {
+        reads += 1;
+        return readFile(filePath, 'utf8');
+      },
+    });
+    const saved = await vault.add(transcriptDocument(video('revcheck001', { bodyMarkdown: '原始段落一。\n\n原始段落二。' })));
+    const file = path.join(root, 'documents', 'youtube', 'revcheck001.md');
+    const raw = await readFile(file, 'utf8');
+
+    expect(saved.revision).toMatch(/^[0-9a-f]{64}$/u);
+    expect(saved.revision).toBe(documentRevision(raw));
+    expect(parseDocument(PRODUCT_SOURCES, raw).revision).toBe(saved.revision);
+    expect(await readEveryDocument(root, PRODUCT_SOURCES)).toSatisfy((list: unknown[]) => list.every((entry) => !('revision' in (entry as object))));
+
+    const trashedText = editDocumentText(raw, { deletedAt: '2026-11-08T01:00:00.000Z' })!;
+    expect(parseTrashedDocument(PRODUCT_SOURCES, trashedText)).not.toHaveProperty('revision');
+
+    reads = 0;
+    const edited = await vault.writeEdit(saved.id, { title: '單次讀檔編輯' }, { expectedRevision: saved.revision });
+    expect(reads).toBe(1);
+    expect(edited.revision).not.toBe(saved.revision);
+    expect(edited.revision).toBe(documentRevision(await readFile(file, 'utf8')));
+
+    const external = (await readFile(file, 'utf8')).replace('原始段落二。', '外部工具改寫但保留 updated_at。');
+    await writeFile(file, external);
+    reads = 0;
+    await expect(vault.writeEdit(saved.id, { title: '過期寫入' }, { expectedRevision: edited.revision }))
+      .rejects.toThrowError(CollectorError);
+    await expect(vault.writeEdit(saved.id, { title: '過期寫入' }, { expectedRevision: edited.revision }))
+      .rejects.toMatchObject({ code: 'document_changed' });
+    expect(reads).toBe(2);
+    expect(await readFile(file, 'utf8')).toBe(external);
+    expect((await vault.page({}, { offset: 0, limit: 10 })).documents[0]?.title).toBe('單次讀檔編輯');
   });
 });

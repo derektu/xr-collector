@@ -46,22 +46,29 @@ export interface DocumentMetadata {
   details: object | null;
 }
 
-export interface SavedDocument extends DocumentMetadata {
-  /** When the app last changed the document, else when it was collected; an edit carries it to detect a change made meanwhile. */
+/** A readable document with full body and change time, shared by saved and trashed documents. */
+export interface DocumentRecord extends DocumentMetadata {
+  /** When the app last changed the document, else when it was collected. */
   updatedAt: string;
   contentExtent: ContentExtent;
   bodyMarkdown: string;
 }
 
+/** A readable document outside the trash. */
+export interface SavedDocument extends DocumentRecord {
+  /** SHA-256 hex digest of the document file's full UTF-8 text; edits and status changes carry it to detect changes made meanwhile. */
+  revision: string;
+}
+
 /**
- * An edit of a document's title, body and status, written together or not at all; `updatedAt` is the
- * `updatedAt` of the document the edit started from.
+ * An edit of a document's title, body and status, written together or not at all; `revision` is the
+ * `revision` of the document the edit started from.
  */
 export interface DocumentContentEdit {
   title?: string;
   bodyMarkdown?: string;
   status?: DocumentStatus;
-  updatedAt: string;
+  revision: string;
 }
 
 /** A note to create; it is saved with `status`. */
@@ -142,7 +149,7 @@ export interface TrashedDocumentMetadata extends DocumentMetadata {
   deletedAt: string;
 }
 
-export interface TrashedDocument extends SavedDocument {
+export interface TrashedDocument extends DocumentRecord {
   deletedAt: string;
 }
 

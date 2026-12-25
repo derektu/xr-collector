@@ -51,10 +51,12 @@ describe('creating a note over HTTP', () => {
       collectedAt: '2026-11-01T00:00:00.000Z', details: null,
     });
     expect(document.id).toBe(`note:${document.sourceId}`);
+    expect(document.revision).toMatch(/^[0-9a-f]{64}$/u);
     const read = await http.inject({ url: `/api/documents/${encodeURIComponent(document.id)}`, headers: agent });
     expect(read.json().document).toEqual(document);
     const listed = await http.inject({ url: '/api/documents?sourceType=note', headers: agent });
     expect(listed.json().documents.map((entry: { id: string }) => entry.id)).toEqual([document.id]);
+    expect(listed.json().documents[0]).not.toHaveProperty('revision');
     const found = await http.inject({ url: `/api/search?q=${encodeURIComponent('獨特字詞')}`, headers: agent });
     expect(found.json().hits.map((hit: { id: string }) => hit.id)).toEqual([document.id]);
     expect(events.map(({ eventType, documentId }) => [eventType, documentId])).toEqual([['document.created', document.id]]);

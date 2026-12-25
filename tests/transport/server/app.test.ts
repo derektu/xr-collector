@@ -61,7 +61,7 @@ function makeServices(
         sourceId: input.videoId,
         publisher: { id: input.channelId, name: input.channelTitle },
         publishedAt: input.publishedAt,
-        collectedAt: '2026-09-17T00:00:00.000Z', updatedAt: '2026-09-17T00:00:00.000Z', status: 'published', contentExtent: 'full',
+        collectedAt: '2026-09-17T00:00:00.000Z', updatedAt: '2026-09-17T00:00:00.000Z', revision: 'rev-test', status: 'published', contentExtent: 'full',
         details: { languageCode: input.languageCode, languageName: input.languageName, subtitleKind: input.subtitleKind },
         bodyMarkdown: input.bodyMarkdown,
       };

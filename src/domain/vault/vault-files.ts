@@ -1,9 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
-import { access, copyFile, mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { errorCode } from '../../shared/lib/errors.js';
-import { writeJsonFile, writeTextFile } from '../../shared/lib/json-file.js';
+import { placeNewFile, writeJsonFile, writeTextFile } from '../../shared/lib/json-file.js';
 import type { SourceRegistry } from '../../shared/sources/source-registry.js';
 import type { VaultFiles } from '../../shared/vault/vault-files.js';
 import { PURGED_FILE } from './documents/purged-documents.js';
@@ -37,7 +36,7 @@ export class VaultFileWriter implements VaultFiles {
     const temporary = `${target}.${process.pid}.${randomUUID()}.tmp`;
     await writeFile(temporary, text, { encoding: 'utf8', flag: 'wx' });
     try {
-      await copyFile(temporary, target, constants.COPYFILE_EXCL);
+      await placeNewFile(temporary, target);
       return true;
     } catch (error) {
       if (errorCode(error) === 'EEXIST') return false;

@@ -60,10 +60,13 @@ export class MarkdownTrash implements DocumentTrash {
 
   async purge(id: string, purgedAt: string): Promise<boolean> {
     const key = this.key(id);
-    if (!key || !(await this.read(id))) return false;
-    await this.purged.record(key, purgedAt);
-    await this.files.remove(trashPath(key));
-    return true;
+    if (!key) return false;
+    return this.catalog.exclusive(async () => {
+      if (!(await this.read(id))) return false;
+      await this.purged.record(key, purgedAt);
+      await this.files.remove(trashPath(key));
+      return true;
+    });
   }
 
   list(): Promise<TrashedDocumentMetadata[]> {
@@ -89,8 +92,10 @@ export class MarkdownTrash implements DocumentTrash {
   async forget(id: string): Promise<void> {
     const key = this.key(id);
     if (!key) return;
-    await this.files.remove(trashPath(key));
-    await this.purged.clear(id);
+    await this.catalog.exclusive(async () => {
+      await this.files.remove(trashPath(key));
+      await this.purged.clear(id);
+    });
   }
 
   retentionDays(): Promise<TrashRetentionDays> {
