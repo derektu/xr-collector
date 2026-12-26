@@ -370,7 +370,7 @@ export class JobRunner {
 
   /** Resolves when the job finishes, fails or is interrupted. */
   whenSettled(id: string): Promise<JobView> {
-    if (!this.jobs.has(id) && !this.keys.awaitsRecord(id)) return Promise.resolve(this.get(id));
+    if (!this.jobs.has(id) && !this.settling.has(id)) return Promise.resolve(this.get(id));
     return new Promise((resolve) => {
       const waiters = this.settleWaiters.get(id) ?? [];
       waiters.push(resolve);
@@ -777,9 +777,8 @@ export class JobRunner {
         kind: 'failed', job, parent, error: outcome.error, sourceError: outcome.sourceError,
         failureClass: outcome.failureClass, finishedAt, stopped,
       };
-    this.keys.holdUntilRecorded(job.id);
     this.settling.set(job.id, job);
-    this.release(job);
+    this.leaveActive(job);
     const context: JobSettlingContext = { emitEvent: (entry) => this.emitEvent(job, entry) };
     const pending: Promise<void>[] = [];
     for (const listener of [...this.beforeSettleListeners]) {
@@ -796,13 +795,11 @@ export class JobRunner {
     }
     if (pending.length === 0) {
       this.settling.delete(job.id);
-      this.keys.recorded(job.id);
       this.settle(job, settledOutcome, finishedAt, detail);
       return;
     }
     this.track(Promise.all(pending).then(() => {
       this.settling.delete(job.id);
-      this.keys.recorded(job.id);
       this.settle(job, settledOutcome, finishedAt, detail);
     }));
   }
@@ -824,11 +821,15 @@ export class JobRunner {
     this.notifySettled(settled);
   }
 
-  private release(job: CollectionJob): void {
+  private leaveActive(job: CollectionJob): void {
     this.waits.endRetry(job.id);
     this.jobs.delete(job.id);
-    if (!this.settling.has(job.id)) this.stoppedRunning.delete(job.id);
     this.queue.forget(job.id);
+  }
+
+  private release(job: CollectionJob): void {
+    this.leaveActive(job);
+    this.stoppedRunning.delete(job.id);
     this.keys.release(job.id);
   }
 

@@ -806,6 +806,11 @@ describe('JobRunner', () => {
     holds.release(first.job.id);
     await listenerEntered;
 
+    let firstSettled = false;
+    const firstSettledPromise = runner.whenSettled(first.job.id).then((job) => { firstSettled = true; return job; });
+    await flushMicrotasks();
+    expect(firstSettled).toBe(false);
+
     const second = await runner.submit({
       kind: 'fake.check', type: 'fake',
       source: { id: 'sub-1', url: 'https://example.test/sub-1', title: 'Sub 1' }, parentId: null,
@@ -814,9 +819,18 @@ describe('JobRunner', () => {
     expect(second.job.id).not.toBe(first.job.id);
 
     await holds.started(second.job.id);
-    holds.release(second.job.id);
     releaseListener();
-    await Promise.all([runner.whenSettled(first.job.id), runner.whenSettled(second.job.id)]);
+    await firstSettledPromise;
+    expect(firstSettled).toBe(true);
+
+    const duplicateWhileSecondRuns = await runner.submit({
+      kind: 'fake.check', type: 'fake',
+      source: { id: 'sub-1', url: 'https://example.test/sub-1', title: 'Sub 1' }, parentId: null,
+    });
+    expect(duplicateWhileSecondRuns).toMatchObject({ deduplicated: true, job: { id: second.job.id } });
+
+    holds.release(second.job.id);
+    await runner.whenSettled(second.job.id);
     await runner.close();
   });
 });
