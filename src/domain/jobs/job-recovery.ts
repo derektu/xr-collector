@@ -38,10 +38,11 @@ export async function resumeInterrupted(host: RecoveryHost): Promise<void> {
   const repeated: JobError = { code: INTERRUPTED_REPEATEDLY, message: '工作多次在執行中被中斷，已停止自動接續。可重新提交。' };
   const skipped = new Set<string>();
   for (const job of pending) {
+    if (skipped.has(job.id)) continue;
     const reason = await host.skipOnResume(job);
     if (!reason) continue;
     for (const child of pending) {
-      if (child.parentId !== job.id) continue;
+      if (child.parentId !== job.id || skipped.has(child.id)) continue;
       skipped.add(child.id);
       host.settle(child, { kind: 'skipped', reason });
     }
