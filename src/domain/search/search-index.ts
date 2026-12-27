@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import type { DocumentStatus, DocumentStatusCounts, SavedDocument } from '../../shared/documents/document-types.js';
 import type { SearchHit, SearchQuery, SearchResponse } from '../../shared/api/search-types.js';
@@ -6,31 +7,39 @@ import { documentHash, documentMetadata } from '../../shared/documents/document-
 import { parseDocumentMetadata, parseVersionRow } from '../../shared/documents/document-metadata.js';
 import { DOCUMENT_STATUSES } from '../../shared/documents/document-status.js';
 import { requireSqlRow, sqlNumber, sqlOneOf, sqlString } from '../../shared/lib/sqlite-rows.js';
-import { planFragmentQuery } from './fragment-query.js';
-import { queryTerms, splitLettersFromDigits, typoCandidateTerms, wordMatch, type IndexedTerms, type MarkedTerm, type QueryTerm } from './latin-query.js';
+import { FRAGMENT_PREFIX, fragmentGroupExpression, fragmentTokens, planFragmentQuery } from './fragment-query.js';
+import {
+  queryTerms,
+  typoCandidateTerms,
+  wordMatch,
+  wordTokens,
+  type IndexedTerms,
+  type MarkedTerm,
+  type QueryTerm,
+} from './latin-query.js';
 import type { SearchLexicon } from './search-lexicon.js';
-import { normalizeSearchText } from './search-normalization.js';
+import { SEARCH_INDEX_VERSION } from './search-projection.js';
 import { searchSnippet } from './search-snippet.js';
 
 const MAX_TOTAL_HITS = 10_000;
-const CODE_WIDTH = 5;
-const END_OF_FIELD = 'z'.repeat(CODE_WIDTH);
 const FIELD_WEIGHTS = '3.0, 2.0, 1.0';
 
-const SCHEMA = `
-  pragma journal_mode = wal;
-  pragma synchronous = normal;
-  create table if not exists docs (
+const RECREATE_SCHEMA = `
+  drop table if exists docs;
+  drop table if exists grams;
+  drop table if exists words;
+  drop table if exists latin_terms;
+  create table docs (
     rowid integer primary key, id text unique not null, ord integer not null,
     sourceType text not null, publisherId text, publishedAtEpoch integer, status text not null,
     metadata text not null, body text not null, searchBody text not null, terms text not null, hash text not null);
-  create index if not exists docs_ord on docs(ord);
-  create virtual table if not exists grams using fts5(
-    t, p, b, content='', contentless_delete=1, detail=full, tokenize='ascii', prefix='${CODE_WIDTH}');
-  create virtual table if not exists words using fts5(
+  create index docs_ord on docs(ord);
+  create virtual table grams using fts5(
+    t, p, b, content='', contentless_delete=1, detail=full, tokenize='ascii', prefix='${FRAGMENT_PREFIX}');
+  create virtual table words using fts5(
     t, p, b, content='', contentless_delete=1, detail=full, tokenize='unicode61 remove_diacritics 0', prefix='2 3 4');
-  create table if not exists latin_terms (term text primary key, docs integer not null) without rowid;
-  create virtual table if not exists temp.words_vocab using fts5vocab(main, words, row);
+  create table latin_terms (term text primary key, docs integer not null) without rowid;
+  delete from built_with;
 `;
 
 interface MatchedRow {
@@ -53,7 +62,7 @@ export class SearchIndex {
   static open(databasePath: string, lexicon: SearchLexicon): SearchIndex {
     const db = new DatabaseSync(databasePath);
     try {
-      db.exec(SCHEMA);
+      prepareSchema(db, lexicon);
       return new SearchIndex(db, lexicon);
     } catch (error) {
       db.close();
@@ -117,28 +126,34 @@ export class SearchIndex {
   private match(query: SearchQuery): { rows: MatchedRow[]; fragments: string[]; marked: MarkedTerm[] } {
     const plan = planFragmentQuery(query.query, this.lexicon);
     const filters = filterClause(query);
-    if (!plan.normalized) {
+    if (!plan.rawNormalized) {
       const rows = this.db.prepare(`select d.id, d.status from docs d where ${filters.sql} order by d.ord`)
         .all(...filters.params)
         .map(parseMatchedRow);
       return { rows, fragments: [], marked: [] };
     }
     if (!plan.hasHan) {
-      const { rows, marked } = this.rankedWords(this.queryTerms(plan.normalized), filters);
+      const { rows, marked } = this.rankedWords(queryTerms(plan.rawNormalized, this.lexicon, false), filters);
       return { rows, fragments: [], marked };
     }
     const eligibleRows = this.db.prepare(`select d.id, d.status from grams join docs d on d.rowid = grams.rowid
       where grams match ? and ${filters.sql} order by d.ord`)
-      .all(plan.groups.map(fragmentExpression).join(' AND '), ...filters.params)
+      .all(plan.fragmentGroups.map(fragmentGroupExpression).join(' AND '), ...filters.params)
       .map(parseMatchedRow);
     const eligible = new Map(eligibleRows.map((row) => [row.id, row]));
-    const primary = this.rankedWords(this.queryTerms(plan.normalized), filters).rows.filter(({ id }) => eligible.has(id));
+    const primary = this.rankedWords(queryTerms(plan.rawNormalized, this.lexicon, true), filters).rows
+      .filter(({ id }) => eligible.has(id));
     const primaryIds = new Set(primary.map(({ id }) => id));
-    const latin = plan.latinQuery ? this.rankedWords(this.queryTerms(plan.latinQuery), filters) : null;
+    const latin = plan.latinQuery ? this.rankedWords(queryTerms(plan.latinQuery, this.lexicon, false), filters) : null;
     const fallback = (latin ? latin.rows : eligibleRows).filter(({ id }) => eligible.has(id) && !primaryIds.has(id));
+    const rows: MatchedRow[] = [];
+    for (const candidate of [...primary, ...fallback]) {
+      const matchedRow = eligible.get(candidate.id);
+      if (matchedRow) rows.push(matchedRow);
+    }
     return {
-      rows: [...primary, ...fallback].map(({ id }) => eligible.get(id)!),
-      fragments: plan.groups,
+      rows,
+      fragments: [...new Set(plan.fragmentGroups.flat())],
       marked: latin?.marked ?? [],
     };
   }
@@ -171,31 +186,24 @@ export class SearchIndex {
     };
   }
 
-  private queryTerms(normalized: string): QueryTerm[] {
-    return queryTerms(normalized, (text) => this.wordTokens(text));
-  }
-
-  private wordTokens(normalized: string): string[] {
-    return this.lexicon.cut(normalized).map((token) => token.word)
-      .filter((word) => /[\p{L}\p{N}]/u.test(word))
-      .map(splitLettersFromDigits);
-  }
-
   private hit(id: string, matches: { fragments: string[]; terms: MarkedTerm[] }): SearchHit {
     const row = parseHitRow(requireSqlRow(this.statements.hitOf.get(id), `docs hit "${id}"`));
-    return { ...parseDocumentMetadata(row.metadata), snippet: searchSnippet(row.body, row.searchBody, matches) };
+    return {
+      ...parseDocumentMetadata(row.metadata),
+      snippet: searchSnippet(row.body, row.searchBody, matches, this.lexicon.normalizer),
+    };
   }
 
   private insertRow(document: SavedDocument, order: number): void {
     const fields: [string, string, string] = [
-      normalizeSearchText(document.title),
-      normalizeSearchText(document.publisher?.name ?? ''),
-      normalizeSearchText(document.bodyMarkdown),
+      this.lexicon.normalizer.normalize(document.title),
+      this.lexicon.normalizer.normalize(document.publisher?.name ?? ''),
+      this.lexicon.normalizer.normalize(document.bodyMarkdown),
     ];
     const words: [string, string, string] = [
-      this.wordTokens(fields[0]).join(' '),
-      this.wordTokens(fields[1]).join(' '),
-      this.wordTokens(fields[2]).join(' '),
+      wordTokens(fields[0], this.lexicon).join(' '),
+      wordTokens(fields[1], this.lexicon).join(' '),
+      wordTokens(fields[2], this.lexicon).join(' '),
     ];
     const terms = [...typoCandidateTerms(words)];
     const inserted = requireSqlRow(
@@ -207,8 +215,8 @@ export class SearchIndex {
       `insert doc "${document.id}"`,
     );
     const rowid = sqlNumber(inserted, 'rowid');
-    this.statements.insertGrams.run(rowid, ...fields.map(bigramTokens));
-    this.statements.insertWords.run(rowid, ...words);
+    this.statements.insertGrams.run(rowid, fragmentTokens(fields[0]), fragmentTokens(fields[1]), fragmentTokens(fields[2]));
+    this.statements.insertWords.run(rowid, words[0], words[1], words[2]);
     for (const term of terms) this.statements.addTerm.run(term);
   }
 
@@ -227,7 +235,7 @@ export class SearchIndex {
   }
 
   private transaction(work: () => void): void {
-    this.db.exec('begin');
+    this.db.exec('begin immediate');
     try {
       work();
       this.db.exec('commit');
@@ -236,6 +244,31 @@ export class SearchIndex {
       throw error;
     }
   }
+}
+
+function buildFingerprint(lexicon: SearchLexicon): string {
+  return createHash('sha256')
+    .update(JSON.stringify([SEARCH_INDEX_VERSION, lexicon.normalizer.id, lexicon.fingerprint]))
+    .digest('hex');
+}
+
+function prepareSchema(db: DatabaseSync, lexicon: SearchLexicon): void {
+  const built = buildFingerprint(lexicon);
+  db.exec('pragma journal_mode = wal; pragma synchronous = normal; create table if not exists built_with (id text)');
+  const row = db.prepare('select id from built_with').get();
+  const existing = row && typeof row.id === 'string' ? row.id : null;
+  if (existing !== built) {
+    db.exec('begin immediate');
+    try {
+      db.exec(RECREATE_SCHEMA);
+      db.prepare('insert into built_with (id) values (?)').run(built);
+      db.exec('commit');
+    } catch (error) {
+      db.exec('rollback');
+      throw error;
+    }
+  }
+  db.exec('create virtual table if not exists temp.words_vocab using fts5vocab(main, words, row)');
 }
 
 function prepareStatements(db: DatabaseSync) {
@@ -283,33 +316,6 @@ function filterClause(query: SearchQuery): Filters {
     params.push(Date.parse(`${query.publishedTo}T23:59:59.999Z`));
   }
   return { sql: where.join(' and '), params };
-}
-
-function encodeCodePoint(character: string): string {
-  let value = character.codePointAt(0)!;
-  let code = '';
-  for (let i = 0; i < CODE_WIDTH; i += 1) {
-    code = String.fromCharCode(97 + (value % 26)) + code;
-    value = Math.floor(value / 26);
-  }
-  return code;
-}
-
-function bigramTokens(text: string): string {
-  const codes = [...text].map(encodeCodePoint);
-  if (codes.length === 0) return '';
-  const tokens: string[] = [];
-  for (let i = 0; i < codes.length - 1; i += 1) tokens.push(codes[i]! + codes[i + 1]!);
-  tokens.push(codes.at(-1)! + END_OF_FIELD);
-  return tokens.join(' ');
-}
-
-function fragmentExpression(fragment: string): string {
-  const codes = [...fragment].map(encodeCodePoint);
-  if (codes.length === 1) return `${codes[0]}*`;
-  const tokens: string[] = [];
-  for (let i = 0; i < codes.length - 1; i += 1) tokens.push(codes[i]! + codes[i + 1]!);
-  return `"${tokens.join(' ')}"`;
 }
 
 function parseMatchedRow(row: Record<string, unknown>): MatchedRow {
