@@ -75,5 +75,9 @@ export interface JobExecutor {
   execute(job: CollectionJob, context: JobExecutionContext): Promise<JobExecutionResult>;
   classifyFailure(job: CollectionJob, error: { code: string }): FailureClass;
   skipOnResume?(job: CollectionJob): Promise<SkipReason | null>;
-  retry?(job: CollectionJob, enqueue: (request: EnqueueJobRequest) => JobSubmission): Promise<JobSubmission> | JobSubmission;
+  retry?(
+    job: CollectionJob,
+    enqueue: (request: EnqueueJobRequest) => JobSubmission,
+    onCommitted: (callback: () => Promise<void> | void) => void,
+  ): Promise<JobSubmission> | JobSubmission;
 }

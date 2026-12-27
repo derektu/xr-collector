@@ -85,7 +85,7 @@ export class SubscriptionJobCoordinator implements SubscriptionCoordinator {
     const addKind = this.options.sources.jobKind(this.type, 'add');
     if (addKind) this.options.jobs.registerExecutor(addKind, this.createAddExecutor(addKind));
     const checkKind = this.options.sources.jobKind(this.type, 'check');
-    if (checkKind) this.options.jobs.registerExecutor(checkKind, this.createCheckExecutor());
+    if (checkKind) this.options.jobs.registerExecutor(checkKind, this.createCheckExecutor(checkKind));
     return this.options.jobs.onBeforeSettle((settlement, context) => this.beforeSettle(settlement, context));
   }
 
@@ -155,14 +155,6 @@ export class SubscriptionJobCoordinator implements SubscriptionCoordinator {
       { running: reason === 'subscription_removed' },
     );
     this.options.jobs.yieldKey(workKey(this.type, 'check', id));
-  }
-
-  private async checkNow(id: string, retryOf?: string): Promise<JobSubmission> {
-    const record = requireCheckable(this.options.sources, this.type, await this.options.store.get(id));
-    const now = this.now();
-    const submission = await this.submitCheck(record, 'manual', retryOf);
-    await this.recordDispatch([record.id], 'manual', now);
-    return submission;
   }
 
   private async subscribe(target: SubscriptionTarget, settings: SubscriptionSettings): Promise<SubscribeResult> {
@@ -252,15 +244,32 @@ export class SubscriptionJobCoordinator implements SubscriptionCoordinator {
     };
   }
 
-  private createCheckExecutor(): JobExecutor {
+  private createCheckExecutor(checkKind: string): JobExecutor {
     return {
       lane: 'discovery',
       initialPhase: 'discover',
       classifyFailure: (_job, error) => this.collection.classifyFailure(error),
       skipOnResume: (job) => job.source.id ? this.stopped(job.source.id) : Promise.resolve(null),
-      retry: (job) => {
+      retry: async (job, enqueue, onCommitted) => {
         if (!job.source.id) throw new CollectorError('job_not_retryable', '這個工作無法重試。');
-        return this.checkNow(job.source.id, job.id);
+        const record = requireCheckable(this.options.sources, this.type, await this.options.store.get(job.source.id));
+        const now = this.now();
+        const submission = enqueue({
+          kind: checkKind,
+          type: this.type,
+          source: { id: record.id, url: record.url, title: record.title },
+          parentId: null,
+          scope: { trigger: 'manual' },
+          retryOf: job.id,
+        });
+        onCommitted(async () => {
+          await nullOnWriteFailure(
+            this.options.log,
+            () => this.recordDispatch([record.id], 'manual', now),
+            'Subscription dispatch record update failed',
+          );
+        });
+        return submission;
       },
       execute: async (job, context) => {
         const id = job.source.id;
@@ -288,10 +297,10 @@ export class SubscriptionJobCoordinator implements SubscriptionCoordinator {
         if (context.stopReason()) {
           return { kind: 'waiting_children', items };
         }
-        const stopped = await this.checked(id, {
+        const stopped = await nullOnWriteFailure(this.options.log, () => this.checked(id, {
           candidates: new Set(discovery.candidates),
           collecting: new Set(discovery.items.map((found) => found.key)),
-        });
+        }));
         if (stopped) this.stopSubscription(id, stopped);
         return { kind: 'waiting_children', items };
       },
@@ -320,7 +329,7 @@ export class SubscriptionJobCoordinator implements SubscriptionCoordinator {
         return this.recordItemCollected(subscriptionId, key);
       }
       if (settlement.result.outcome === 'skipped' && settlement.result.skipReason === 'out_of_range' && job.publishedNotBefore) {
-        return this.itemOutOfRange(subscriptionId, key, job.publishedNotBefore);
+        return this.recordItemOutOfRange(subscriptionId, key, job.publishedNotBefore);
       }
       return;
     }
@@ -336,6 +345,10 @@ export class SubscriptionJobCoordinator implements SubscriptionCoordinator {
 
   private async recordItemCollected(id: string, itemKey: string): Promise<void> {
     await nullOnWriteFailure(this.options.log, () => this.itemCollected(id, itemKey));
+  }
+
+  private async recordItemOutOfRange(id: string, itemKey: string, before: string): Promise<void> {
+    await nullOnWriteFailure(this.options.log, () => this.itemOutOfRange(id, itemKey, before));
   }
 
   private async recordItemFailed(
@@ -418,11 +431,15 @@ function stoppedReason(record: SubscriptionRecord | null | undefined): SkipReaso
   return record.enabled ? null : 'subscription_paused';
 }
 
-async function nullOnWriteFailure<T>(log: LogWriter, write: () => Promise<T>): Promise<T | null> {
+async function nullOnWriteFailure<T>(
+  log: LogWriter,
+  write: () => Promise<T>,
+  message = 'Subscription failure record update failed',
+): Promise<T | null> {
   try {
     return await write();
   } catch (error) {
-    log.write({ level: 'error', source: 'subscriptions', message: 'Subscription failure record update failed', error });
+    log.write({ level: 'error', source: 'subscriptions', message, error });
     return null;
   }
 }

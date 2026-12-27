@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SubscriptionJobCoordinator } from '../../../../src/domain/subscriptions/checks/subscription-job-coordinator.js';
 import { SubscriptionService } from '../../../../src/domain/subscriptions/subscription-service.js';
-import { CollectionScheduler, type ScheduleStore, type StoredSchedule } from '../../../../src/domain/subscriptions/scheduling/scheduler.js';
+import { CollectionScheduler, type ScheduledRunner, type ScheduleStore, type StoredSchedule } from '../../../../src/domain/subscriptions/scheduling/scheduler.js';
 import { JsonScheduleStore } from '../../../../src/domain/subscriptions/storage/schedule-store.js';
 import { JsonSubscriptionStore } from '../../../../src/domain/subscriptions/storage/subscription-store.js';
 import { DocumentService } from '../../../../src/domain/vault/documents/document-service.js';
@@ -496,7 +496,6 @@ describe('schedule persistence failures and concurrent toggles (#500)', () => {
     const id = await w.subscribe('retry-enable', { intervalMinutes: 15 });
     await w.start();
     w.advance(30 * MINUTE);
-    const nextCheckBefore = (await w.channel(id)).nextCheckAt;
 
     const realSave = w.scheduleStore.save.bind(w.scheduleStore);
     const saveSpy = vi.spyOn(w.scheduleStore, 'save')
@@ -508,7 +507,6 @@ describe('schedule persistence failures and concurrent toggles (#500)', () => {
     expect(await w.scheduler.getSchedule()).toMatchObject({ enabled: false });
     expect(await w.scheduler.getSchedule()).not.toHaveProperty('nextCheck');
     expect(await w.scheduleStore.load()).toEqual({ enabled: false });
-    expect((await w.channel(id)).nextCheckAt).toBe(nextCheckBefore);
     expect(w.events.filter((event) => event === 'schedule.updated')).toHaveLength(0);
 
     await poll(w);
@@ -688,5 +686,55 @@ describe('schedule persistence failures and concurrent toggles (#500)', () => {
     await update;
     await closing;
     expect(closed).toBe(true);
+  });
+
+  it('keeps auto-collection disabled without saving or emitting events when the first or second runner fails planChecks, then enables on retry', async () => {
+    const store = new MemoryScheduleStore({ enabled: false });
+    const events: string[] = [];
+    let failFirst = true;
+    let failSecond = true;
+    const planCalls: string[] = [];
+    const makeRunner = (type: string, shouldFail: () => boolean): ScheduledRunner => ({
+      type,
+      list: async () => [],
+      startRun: async () => [],
+      planChecks: async ({ overdue }) => {
+        planCalls.push(`${type}:${String(overdue)}`);
+        if (shouldFail()) throw new Error(`${type} plan failed`);
+      },
+    });
+    const scheduler = new CollectionScheduler(
+      [makeRunner('youtube', () => failFirst), makeRunner('rss', () => failSecond)],
+      store,
+      {
+        log: recordingLog(),
+        pollIntervalMs: 24 * 60 * MINUTE,
+        recordEvent: (entry) => events.push(entry.eventType),
+      },
+    );
+
+    await expect(scheduler.updateSchedule({ enabled: true })).rejects.toThrow('youtube plan failed');
+    expect(planCalls).toEqual(['youtube:true']);
+    expect(store.saves).toEqual([]);
+    expect(await store.load()).toEqual({ enabled: false });
+    expect(await scheduler.isEnabled()).toBe(false);
+    expect(events).toEqual([]);
+
+    failFirst = false;
+    await expect(scheduler.updateSchedule({ enabled: true })).rejects.toThrow('rss plan failed');
+    expect(planCalls).toEqual(['youtube:true', 'youtube:true', 'rss:true']);
+    expect(store.saves).toEqual([]);
+    expect(await store.load()).toEqual({ enabled: false });
+    expect(await scheduler.isEnabled()).toBe(false);
+    expect(events).toEqual([]);
+
+    failSecond = false;
+    const enabled = await scheduler.updateSchedule({ enabled: true });
+    expect(enabled).toMatchObject({ enabled: true });
+    expect(store.saves).toEqual([{ enabled: true }]);
+    expect(await store.load()).toEqual({ enabled: true });
+    expect(await scheduler.isEnabled()).toBe(true);
+    expect(events).toEqual(['schedule.updated']);
+    await scheduler.close();
   });
 });

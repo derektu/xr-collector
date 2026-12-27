@@ -27,7 +27,7 @@ import { RecentTargets } from '../../../src/domain/subscriptions/recent-targets.
 import { SubscriptionRecorder } from '../../support/subscription-recorder.js';
 import { HeldCaptures } from '../../support/held-captures.js';
 import { transcriptOf } from '../../support/youtube-documents.js';
-import { eventually } from '../../support/wait.js';
+import { eventually, flushMicrotasks } from '../../support/wait.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';
 import { timersAfter } from '../../support/timers.js';
 import { recordingLog } from '../../support/log.js';
@@ -579,6 +579,336 @@ describe('JobStore', () => {
       await blockWrites(directory);
       source.release(id);
       expect(await manager.whenSettled(submission.job.id)).toMatchObject({ state: 'failed', error: { code: 'jobs_write_failed' } });
+      await manager.close();
+      await store.close();
+    });
+
+    it('reverts dismiss state without scheduling rollback writes or emitting events when flush fails, then succeeds once writes recover', async () => {
+      directory = await mkdtemp(path.join(tmpdir(), 'xr-jobs-unwritable-'));
+      const events: Array<{ eventType: string; jobId?: string | null }> = [];
+      const storeLog = recordingLog();
+      const changes: Array<{ kind: string; id?: string }> = [];
+      const store = await JobStore.open(
+        directory,
+        PRODUCT_SOURCES,
+        { event: (entry) => events.push(entry) },
+        storeLog,
+        undefined,
+        (change) => changes.push(change),
+      );
+      const { manager, source } = setup({ store });
+      source.holdCaptures = false;
+      const id = videoId(3);
+      source.failures.set(id, new CollectorError('no_subtitles', '沒有字幕。'));
+      const failed = await manager.whenSettled((await manager.submitItem('youtube', watchUrl(id))).job.id);
+      await store.flush();
+      const updatedBefore = manager.get(failed.id).updatedAt;
+      events.length = 0;
+      storeLog.records.length = 0;
+      changes.length = 0;
+
+      await blockWrites(directory);
+      await expect(manager.dismiss(failed.id)).rejects.toMatchObject({ code: 'jobs_write_failed' });
+      const logsAtReject = storeLog.records.length;
+      const changesAtReject = changes.length;
+      await flushMicrotasks();
+      expect(logsAtReject).toBe(1);
+      expect(storeLog.records).toHaveLength(logsAtReject);
+      expect(changes).toHaveLength(changesAtReject);
+      expect(changesAtReject).toBe(1);
+      expect(manager.get(failed.id)).toMatchObject({ dismissedAt: null, updatedAt: updatedBefore });
+      expect((await manager.overview()).failed.map((entry) => entry.jobId)).toContain(failed.id);
+      expect(events.map((entry) => entry.eventType)).not.toContain('job.dismissed');
+
+      await allowWrites(directory);
+      const dismissed = await manager.dismiss(failed.id);
+      expect(dismissed.dismissedAt).not.toBeNull();
+      expect((await manager.overview()).failed.map((entry) => entry.jobId)).not.toContain(failed.id);
+      expect(events.filter((entry) => entry.eventType === 'job.dismissed')).toHaveLength(1);
+      const onDisk = JSON.parse(await readFile(path.join(directory, 'jobs.json'), 'utf8')).jobs as CollectionJob[];
+      expect(onDisk.find((job) => job.id === failed.id)?.dismissedAt).toBe(dismissed.dismissedAt);
+      await manager.close();
+      await store.close();
+    });
+
+    it('rolls back a new retry job, queue entry, dedupe key and events without scheduling rollback writes when flush fails, then retries cleanly once writes recover', async () => {
+      directory = await mkdtemp(path.join(tmpdir(), 'xr-jobs-unwritable-'));
+      const events: Array<{ eventType: string; jobId?: string | null }> = [];
+      const storeLog = recordingLog();
+      const changes: Array<{ kind: string; id?: string }> = [];
+      const store = await JobStore.open(
+        directory,
+        PRODUCT_SOURCES,
+        { event: (entry) => events.push(entry) },
+        storeLog,
+        undefined,
+        (change) => changes.push(change),
+      );
+      const { manager, source } = setup({ store });
+      source.holdCaptures = false;
+      const id = videoId(4);
+      source.failures.set(id, new CollectorError('no_subtitles', '沒有字幕。'));
+      const failed = await manager.whenSettled((await manager.submitItem('youtube', watchUrl(id))).job.id);
+      await store.flush();
+      const updatedBefore = manager.get(failed.id).updatedAt;
+      const capturesBefore = source.captures.length;
+      source.failures.clear();
+      events.length = 0;
+      storeLog.records.length = 0;
+      changes.length = 0;
+
+      await blockWrites(directory);
+      await expect(manager.retry(failed.id)).rejects.toMatchObject({ code: 'jobs_write_failed' });
+      const logsAtReject = storeLog.records.length;
+      const changesAtReject = changes.length;
+      await flushMicrotasks();
+      expect(storeLog.records).toHaveLength(logsAtReject);
+      expect(changes).toHaveLength(changesAtReject);
+      expect(changesAtReject).toBe(2);
+      expect(manager.get(failed.id)).toMatchObject({ retriedBy: null, updatedAt: updatedBefore });
+      expect(manager.unfinishedJobs()).toEqual([]);
+      expect(manager.isBusy()).toBe(false);
+      expect(manager.list().jobs.map((job) => job.id)).toEqual([failed.id]);
+      expect(source.captures).toHaveLength(capturesBefore);
+      expect(events.map((entry) => entry.eventType)).toEqual([]);
+
+      await allowWrites(directory);
+      const retried = await manager.retry(failed.id);
+      expect(retried.deduplicated).toBe(false);
+      expect(manager.get(failed.id).retriedBy).toBe(retried.job.id);
+      const settled = await manager.whenSettled(retried.job.id);
+      expect(settled).toMatchObject({ state: 'completed', retryOf: failed.id });
+      expect(events.map((entry) => entry.eventType).slice(0, 3)).toEqual(['job.accepted', 'job.retry_requested', 'job.started']);
+      await store.flush();
+      const onDisk = JSON.parse(await readFile(path.join(directory, 'jobs.json'), 'utf8')).jobs as CollectionJob[];
+      expect(onDisk.map((job) => job.id).sort()).toEqual([failed.id, retried.job.id].sort());
+      await manager.close();
+      await store.close();
+    });
+
+    it('keeps a staged retry job out of the runnable queue while flush is in flight even when a same-lane job finishes', async () => {
+      const events: Array<{ eventType: string; jobId?: string | null }> = [];
+      const store = JobStore.memory(PRODUCT_SOURCES, { event: (entry) => events.push(entry) }, recordingLog());
+      const { manager, source } = setup({ store, limits: { capture: 1 } });
+      source.holdCaptures = false;
+      const retriedVideo = videoId(6);
+      const blockerVideo = videoId(7);
+      source.failures.set(retriedVideo, new CollectorError('no_subtitles', '沒有字幕。'));
+      const failed = await manager.whenSettled((await manager.submitItem('youtube', watchUrl(retriedVideo))).job.id);
+      source.failures.clear();
+      source.holdCaptures = true;
+
+      const blockerA = await manager.submitItem('youtube', watchUrl(blockerVideo));
+      await source.holds.started(blockerVideo);
+      const capturesBeforeFail = source.captures.length;
+      events.length = 0;
+
+      let failFlushEntered!: () => void;
+      let rejectFlush!: (error: Error) => void;
+      const failFlushStarted = new Promise<void>((resolve) => { failFlushEntered = resolve; });
+      const flushSpy = vi.spyOn(store, 'flush').mockImplementationOnce(() => {
+        failFlushEntered();
+        return new Promise((_resolve, reject) => { rejectFlush = reject; });
+      });
+
+      const failedRetry = manager.retry(failed.id);
+      await failFlushStarted;
+      source.release(blockerVideo);
+      await manager.whenSettled(blockerA.job.id);
+      await flushMicrotasks();
+
+      expect(source.captures).toHaveLength(capturesBeforeFail);
+      expect(events.filter((entry) => entry.jobId !== blockerA.job.id)).toEqual([]);
+
+      rejectFlush(new CollectorError('jobs_write_failed', '無法寫入工作紀錄。'));
+      await expect(failedRetry).rejects.toMatchObject({ code: 'jobs_write_failed' });
+      expect(manager.get(failed.id).retriedBy).toBeNull();
+      expect(manager.unfinishedJobs()).toEqual([]);
+      expect(manager.list().jobs.map((job) => job.id).sort()).toEqual([blockerA.job.id, failed.id].sort());
+      expect(events.filter((entry) => entry.jobId !== blockerA.job.id)).toEqual([]);
+
+      const blockerB = await manager.submitItem('youtube', watchUrl(videoId(8)));
+      await source.holds.started(videoId(8));
+      events.length = 0;
+
+      let commitFlushEntered!: () => void;
+      let resolveFlush!: () => void;
+      const commitFlushStarted = new Promise<void>((resolve) => { commitFlushEntered = resolve; });
+      flushSpy.mockImplementationOnce(() => {
+        commitFlushEntered();
+        return new Promise((resolve) => { resolveFlush = resolve; });
+      });
+
+      const committedRetry = manager.retry(failed.id);
+      await commitFlushStarted;
+      source.release(videoId(8));
+      await manager.whenSettled(blockerB.job.id);
+      await flushMicrotasks();
+      expect(source.captures.filter((capturedId) => capturedId === retriedVideo)).toHaveLength(1);
+
+      resolveFlush();
+      const submission = await committedRetry;
+      await source.holds.started(retriedVideo);
+      source.release(retriedVideo);
+      await manager.whenSettled(submission.job.id);
+
+      const retryEvents = events.filter((entry) => entry.jobId === submission.job.id).map((entry) => entry.eventType);
+      expect(retryEvents.slice(0, 3)).toEqual(['job.accepted', 'job.retry_requested', 'job.started']);
+      await manager.close();
+      await store.close();
+    });
+
+    it('keeps a staged retry job invisible to stopMatching and close while flush is in flight and discards it cleanly when flush fails', async () => {
+      const eventsA: Array<{ eventType: string; jobId?: string | null }> = [];
+      const storeA = JobStore.memory(PRODUCT_SOURCES, { event: (entry) => eventsA.push(entry) }, recordingLog());
+      const worldA = setup({ store: storeA });
+      worldA.source.holdCaptures = false;
+      const idA = videoId(9);
+      worldA.source.failures.set(idA, new CollectorError('no_subtitles', '沒有字幕。'));
+      const failedA = await worldA.manager.whenSettled((await worldA.manager.submitItem('youtube', watchUrl(idA))).job.id);
+      worldA.source.failures.clear();
+      eventsA.length = 0;
+
+      let flushAEntered!: () => void;
+      let rejectFlushA!: (error: Error) => void;
+      const flushAStarted = new Promise<void>((resolve) => { flushAEntered = resolve; });
+      vi.spyOn(storeA, 'flush').mockImplementationOnce(() => {
+        flushAEntered();
+        return new Promise((_resolve, reject) => { rejectFlushA = reject; });
+      });
+
+      const retryingA = worldA.manager.retry(failedA.id);
+      await flushAStarted;
+      expect(worldA.manager.unfinishedJobs()).toEqual([]);
+      expect(worldA.manager.isBusy()).toBe(false);
+      worldA.manager.stopMatching(() => true, 'subscription_paused');
+      expect(eventsA).toEqual([]);
+
+      rejectFlushA(new CollectorError('jobs_write_failed', '無法寫入工作紀錄。'));
+      await expect(retryingA).rejects.toMatchObject({ code: 'jobs_write_failed' });
+      expect(worldA.manager.get(failedA.id).retriedBy).toBeNull();
+      expect(worldA.manager.list().jobs.map((job) => job.id)).toEqual([failedA.id]);
+      expect(eventsA).toEqual([]);
+
+      const retriedA = await worldA.manager.retry(failedA.id);
+      expect(await worldA.manager.whenSettled(retriedA.job.id)).toMatchObject({ state: 'completed' });
+      await worldA.manager.close();
+      await storeA.close();
+
+      const eventsB: Array<{ eventType: string; jobId?: string | null }> = [];
+      const storeB = JobStore.memory(PRODUCT_SOURCES, { event: (entry) => eventsB.push(entry) }, recordingLog());
+      const worldB = setup({ store: storeB });
+      worldB.source.holdCaptures = false;
+      const idB = videoId(10);
+      worldB.source.failures.set(idB, new CollectorError('no_subtitles', '沒有字幕。'));
+      const failedB = await worldB.manager.whenSettled((await worldB.manager.submitItem('youtube', watchUrl(idB))).job.id);
+      worldB.source.failures.clear();
+      eventsB.length = 0;
+
+      let flushBEntered!: () => void;
+      let rejectFlushB!: (error: Error) => void;
+      const flushBStarted = new Promise<void>((resolve) => { flushBEntered = resolve; });
+      vi.spyOn(storeB, 'flush').mockImplementationOnce(() => {
+        flushBEntered();
+        return new Promise((_resolve, reject) => { rejectFlushB = reject; });
+      });
+
+      const retryingB = worldB.manager.retry(failedB.id);
+      await flushBStarted;
+      await worldB.manager.close();
+      expect(eventsB).toEqual([]);
+
+      rejectFlushB(new CollectorError('jobs_write_failed', '無法寫入工作紀錄。'));
+      await expect(retryingB).rejects.toMatchObject({ code: 'jobs_write_failed' });
+      expect(worldB.manager.get(failedB.id).retriedBy).toBeNull();
+      expect(worldB.manager.list().jobs.map((job) => job.id)).toEqual([failedB.id]);
+      expect(eventsB).toEqual([]);
+      await storeB.close();
+    });
+
+    it('interrupts an already-flushed retry job without starting it or running afterCommit when close() completes during flush', async () => {
+      const events: Array<{ eventType: string; jobId?: string | null }> = [];
+      const store = JobStore.memory(PRODUCT_SOURCES, { event: (entry) => events.push(entry) }, recordingLog());
+      const { manager } = setup({ store });
+      const afterCommit = vi.fn();
+      manager.registerExecutor('youtube.channel', {
+        lane: 'discovery',
+        classifyFailure: () => 'skip',
+        async execute() { throw new CollectorError('capture_failed', '失敗。'); },
+        retry: (job, enqueue, onCommitted) => {
+          onCommitted(afterCommit);
+          return enqueue({
+            kind: 'youtube.channel',
+            type: 'youtube',
+            source: { id: job.source.id, url: job.source.url, title: job.source.title },
+            parentId: null,
+            scope: { trigger: 'manual' },
+            retryOf: job.id,
+          });
+        },
+      });
+      const failed = await manager.whenSettled((await manager.submitJob({
+        kind: 'youtube.channel',
+        type: 'youtube',
+        source: { id: 'UC-close-during-flush', url: 'https://www.youtube.com/channel/UC-close-during-flush/videos', title: '關閉競態' },
+        parentId: null,
+        scope: { trigger: 'manual' },
+      })).job.id);
+      events.length = 0;
+
+      let flushEntered!: () => void;
+      let resolveFlush!: () => void;
+      const flushStarted = new Promise<void>((resolve) => { flushEntered = resolve; });
+      vi.spyOn(store, 'flush').mockImplementationOnce(() => {
+        flushEntered();
+        return new Promise((resolve) => { resolveFlush = resolve; });
+      });
+
+      const retrying = manager.retry(failed.id);
+      await flushStarted;
+      await manager.close();
+      resolveFlush();
+
+      const submission = await retrying;
+      expect(manager.get(submission.job.id)).toMatchObject({ state: 'interrupted', error: { code: 'interrupted' } });
+      expect(manager.unfinishedJobs()).toEqual([]);
+      expect(events.map((entry) => entry.eventType)).toEqual(['job.interrupted']);
+      expect(afterCommit).not.toHaveBeenCalled();
+      await store.close();
+    });
+
+    it('keeps an existing deduplicated job intact while reverting retriedBy when retry flush fails, then links it once writes recover', async () => {
+      directory = await mkdtemp(path.join(tmpdir(), 'xr-jobs-unwritable-'));
+      const events: Array<{ eventType: string; jobId?: string | null }> = [];
+      const store = await JobStore.open(directory, PRODUCT_SOURCES, { event: (entry) => events.push(entry) }, recordingLog());
+      const { manager, source } = setup({ store });
+      source.holdCaptures = false;
+      const id = videoId(5);
+      source.failures.set(id, new CollectorError('no_subtitles', '沒有字幕。'));
+      const failed = await manager.whenSettled((await manager.submitItem('youtube', watchUrl(id))).job.id);
+      source.failures.clear();
+      source.holdCaptures = true;
+      const active = await manager.submitItem('youtube', watchUrl(id));
+      await source.holds.started(id);
+      await store.flush();
+      const updatedBefore = manager.get(failed.id).updatedAt;
+      events.length = 0;
+
+      await blockWrites(directory);
+      await expect(manager.retry(failed.id)).rejects.toMatchObject({ code: 'jobs_write_failed' });
+      expect(manager.get(failed.id)).toMatchObject({ retriedBy: null, updatedAt: updatedBefore });
+      expect(manager.unfinishedJobs().map((job) => job.id)).toEqual([active.job.id]);
+      expect(manager.get(active.job.id)).toMatchObject({ state: 'running' });
+      expect(events.map((entry) => entry.eventType)).toEqual([]);
+
+      await allowWrites(directory);
+      const retried = await manager.retry(failed.id);
+      expect(retried).toMatchObject({ deduplicated: true, job: { id: active.job.id } });
+      expect(manager.get(failed.id).retriedBy).toBe(active.job.id);
+      expect(events.map((entry) => entry.eventType)).toEqual(['job.retry_requested']);
+
+      source.release(id);
+      expect(await manager.whenSettled(active.job.id)).toMatchObject({ state: 'completed' });
       await manager.close();
       await store.close();
     });

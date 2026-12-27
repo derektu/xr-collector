@@ -17,12 +17,15 @@ try {
   const index = SearchIndex.open(databasePath, await loadSearchLexicon(lexiconPath));
   port.postMessage({ ready: true } satisfies SearchWorkerStart);
   port.on('message', (request: SearchWorkerRequest) => {
+    if (request.method === 'insert') {
+      Atomics.store(control, 0, 1);
+      Atomics.notify(control, 0);
+      Atomics.wait(control, 1, 0);
+      const action = Atomics.load(control, 1);
+      if (action === 2) process.exit(1);
+      if (action === 3) throw new Error('Simulated search worker crash');
+    }
     try {
-      if (request.method === 'insert') {
-        Atomics.store(control, 0, 1);
-        Atomics.notify(control, 0);
-        Atomics.wait(control, 1, 0);
-      }
       const value = (() => {
         switch (request.method) {
           case 'count': return index.count();
