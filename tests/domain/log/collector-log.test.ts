@@ -155,6 +155,65 @@ describe('reading', () => {
 
   it('refuses a cursor it did not hand out', async () => {
     const { log } = await written([]);
-    await expect(log.read({ limit: 10, cursor: 'not-a-cursor' })).rejects.toMatchObject({ code: 'invalid_request' });
+    const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+    for (const bad of [
+      'not-a-cursor',
+      encode([1, 2]),
+      encode({ t: 1000, n: -1 }),
+      encode({ t: 1000, n: 1.5 }),
+      encode({ t: '1000', n: 0 }),
+    ]) {
+      await expect(log.read({ limit: 10, cursor: bad })).rejects.toMatchObject({ code: 'invalid_request' });
+    }
+  });
+
+  it('walks multi-page same-millisecond bursts across rotated files and with level filtering without drops or duplicates', async () => {
+    const sameMs = '2026-11-26T04:00:00.999Z';
+    const { log } = await written([
+      { at: '2026-11-26T03:00:00.000Z', level: 'error', message: 'older-err' },
+      { at: sameMs, level: 'error', message: 'err-1' },
+      { at: sameMs, level: 'info', message: 'info-1' },
+      { at: sameMs, level: 'error', message: 'err-2' },
+      { at: sameMs, level: 'info', message: 'info-2' },
+      { at: sameMs, level: 'error', message: 'err-3' },
+      { at: sameMs, level: 'error', message: 'err-4' },
+      { at: sameMs, level: 'info', message: 'info-3' },
+      { at: sameMs, level: 'error', message: 'err-5' },
+      { at: sameMs, level: 'error', message: 'err-6' },
+      { at: '2026-11-26T05:00:00.000Z', level: 'error', message: 'newer-err' },
+    ]);
+
+    const pages: string[][] = [];
+    let cursor: string | undefined;
+    for (;;) {
+      const page = await log.read({ limit: 2, level: ['error'], ...(cursor === undefined ? {} : { cursor }) });
+      pages.push(page.records.map((record) => record.message));
+      if (page.nextCursor === null) break;
+      cursor = page.nextCursor;
+    }
+
+    expect(pages).toEqual([
+      ['newer-err', 'err-6'],
+      ['err-5', 'err-4'],
+      ['err-3', 'err-2'],
+      ['err-1', 'older-err'],
+    ]);
+    const flattened = pages.flat();
+    expect(new Set(flattened).size).toBe(flattened.length);
+
+    const exact = await written(Array.from({ length: 6 }, (_, index) => ({ at: sameMs, level: 'info' as const, message: `s${index + 1}` })));
+    const exactPages: string[][] = [];
+    let exactCursor: string | undefined;
+    for (;;) {
+      const page = await exact.log.read({ limit: 2, ...(exactCursor === undefined ? {} : { cursor: exactCursor }) });
+      exactPages.push(page.records.map((record) => record.message));
+      if (page.nextCursor === null) break;
+      exactCursor = page.nextCursor;
+    }
+    expect(exactPages).toEqual([
+      ['s6', 's5'],
+      ['s4', 's3'],
+      ['s2', 's1'],
+    ]);
   });
 });

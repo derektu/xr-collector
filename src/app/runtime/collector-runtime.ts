@@ -303,6 +303,7 @@ export class CollectorRuntime<L extends RuntimeListeners = RuntimeListeners> {
     this.connectivity.close();
     this.stopFollowing();
     const listeners = await Promise.allSettled([this.listeners.close()]);
+    await this.state.waitForSetup();
     const fileCloser = this.providedFile ? await Promise.allSettled([this.providedFile.close()]) : [];
     const workspace = this.state.workspace ? await Promise.allSettled([this.state.workspace.close()]) : [];
     const pacing = await Promise.allSettled(this.pacing.map((gate) => gate.close()));
@@ -340,7 +341,7 @@ class RuntimeState {
   private failure: { path: string; reason: string } | null;
   private stateValue: CollectorRuntimeState;
   private message: string;
-  private settingUp = false;
+  private setupWork: Promise<VaultSetupResult> | null = null;
   private closingValue = false;
 
   constructor(options: RuntimeStateOptions) {
@@ -363,6 +364,10 @@ class RuntimeState {
     this.closingValue = true;
     this.stateValue = 'stopping';
     this.message = '服務停止中，正在完成已接受的操作。';
+  }
+
+  async waitForSetup(): Promise<void> {
+    await this.setupWork?.catch(() => undefined);
   }
 
   finishClose(): void {
@@ -416,30 +421,42 @@ class RuntimeState {
 
   async setup(request: VaultSetupRequest): Promise<VaultSetupResult> {
     if (!this.services) throw new CollectorError('vault_not_ready', '此執行環境沒有提供 Vault 服務。');
-    if (this.closingValue) throw new CollectorError('vault_busy', '服務正在停止。');
+    if (this.closingValue) throw stoppingError();
     if (this.workspaceValue) {
       throw new CollectorError('vault_already_set', '已經有使用中的知識庫。要建立或開啟其他知識庫，請使用 POST /api/vault/create 或 POST /api/vault/open。');
     }
-    if (this.settingUp) throw new CollectorError('vault_busy', '正在設定知識庫，請等待目前的操作完成。');
-    this.settingUp = true;
+    if (this.setupWork) throw new CollectorError('vault_busy', '正在設定知識庫，請等待目前的操作完成。');
+    const work = this.runSetup(request, this.services);
+    this.setupWork = work;
     try {
-      const services = this.services;
-      const { workspace, documentCount } = await this.vaults.setUp(request, (root) => VaultWorkspace.open({
+      return await work;
+    } finally {
+      this.setupWork = null;
+    }
+  }
+
+  private async runSetup(request: VaultSetupRequest, services: WorkspaceServices): Promise<VaultSetupResult> {
+    const opened = await this.vaults.setUp(request, async (root) => {
+      if (this.isClosing()) throw stoppingError();
+      const workspace = await VaultWorkspace.open({
         ...services, root, selection: this.vaults.selection, createdBy: this.createdBy,
-      }));
+      });
       if (this.isClosing()) {
         await workspace.close().catch(() => undefined);
-        throw new CollectorError('vault_busy', '服務正在停止。');
+        throw stoppingError();
       }
-      this.workspaceValue = workspace;
-      this.failure = null;
-      this.stateValue = 'ready';
-      this.message = '服務已就緒。';
-      this.changes.note({ kind: 'vault', scope: 'contents' });
-      return { vault: this.readyVaultStatus(workspace), documentCount };
-    } finally {
-      this.settingUp = false;
+      return workspace;
+    });
+    if (this.isClosing()) {
+      await opened.workspace.close().catch(() => undefined);
+      throw stoppingError();
     }
+    this.workspaceValue = opened.workspace;
+    this.failure = null;
+    this.stateValue = 'ready';
+    this.message = '服務已就緒。';
+    this.changes.note({ kind: 'vault', scope: 'contents' });
+    return { vault: this.readyVaultStatus(opened.workspace), documentCount: opened.documentCount };
   }
 
   private isClosing(): boolean {
@@ -455,6 +472,10 @@ class RuntimeState {
       message: this.message,
     };
   }
+}
+
+function stoppingError(): CollectorError {
+  return new CollectorError('vault_busy', '服務正在停止。');
 }
 
 function forwarding<T extends object>(target: () => T): T {

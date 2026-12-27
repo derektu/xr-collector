@@ -54,6 +54,43 @@ describe('reading RSS 2.0 and Atom (R11-T1)', () => {
     expect(rdf).toMatchObject({ title: 'RDF 站', entries: [{ title: 'R1', link: 'https://example.com/r1', publishedAt: '2026-10-02T00:00:00.000Z', extent: 'summary' }] });
   });
 
+  it('escapes HTML-like characters in Atom type="text" and omitted-type entries while keeping HTML in type="html"', () => {
+    const feed = parseFeed(`<feed xmlns="http://www.w3.org/2005/Atom">
+      <title>Text Escaping</title>
+      <entry>
+        <id>urn:text-explicit</id>
+        <title>Explicit Text</title>
+        <updated>2026-10-04T00:00:00Z</updated>
+        <content type="text">&lt;script&gt;alert(1)&lt;/script&gt; &lt;b&gt;bold&lt;/b&gt; &amp;amp; &amp;lt;tag&amp;gt;</content>
+      </entry>
+      <entry>
+        <id>urn:text-default-cdata</id>
+        <title>Default Text CDATA</title>
+        <updated>2026-10-03T00:00:00Z</updated>
+        <summary><![CDATA[<script>x</script> <b>y</b> &amp; &lt;tag&gt;]]></summary>
+      </entry>
+      <entry>
+        <id>urn:summary-explicit</id>
+        <title>Explicit Summary Text</title>
+        <updated>2026-10-02T00:00:00Z</updated>
+        <summary type="text">1 &lt; 2 &amp; 3 &gt; 0</summary>
+      </entry>
+      <entry>
+        <id>urn:html-explicit</id>
+        <title>Explicit HTML</title>
+        <updated>2026-10-01T00:00:00Z</updated>
+        <content type="html">&lt;b&gt;bold&lt;/b&gt; &amp;amp; &amp;lt;tag&amp;gt;</content>
+      </entry>
+    </feed>`, FEED);
+
+    expect(feed.entries.map((entry) => [entry.identity, entry.extent, entry.html])).toEqual([
+      ['id:urn:text-explicit', 'full', '&lt;script&gt;alert(1)&lt;/script&gt; &lt;b&gt;bold&lt;/b&gt; &amp;amp; &amp;lt;tag&amp;gt;'],
+      ['id:urn:text-default-cdata', 'summary', '&lt;script&gt;x&lt;/script&gt; &lt;b&gt;y&lt;/b&gt; &amp;amp; &amp;lt;tag&amp;gt;'],
+      ['id:urn:summary-explicit', 'summary', '1 &lt; 2 &amp; 3 &gt; 0'],
+      ['id:urn:html-explicit', 'full', '<b>bold</b> &amp; &lt;tag&gt;'],
+    ]);
+  });
+
   it('reads CDATA as written, decodes entities once in content and reads titles as HTML text', () => {
     const feed = parseFeed(`<rss version="2.0"><channel><title>A &amp; B</title>
       <item><guid>c</guid><title><![CDATA[C &amp; <b>D</b>]]></title><description><![CDATA[<p>甲 &amp; 乙</p>]]></description></item>

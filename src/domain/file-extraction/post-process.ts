@@ -89,15 +89,58 @@ function normalizeInlineText(segment: string, isTableRow: boolean): string {
   return out;
 }
 
+interface BacktickRun {
+  start: number;
+  end: number;
+  length: number;
+  next: BacktickRun | null;
+}
+
+function collectBacktickRuns(line: string): BacktickRun[] {
+  const runs: BacktickRun[] = [];
+  const prevByLength = new Map<number, BacktickRun>();
+  let index = 0;
+  while (index < line.length) {
+    if (line.charCodeAt(index) !== 0x60) {
+      index += 1;
+      continue;
+    }
+    const start = index;
+    while (index < line.length && line.charCodeAt(index) === 0x60) {
+      index += 1;
+    }
+    const run: BacktickRun = { start, end: index, length: index - start, next: null };
+    const previous = prevByLength.get(run.length);
+    if (previous) previous.next = run;
+    prevByLength.set(run.length, run);
+    runs.push(run);
+  }
+  return runs;
+}
+
 function transformLineOutsideCodeSpans(line: string, isTableRow: boolean): string {
   if (!line.includes('`')) {
     return normalizeInlineText(line, isTableRow);
   }
-  const parts = line.split(/(`[^`\n]{0,1000}`)/gu);
-  for (let i = 0; i < parts.length; i += 2) {
-    parts[i] = normalizeInlineText(parts[i] ?? '', isTableRow);
+  const runs = collectBacktickRuns(line);
+  let out = '';
+  let plainStart = 0;
+
+  for (const run of runs) {
+    if (run.start < plainStart) continue;
+    const close = run.next;
+    if (!close) continue;
+    if (run.start > plainStart) {
+      out += normalizeInlineText(line.slice(plainStart, run.start), isTableRow);
+    }
+    out += line.slice(run.start, close.end);
+    plainStart = close.end;
   }
-  return parts.join('');
+
+  if (plainStart < line.length) {
+    out += normalizeInlineText(line.slice(plainStart), isTableRow);
+  }
+  return out;
 }
 
 export function normalizeMarkdown(markdown: string): string {
@@ -106,16 +149,24 @@ export function normalizeMarkdown(markdown: string): string {
   let activeFence: { marker: string; len: number } | null = null;
 
   for (const rawLine of lines) {
-    const fenceMatch = /^\s*(`{3,}|~{3,})/u.exec(rawLine);
+    const fenceMatch = /^[ \t]*(`{3,}|~{3,})([^\r\n]*)\r?$/u.exec(rawLine);
     if (fenceMatch?.[1]) {
-      const marker = fenceMatch[1].charAt(0);
+      const markerRun = fenceMatch[1];
+      const marker = markerRun.charAt(0);
+      const rest = fenceMatch[2] ?? '';
       if (!activeFence) {
-        activeFence = { marker, len: fenceMatch[1].length };
-      } else if (activeFence.marker === marker && fenceMatch[1].length >= activeFence.len) {
-        activeFence = null;
+        if (marker === '~' || !rest.includes('`')) {
+          activeFence = { marker, len: markerRun.length };
+          outLines.push(rawLine);
+          continue;
+        }
+      } else {
+        if (activeFence.marker === marker && markerRun.length >= activeFence.len && /^[ \t]*$/u.test(rest)) {
+          activeFence = null;
+        }
+        outLines.push(rawLine);
+        continue;
       }
-      outLines.push(rawLine);
-      continue;
     }
 
     if (activeFence) {

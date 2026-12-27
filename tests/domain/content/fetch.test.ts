@@ -1,12 +1,20 @@
 // Broken, a page or feed in another charset is saved as garbled text.
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import { fetchText } from '../../../src/domain/content/index.js';
 import { SyntheticFeeds } from '../../support/synthetic-feeds.js';
 
 let site: SyntheticFeeds;
+const servers: Server[] = [];
 beforeEach(async () => { site = await SyntheticFeeds.start(); });
-afterEach(async () => { await site.close(); });
+afterEach(async () => {
+  for (const server of servers.splice(0).reverse()) {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+  await site.close();
+});
 
 const read = async (pathname: string) => (await fetchText(site.url(pathname), {
   userAgent: 'test', accept: '*/*', refused: () => new CollectorError('refused', 'refused'),
@@ -81,5 +89,97 @@ describe('reading text over HTTP', () => {
     expect(refusedReasons).toEqual(['too_large']);
     expect(body.locked).toBe(false);
     expect(cancelResults).toEqual(['resolved']);
+  });
+
+  it('falls back to UTF-8 when Content-Type or document markup declares an unrecognized charset', async () => {
+    site.set('/unknown-header', {
+      body: '中文測試',
+      contentType: 'text/html; charset=bogus-charset-xyz',
+    });
+    site.set('/unknown-xml', {
+      body: '<?xml version="1.0" encoding="bogus-charset-xyz"?><root>中文測試</root>',
+      contentType: 'application/xml',
+    });
+    site.set('/unknown-meta', {
+      body: '<html><head><meta charset="bogus-charset-xyz"></head><body>中文測試</body></html>',
+      contentType: 'text/html',
+    });
+
+    expect(await read('/unknown-header')).toBe('中文測試');
+    expect(await read('/unknown-xml')).toContain('中文測試');
+    expect(await read('/unknown-meta')).toContain('中文測試');
+  });
+
+  it('aborts an in-flight HTTP request before headers arrive, rethrows the abort reason, and closes the server request', async () => {
+    let resolveRequestReceived!: () => void;
+    const requestReceived = new Promise<void>((resolve) => { resolveRequestReceived = resolve; });
+    let resolveServerClosed!: () => void;
+    const serverClosed = new Promise<void>((resolve) => { resolveServerClosed = resolve; });
+
+    const server = createServer((req, res) => {
+      resolveRequestReceived();
+      req.once('close', () => {
+        if (!res.writableEnded) res.end();
+        resolveServerClosed();
+      });
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+
+    const controller = new AbortController();
+    const abortReason = new Error('user aborted request');
+    const pending = fetchText(`http://127.0.0.1:${port}/pending`, {
+      userAgent: 'test',
+      accept: '*/*',
+      signal: controller.signal,
+      refused: () => new CollectorError('refused', 'refused'),
+    });
+
+    await requestReceived;
+    controller.abort(abortReason);
+
+    await expect(pending).rejects.toBe(abortReason);
+    await serverClosed;
+  });
+
+  it('releases the stream reader lock and rethrows the abort reason when a ReadableStream aborts mid-read', async () => {
+    let resolveSecondPull!: () => void;
+    const secondPull = new Promise<void>((resolve) => { resolveSecondPull = resolve; });
+    let pulls = 0;
+    let body!: ReadableStream<Uint8Array>;
+
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      const fetchSignal = init?.signal;
+      body = new ReadableStream<Uint8Array>({
+        pull(streamController) {
+          pulls += 1;
+          if (pulls === 1) {
+            streamController.enqueue(new TextEncoder().encode('part-1'));
+            return;
+          }
+          resolveSecondPull();
+          fetchSignal?.addEventListener('abort', () => {
+            streamController.error(fetchSignal.reason);
+          }, { once: true });
+        },
+      });
+      return new Response(body, { status: 200, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+    }));
+
+    const controller = new AbortController();
+    const abortReason = new Error('stream aborted mid-body');
+    const pending = fetchText('https://example.test/chunked', {
+      userAgent: 'test',
+      accept: '*/*',
+      signal: controller.signal,
+      refused: () => new CollectorError('refused', 'refused'),
+    });
+
+    await secondPull;
+    controller.abort(abortReason);
+
+    await expect(pending).rejects.toBe(abortReason);
+    expect(body.locked).toBe(false);
   });
 });

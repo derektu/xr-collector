@@ -86,6 +86,102 @@ describe('checking for an update', () => {
     const restarted = await open({ directory: first.directory });
     expect(restarted.service.status()).toMatchObject({ lastCheckAttemptAt: at.toISOString(), checkedAt: null });
   });
+
+  it('coalesces concurrent check() calls into a single updater check and skips checking while downloading', async () => {
+    let checkCalls = 0;
+    let resolveCheck: ((value: UpdateOffer | null) => void) | null = null;
+    let rejectCheck: ((error: Error) => void) | null = null;
+    const updater = new FakeUpdater(() => {
+      checkCalls += 1;
+      return new Promise<UpdateOffer | null>((resolve, reject) => {
+        resolveCheck = resolve;
+        rejectCheck = reject;
+      });
+    });
+    const { service } = await open({ updater });
+
+    const first = service.check();
+    const second = service.check();
+    await eventually(() => expect(resolveCheck).not.toBeNull());
+    expect(checkCalls).toBe(1);
+
+    resolveCheck!(offer);
+    const [firstResult, secondResult] = await Promise.all([first, second]);
+    expect(firstResult).toMatchObject({ phase: 'available', offer });
+    expect(secondResult).toEqual(firstResult);
+    expect(checkCalls).toBe(1);
+
+    resolveCheck = null;
+    rejectCheck = null;
+    const third = service.check();
+    const fourth = service.check();
+    await eventually(() => expect(rejectCheck).not.toBeNull());
+    expect(checkCalls).toBe(2);
+
+    rejectCheck!(failure('ERR_UPDATER_LATEST_VERSION_NOT_FOUND'));
+    const [thirdResult, fourthResult] = await Promise.all([third, fourth]);
+    expect(thirdResult).toMatchObject({ phase: 'error', error: { code: 'update_source_failed' } });
+    expect(fourthResult).toEqual(thirdResult);
+    expect(checkCalls).toBe(2);
+
+    const downloading = service.download({ version: offer.version });
+    const whileDownloading = await service.check();
+    expect(whileDownloading).toMatchObject({ phase: 'downloading', offer });
+    expect(checkCalls).toBe(2);
+
+    await service.cancel();
+    await downloading;
+    await service.close();
+  });
+
+  it('keeps the ready release intact when re-checking in ready state across same, newer, and absent offers', async () => {
+    let now = new Date('2026-11-24T01:00:00.000Z');
+    const { service, updater, events } = await ready({ now: () => now });
+
+    let resolveSame: ((value: UpdateOffer | null) => void) | null = null;
+    now = new Date('2026-11-24T03:00:00.000Z');
+    updater.found = () => new Promise<UpdateOffer | null>((resolve) => {
+      resolveSame = resolve;
+    });
+    const pendingSame = service.check();
+    await eventually(() => expect(resolveSame).not.toBeNull());
+    expect(service.status()).toMatchObject({ phase: 'ready', ready: offer, checkError: null });
+
+    resolveSame!(offer);
+    expect(await pendingSame).toMatchObject({
+      phase: 'ready',
+      ready: offer,
+      offer,
+      checkError: null,
+      checkedAt: '2026-11-24T03:00:00.000Z',
+      message: '可安裝 0.1.2',
+    });
+
+    now = new Date('2026-11-24T04:00:00.000Z');
+    const newer: UpdateOffer = { version: '0.1.3' };
+    updater.found = async () => newer;
+    expect(await service.check()).toMatchObject({
+      phase: 'ready',
+      ready: offer,
+      offer: newer,
+      checkError: null,
+      checkedAt: '2026-11-24T04:00:00.000Z',
+      message: '可安裝 0.1.2；有新版本 0.1.3',
+    });
+    expect(events).toContain('device.update_available: 有新版本 0.1.3。');
+
+    now = new Date('2026-11-24T05:00:00.000Z');
+    updater.found = async () => null;
+    expect(await service.check()).toMatchObject({
+      phase: 'ready',
+      ready: offer,
+      offer: null,
+      checkError: null,
+      checkedAt: '2026-11-24T05:00:00.000Z',
+      message: '可安裝 0.1.2',
+    });
+    await service.close();
+  });
 });
 
 describe('downloading an update', () => {

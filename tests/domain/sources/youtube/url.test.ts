@@ -73,6 +73,7 @@ describe('channelVideosUrl', () => {
 describe('parseYouTubeVideoUrl', () => {
   it.each([
     'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    'http://www.youtube.com/watch?v=dQw4w9WgXcQ',
     'https://youtu.be/dQw4w9WgXcQ?t=12',
     'https://m.youtube.com/shorts/dQw4w9WgXcQ',
     'https://www.youtube.com/live/dQw4w9WgXcQ',
@@ -89,6 +90,12 @@ describe('parseYouTubeVideoUrl', () => {
     'https://example.com/watch?v=dQw4w9WgXcQ',
     'https://www.youtube.com/@channel',
     'https://youtube.com.evil.example/watch?v=dQw4w9WgXcQ',
+    'ftp://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    'ws://youtu.be/dQw4w9WgXcQ',
+    'wss://www.youtube.com/shorts/dQw4w9WgXcQ',
+    'file://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    'javascript:alert(1)',
+    'data:text/html,https://www.youtube.com/watch?v=dQw4w9WgXcQ',
   ])('rejects %s', (input) => {
     expect(() => parseYouTubeVideoUrl(input)).toThrowError(CollectorError);
   });

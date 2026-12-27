@@ -13,7 +13,7 @@ import Fastify from 'fastify';
 import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
 import { startCollectorServer, type CollectorServerOptions } from '../../../../src/transport/server/collector-server.js';
 import { errorStatus } from '../../../../src/transport/server/error-status.js';
-import { registerChangeRoutes } from '../../../../src/transport/server/routes/changes.js';
+import { MAX_STREAMS, registerChangeRoutes } from '../../../../src/transport/server/routes/changes.js';
 import type { DeviceUpdateStatus } from '../../../../src/shared/api/update-types.js';
 import type { UpdateAccess } from '../../../../src/domain/updates/types.js';
 import { withYouTube } from '../../../support/youtube-sources.js';
@@ -323,5 +323,51 @@ describe('change events', () => {
     expect(setup.status).toBe(200);
     await agent.change((change) => change.kind === 'vault' && change.scope === 'contents', 'vault set up');
     agent.close();
+  });
+
+  it('rejects a 17th concurrent SSE stream with too_many_streams and accepts a new one after a stream closes', async () => {
+    const changes = new ChangeFeed({ log: recordingLog() });
+    const app = Fastify({ logger: false });
+    app.setErrorHandler((error, _request, reply) => {
+      if (error instanceof CollectorError) {
+        void reply.status(errorStatus(PRODUCT_SOURCES, error.code)).send({ error: { code: error.code, message: error.message } });
+        return;
+      }
+      throw error;
+    });
+    registerChangeRoutes(app, changes);
+    const address = await app.listen({ port: 0, host: '127.0.0.1' });
+    const opened: Array<Awaited<ReturnType<typeof openEvents>>> = [];
+    try {
+      for (let index = 0; index < MAX_STREAMS; index += 1) {
+        const stream = await openEvents(address);
+        expect(stream.response.status).toBe(200);
+        opened.push(stream);
+        await stream.next((event) => event.event === 'hello', `hello ${index}`);
+      }
+
+      const overflow = await fetch(`${address}/api/events`);
+      expect(overflow.status).toBe(503);
+      expect(await overflow.json()).toMatchObject({ error: { code: 'too_many_streams' } });
+
+      opened.pop()!.close();
+
+      const replacement = await eventually(async () => {
+        const candidate = await openEvents(address);
+        if (candidate.response.status !== 200) {
+          throw new Error(`expected 200 after closing a stream, got ${candidate.response.status}`);
+        }
+        return candidate;
+      });
+      opened.push(replacement);
+      await replacement.next((event) => event.event === 'hello', 'replacement hello');
+
+      const overflowAgain = await fetch(`${address}/api/events`);
+      expect(overflowAgain.status).toBe(503);
+      expect(await overflowAgain.json()).toMatchObject({ error: { code: 'too_many_streams' } });
+    } finally {
+      for (const stream of opened) stream.close();
+      await app.close();
+    }
   });
 });
