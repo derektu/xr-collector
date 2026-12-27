@@ -175,7 +175,7 @@ export async function run({ instance, record, waitFor }) {
         };
         chrome.scripting.executeScript = async (injection) => {
           if (injection.target.tabId === 999_001) {
-            return [{ result: { supported: true, title: `${videoTitle} - YouTube`, html: '<html><body>yt</body></html>' } }];
+            return [{ result: { supported: true, title: `${videoTitle} - YouTube`, html: '<html><body>yt</body></html>', url } }];
           }
           return originalExec(injection);
         };
