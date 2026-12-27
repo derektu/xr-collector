@@ -613,10 +613,21 @@ it('verifies BuildInfo, the update repository and every packaged runtime before 
     output: { file: 'coct-main.txt', bytes: lexiconBytes.byteLength, sha256: createHash('sha256').update(lexiconBytes).digest('hex') },
   };
   await writeFile(path.join(resources, 'search/coct-main.json'), JSON.stringify(lexiconManifest));
+  const sourceSearchDirectory = path.join(root, 'source-search');
+  await mkdir(sourceSearchDirectory, { recursive: true });
+  const searchCompanions: Record<string, string> = {
+    'char-variants.txt': '衞 衛\n',
+    'aliases.txt': '計畫 計劃\n',
+    'domain-terms.txt': '自結合併\n',
+  };
+  for (const [name, content] of Object.entries(searchCompanions)) {
+    await writeFile(path.join(sourceSearchDirectory, name), content);
+    await writeFile(path.join(resources, 'search', name), content);
+  }
 
   const verify = (verifyMacBundle: (app: string) => Promise<void> = async () => undefined) => verifyPackagedApplication(
     { outputDir, commit, version: '0.1.0', target: 'darwin-arm64' },
-    { trustedLexiconManifest: lexiconManifest, sourceSkillPath: sourceSkill, verifyMacBundle },
+    { trustedLexiconManifest: lexiconManifest, sourceSearchDirectory, sourceSkillPath: sourceSkill, verifyMacBundle },
   );
   await expect(verify()).resolves.toMatchObject({ buildInfo: { buildId: 'id' } });
   const expectedApp = path.join(outputDir, 'mac-arm64/XR Collector.app');
@@ -632,6 +643,13 @@ it('verifies BuildInfo, the update repository and every packaged runtime before 
   await writeFile(path.join(resources, 'search/coct-main.txt'), 'wrong lexicon');
   await expect(verify()).rejects.toThrow(/search lexicon bytes/u);
   await writeFile(path.join(resources, 'search/coct-main.txt'), lexiconBytes);
+  for (const [name, content] of Object.entries(searchCompanions)) {
+    await writeFile(path.join(resources, 'search', name), 'tampered\n');
+    await expect(verify()).rejects.toThrow(new RegExp(`Packaged search resource ${name}`, 'u'));
+    await rm(path.join(resources, 'search', name));
+    await expect(verify()).rejects.toThrow(/ENOENT/u);
+    await writeFile(path.join(resources, 'search', name), content);
+  }
 
   await updateConfig('xr-collector-test');
   await expect(verify()).rejects.toThrow(/app-update\.yml does not name the GitHub repository derektu\/xr-collector/u);
@@ -640,7 +658,7 @@ it('verifies BuildInfo, the update repository and every packaged runtime before 
   await copyFile(validationAsar, path.join(validationApp, 'Contents/Resources/app.asar'));
   await expect(verifyPackagedApplication({ outputDir, commit, version: '0.1.0', target: 'darwin-arm64',
     productName: validationProductName, appId: validationAppId, updateRepository: 'derektu/xr-collector-test' },
-  { trustedLexiconManifest: lexiconManifest, sourceSkillPath: sourceSkill, verifyMacBundle: async () => undefined }))
+  { trustedLexiconManifest: lexiconManifest, sourceSearchDirectory, sourceSkillPath: sourceSkill, verifyMacBundle: async () => undefined }))
     .resolves.toMatchObject({ packageMetadata: { productName: validationProductName, xrCollectorAppId: validationAppId } });
 });
 

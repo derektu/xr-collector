@@ -5,6 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { SavedDocument } from '../../../src/shared/documents/document-types.js';
+import { queryTerms } from '../../../src/domain/search/latin-query.js';
+import { parseAliases } from '../../../src/domain/search/search-aliases.js';
+import { createSearchLexicon } from '../../../src/domain/search/search-lexicon.js';
 import type { SqliteSearchBackend } from '../../../src/domain/search/sqlite-search-backend.js';
 import { openSearchBackend } from '../../support/search.js';
 
@@ -70,6 +73,18 @@ describe('English query rules', () => {
     expect(await matched(query)).toEqual([...expected].sort());
   });
 
+  it('keeps repeated English terms exact instead of deduplicating into a prefix match', async () => {
+    const exactCheck = await mkdtemp(path.join(tmpdir(), 'xr-latin-repeat-'));
+    const repeated = await openSearchBackend(path.join(exactCheck, 'search.sqlite'));
+    try {
+      await repeated.upsert([note('exact', 'ai 晶片'), note('prefix', 'air 飛機')]);
+      expect((await repeated.search({ query: 'ai ai' }, [])).hits.map(({ id }) => id)).toEqual(['note:exact']);
+    } finally {
+      await repeated.close();
+      await rm(exactCheck, { recursive: true, force: true });
+    }
+  });
+
   it('ranks exact words first, then prefixes, then typos', async () => {
     const ranking = await mkdtemp(path.join(tmpdir(), 'xr-latin-ranking-'));
     const ranked = await openSearchBackend(path.join(ranking, 'search.sqlite'));
@@ -80,5 +95,35 @@ describe('English query rules', () => {
       await ranked.close();
       await rm(ranking, { recursive: true, force: true });
     }
+  });
+
+  it('aligns raw slices per sub-token when expanding one-way aliases inside hyphenated or mixed domain terms', () => {
+    const lexicon = createSearchLexicon({
+      domainTerms: ['回复-專案', 'a-回复', 'a1-回复'],
+      aliases: parseAliases('回复 -> 回覆\n'),
+    });
+
+    expect(queryTerms(lexicon.normalizer.normalizeRaw('回复-專案'), lexicon)).toEqual([
+      { text: '回复', phrase: false, alternatives: ['回复', '回覆'] },
+      { text: '专案', phrase: false },
+    ]);
+    expect(queryTerms(lexicon.normalizer.normalizeRaw('a-回复'), lexicon)).toEqual([
+      { text: 'a', phrase: false },
+      { text: '回复', phrase: false, alternatives: ['回复', '回覆'] },
+    ]);
+    expect(queryTerms(lexicon.normalizer.normalizeRaw('a1-回复'), lexicon)).toEqual([
+      { text: 'a', phrase: false },
+      { text: '1', phrase: false },
+      { text: '回复', phrase: false, alternatives: ['回复', '回覆'] },
+    ]);
+    expect(queryTerms(lexicon.normalizer.normalizeRaw('回复-專案 回复-專案'), lexicon)).toEqual([
+      { text: '回复', phrase: false, alternatives: ['回复', '回覆'] },
+      { text: '专案', phrase: false },
+    ]);
+    expect(queryTerms(lexicon.normalizer.normalizeRaw('usb4 a-回复'), lexicon)).toEqual([
+      { text: 'usb 4', phrase: true },
+      { text: 'a', phrase: false },
+      { text: '回复', phrase: false, alternatives: ['回复', '回覆'] },
+    ]);
   });
 });

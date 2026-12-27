@@ -345,6 +345,14 @@ export async function verifyPackagedApplication({ outputDir, commit, version, ta
   if ((await stat(lexicon)).size !== lexiconManifest.output?.bytes || await sha256(lexicon) !== lexiconManifest.output?.sha256) {
     throw new Error('Packaged search lexicon bytes do not match its manifest.');
   }
+  const sourceSearchDirectory = dependencies.sourceSearchDirectory ?? path.join(projectRoot, 'resources/search');
+  for (const name of ['char-variants.txt', 'aliases.txt', 'domain-terms.txt']) {
+    const packagedFile = path.join(lexiconDirectory, name);
+    const sourceFile = path.join(sourceSearchDirectory, name);
+    if ((await stat(packagedFile)).size !== (await stat(sourceFile)).size || await sha256(packagedFile) !== await sha256(sourceFile)) {
+      throw new Error(`Packaged search resource ${name} does not match the source artifact.`);
+    }
+  }
   const packagedSkill = path.join(resources, 'skills/xr-collector-agent/SKILL.md');
   const sourceSkill = dependencies.sourceSkillPath ?? path.join(projectRoot, 'skills/xr-collector-agent/SKILL.md');
   if ((await stat(packagedSkill)).size !== (await stat(sourceSkill)).size || await sha256(packagedSkill) !== await sha256(sourceSkill)) {

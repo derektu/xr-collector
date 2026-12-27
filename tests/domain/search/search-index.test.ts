@@ -1,28 +1,23 @@
-// Broken, a corrupt search database row silently produces malformed counts or fields instead of failing cleanly.
+// Broken, a corrupt search database row silently produces malformed counts or fields, or a changed lexicon/normalizer silently reuses a stale index.
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { SavedDocument } from '../../../src/shared/documents/document-types.js';
+import { parseAliases } from '../../../src/domain/search/search-aliases.js';
 import { SearchIndex } from '../../../src/domain/search/search-index.js';
-import type { SearchLexicon } from '../../../src/domain/search/search-lexicon.js';
+import { createSearchLexicon, parseLexicon } from '../../../src/domain/search/search-lexicon.js';
+import { parseCharVariants } from '../../../src/domain/search/search-normalization.js';
 
 const cleanup: Array<() => Promise<unknown> | unknown> = [];
 afterEach(async () => {
   for (const step of cleanup.splice(0).reverse()) await step();
 });
 
-const simpleLexicon: SearchLexicon = {
-  cut(text) {
-    const tokens = [];
-    for (const match of text.matchAll(/[a-z0-9]+|[\p{Script=Han}]+/giu)) {
-      const start = match.index;
-      tokens.push({ word: match[0], start, end: start + match[0].length });
-    }
-    return tokens;
-  },
-};
+const simpleLexicon = createSearchLexicon({
+  entries: parseLexicon('森林 100\n觀測 100\n'),
+});
 
 function sampleDocument(id: string): SavedDocument {
   return {
@@ -85,5 +80,64 @@ describe('SearchIndex with malformed SQLite rows', () => {
     }
 
     expect(() => index.search({ query: 'forest' }, [])).toThrow(/Invalid document metadata/u);
+  });
+});
+
+describe('SearchIndex built_with fingerprint', () => {
+  it('reuses the index when only alias direction changes, and clears it when char variants, domain terms or built_with change', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'xr-search-fingerprint-'));
+    cleanup.push(() => rm(root, { recursive: true, force: true }));
+    const file = path.join(root, 'search.sqlite');
+    const baseEntries = parseLexicon('森林 100\n觀測 100\n');
+
+    const first = SearchIndex.open(file, createSearchLexicon({
+      entries: baseEntries,
+      aliases: parseAliases('回复 -> 回覆\n'),
+    }));
+    first.insert([sampleDocument('aaaaaaaaaa1')]);
+    first.close();
+
+    const directionOnly = SearchIndex.open(file, createSearchLexicon({
+      entries: baseEntries,
+      aliases: parseAliases('回复 回覆\n'),
+    }));
+    expect(directionOnly.count()).toBe(1);
+    directionOnly.close();
+
+    const domainAdded = SearchIndex.open(file, createSearchLexicon({
+      entries: baseEntries,
+      domainTerms: ['自結合併'],
+      aliases: parseAliases('回复 回覆\n'),
+    }));
+    expect(domainAdded.count()).toBe(0);
+    expect(domainAdded.versions()).toEqual([]);
+    domainAdded.insert([sampleDocument('aaaaaaaaaa1')]);
+    domainAdded.close();
+
+    const variantChanged = SearchIndex.open(file, createSearchLexicon({
+      entries: baseEntries,
+      domainTerms: ['自結合併'],
+      charVariants: parseCharVariants('瞭 了\n'),
+      aliases: parseAliases('回复 回覆\n'),
+    }));
+    expect(variantChanged.count()).toBe(0);
+    variantChanged.insert([sampleDocument('aaaaaaaaaa1')]);
+    variantChanged.close();
+
+    const raw = new DatabaseSync(file);
+    try {
+      raw.exec('drop table built_with');
+    } finally {
+      raw.close();
+    }
+
+    const missingFingerprint = SearchIndex.open(file, createSearchLexicon({
+      entries: baseEntries,
+      domainTerms: ['自結合併'],
+      charVariants: parseCharVariants('瞭 了\n'),
+      aliases: parseAliases('回复 回覆\n'),
+    }));
+    expect(missingFingerprint.count()).toBe(0);
+    missingFingerprint.close();
   });
 });

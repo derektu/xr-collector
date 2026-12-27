@@ -1,5 +1,6 @@
 // Broken, search misses what a user expects, shows deleted documents, misses the end of a long
 // document, or holds up the rest of the App while it rebuilds or answers a query.
+import { DatabaseSync } from 'node:sqlite';
 import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -201,16 +202,105 @@ describe('search on the App database', () => {
     });
   });
 
-  it('uses OpenCC phrase context without expanding regional vocabulary', async () => {
+  it('ranks title hits above publisher hits above body hits (3:2:1) regardless of Vault order', async () => {
+    const databasePath = await tempDatabase();
+    const inBody = {
+      ...transcript('rankbody000', '正文段落提及半導體與 telemetry 分析。'),
+      title: '一般主題',
+      publisher: { id: 'rank-body', name: '一般頻道' },
+    };
+    const inPublisher = {
+      ...transcript('rankpubl000', '這段正文完全沒有目標關鍵字。'),
+      title: '一般主題',
+      publisher: { id: 'rank-publ', name: '半導體 telemetry 研究室' },
+    };
+    const inTitle = {
+      ...transcript('ranktitle00', '這段正文完全沒有目標關鍵字。'),
+      title: '半導體 telemetry 趨勢',
+      publisher: { id: 'rank-title', name: '一般頻道' },
+    };
+
+    await withSearch(databasePath, () => [inBody, inPublisher, inTitle], async (search) => {
+      expect((await search.search({ query: '半導體' })).hits.map(({ id }) => id))
+        .toEqual([inTitle.id, inPublisher.id, inBody.id]);
+      expect((await search.search({ query: 'telemetry' })).hits.map(({ id }) => id))
+        .toEqual([inTitle.id, inPublisher.id, inBody.id]);
+    });
+  });
+
+  it('folds variants character-by-character without regional vocabulary expansion, and applies bundled char-variants, aliases and domain terms', async () => {
     const databasePath = await tempDatabase();
     const contextual = transcript('context0000', '发展、头发、干燥、干部；服务器與软件。');
     const regional = transcript('regional00', '發展、頭髮、乾燥、幹部；伺服器與軟體。');
-    await withSearch(databasePath, () => [contextual, regional], async (search) => {
+    const taiVariants = [
+      transcript('sink0000001', '飯店整修洗手臺與吧臺及講臺。'),
+      transcript('sink0000002', '無障礙洗手台、吧台與櫃檯及舞臺動線。'),
+      transcript('sink0000003', '公共區域增設洗手檯、櫃台、後臺面板與電臺面試室。'),
+    ];
+    const crossBoundary = [
+      transcript('cross000001', '歐盟宣布對俄制裁新方案。'),
+      transcript('cross000002', '主管機關核發的核准函已送達。'),
+      transcript('cross000003', '季線支撐帶動股價拉升至新高。'),
+    ];
+    const companions = [
+      transcript('var00000001', '訪談有助瞭解市場變化與外銷溫和復甦，衛星藉口排除。'),
+      transcript('var00000002', '深入了解内需复苏，衞星與借口另案處理。'),
+      transcript('alias000001', '董事會通過年度擴產計畫並強化全球供應鏈。'),
+      transcript('alias000002', '研發部門擬定五年計劃並穩固在地供應鍊。'),
+      transcript('oneway00001', '客服窗口已正式回覆投資人提問。'),
+      transcript('oneway00002', '產線稼動率逐步回復正常水準。'),
+      transcript('domain00001', '公司公告十月自結合併營收創高。'),
+      transcript('domain00002', '公司自結財務並另案合併子公司。'),
+    ];
+
+    await withSearch(databasePath, () => [contextual, regional, ...taiVariants, ...crossBoundary, ...companions], async (search) => {
+      const ids = async (query: string) => (await search.search({ query })).hits.map(({ id }) => id).sort();
+
       for (const query of ['發展', '頭髮', '乾燥', '幹部']) expect((await search.search({ query })).total, query).toBe(2);
-      expect((await search.search({ query: '服務器' })).hits.map(({ id }) => id)).toEqual([contextual.id]);
-      expect((await search.search({ query: '伺服器' })).hits.map(({ id }) => id)).toEqual([regional.id]);
-      expect((await search.search({ query: '軟件' })).hits.map(({ id }) => id)).toEqual([contextual.id]);
-      expect((await search.search({ query: '軟體' })).hits.map(({ id }) => id)).toEqual([regional.id]);
+      expect(await ids('服務器')).toEqual([contextual.id]);
+      expect(await ids('伺服器')).toEqual([regional.id]);
+      expect(await ids('軟件')).toEqual([contextual.id]);
+      expect(await ids('軟體')).toEqual([regional.id]);
+
+      for (const query of ['洗手台', '洗手臺', '洗手檯']) expect(await ids(query), query).toEqual(taiVariants.map(({ id }) => id).sort());
+      for (const query of ['吧台', '吧臺']) expect(await ids(query), query).toEqual(['youtube:sink0000001', 'youtube:sink0000002']);
+      for (const query of ['櫃台', '櫃檯']) expect(await ids(query), query).toEqual(['youtube:sink0000002', 'youtube:sink0000003']);
+      expect(await ids('後台')).toEqual(['youtube:sink0000003']);
+      expect(await ids('電台')).toEqual(['youtube:sink0000003']);
+      expect(await ids('講台')).toEqual(['youtube:sink0000001']);
+      expect(await ids('舞台')).toEqual(['youtube:sink0000002']);
+
+      expect(await ids('制裁')).toEqual(['youtube:cross000001']);
+      expect(await ids('核准')).toEqual(['youtube:cross000002']);
+      expect(await ids('升至')).toEqual(['youtube:cross000003']);
+
+      for (const query of ['了解', '瞭解', '復甦', '复苏', '衛星', '衞星', '借口', '藉口']) {
+        expect(await ids(query), query).toEqual(['youtube:var00000001', 'youtube:var00000002']);
+      }
+      for (const query of ['計畫', '計劃', '供應鏈', '供應鍊']) {
+        expect(await ids(query), query).toEqual(['youtube:alias000001', 'youtube:alias000002']);
+      }
+      expect(await ids('回复')).toEqual(['youtube:oneway00001', 'youtube:oneway00002']);
+      expect(await ids('回覆')).toEqual(['youtube:oneway00001']);
+      expect(await ids('自結合併')).toEqual(['youtube:domain00001']);
+      expect(await ids('自結 合併')).toEqual(['youtube:domain00001', 'youtube:domain00002']);
+    });
+  });
+
+  it('rebuilds automatically on startup when an existing database has a stale or missing built_with fingerprint', async () => {
+    const databasePath = await tempDatabase();
+    await withSearch(databasePath, () => [document], async () => undefined);
+
+    const raw = new DatabaseSync(databasePath);
+    try {
+      raw.prepare('update built_with set id = ?').run('stale-fingerprint');
+    } finally {
+      raw.close();
+    }
+
+    await withSearch(databasePath, () => [document], async (search, _backend, rebuilds) => {
+      expect(rebuilds).toBe(1);
+      expect((await search.search({ query: '森林觀測' })).hits.map(({ id }) => id)).toEqual([document.id]);
     });
   });
 
@@ -251,15 +341,17 @@ describe('search on the App database', () => {
 
   it('matches quoted phrases, numbers and CJK typos only as written, and marks only the raw text that matched', async () => {
     const databasePath = await tempDatabase();
-    const wind = transcript('windpower00', '半導體、個股與現金流量；離岸設備帶動風電；台積電 0050');
+    const wind = transcript('windpower00', '半導體、個股與現金流量；觀光設備帶動產業；離岸設備帶動風電；台積電 0050');
     const competitor = transcript('offshore000', '離岸設備');
     const ligature = transcript('ligature000', '台积电的 ﬃ 與 CoWoS🙂');
     const byPublisher = { ...transcript('publisher00', '正文沒有目標'), publisher: { id: 'rules', name: '片段規則 ＡＩ' } };
     await withSearch(databasePath, () => [wind, competitor, ligature, byPublisher], async (search) => {
       const ids = async (query: string) => (await search.search({ query })).hits.map(({ id }) => id).sort();
-      expect(await ids('離岸風電')).toEqual([wind.id]);
+      expect(await ids('觀光產業')).toEqual([wind.id]);
+      expect(await ids('觀光 產業')).toEqual([wind.id]);
+      expect(await ids('"觀光產業"')).toEqual([]);
+      expect(await ids('離岸風電')).toEqual([]);
       expect(await ids('離岸 風電')).toEqual([wind.id]);
-      expect(await ids('"離岸風電"')).toEqual([]);
       expect(await ids('"半導體、個股"')).toEqual([wind.id]);
       expect(await ids('"半導體 個股"')).toEqual([]);
       expect(await ids('50')).toEqual([]);
