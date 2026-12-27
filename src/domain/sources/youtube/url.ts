@@ -66,6 +66,7 @@ export function parseYouTubeVideoUrl(input: string): YouTubeVideoRef {
 }
 
 function videoIdFromUrl(url: URL): string | null {
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
   const host = url.hostname.toLowerCase();
   let videoId: string | null = null;
 

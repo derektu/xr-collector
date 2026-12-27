@@ -96,8 +96,9 @@ export class DeviceVaults {
     try {
       workspace = await start(root);
     } catch (error) {
-      this.options.log.write({ level: 'error', source: 'vault', message: 'Vault services failed to start', error });
       await discard();
+      if (error instanceof CollectorError && error.code === 'vault_busy') throw error;
+      this.options.log.write({ level: 'error', source: 'vault', message: 'Vault services failed to start', error });
       throw new CollectorError('vault_invalid', '知識庫無法啟動，請確認目錄內容與搜尋服務後重試。', { cause: error });
     }
     try {
