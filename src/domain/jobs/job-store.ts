@@ -115,6 +115,16 @@ export class JobStore {
     this.noteChange({ kind: 'job', id: job.id, parentId: job.parentId, state: job.state });
   }
 
+  /** Reverts an unflushed in-memory job entry without scheduling a write or change notification. */
+  restore(job: CollectionJob): void {
+    this.jobs.set(job.id, structuredClone(job));
+  }
+
+  /** Removes an unflushed in-memory job entry without scheduling a write or change notification. */
+  discard(id: string): void {
+    this.jobs.delete(id);
+  }
+
   interrupt(job: CollectionJob, message: string, options: { stop: JobStopKind; unclean?: boolean }): void {
     const timestamp = this.now().toISOString();
     const interrupted: CollectionJob = {

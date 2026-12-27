@@ -1,4 +1,5 @@
 // Broken, a hanging, crashing, or aborted file conversion stalls other imports or leaves orphan workers behind.
+import { EventEmitter } from 'node:events';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -48,13 +49,18 @@ interface FakeChildControl {
   sent: unknown[];
   killed: boolean;
   killCount: number;
+  emitStderr(chunk: string): void;
   emitMessage(msg: unknown): void;
   emitError(error: Error): void;
   emitExit(code: number | null, signal: string | null): void;
 }
 
-function createFakeChild(options: { exitOnKill?: boolean | ((killCount: number) => boolean) } = {}): FakeChildControl {
+function createFakeChild(options: {
+  exitOnKill?: boolean | ((killCount: number) => boolean);
+  sendError?: Error;
+} = {}): FakeChildControl {
   const sent: unknown[] = [];
+  const stderr = new EventEmitter();
   let messageListener: ((msg: unknown) => void) | null = null;
   let errorListener: ((err: Error) => void) | null = null;
   const exitListeners: Array<(code: number | null, signal: string | null) => void> = [];
@@ -65,6 +71,9 @@ function createFakeChild(options: { exitOnKill?: boolean | ((killCount: number) 
     sent,
     killed: false,
     killCount: 0,
+    emitStderr(chunk) {
+      stderr.emit('data', chunk);
+    },
     emitMessage(msg) {
       messageListener?.(msg);
     },
@@ -77,8 +86,9 @@ function createFakeChild(options: { exitOnKill?: boolean | ((killCount: number) 
       for (const listener of [...exitListeners]) listener(code, signal);
     },
     process: {
-      stderr: null,
+      stderr,
       send(message) {
+        if (options.sendError) throw options.sendError;
         sent.push(message);
       },
       kill() {
@@ -375,5 +385,145 @@ describe('per-file isolated extractor', () => {
 
     await extractorB.close();
     await blocking;
+  });
+
+  it('kills the active worker and frees its slot when an in-flight extraction is aborted via AbortSignal', async () => {
+    const file = await tempFile('sample.txt', 'hello');
+    const { timers, pendingCount } = createManualTimers();
+    const children: FakeChildControl[] = [];
+    const spawnWorker: WorkerSpawner = () => {
+      const child = createFakeChild({ exitOnKill: false });
+      children.push(child);
+      return child.process;
+    };
+
+    const extractor = createFileExtractor({ concurrency: 1, timeoutMs: 5_000, spawnWorker, timers });
+    cleanups.push(() => extractor.close());
+
+    const activeAbort = new AbortController();
+    const first = extractor.extract(file, { signal: activeAbort.signal });
+    await eventually(() => expect(children).toHaveLength(1));
+    const second = extractor.extract(file);
+    await eventually(() => expect(extractor.stats().queued).toBe(1));
+
+    activeAbort.abort();
+    expect(await first).toMatchObject({ ok: false, code: 'extraction_failed' });
+    expect(children[0]!.killed).toBe(true);
+    children[0]!.emitExit(null, 'SIGKILL');
+
+    await eventually(() => expect(children).toHaveLength(2));
+    const req = children[1]!.sent[0] as { id: number };
+    children[1]!.emitMessage({
+      type: 'result',
+      id: req.id,
+      rssMB: 18,
+      result: {
+        ok: true,
+        engine: 'plain-text',
+        detected: { kind: 'text', ext: 'txt', sniffed: 'text' },
+        textEncoding: 'utf-8',
+        extractedTitle: null,
+        sourceBytes: 5,
+        sourceSha256: 'a'.repeat(64),
+        outputSha256: 'b'.repeat(64),
+        pages: null,
+        warnings: [],
+        markdown: 'hello',
+        postProcessEffect: null,
+        quality: { chars: 5, lines: 1, headings: 0, tableRows: 0, tableDataRows: 0, images: 0, internalImages: 0, replacementChars: 0, cjkChars: 0, rawHtmlTags: {}, targetHtmlTags: {} },
+        elapsedMs: 1,
+        workerRssMB: null,
+      },
+    });
+    expect(await second).toMatchObject({ ok: true, markdown: 'hello', workerRssMB: 18 });
+    expect(extractor.stats()).toMatchObject({ spawns: 2, crashes: 0, timeouts: 0, queued: 0 });
+    children[1]!.emitExit(0, null);
+    expect(pendingCount()).toBe(0);
+  });
+
+  it('recovers the slot after synchronous spawnWorker failure, child.send failure, and child.onError', async () => {
+    const file = await tempFile('sample.txt', 'hello');
+    const { timers } = createManualTimers();
+    let attempt = 0;
+    const children: FakeChildControl[] = [];
+    const spawnWorker: WorkerSpawner = () => {
+      attempt += 1;
+      if (attempt === 1) throw new Error('EAGAIN fork failed');
+      if (attempt === 2) {
+        const child = createFakeChild({ sendError: new Error('IPC channel closed') });
+        children.push(child);
+        return child.process;
+      }
+      const child = createFakeChild();
+      children.push(child);
+      return child.process;
+    };
+
+    const extractor = createFileExtractor({ concurrency: 1, timeoutMs: 5_000, spawnWorker, timers });
+    cleanups.push(() => extractor.close());
+
+    const spawnFailed = await extractor.extract(file);
+    expect(spawnFailed).toMatchObject({ ok: false, code: 'extraction_failed', message: expect.stringContaining('EAGAIN fork failed') });
+
+    const sendFailed = await extractor.extract(file);
+    expect(sendFailed).toMatchObject({ ok: false, code: 'extraction_failed', message: expect.stringContaining('IPC channel closed') });
+    expect(children[0]!.killed).toBe(true);
+
+    const erroredPromise = extractor.extract(file);
+    await eventually(() => expect(children).toHaveLength(2));
+    children[1]!.emitStderr('worker stderr detail\n');
+    children[1]!.emitError(new Error('EPIPE ipc error'));
+    const errored = await erroredPromise;
+    expect(errored).toMatchObject({
+      ok: false,
+      code: 'extraction_failed',
+      message: expect.stringContaining('EPIPE ipc error'),
+      stderr: 'worker stderr detail',
+    });
+
+    const succeededPromise = extractor.extract(file);
+    await eventually(() => expect(children).toHaveLength(3));
+    const req = children[2]!.sent[0] as { id: number };
+    children[2]!.emitMessage({
+      type: 'result',
+      id: req.id,
+      rssMB: 20,
+      result: {
+        ok: true,
+        engine: 'plain-text',
+        detected: { kind: 'text', ext: 'txt', sniffed: 'text' },
+        textEncoding: 'utf-8',
+        extractedTitle: null,
+        sourceBytes: 5,
+        sourceSha256: 'a'.repeat(64),
+        outputSha256: 'b'.repeat(64),
+        pages: null,
+        warnings: [],
+        markdown: 'hello',
+        postProcessEffect: null,
+        quality: { chars: 5, lines: 1, headings: 0, tableRows: 0, tableDataRows: 0, images: 0, internalImages: 0, replacementChars: 0, cjkChars: 0, rawHtmlTags: {}, targetHtmlTags: {} },
+        elapsedMs: 1,
+        workerRssMB: null,
+      },
+    });
+    expect(await succeededPromise).toMatchObject({ ok: true, markdown: 'hello', workerRssMB: 20 });
+    expect(extractor.stats()).toMatchObject({ spawns: 3, crashes: 3, timeouts: 0, queued: 0 });
+  });
+
+  it('rejects new extract calls without spawning once closed', async () => {
+    const file = await tempFile('sample.txt', 'hello');
+    const { timers } = createManualTimers();
+    let spawns = 0;
+    const extractor = createFileExtractor({
+      concurrency: 1,
+      spawnWorker: () => {
+        spawns += 1;
+        return createFakeChild().process;
+      },
+      timers,
+    });
+    await extractor.close();
+    expect(await extractor.extract(file)).toMatchObject({ ok: false, code: 'extraction_failed' });
+    expect(spawns).toBe(0);
   });
 });

@@ -125,6 +125,7 @@ export class JobRunner {
   private readonly executors: Map<string, JobExecutor>;
   private readonly beforeSettleListeners = new Set<JobSettlingListener>();
   private readonly jobs = new Map<string, CollectionJob>();
+  private readonly staged = new Map<string, CollectionJob>();
   private readonly settling = new Map<string, CollectionJob>();
   private readonly keys = new JobKeys();
   private readonly checkItems: CheckItems;
@@ -134,7 +135,7 @@ export class JobRunner {
   private readonly running = new Set<Promise<void>>();
   private readonly settleWaiters = new Map<string, Array<(job: JobView) => void>>();
   private readonly stoppedRunning = new Map<string, SkipReason>();
-  private closed = false;
+  private closeState: { message: string; stop: JobStopKind } | null = null;
   private resuming = false;
   private holds = 0;
   private waitingStepsAbort = new AbortController();
@@ -243,6 +244,67 @@ export class JobRunner {
   }
 
   enqueue(request: EnqueueJobRequest): JobSubmission {
+    return this.createQueuedJob(request, false).submission;
+  }
+
+  /**
+   * Holds newly created jobs out of `jobs` and the runnable queue and omits `job.accepted` until
+   * `commit()`, isolating uncommitted work from concurrent `pump()`, `stopMatching()`, and `close()`
+   * while `store.flush()` is in flight.
+   */
+  beginStaging(): {
+    enqueue(request: EnqueueJobRequest): JobSubmission;
+    commit(beforePump?: () => void): boolean;
+    rollback(): void;
+  } {
+    const created: CollectionJob[] = [];
+    let finished = false;
+    return {
+      enqueue: (request) => {
+        const result = this.createQueuedJob(request, true);
+        if (result.created) created.push(result.created);
+        return result.submission;
+      },
+      commit: (beforePump) => {
+        if (finished) return false;
+        finished = true;
+        if (this.closeState) {
+          const { message, stop } = this.closeState;
+          for (const job of created) {
+            this.staged.delete(job.id);
+            this.keys.release(job.id);
+            this.options.store.interrupt(job, message, { stop });
+          }
+          if (created.length > 0) this.flushAsync();
+          return false;
+        }
+        for (const job of created) {
+          this.staged.delete(job.id);
+          this.jobs.set(job.id, job);
+          this.markWaiting(job);
+          this.emitAccepted(job);
+          this.requeue(job);
+        }
+        beforePump?.();
+        this.pump();
+        return true;
+      },
+      rollback: () => {
+        if (finished) return;
+        finished = true;
+        for (const job of created) {
+          this.staged.delete(job.id);
+          this.keys.release(job.id);
+          this.options.store.discard(job.id);
+        }
+      },
+    };
+  }
+
+  private createQueuedJob(
+    request: EnqueueJobRequest,
+    staged: boolean,
+  ): { submission: JobSubmission; created: CollectionJob | null } {
     if (this.closed) throw new CollectorError('vault_busy', '服務正在停止，無法接受新的收集工作。');
     const source: CollectionJob['source'] = {
       type: request.type,
@@ -261,8 +323,8 @@ export class JobRunner {
       result: null,
     });
     const activeId = this.keys.holder(key);
-    if (activeId) return { job: this.get(activeId), deduplicated: true };
-    if (this.queue.size >= this.limits.maxQueued) {
+    if (activeId) return { submission: { job: this.get(activeId), deduplicated: true }, created: null };
+    if (this.queue.size + this.staged.size >= this.limits.maxQueued) {
       throw new CollectorError('queue_full', '等待中的收集工作已達上限，請等目前的工作完成後再試。');
     }
     const timestamp = this.nowFn().toISOString();
@@ -294,13 +356,24 @@ export class JobRunner {
       dismissedAt: null,
       retriedBy: null,
     };
-    this.jobs.set(job.id, job);
+    const group = this.groupOf(job);
+    const cooldownUntil = group ? this.waits.cooldownUntil(group) : null;
+    if (cooldownUntil) job.wait = { reason: 'rate_limited', until: cooldownUntil };
     this.keys.take(job.id, key);
-    this.requeue(job);
-    this.markWaiting(job);
-    this.options.store.put(job);
+    if (staged) {
+      this.staged.set(job.id, job);
+      this.options.store.put(job);
+    } else {
+      this.jobs.set(job.id, job);
+      this.requeue(job);
+      this.options.store.put(job);
+      this.emitAccepted(job);
+    }
+    return { submission: { job: jobView(structuredClone(job)), deduplicated: false }, created: job };
+  }
+
+  private emitAccepted(job: CollectionJob): void {
     this.emitEvent(job, { eventType: 'job.accepted', message: '已接受收集工作。', ...(job.retryOf ? { retryOf: job.retryOf } : {}) });
-    return { job: jobView(structuredClone(job)), deduplicated: false };
   }
 
   async flushThenPump(): Promise<void> {
@@ -413,7 +486,7 @@ export class JobRunner {
 
   /** Waits for running steps, then records what is left as interrupted with `message`. */
   async close(message = '服務停止時工作尚未完成；已保存的內容保留。', stop: JobStopKind = 'shutdown'): Promise<void> {
-    this.closed = true;
+    this.closeState = { message, stop };
     const reason = new CollectorError('vault_busy', '服務正在停止。');
     this.shutdownAbort.abort(reason);
     this.waitingStepsAbort.abort(reason);
@@ -496,6 +569,10 @@ export class JobRunner {
     const job = this.options.store.get(id);
     if (!job) throw new Error(`Job ${id} is missing from the job store`);
     return job;
+  }
+
+  private get closed(): boolean {
+    return this.closeState !== null;
   }
 
   private get held(): boolean {

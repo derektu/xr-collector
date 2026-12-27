@@ -1,5 +1,5 @@
 // Broken, subscriptions miscount failures, flicker active state while settling, fail to auto-pause, or lose interrupted checks on restart.
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -17,6 +17,7 @@ import { createFakePlugin, FAKE, FAKE_DEFAULTS, FakeSource } from '../../../supp
 import { createdSubscription, createJobManager } from '../../../support/job-manager.js';
 import { recordingLog } from '../../../support/log.js';
 import { productSourcesWith } from '../../../support/product-sources.js';
+import { eventually } from '../../../support/wait.js';
 
 const SOURCES = productSourcesWith(FAKE);
 const T0 = new Date('2026-10-15T04:00:00.000Z');
@@ -83,12 +84,13 @@ async function persistentWorld(options: {
       now,
       retry: { maxAttempts: 1 },
     });
+    const coordinatorLog = recordingLog();
     const coordinator = new SubscriptionJobCoordinator({
       type: 'fake',
       sources: SOURCES,
       store,
       jobs: manager,
-      log: recordingLog(),
+      log: coordinatorLog,
       recordEvent,
       resolveTarget: (url, context) => plugin.urlCollection.subscription.resolveTarget(url, context),
       listSubscriptionItems: (target, context) => plugin.urlCollection.subscription.listSubscriptionItems(target, context),
@@ -100,7 +102,7 @@ async function persistentWorld(options: {
     const events = async (jobId?: string) => (
       await records.views.query({ ...(jobId ? { jobId } : {}), limit: 50 }, { vaultPath: root })
     ).events;
-    return { records, store, manager, coordinator, events };
+    return { records, store, manager, coordinator, coordinatorLog, events, jobsDir };
   };
 
   return { clock, source, boot };
@@ -293,5 +295,158 @@ describe('SubscriptionJobCoordinator', () => {
     });
     await second.manager.close();
     await second.records.close();
+  });
+
+  it('logs an error and keeps the check in waiting_children when updating subscription progress fails after children are flushed', async () => {
+    const world = await persistentWorld({
+      storeHook: {
+        onBeforeUpdateWith: async (patches, proceed) => {
+          const prunesFailures = [...patches.values()].some((patch) => Array.isArray(patch.failures) && patch.failures.length === 0);
+          if (prunesFailures) throw new Error('subscription file unwritable');
+          return proceed();
+        },
+      },
+    });
+    const { store, manager, coordinator, coordinatorLog, records } = await world.boot();
+    const target = await store.add({
+      ...seedRecord('f'),
+      failures: [{
+        key: 'stale-item',
+        title: '舊文章',
+        attempts: 1,
+        errorCode: 'capture_failed',
+        failedAt: T0.toISOString(),
+        skipped: false,
+        url: null,
+      }],
+    });
+    const [key] = world.source.addFeed('f', world.clock.now, [0]);
+    world.source.held.add(key!);
+
+    const checkSubmission = await coordinator.submitCheck(target, 'manual');
+    await world.source.holds.started(key!);
+    await eventually(() => expect(coordinatorLog.records).toContainEqual(expect.objectContaining({ level: 'error', source: 'subscriptions' })));
+
+    expect(manager.liveView(manager.get(checkSubmission.job.id))).toMatchObject({
+      state: 'running',
+      items: [expect.objectContaining({ sourceId: key, state: 'running' })],
+    });
+
+    world.source.release(key!);
+    expect(await manager.whenSettled(checkSubmission.job.id)).toMatchObject({
+      state: 'completed',
+      progress: { total: 1, done: 1, created: 1 },
+    });
+    await manager.close();
+    await records.close();
+  });
+
+  it('logs an error without breaking item or check settlement when recording an out-of-range item fails to write', async () => {
+    const world = await persistentWorld({
+      storeHook: {
+        onBeforeUpdateWith: async (patches, proceed) => {
+          const writesOutOfRange = [...patches.values()].some((patch) => patch.outOfRange !== undefined);
+          if (writesOutOfRange) throw new Error('disk full');
+          return proceed();
+        },
+      },
+    });
+    const { store, manager, coordinator, coordinatorLog, records } = await world.boot();
+    const target = await store.add(seedRecord('f'));
+    const [key] = world.source.addFeed('f', world.clock.now, [60]);
+    world.source.item(key!)!.listedAt = null;
+
+    const check = await manager.whenSettled((await coordinator.submitCheck(target, 'manual')).job.id);
+    expect(check).toMatchObject({
+      state: 'completed',
+      items: [expect.objectContaining({ sourceId: key, state: 'completed', outcome: 'skipped', skipReason: 'out_of_range' })],
+    });
+    expect(coordinatorLog.records).toContainEqual(expect.objectContaining({ level: 'error', source: 'subscriptions' }));
+    await manager.close();
+    await records.close();
+  });
+
+  it('rolls back a retried subscription check without advancing dispatch timestamps or starting discovery when jobs.json flush fails, then succeeds once writes recover', async () => {
+    const world = await persistentWorld();
+    const { store, manager, coordinator, records, jobsDir } = await world.boot();
+    const target = await store.add(seedRecord('f'));
+    world.source.addFeed('f', world.clock.now, [0]);
+    world.source.listFailures.push(new CollectorError('feed_gone', '動態已不存在。'));
+
+    const failed = await manager.whenSettled((await coordinator.submitCheck(target, 'manual')).job.id);
+    expect(failed.state).toBe('failed');
+    await records.jobs.flush();
+    await records.activity.flush();
+
+    world.clock.now = new Date(world.clock.now.getTime() + 10 * 60_000);
+    const listingsBefore = world.source.listings;
+    const recordBefore = await store.get('f');
+    const eventSpy = vi.spyOn(records.jobs, 'event');
+
+    await rm(jobsDir, { recursive: true, force: true });
+    await writeFile(jobsDir, '');
+    await expect(manager.retry(failed.id)).rejects.toMatchObject({ code: 'jobs_write_failed' });
+
+    expect(manager.get(failed.id).retriedBy).toBeNull();
+    expect(manager.unfinishedJobs()).toEqual([]);
+    expect(manager.isBusy()).toBe(false);
+    expect(manager.list().jobs.map((job) => job.id)).toEqual([failed.id]);
+    expect(world.source.listings).toBe(listingsBefore);
+    expect(await store.get('f')).toMatchObject({
+      lastDispatchedAt: recordBefore?.lastDispatchedAt ?? null,
+      nextCheckAt: recordBefore?.nextCheckAt ?? null,
+    });
+    expect(eventSpy).not.toHaveBeenCalled();
+
+    await rm(jobsDir, { force: true });
+    await mkdir(jobsDir);
+    const retried = await manager.retry(failed.id);
+    expect(retried.deduplicated).toBe(false);
+    expect(manager.get(failed.id).retriedBy).toBe(retried.job.id);
+    expect(await manager.whenSettled(retried.job.id)).toMatchObject({
+      state: 'completed',
+      progress: { total: 1, done: 1, created: 1 },
+    });
+    expect(await store.get('f')).toMatchObject({
+      lastDispatchedAt: world.clock.now.toISOString(),
+    });
+    expect((await store.get('f'))?.nextCheckAt).not.toBeNull();
+    expect(eventSpy.mock.calls.map(([entry]) => entry.eventType).slice(0, 3)).toEqual([
+      'job.accepted',
+      'job.retry_requested',
+      'job.started',
+    ]);
+    await manager.close();
+    await records.close();
+  });
+
+  it('logs an error and still runs the committed retry check when updating dispatch timestamps fails after jobs.json flush succeeds', async () => {
+    const world = await persistentWorld({
+      storeHook: {
+        onBeforeUpdateWith: async (patches, proceed) => {
+          const writesDispatch = [...patches.values()].some((patch) => patch.lastDispatchedAt !== undefined);
+          if (writesDispatch) throw new Error('subscription file unwritable');
+          return proceed();
+        },
+      },
+    });
+    const { store, manager, coordinator, coordinatorLog, records } = await world.boot();
+    const target = await store.add(seedRecord('f'));
+    world.source.addFeed('f', world.clock.now, [0]);
+    world.source.listFailures.push(new CollectorError('feed_gone', '動態已不存在。'));
+
+    const failed = await manager.whenSettled((await coordinator.submitCheck(target, 'manual')).job.id);
+    const retried = await manager.retry(failed.id);
+    expect(await manager.whenSettled(retried.job.id)).toMatchObject({
+      state: 'completed',
+      progress: { total: 1, done: 1, created: 1 },
+    });
+    expect(coordinatorLog.records).toContainEqual(expect.objectContaining({
+      level: 'error',
+      source: 'subscriptions',
+      message: 'Subscription dispatch record update failed',
+    }));
+    await manager.close();
+    await records.close();
   });
 });

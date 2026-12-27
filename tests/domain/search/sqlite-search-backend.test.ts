@@ -448,4 +448,36 @@ describe('search on the App database', () => {
       workerOverride.exitBeforeReady = false;
     }
   });
+
+  it.each([
+    ['unexpected non-zero exit', 2, /exited with code 1/u],
+    ['unhandled worker error', 3, /Simulated search worker crash/u],
+  ] as const)('rejects every pending and subsequent call when the search worker crashes after ready (%s)', async (_label, action, expectedError) => {
+    const gate = new SharedArrayBuffer(8);
+    const control = new Int32Array(gate);
+    const databasePath = await tempDatabase();
+    workerOverride.gate = gate;
+    let backend: SqliteSearchBackend;
+    try {
+      backend = await openBackend(databasePath);
+    } finally {
+      workerOverride.gate = null;
+    }
+
+    const pendingInsert = backend.upsert([transcript('crashdoc000', '工作執行緒崩潰測試正文。')]);
+    await eventually(() => expect(Atomics.load(control, 0)).toBe(1));
+    const pendingSearch = backend.search({ query: '崩潰' });
+    const pendingCount = backend.count();
+
+    Atomics.store(control, 1, action);
+    Atomics.notify(control, 1);
+
+    await expect(pendingInsert).rejects.toThrow(expectedError);
+    await expect(pendingSearch).rejects.toThrow(expectedError);
+    await expect(pendingCount).rejects.toThrow(expectedError);
+
+    await expect(backend.search({ query: '崩潰' })).rejects.toThrow(expectedError);
+    await expect(backend.count()).rejects.toThrow(expectedError);
+    await expect(backend.close()).resolves.toBeUndefined();
+  });
 });

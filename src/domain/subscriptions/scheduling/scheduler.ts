@@ -112,9 +112,9 @@ export class CollectionScheduler {
       const current = await this.ensureLoaded();
       if (current.enabled !== input.enabled) {
         const next: StoredSchedule = { enabled: input.enabled };
+        if (next.enabled) for (const runner of this.runners) await runner.planChecks({ overdue: true });
         await this.store.save(next);
         this.schedule = next;
-        if (next.enabled) for (const runner of this.runners) await runner.planChecks({ overdue: true });
         this.options.recordEvent?.({
           eventType: 'schedule.updated', message: next.enabled ? '已開啟自動檢查。' : '已關閉自動檢查。',
         });

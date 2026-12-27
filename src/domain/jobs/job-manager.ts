@@ -118,11 +118,32 @@ export class JobManager {
       throw new CollectorError('job_not_retryable', `${target}收集中的${noun}隨${target}工作處理，請重試${target}工作。`);
     }
     if (!isRetryable(this.options.sources, job)) throw new CollectorError('job_not_retryable', `只有失敗或有${noun}失敗的工作可以重試。`);
-    const submission = await executor.retry(job, (request) => this.runner.enqueue(request));
-    this.updateStored(job, { retriedBy: submission.job.id, updatedAt: this.runner.now().toISOString() });
-    const retried = this.runner.unfinishedJob(submission.job.id) ?? this.requireStored(submission.job.id);
-    this.runner.emitEvent(retried, retryRequestedEvent(job.id, submission.deduplicated));
-    await this.runner.flushThenPump();
+    const original = structuredClone(job);
+    const staged = this.runner.beginStaging();
+    const afterCommit: Array<() => Promise<void> | void> = [];
+    let submission: JobSubmission;
+    try {
+      submission = await executor.retry(
+        job,
+        (request) => staged.enqueue(request),
+        (callback) => { afterCommit.push(callback); },
+      );
+      this.updateStored(job, { retriedBy: submission.job.id, updatedAt: this.runner.now().toISOString() });
+      await this.options.store.flush();
+    } catch (error) {
+      this.options.store.restore(original);
+      staged.rollback();
+      throw error;
+    }
+    const committed = staged.commit(() => {
+      const retried = this.runner.unfinishedJob(submission.job.id) ?? this.requireStored(submission.job.id);
+      this.runner.emitEvent(retried, retryRequestedEvent(job.id, submission.deduplicated));
+    });
+    if (committed) {
+      for (const callback of afterCommit) {
+        await callback();
+      }
+    }
     return submission;
   }
 
@@ -145,10 +166,16 @@ export class JobManager {
     if (!listed.some((candidate) => candidate.jobId === id)) {
       throw new CollectorError('job_not_dismissable', '只有失敗清單中的工作可以移除。');
     }
+    const original = structuredClone(job);
     const timestamp = this.runner.now().toISOString();
     this.updateStored(job, { dismissedAt: timestamp, updatedAt: timestamp });
+    try {
+      await this.options.store.flush();
+    } catch (error) {
+      this.options.store.restore(original);
+      throw error;
+    }
     this.runner.emitEvent(job, { eventType: 'job.dismissed', message: '已從失敗清單移除。' });
-    await this.options.store.flush();
     return jobView(this.requireStored(id));
   }
 
