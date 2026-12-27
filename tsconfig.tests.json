@@ -8,6 +8,6 @@
     "jsx": "react-jsx",
     "types": ["node", "vite/client"]
   },
-  "include": ["src/transport/web/electron.d.ts", "tests/**/*.ts", "tooling/**/*.ts", ".claude/skills/verify/scripts/**/*.mts", "eslint.config.ts", "vitest.config.ts"],
+  "include": ["src/transport/web/electron.d.ts", "src/transport/extension/chrome.d.ts", "tests/**/*.ts", "tooling/**/*.ts", ".claude/skills/verify/scripts/**/*.mts", "eslint.config.ts", "vitest.config.ts"],
   "exclude": ["tests/tooling/fixtures/**", "tests/transport/web/documents/markdown-editor.property.test.ts"]
 }
