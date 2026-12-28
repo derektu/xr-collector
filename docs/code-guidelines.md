@@ -138,6 +138,7 @@ lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](buildin
 | `src/shared/lib/sqlite-rows.ts` | Node-only | `requireSqlRow`、`sqlString`、`sqlNullableString`、`sqlNumber`、`sqlOneOf`：SQLite 列驗證 |
 | `src/shared/lib/worker-process-types.ts` | 型別專用 | 隔離子程序契約 `WorkerProcess`、`WorkerSpawner` |
 | `scripts/lib/file-ops.mjs` | Node-only（`scripts/` 與 verify skill 共用） | `renameRetry`（Windows `EPERM`／`EBUSY` 3 秒重試、目錄即時失敗、可選 `moveAside` 先移開再取代與失敗還原）與 `writeJsonAtomic`（建立父目錄、暫存檔寫入與 `renameRetry` 取代） |
+| `scripts/lib/node-runtime.mjs` | Node-only（`scripts/` 共用） | `checkNodeMajorVersion`（比對執行中 Node 與 `.nvmrc` 主版本）、`npmExecPath`（驗證絕對路徑的 `npm_execpath`）與 `resolveNpmCommand`（Windows 安全解析 npm 呼叫） |
 
 ## 既有違規的基準線
 

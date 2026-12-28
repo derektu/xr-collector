@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
 import { assertBuildEnvironment } from './build-doctor.mjs';
+import { npmExecPath } from '../lib/node-runtime.mjs';
 import { probePhysicalHost } from '../lib/physical-host.mjs';
 import { verifyRuntimeDependencyInstallation } from '../runtime/runtime-dependencies.mjs';
 import { withOwnedDirectoryLock } from '../lib/owned-directory-lock.mjs';
@@ -528,8 +529,8 @@ async function clearPreviousArtifactSet(outputDir, prefixes) {
 }
 
 function npmCliPath() {
-  const value = process.env.npm_execpath;
-  if (!value || !path.isAbsolute(value)) throw new Error('Packaging must run through an npm script so the npm CLI identity is explicit.');
+  const value = npmExecPath();
+  if (!value) throw new Error('Packaging must run through an npm script so the npm CLI identity is explicit.');
   return value;
 }
 

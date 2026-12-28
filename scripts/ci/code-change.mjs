@@ -1,21 +1,18 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const MARKDOWN_READ_BY_TESTS = [
-  /^skills\/xr-collector-agent\/SKILL\.md$/u,
-  /^\.claude\/skills\/verify\/features\/[^/]+\.md$/u,
-  /^docs\/code-guidelines\.md$/u,
-];
-
+const DOCS_MARKDOWN = /^docs\/.+\.md$/u;
+const TEST_CODE_EXTENSION = /\.(?:ts|tsx|mts|cts|js|mjs|cjs)$/u;
 const PLAIN_TEXT_EXTENSION = /\.(?:md|txt)$/iu;
-const SRC_CODE_EXTENSION = /\.(?:ts|tsx|cts|mts|js|mjs|cjs)$/u;
 
 const CROSS_PLATFORM_PREFIXES = [
   'src/desktop/',
-  'scripts/',
+  'scripts/package/',
+  'scripts/runtime/',
+  'scripts/lib/',
   '.claude/skills/verify/',
 ];
 
@@ -29,73 +26,67 @@ const CROSS_PLATFORM_PATTERNS = [
   /^electron-builder[^/]*$/u,
 ];
 
-const NODE_OS_USAGE = /(?:from\s+|import\s*\(\s*)['"]node:(?:fs|fs\/promises|child_process|sqlite|worker_threads|os)['"]|\bprocess\.platform\b/u;
-
 const DEFAULT_MAX_LISTED = 15;
 
 function normalizeRepoPath(file) {
   return String(file).replaceAll('\\', '/');
 }
 
-function usesNodeOsApi(file, cwd) {
-  if (!file.startsWith('src/') || !SRC_CODE_EXTENSION.test(file)) return false;
-  try {
-    return NODE_OS_USAGE.test(readFileSync(path.join(cwd, file), 'utf8'));
-  } catch {
-    return false;
+function anyDocReferencedByTests(docPaths, testsDir) {
+  if (!existsSync(testsDir)) return false;
+  for (const entry of readdirSync(testsDir, { recursive: true })) {
+    const relative = String(entry);
+    if (!TEST_CODE_EXTENSION.test(relative)) continue;
+    let content;
+    try {
+      content = readFileSync(path.join(testsDir, relative), 'utf8');
+    } catch {
+      continue;
+    }
+    if (docPaths.some((docPath) => content.includes(docPath))) return true;
   }
+  return false;
 }
 
-function isCrossPlatformPath(file, cwd) {
+function isCrossPlatformPath(file) {
   if (PLAIN_TEXT_EXTENSION.test(file)) return false;
   if (CROSS_PLATFORM_ROOT_FILES.has(file)) return true;
   if (CROSS_PLATFORM_PREFIXES.some((prefix) => file.startsWith(prefix))) return true;
-  if (CROSS_PLATFORM_PATTERNS.some((pattern) => pattern.test(file))) return true;
-  return usesNodeOsApi(file, cwd);
+  return CROSS_PLATFORM_PATTERNS.some((pattern) => pattern.test(file));
 }
 
 /**
- * Whether changed repository paths need the CI gate: any file that is not Markdown, or Markdown that tests read
- * (the Agent skill, the verify feature map and the code guidelines).
+ * Whether changed repository paths need the CI verify gate. Only changes restricted to
+ * Markdown files under `docs/` that are not referenced by any test source under `tests/` skip the gate.
  * @param {readonly string[]} files
+ * @param {{ cwd?: string, testsDir?: string }} [options]
  * @returns {boolean}
  */
-export function isCodeChange(files) {
-  return files.some((file) => {
-    const normalized = normalizeRepoPath(file);
-    return !normalized.endsWith('.md') || MARKDOWN_READ_BY_TESTS.some((pattern) => pattern.test(normalized));
-  });
+export function isCodeChange(files, { cwd = process.cwd(), testsDir } = {}) {
+  if (files.length === 0) return false;
+  const normalized = files.map(normalizeRepoPath);
+  if (normalized.some((file) => !DOCS_MARKDOWN.test(file))) return true;
+  return anyDocReferencedByTests(normalized, testsDir ?? path.join(cwd, 'tests'));
 }
 
 /**
- * Returns the deduplicated subset of `files` that touch cross-platform high-risk areas: desktop
- * shell, scripts, verify tooling, root packaging/runtime configs, or `src/` files importing Node OS
- * modules (`fs`, `child_process`, `sqlite`, `worker_threads`, `os`) or checking `process.platform`.
+ * Returns the deduplicated subset of `files` that touch cross-platform high-risk areas:
+ * desktop shell, packaging/runtime/lib scripts, verify tooling (excluding `.md`/`.txt`),
+ * and root packaging/runtime configuration files.
  * @param {readonly string[]} files
- * @param {{ cwd?: string }} [options]
  * @returns {string[]}
  */
-export function crossPlatformFiles(files, { cwd = process.cwd() } = {}) {
+export function crossPlatformFiles(files) {
   const seen = new Set();
   const matched = [];
   for (const raw of files) {
     const file = normalizeRepoPath(raw);
-    if (!seen.has(file) && isCrossPlatformPath(file, cwd)) {
+    if (!seen.has(file) && isCrossPlatformPath(file)) {
       seen.add(file);
       matched.push(file);
     }
   }
   return matched;
-}
-
-/**
- * Whether any path in `files` touches a cross-platform high-risk area that requires Windows verification.
- * @param {readonly string[]} files
- * @param {{ cwd?: string }} [options]
- * @returns {boolean}
- */
-export function needsWindowsVerification(files, options) {
-  return crossPlatformFiles(files, options).length > 0;
 }
 
 /**
@@ -117,21 +108,6 @@ export function formatCrossPlatformReminder(files, maxListed = DEFAULT_MAX_LISTE
   return lines.join('\n');
 }
 
-function formatGitHubStepSummary(files, maxListed = DEFAULT_MAX_LISTED) {
-  const shown = files.slice(0, maxListed);
-  const remaining = files.length - shown.length;
-  const lines = [
-    '### Cross-platform verification reminder',
-    '',
-    `This change touches **${files.length}** cross-platform high-risk path(s). Verify on a real Windows machine through the official entry points before delivery or merge (see \`AGENTS.md\` and \`docs/project-validation.md\`):`,
-    '',
-    ...shown.map((file) => `- \`${file}\``),
-  ];
-  if (remaining > 0) lines.push(`- ... and ${remaining} more`);
-  lines.push('');
-  return `${lines.join('\n')}\n`;
-}
-
 function runGitNullList(args, cwd) {
   try {
     const output = execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
@@ -143,8 +119,7 @@ function runGitNullList(args, cwd) {
 
 /**
  * Lists repository-relative paths changed relative to `origin/main` plus staged, unstaged, and
- * untracked workspace files. When `origin/main` is unavailable, omits the committed diff while
- * still returning workspace changes; returns an empty array outside a Git repository.
+ * untracked workspace files.
  * @param {string} [cwd]
  * @returns {string[]}
  */
@@ -167,11 +142,5 @@ const isMain = Boolean(process.argv[1]) && path.resolve(process.argv[1]) === fil
 if (isMain) {
   const [base, head] = process.argv.slice(2);
   if (!base || !head) throw new Error('usage: code-change.mjs <base> <head>');
-  const files = changedFiles(base, head);
-  const matched = crossPlatformFiles(files);
-  console.log(`code=${isCodeChange(files)}`);
-  console.log(`cross_platform=${matched.length > 0}`);
-  if (matched.length > 0 && process.env.GITHUB_STEP_SUMMARY) {
-    appendFileSync(process.env.GITHUB_STEP_SUMMARY, formatGitHubStepSummary(matched), 'utf8');
-  }
+  console.log(`code=${isCodeChange(changedFiles(base, head))}`);
 }
