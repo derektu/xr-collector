@@ -2,7 +2,7 @@
 
 本 repo 的程式規則。每條標出由什麼強制；標 review 的由人工審查把關。定期全倉程式碼巡檢的人工檢視面向見 [程式碼巡檢清單](code-audit-checklist.md)。
 
-lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](building.md#測試)。程式碼裡的 `eslint-disable` 這類 inline 指令不生效（`noInlineConfig`），本身也報錯；規則的例外只寫在 `eslint.config.ts`，集中在一處 review。
+lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](building.md#測試)；例外與基準線規則見 [既有違規的基準線](#既有違規的基準線)。
 
 ## 模組與依賴
 
@@ -11,7 +11,7 @@ lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](buildin
 | 規則 | 強制 |
 | --- | --- |
 | 領域模組維持單向依賴，不形成雙向循環；啟動組裝由底層到高層線性完成，不先建立轉接物件再回填實作，也不用延後賦值（`let x!: T`、`private x!: T`）或跨模組 `Proxy` 硬解循環。線性組裝範例見 `src/app/runtime/job-executors.ts` 的 `assembleJobManager` 與 `src/app/runtime/vault-workspace.ts` 的 `makeBundle`（`src/app/runtime/collector-runtime.ts` 的 `forwarding()` 用於熱切換 Vault，非解除模組循環） | `tests/tooling/import-layers.test.ts`；lint（`xr-collector/no-definite-assignment`，`src/**`）；review |
-| 基礎設施與排程引擎只定義具體的執行器契約與單向事件，不持有來源 plugin 或儲存實作；核心邊界以個別模組的結構測試鎖死。範例：`JobRunner`／`JobExecutor`（`src/domain/jobs/`）、`ItemCapturer`（`src/domain/sources/item-capture.ts`） | `tests/tooling/jobs-boundary.test.ts`、`tests/tooling/vault-boundary.test.ts`（高風險模組各自設立）；review |
+| 基礎設施與排程引擎只定義具體的執行器契約與單向事件，不持有來源 plugin 或收集器實作；`src/domain/jobs/**` 不匯入 `src/shared/subscriptions/`、`DocumentCollector` 或來源 plugin 契約，`src/domain/vault/**` 僅允許 `exchange/` 匯入 `subscription-exchange.ts`，`src/domain/vault/documents/**`（`catalog-file.ts` 讀寫本機 SQLite 目錄快取除外）與 `src/domain/subscriptions/storage/**` 只經 `src/domain/vault/vault-files.ts` 寫檔。範例：`JobRunner`／`JobExecutor`（`src/domain/jobs/`）、`ItemCapturer`（`src/domain/sources/item-capture.ts`） | lint（`eslint.config.ts` 的 `no-restricted-imports`）；review |
 | 依使用角色拆分服務並最小化公開介面，不把面向使用者／HTTP route 的操作與面向背景工作／事件記帳的協調混在同一類別。需要拆分或收斂的訊號：options 裡某群依賴只被少數方法使用、跨生命週期欄位混放，或同一類別同時承接同步互動與背景結案。範例：`SubscriptionService` 與 `SubscriptionJobCoordinator`（`src/domain/subscriptions/`） | review |
 | 路由與上層不手抄重複介面，直接以 `Pick` 明列實作型別中實際呼叫的方法窄出視圖，避免未來新增方法自動外露；公開方法必須有正式呼叫端。範例：`src/transport/server/routes/subscriptions.ts` 的 `SubscriptionServiceView` | review |
 | `src/` 的模組層級 `export`（函式、常數、類別、型別）須有非測試檔的引用（同檔正式引用計入存活，供 `presentation-assertions` 規則投影或測試共用組裝函式使用）；只給測試使用的資料建構工具放 `tests/support/`，類別公開成員由 review 把關 | `tests/tooling/dead-exports.test.ts`；review |
@@ -35,7 +35,7 @@ lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](buildin
 | 外部操作的期限用同檔的 `deadline(ms, reason?)`，它回傳到期中止的 signal；`AbortSignal.timeout` 也是計時器，同樣禁用 | lint |
 | 輪詢外部狀態（程序起來或結束、檔案鎖放開）用同檔的 `waitUntil(check, { interval, timeout, label })`，到上限以帶 label 的錯誤結束。`retryOn` 指定哪些錯誤算「還沒好」，到上限時丟出最後一個這類錯誤。時間模組不提供 sleep | lint |
 | 畫面等使用者的計時（停止打字後再查、通知自動消失、hover 延遲關閉）用 `src/transport/web/infra/timing.ts` 的 `useDebouncedValue`、`useTimeout` | lint 擋下直接計時 |
-| 測試的等待方式見 [專案驗證設定](project-validation.md#自動檢查) | lint 擋下睡眠；`tests/tooling/test-waits.test.ts` 涵蓋 `tests/` 與 `.claude/skills/verify/tests/`，擋下 `vi.waitFor`、`vi.waitUntil`、`expect.poll`、個別上限，以及子程序裡的 `Start-Sleep` |
+| 測試的等待方式見 [專案驗證設定](project-validation.md#自動檢查) | lint（`eslint.config.ts` 涵蓋 `tests/` 與 `.claude/skills/verify/tests/`，擋下睡眠、`vi.waitFor`、`vi.waitUntil`、`expect.poll` 與個別上限） |
 | 測試的字串與樣板字面值不含 `setTimeout`、`setInterval`、`Start-Sleep`、`sleep`、`timers/promises`；等著被結束的待機子程序經 `tests/support/idle-process.ts` 或 `.claude/skills/verify/tests/support.ts` 的具名 helper 建立。範圍是 `tests/` 與 `.claude/skills/verify/tests/` | lint（`xr-collector/no-string-timers`） |
 | 測試不用 `setImmediate`、`process.nextTick`、`queueMicrotask`；純記憶體測試的 microtask 等待經 `tests/support/wait.ts` 的 `flushMicrotasks`。範圍是 `tests/` 與 `.claude/skills/verify/tests/` | lint（`xr-collector/no-test-ticks`） |
 | 測試斷言不用 `Date.now()`、`performance.now()` 的差值；改注入計時器、期限或時鐘並斷言行為或狀態。範圍是 `tests/` 與 `.claude/skills/verify/tests/` | lint（`xr-collector/no-elapsed-time-assertions`） |
@@ -108,7 +108,8 @@ lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](buildin
 | 禁用鏈式雙重轉型（如 `x as unknown as T`、`(x as unknown) as T`）、不安全型別斷言（含對 `JSON.parse`、`yaml.parse`、`response.json()`、`workerData` 或 `unknown` 直接 `as T`）與不改變型別的多餘斷言；外部或 `unknown` 資料以 type guard 或 parser 函式驗證，或調整型別讓兩端自然相容。範例：`isRecord`（`src/shared/lib/records.ts`）、`subscriptionsFromJson`（`src/domain/subscriptions/storage/subscription-files.ts`）。範圍是 `src/**` | lint（`xr-collector/no-double-assertion`、`@typescript-eslint/no-unsafe-type-assertion`、`@typescript-eslint/no-unnecessary-type-assertion`；既有基準線見 `eslint-suppressions.json`） |
 | 讀取未知錯誤碼使用 `errorCode(error)`（`src/shared/lib/errors.ts`），禁用 `as NodeJS.ErrnoException` 轉型；範圍是 `src/**` | lint（`xr-collector/no-errno-assertion`） |
 | 檢查 `unknown` 是否為純物件一律用 `isRecord(value)`（`src/shared/lib/records.ts`），不手寫 `typeof x === 'object'`（例外清單見 `eslint.config.ts`） | lint（`xr-collector/no-raw-object-guard`） |
-| `src/domain/sources/**` 不以 `declare module` 擴充核心型別；`src/**` 不重複宣告與 `src/shared/lib/` 公開函式同名的函式；檔案覆寫與改名在 `src/` 走 `replaceFile`／`writeTextFile`／`writeJsonFile`（`src/shared/lib/json-file.ts`）、在 `scripts/` 與 `.claude/skills/verify/`（排除 `tests/`）走 `renameRetry`／`writeJsonAtomic`（`scripts/lib/file-ops.mjs`；verify skill 經 `.claude/skills/verify/scripts/lib/platform.mjs` 轉出 `renameRetry`），不直接呼叫 `rename`／`renameSync`（白名單見 `tests/tooling/code-hygiene.test.ts` 的 `RENAME_ALLOWLIST`）；repo 內不放 `.ps1` 腳本，跨平台工具一律以 Node `.mjs` 撰寫 | `tests/tooling/code-hygiene.test.ts` |
+| `src/domain/sources/**` 不以 `declare module` 擴充核心型別；`src/**` 不重複宣告與 `src/shared/lib/` 公開函式同名的函式；repo 內不放 `.ps1` 腳本，跨平台工具一律以 Node `.mjs` 撰寫 | `tests/tooling/code-hygiene.test.ts` |
+| 檔案覆寫與改名在 `src/` 走 `replaceFile`／`writeTextFile`／`writeJsonFile`（`src/shared/lib/json-file.ts`）、在 `scripts/` 與 `.claude/skills/verify/`（排除 `tests/`）走 `renameRetry`／`writeJsonAtomic`（`scripts/lib/file-ops.mjs`；verify skill 經 `.claude/skills/verify/scripts/lib/platform.mjs` 轉出 `renameRetry`），不直接匯入或呼叫 `rename`／`renameSync`（例外清單見 `eslint.config.ts`） | lint（`eslint.config.ts`） |
 | 不以非空斷言 `!` 繞過檢查；以條件縮窄或提取 helper 讓型別系統證明非空。範例：`SourceRegistry.requireSubscribing`（`src/shared/sources/source-registry.ts`）、`isNonEmpty`（`src/shared/jobs/work-status.ts`）。範圍是 `src/**` | lint（`@typescript-eslint/no-non-null-assertion`；既有基準線見 `eslint-suppressions.json`） |
 | 對聯集型別以 `switch` 分支時須窮舉所有成員，不以 `default:` 略過未處理的狀態；範圍是 `src/**` | lint（`@typescript-eslint/switch-exhaustiveness-check`） |
 | 封閉字串聯集的執行期值清單採單一來源：由非 `*-types.ts` 檔案的 `as const` 陣列推導聯集型別（`*-types.ts` 以 `import type` 推導），或以窮舉鍵表 `{ readonly [K in T]: K }` 配 `Object.values(...)` 產生（範例：`src/shared/jobs/job-values.ts`、`src/shared/documents/document-status.ts`、`src/shared/api/changes.ts`）；不手寫 `readonly Union[] = [...]` 讓新增聯集成員時靜默漏值。刻意只取真子集合傳給值域驗證函式（`isOneOf`、`oneOf`、`sqlOneOf`）時，以 `as const satisfies readonly Union[]` 標明（列滿全部成員時仍須改採單一來源）。範圍是 `src/**` | lint（`xr-collector/no-unverified-union-list`） |
@@ -148,4 +149,4 @@ lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](buildin
 - 檔案的違規多於記錄的數量時，lint 列出該檔案這條規則的全部違規並失敗。
 - 違規少於記錄的數量時，lint 也失敗，提示以 `npx eslint --prune-suppressions .` 把記錄降到目前的數量；全部清掉後，連同空的 `eslint-suppressions.json` 一併刪除。
 
-新寫的違規一律修正，不加進基準線；規則真的需要長期例外時，寫進 `eslint.config.ts`。
+新寫的違規一律修正，不加進基準線。程式碼裡的 `eslint-disable` 這類 inline 指令不生效（`noInlineConfig`），本身也報錯；規則真的需要長期例外時，只寫進 `eslint.config.ts` 集中在一處 review。

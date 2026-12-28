@@ -32,7 +32,7 @@ Electron 啟動本機 Fastify Web Server，載入 React 畫面；Web 開發模�
 - `declarations.ts`：`index.ts` 帶有 Node 程式、而 Web 需要其中宣告的模組，以它匯出宣告（`domain/sources` 的各類型宣告、`app/plugins` 的產品來源清單）。從它經保留程式的 import 走得到的檔案都不 import Node 內建模組。
 - `server-entries.ts`：只給一個模組組裝的程式。`domain/sources` 以它匯出各類型的 server 入口，只有 `app/plugins` 可以 import；server 經 `index.ts` 做跨類型的辨識與列表，因此不依賴任何一個類型。
 
-`shared` 是一組契約、沒有隱藏的內部，各檔直接以檔名 import。`tests/tooling/import-layers.test.ts` 檢查每條 import 的層級、同層允許的種類與入口，穿過入口或從不該用的模組 import 入口時列出檔案與該用的入口，並檢查每個 `declarations.ts` 走不到 Node 內建模組；`tests/tooling/web-bundle-node.test.ts` 從 Web bundle 的入口做同樣的檢查；`tests/tooling/jobs-boundary.test.ts` 鎖死 `domain/jobs` 不依賴來源 plugin、文件收集實作與訂閱概念；`tests/tooling/vault-boundary.test.ts` 鎖死 `domain/vault` 不引用訂閱紀錄型別（`shared/subscriptions/` 只允許 `exchange/` 使用 `subscription-exchange.ts`）。對應的模組與型別規範見 [程式規範](code-guidelines.md#模組與依賴)。
+`shared` 是一組契約、沒有隱藏的內部，各檔直接以檔名 import。`tests/tooling/import-layers.test.ts` 檢查每條 import 的層級、同層允許的種類與入口，穿過入口或從不該用的模組 import 入口時列出檔案與該用的入口，並檢查每個 `declarations.ts` 走不到 Node 內建模組；`tests/tooling/web-bundle-node.test.ts` 從 Web bundle 的入口做同樣的檢查；高風險領域邊界與 Vault 寫檔入口由 `eslint.config.ts` 的 `no-restricted-imports` 把關，規則細節與對應的模組、型別規範見 [程式規範](code-guidelines.md#模組與依賴)。
 
 ## 機密資料
 

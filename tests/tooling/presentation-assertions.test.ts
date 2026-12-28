@@ -4,8 +4,6 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-const ALLOWED: Record<string, string> = {};
-
 const MATCHERS = /\.(toBe|toEqual|toStrictEqual|toMatchObject|toContain|toContainEqual|toMatch|toHaveProperty|toThrow|toThrowError)\(/gu;
 const HAN = /\p{Script=Han}/u;
 
@@ -48,10 +46,6 @@ describe('presentation tests', () => {
   it('assert rules as data, not whole Chinese sentences', () => {
     const files = presentationTests();
     expect(files).toContain('tests/transport/web/sources/subscription-presentation.test.ts');
-    expect(files.filter((file) => !(file in ALLOWED)).flatMap(sentenceComparisons)).toEqual([]);
-  });
-
-  it('allow only files that still exist and still compare words', () => {
-    expect(Object.keys(ALLOWED).filter((file) => sentenceComparisons(file).length === 0)).toEqual([]);
+    expect(files.flatMap(sentenceComparisons)).toEqual([]);
   });
 });

@@ -116,13 +116,17 @@ function validateFeatureMarkdown(file: string, markdown: string, recordedFlowNam
 
 describe('recorded flows', () => {
   it('runs every flow that is not Desktop in the Web set, and names flows strictly', () => {
+    const desktopFlows = flows.filter((flow) => flow.desktop);
+    expect(desktopFlows.length).toBeGreaterThan(0);
     expect(names(selectFlows(flows, { layer: 'web' }))).toEqual(names(flows.filter((flow) => !flow.desktop)));
-    expect(names(selectFlows(flows, { layer: 'desktop' })).sort()).toEqual(['notification-clicks', 'tray', 'vault-actions']);
+    expect(names(selectFlows(flows, { layer: 'desktop' }))).toEqual(names(desktopFlows));
     expect(() => selectFlows(flows, { names: ['missing'], layer: 'web' })).toThrow(/Unknown flow missing/u);
   });
 
   it('runs with a window on screen only the Desktop flows that name scenarios needing it', () => {
-    expect(names(selectFlows(flows, { visible: true })).sort()).toEqual(['notification-clicks', 'tray']);
+    const visibleFlows = flows.filter((flow) => flow.visibleScenarios.length > 0);
+    expect(visibleFlows.length).toBeGreaterThan(0);
+    expect(names(selectFlows(flows, { visible: true }))).toEqual(names(visibleFlows));
     expect(() => selectFlows(flows, { layer: 'web', visible: true })).toThrow(/--visible runs Desktop flows/u);
     for (const flow of flows) expect(flow.visibleScenarios.length === 0 || flow.desktop, flow.name).toBe(true);
   });

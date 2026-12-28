@@ -19,7 +19,7 @@ XR Collector 怎麼證明一張票做對了：驗收計畫、指令、驗證層�
 
 ## 自動檢查
 
-`npm run verify`：lint、單元、HTTP 與檔案系統整合測試（含真實搜尋索引的案例）、typecheck、build。改到 verify skill 的 `scripts/` 或 `tests/` 時另跑 `npm run test:verify-skill`。執行時不接 `| tee`，或先 `set -o pipefail`，保留 exit code。
+`npm run verify`：lint、單元、HTTP 與檔案系統整合測試（含真實搜尋索引的案例）、typecheck、build。改到 verify skill 的 `scripts/`、`flows/` 或 `tests/` 時另跑 `npm run test:verify-skill`。執行時不接 `| tee`，或先 `set -o pipefail`，保留 exit code。
 
 **時間上限**：`npm run verify`（`scripts/verify.mjs`）的每個步驟，以及 verify skill 的 `flows run` 整體，各有時間上限，步驟順序與數字都在 `scripts/lib/time-limits.mjs`。上限依 Mac 上的實際耗時留足餘裕，只有卡住的執行會碰到。每個步驟與 `flows run` 都在自己的程序群組裡執行；超過上限，或外層程序收到 SIGINT、SIGTERM、SIGHUP 時，印出步驟名稱與仍在執行的程序，結束整個群組，以失敗結束（超時為 1，訊號為 128 加訊號編號）。`flows run` 另外停掉該次啟動的每個 run（server 與 Electron 各自帶頭一個群組），並印出還在跑的流程。在 Mac 上，步驟正常結束時群組裡若還有程序，一併結束並印出警告，步驟的 exit code 不變。Windows 沒有程序群組，以 `taskkill /T` 結束程序樹，訊息只列出根程序，也不檢查結束後留下的程序。
 
@@ -30,7 +30,7 @@ XR Collector 怎麼證明一張票做對了：驗收計畫、指令、驗證層�
 
 只改未被 `tests/` 原始碼引用的 `docs/**/*.md` 時不跑 `npm run verify`，只確認連結有效與呈現正確；CI 照常執行，但略過 `Verify (Linux)`，GitHub 把略過的 job 視為通過。改動其他任何檔案（包含 `AGENTS.md`、`README.md`、`skills/xr-collector-agent/SKILL.md`、`.claude/skills/verify/features/*.md` 或被 `tests/` 引用的 `docs/*.md`）時照常跑 `npm run verify`，CI 也執行 `Verify (Linux)`（純改受測試引用的 Markdown 時本機不需另跑全部 E2E 回歸流程）。CI 依 `scripts/ci/code-change.mjs` 判定是否需要執行 `Verify (Linux)`。
 
-**測試的等待**：可直接等的 promise 就等它，其餘經 `tests/support/wait.ts` 的共用 helper 輪詢，上限統一 10 秒。Vitest 的 `testTimeout` 與 `hookTimeout` 統一 30 秒。由什麼強制見 [程式規範](code-guidelines.md#時間與非同步)。證明「某件事沒有發生」時，等產品排在那件事之後的步驟，再斷言；要證明某個狀態在一段時間內不變時，觀察窗寫成具名的取樣並註明為什麼需要。審查新測試時，把被測那段程式拿掉，測試必須失敗。發現新的不穩定寫法且界線明確時，補進 lint 或 `tests/tooling/test-waits.test.ts`，並在錯誤訊息寫出該怎麼改。
+**測試的等待**：可直接等的 promise 就等它，其餘經 `tests/support/wait.ts` 的共用 helper 輪詢，上限統一 10 秒。Vitest 的 `testTimeout` 與 `hookTimeout` 統一 30 秒。由什麼強制見 [程式規範](code-guidelines.md#時間與非同步)。證明「某件事沒有發生」時，等產品排在那件事之後的步驟，再斷言；要證明某個狀態在一段時間內不變時，觀察窗寫成具名的取樣並註明為什麼需要。審查新測試時，把被測那段程式拿掉，測試必須失敗。發現新的不穩定寫法且界線明確時，補進 `eslint.config.ts` 或 `tooling/eslint/` 的 lint 規則，並在錯誤訊息寫出該怎麼改。
 
 ## 驗證層級
 
@@ -94,7 +94,7 @@ SSH 登入的 Windows session 0 可以完成開發版與打包版的背景模式
 
 **merge 門檻**分兩部分，都通過才 merge：
 
-- **CI**：Ubuntu 上的一個 job（`Verify (Linux)`），執行 `npm ci`、`npm run verify`，改到 verify skill 的 `scripts/` 或 `tests/` 時加跑 `npm run test:verify-skill`。main 的分支保護只接受以最新 main 為基礎的 PR，admin 也一樣，所以落後 main 的 PR 要 rebase，讓 CI 在新的組合上重跑才能 merge。GitHub 只在有必須通過的檢查時執行這條規則，main 指定的是 `Classify changes`：它在 Ubuntu 上幾秒跑完。`Verify (Linux)` 沒通過時 GitHub 不會擋下 merge，merge 前自行確認它的結果。
+- **CI**：Ubuntu 上的一個 job（`Verify (Linux)`），執行 `npm ci`、`npm run verify`，改到 verify skill 的 `scripts/`、`flows/` 或 `tests/` 時加跑 `npm run test:verify-skill`。main 的分支保護只接受以最新 main 為基礎的 PR，admin 也一樣，所以落後 main 的 PR 要 rebase，讓 CI 在新的組合上重跑才能 merge。GitHub 只在有必須通過的檢查時執行這條規則，main 指定的是 `Classify changes`：它在 Ubuntu 上幾秒跑完。`Verify (Linux)` 沒通過時 GitHub 不會擋下 merge，merge 前自行確認它的結果。
 - **本機全部回歸流程**：rebase 到最新 main 之後、merge 之前，在受驗的 checkout 跑全部已收錄流程（Web 與 Desktop，Desktop 為背景模式，不跳視窗）。在 Mac 上約 2.5 分鐘。跨功能的版面互動（改 A 的版面蓋到 B 的按鈕）按功能挑流程時最容易漏，所以 merge 前不挑、全跑。
 
 ```sh

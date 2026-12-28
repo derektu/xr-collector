@@ -20,7 +20,7 @@ const MESSAGES = {
   docComment:
     'A /** */ doc comment goes only on an exported declaration of a public file, or on a public member of one: a file under src/shared, a module entry (index.ts, declarations.ts, server-entries.ts) or a file an entry re-exports with `export … from`; in tests, a file under tests/support. Not on private members or inside a function. Elsewhere, rename or add a type so the code explains itself, or move the contract to docs/. See docs/code-guidelines.md, section Comment.',
   lintDirective:
-    'Lint rules are not configured from code: inline eslint directives have no effect. Fix the code; when a rule needs an exception, add it to eslint.config.ts so every exception is reviewed in one place. See docs/code-guidelines.md, section 規則放在哪一層.',
+    'Lint rules are not configured from code: inline eslint directives have no effect. Fix the code; when a rule needs an exception, add it to eslint.config.ts so every exception is reviewed in one place. See docs/code-guidelines.md, section 既有違規的基準線.',
   tsDirective:
     '@ts-ignore, @ts-expect-error and @ts-nocheck hide type errors. Fix the type instead: narrow with a type guard, validate external data at the boundary, or correct the declaration. See docs/code-guidelines.md, section 型別.',
 } as const;

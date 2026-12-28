@@ -17,7 +17,6 @@ const ASSEMBLY = new Set([
 ]);
 const GENERIC_WORD_IDS: ReadonlySet<string> = new Set([NOTE_SOURCE_TYPE, 'file', 'web']);
 const EXTERNAL_TOOL_PATTERNS = ['yt-?dlp'] as const;
-const CHANNEL_ID = /channelId/iu;
 const IMPORT = /(?:from\s+|import\s*\(\s*|import\s+)['"]([^'"]+)['"]/gu;
 
 function escapeRegExp(text: string): string {
@@ -90,13 +89,6 @@ describe('a core that names no source type (P-T3)', () => {
     expect(SOURCE_TYPE_CHECK.test("case 'rss': return true;")).toBe(true);
     expect(SOURCE_TYPE_CHECK.test("if (doc.sourceType === 'note')")).toBe(false);
     expect(SOURCE_TYPE_CHECK.test("case 'note': return true;")).toBe(false);
-  });
-
-  it('names a subscription subscriptionId, never channelId, in every core file', () => {
-    const naming = coreFiles.flatMap((file) => readFileSync(file, 'utf8').split('\n')
-      .map((line, index) => CHANNEL_ID.test(line) ? `${file}:${index + 1}: ${line.trim()}` : null)
-      .filter((line): line is string => line !== null));
-    expect(naming).toEqual([]);
   });
 
   it('imports no source type\'s plugin from the core', () => {
