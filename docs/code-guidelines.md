@@ -108,7 +108,7 @@ lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](buildin
 | 禁用鏈式雙重轉型（如 `x as unknown as T`、`(x as unknown) as T`）、不安全型別斷言（含對 `JSON.parse`、`yaml.parse`、`response.json()`、`workerData` 或 `unknown` 直接 `as T`）與不改變型別的多餘斷言；外部或 `unknown` 資料以 type guard 或 parser 函式驗證，或調整型別讓兩端自然相容。範例：`isRecord`（`src/shared/lib/records.ts`）、`subscriptionsFromJson`（`src/domain/subscriptions/storage/subscription-files.ts`）。範圍是 `src/**` | lint（`xr-collector/no-double-assertion`、`@typescript-eslint/no-unsafe-type-assertion`、`@typescript-eslint/no-unnecessary-type-assertion`；既有基準線見 `eslint-suppressions.json`） |
 | 讀取未知錯誤碼使用 `errorCode(error)`（`src/shared/lib/errors.ts`），禁用 `as NodeJS.ErrnoException` 轉型；範圍是 `src/**` | lint（`xr-collector/no-errno-assertion`） |
 | 檢查 `unknown` 是否為純物件一律用 `isRecord(value)`（`src/shared/lib/records.ts`），不手寫 `typeof x === 'object'`（例外清單見 `eslint.config.ts`） | lint（`xr-collector/no-raw-object-guard`） |
-| `src/domain/sources/**` 不以 `declare module` 擴充核心型別；`src/**` 不重複宣告與 `src/shared/lib/` 公開函式同名的函式；原子覆寫走 `replaceFile`／`writeTextFile`／`writeJsonFile`，不繞過直接呼叫 `rename`／`renameSync`（白名單見 `tests/tooling/code-hygiene.test.ts` 的 `RENAME_ALLOWLIST`） | `tests/tooling/code-hygiene.test.ts` |
+| `src/domain/sources/**` 不以 `declare module` 擴充核心型別；`src/**` 不重複宣告與 `src/shared/lib/` 公開函式同名的函式；檔案覆寫與改名在 `src/` 走 `replaceFile`／`writeTextFile`／`writeJsonFile`（`src/shared/lib/json-file.ts`）、在 `scripts/` 與 `.claude/skills/verify/`（排除 `tests/`）走 `renameRetry`／`writeJsonAtomic`（`scripts/lib/file-ops.mjs`；verify skill 經 `.claude/skills/verify/scripts/lib/platform.mjs` 轉出 `renameRetry`），不直接呼叫 `rename`／`renameSync`（白名單見 `tests/tooling/code-hygiene.test.ts` 的 `RENAME_ALLOWLIST`）；repo 內不放 `.ps1` 腳本，跨平台工具一律以 Node `.mjs` 撰寫 | `tests/tooling/code-hygiene.test.ts` |
 | 不以非空斷言 `!` 繞過檢查；以條件縮窄或提取 helper 讓型別系統證明非空。範例：`SourceRegistry.requireSubscribing`（`src/shared/sources/source-registry.ts`）、`isNonEmpty`（`src/shared/jobs/work-status.ts`）。範圍是 `src/**` | lint（`@typescript-eslint/no-non-null-assertion`；既有基準線見 `eslint-suppressions.json`） |
 | 對聯集型別以 `switch` 分支時須窮舉所有成員，不以 `default:` 略過未處理的狀態；範圍是 `src/**` | lint（`@typescript-eslint/switch-exhaustiveness-check`） |
 | 封閉字串聯集的執行期值清單採單一來源：由非 `*-types.ts` 檔案的 `as const` 陣列推導聯集型別（`*-types.ts` 以 `import type` 推導），或以窮舉鍵表 `{ readonly [K in T]: K }` 配 `Object.values(...)` 產生（範例：`src/shared/jobs/job-values.ts`、`src/shared/documents/document-status.ts`、`src/shared/api/changes.ts`）；不手寫 `readonly Union[] = [...]` 讓新增聯集成員時靜默漏值。刻意只取真子集合傳給值域驗證函式（`isOneOf`、`oneOf`、`sqlOneOf`）時，以 `as const satisfies readonly Union[]` 標明（列滿全部成員時仍須改採單一來源）。範圍是 `src/**` | lint（`xr-collector/no-unverified-union-list`） |
@@ -137,6 +137,7 @@ lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](buildin
 | `src/shared/lib/json-file.ts` | Node-only | `readJsonFile`、`writeJsonFile`、`writeTextFile`、`replaceFile`（含 Windows `EPERM`／`EBUSY` 暫態鎖檔重試、允許刪除共享的開啟目標先移開再取代，目標為目錄時直接失敗）、`placeNewFile`（不覆蓋放置新檔） |
 | `src/shared/lib/sqlite-rows.ts` | Node-only | `requireSqlRow`、`sqlString`、`sqlNullableString`、`sqlNumber`、`sqlOneOf`：SQLite 列驗證 |
 | `src/shared/lib/worker-process-types.ts` | 型別專用 | 隔離子程序契約 `WorkerProcess`、`WorkerSpawner` |
+| `scripts/lib/file-ops.mjs` | Node-only（`scripts/` 與 verify skill 共用） | `renameRetry`（Windows `EPERM`／`EBUSY` 3 秒重試、目錄即時失敗、可選 `moveAside` 先移開再取代與失敗還原）與 `writeJsonAtomic`（建立父目錄、暫存檔寫入與 `renameRetry` 取代） |
 
 ## 既有違規的基準線
 

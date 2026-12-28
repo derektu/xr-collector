@@ -6,9 +6,10 @@
 // setup API, change stream, name check and restart with a missing Vault, which only the page shows
 // together; the API rules themselves are covered by the runtime and new-vault tests. Web mode types
 // paths where the desktop app opens native pickers.
-import { mkdir, readdir, rename, rm } from 'node:fs/promises';
+import { mkdir, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { collect, idle, subscribe } from '../scripts/lib/index.mjs';
+import { renameRetry } from '../scripts/lib/platform.mjs';
 
 export const name = 'onboarding';
 export const title = '開始使用：建立、開啟既有、從匯出檔建立、Agent 設定自動進入與設定頁建立新知識庫';
@@ -156,7 +157,7 @@ export async function run({ instance, page, record, waitFor }) {
   });
 
   await record.scenario('OB-W4', '原知識庫改名後重開：提示原路徑，開啟一般資料夾顯示錯誤，開啟新名稱後正常使用', async ({ expect, shot }) => {
-    await rename(first, moved);
+    await renameRetry(first, moved, { moveAside: false });
     await restartAtRoot();
     await home();
     const warning = await button('onboarding-original-failure').getAttribute('data-path', { timeout: 5_000 }).catch(() => null);

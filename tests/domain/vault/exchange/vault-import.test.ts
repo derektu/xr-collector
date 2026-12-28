@@ -1,4 +1,5 @@
 // Broken, a failed Vault import leaves staging directories behind, hides the original error, or leaks open package files.
+import { mkdirSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -307,6 +308,59 @@ describe('importNewVault', () => {
     })).rejects.toThrow('EXDEV rename failed');
 
     expect(await readdir(parent)).toEqual(['export.zip']);
+    expect(faults.openedReaders).toBe(1);
+    expect(faults.closedReaders).toBe(1);
+  });
+
+  it('retries transient EBUSY errors when renaming staging to target', async () => {
+    const parent = await tempDir('xr-vault-import-retry-');
+    const pkg = await writeValidPackage(parent);
+    const target = path.join(parent, 'new-vault');
+    const log = recordingLog();
+    let attempts = 0;
+    faults.failRename = (from) => {
+      if (!from.includes('.importing-')) return null;
+      attempts += 1;
+      return attempts <= 2 ? Object.assign(new Error('EBUSY transient lock'), { code: 'EBUSY' }) : null;
+    };
+
+    expect(await importNewVault({
+      packageFile: pkg,
+      folder: target,
+      createdBy: 'test',
+      sources: PRODUCT_SOURCES,
+      log,
+    })).toBe(target);
+
+    expect(attempts).toBe(3);
+    expect((await readdir(parent)).sort()).toEqual(['export.zip', 'new-vault']);
+    expect(await readFile(path.join(target, 'settings', 'schedule.json'), 'utf8')).toBe(VALID_SCHEDULE);
+    expect(faults.openedReaders).toBe(1);
+    expect(faults.closedReaders).toBe(1);
+  });
+
+  it('fails immediately without retrying when target already exists as a directory and rename throws EPERM', async () => {
+    const parent = await tempDir('xr-vault-import-dir-collision-');
+    const pkg = await writeValidPackage(parent);
+    const target = path.join(parent, 'new-vault');
+    const log = recordingLog();
+    let attempts = 0;
+    faults.failRename = (from, to) => {
+      if (!from.includes('.importing-')) return null;
+      attempts += 1;
+      mkdirSync(target, { recursive: true });
+      return Object.assign(new Error(`EPERM existing dir ${to}`), { code: 'EPERM' });
+    };
+
+    await expect(importNewVault({
+      packageFile: pkg,
+      folder: target,
+      createdBy: 'test',
+      sources: PRODUCT_SOURCES,
+      log,
+    })).rejects.toMatchObject({ code: 'EPERM' });
+
+    expect(attempts).toBe(1);
     expect(faults.openedReaders).toBe(1);
     expect(faults.closedReaders).toBe(1);
   });

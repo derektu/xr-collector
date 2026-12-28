@@ -1,8 +1,9 @@
 // Guards the developer against silent drift: plugins augmenting core types with `declare module`,
 // duplicate helpers shadowing `src/shared/lib/` exports, direct `rename`/`renameSync` bypassing
-// `replaceFile`'s Windows transient lock retry, and undocumented files in `src/shared/lib/`.
-import { readdirSync, readFileSync } from 'node:fs';
-import path from 'node:path';
+// Windows transient lock retry across src/scripts/verify, PowerShell `.ps1` scripts sneaking into
+// the repository, and undocumented files in `src/shared/lib/`.
+import { execFileSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { codeLines, filesUnder } from '../support/source-files.js';
 
@@ -10,12 +11,11 @@ const SHARED_LIB_DIR = 'src/shared/lib';
 const EXTENSION_PREFIX = 'src/transport/extension/';
 const RENAME_ALLOWLIST = new Set([
   'src/shared/lib/json-file.ts',
-  'src/domain/jobs/job-store.ts',
-  'src/domain/log/log-files.ts',
-  'src/domain/vault/exchange/vault-import.ts',
-  'src/domain/vault/vault-files.ts',
+  'scripts/lib/file-ops.mjs',
+  'scripts/package/mac-signing.mjs',
 ]);
 
+const CODE_FILE_EXTENSION = /\.(?:ts|tsx|cts|mts|js|jsx|cjs|mjs)$/u;
 const EXPORTED_FUNCTION = /^\s*export\s+(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\b/u;
 const SHADOW_FUNCTION_DECL = /^\s*(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\b/u;
 const SHADOW_CONST_FN_DECL = /^\s*(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(?:async\s+)?(?:\(|function\b)/u;
@@ -60,7 +60,32 @@ function findDirectRenameCalls(text: string): number[] {
   return codeLines(text).filter(({ code }) => DIRECT_RENAME_CALL.test(code)).map(({ number }) => number);
 }
 
+function renameGuidanceFor(file: string): string {
+  if (file.startsWith('src/')) {
+    return 'use replaceFile/writeTextFile/writeJsonFile from src/shared/lib/json-file.ts (see docs/code-guidelines.md)';
+  }
+  if (file.startsWith('scripts/')) {
+    return 'use renameRetry/writeJsonAtomic from scripts/lib/file-ops.mjs (see docs/code-guidelines.md)';
+  }
+  return 'use renameRetry from .claude/skills/verify/scripts/lib/platform.mjs (re-exported from scripts/lib/file-ops.mjs; see docs/code-guidelines.md)';
+}
+
+function findPowerShellFiles(files: readonly string[]): string[] {
+  return [...new Set(files)]
+    .filter((file) => file.toLowerCase().endsWith('.ps1'))
+    .sort();
+}
+
+function gitNonIgnoredRepoFiles(): string[] {
+  const output = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { encoding: 'utf8' });
+  return output.split('\0').filter(Boolean);
+}
+
 const sourceFiles = filesUnder('src').filter((file) => /\.(?:ts|tsx|cts)$/u.test(file));
+const scriptFiles = filesUnder('scripts').filter((file) => CODE_FILE_EXTENSION.test(file));
+const verifyFiles = filesUnder('.claude/skills/verify')
+  .filter((file) => CODE_FILE_EXTENSION.test(file) && !file.startsWith('.claude/skills/verify/tests/'));
+const renameCheckedFiles = [...sourceFiles, ...scriptFiles, ...verifyFiles];
 const pluginFiles = sourceFiles.filter((file) => file.startsWith('src/domain/sources/'));
 const sharedNames = sharedLibFunctionNames();
 
@@ -102,13 +127,28 @@ describe('code hygiene structural guards', () => {
       .toEqual([]);
   });
 
-  it('limits direct `rename(` and `renameSync(` calls in src to the approved allowlist so atomic overwrites use replaceFile', () => {
-    const violations = sourceFiles
+  it('limits direct `rename(` and `renameSync(` calls in src, scripts and verify to the approved allowlist', () => {
+    const violations = renameCheckedFiles
       .filter((file) => !RENAME_ALLOWLIST.has(file))
       .flatMap((file) => findDirectRenameCalls(readFileSync(file, 'utf8'))
-        .map((line) => `${file}:${line} calls \`rename\` directly; use replaceFile/writeTextFile/writeJsonFile from src/shared/lib/json-file.ts`));
+        .map((line) => `${file}:${line} calls \`rename\` directly; ${renameGuidanceFor(file)}`));
     expect(violations).toEqual([]);
+    const missingAllowlist = [...RENAME_ALLOWLIST].filter((file) => !existsSync(file));
+    expect(missingAllowlist).toEqual([]);
     expect(findDirectRenameCalls('await rename(tmp, target);')).toEqual([1]);
     expect(findDirectRenameCalls('renameSync(tmp, target);')).toEqual([1]);
+    expect(findDirectRenameCalls('fs.renameSync(tmp, target);')).toEqual([1]);
+    expect(findDirectRenameCalls('await replaceFile(tmp, target);')).toEqual([]);
+    expect(findDirectRenameCalls('await renameRetry(tmp, target);')).toEqual([]);
+  });
+
+  it('forbids tracked or non-ignored PowerShell .ps1 files in the repository so automation stays in cross-platform Node .mjs', () => {
+    const violations = findPowerShellFiles(gitNonIgnoredRepoFiles())
+      .map((file) => `${file} is a PowerShell script; rewrite it in cross-platform Node .mjs instead (see docs/code-guidelines.md)`);
+    expect(violations).toEqual([]);
+    expect(findPowerShellFiles(['scripts/run.ps1', 'scripts/Setup.PS1', 'scripts/run.mjs', 'docs/notes.md']))
+      .toEqual(['scripts/Setup.PS1', 'scripts/run.ps1']);
+    expect(findPowerShellFiles(['scripts/ci/run-local-nightly.mjs', 'docs/code-guidelines.md']))
+      .toEqual([]);
   });
 });

@@ -12,7 +12,7 @@ import { alive, cleanUp, IDLE_PROCESS_SOURCE, isolateHome, start, temp, WAIT_LIM
 const home = isolateHome();
 const { runMarker } = await import('../scripts/lib/paths.mjs');
 const { shutdownRequestPath, stopRun, terminateWindowsRun, webToolPaths } = await import('../scripts/lib/instance.mjs');
-const { groupAlive, renameRetry } = await import('../scripts/lib/platform.mjs');
+const { groupAlive } = await import('../scripts/lib/platform.mjs');
 const { raceWithTimeout } = await import('../scripts/lib/wait.mjs');
 
 afterEach(cleanUp);
@@ -192,38 +192,5 @@ describe('cross-platform Web mode tool paths and Windows termination', () => {
       const expectedPid = 'appPid' in record ? record.appPid : record.pid;
       expect(events).toEqual([`kill:${expectedPid}`]);
     }
-  });
-
-  it('retries transient Windows EPERM/EBUSY errors in renameRetry and does not retry non-Windows or non-retryable errors', async () => {
-    let attempts = 0;
-    await renameRetry('a.tmp', 'a.json', {
-      windows: true,
-      timeout: 500,
-      interval: 1,
-      rename: async () => {
-        attempts += 1;
-        if (attempts < 3) throw Object.assign(new Error('busy'), { code: attempts === 1 ? 'EPERM' : 'EBUSY' });
-      },
-    });
-    expect(attempts).toBe(3);
-
-    await expect(renameRetry('missing.tmp', 'a.json', {
-      windows: true,
-      timeout: 500,
-      interval: 1,
-      rename: async () => { throw Object.assign(new Error('missing'), { code: 'ENOENT' }); },
-    })).rejects.toThrow(/missing/u);
-
-    let posixAttempts = 0;
-    await expect(renameRetry('a.tmp', 'a.json', {
-      windows: false,
-      timeout: 500,
-      interval: 1,
-      rename: async () => {
-        posixAttempts += 1;
-        throw Object.assign(new Error('denied'), { code: 'EACCES' });
-      },
-    })).rejects.toThrow(/denied/u);
-    expect(posixAttempts).toBe(1);
   });
 });

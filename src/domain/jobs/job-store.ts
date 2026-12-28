@@ -1,9 +1,9 @@
-import { readFile, rename } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import { errorCode } from '../../shared/lib/errors.js';
 import { isOneOf } from '../../shared/lib/guards.js';
-import { writeTextFile } from '../../shared/lib/json-file.js';
+import { replaceFile, writeTextFile } from '../../shared/lib/json-file.js';
 import { isRecord } from '../../shared/lib/records.js';
 import { inOwnStep, jobEventSubject } from '../../shared/jobs/job-role.js';
 import {
@@ -82,7 +82,7 @@ export class JobStore {
       } else {
         const target = path.join(directory, JOBS_FILE);
         const corrupt = `${target}.corrupt-${now().toISOString().replace(/[:.]/gu, '-')}`;
-        await rename(target, corrupt);
+        await replaceFile(target, corrupt);
         log.write({ level: 'error', source: 'jobs', message: `Collection jobs file is unreadable; moved it to ${corrupt} and started with no job history` });
       }
     }

@@ -3,95 +3,13 @@
 // through ps, lsof and sysctl; Windows has none of them, so it answers through PowerShell (CIM and
 // Get-NetTCPConnection), taskkill and the registry. Callers see the same shapes on both.
 import { execFileSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { lstat as lstatFile, rename as renameFile, rm as rmFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { windowsPowerShellEnvironment } from '../../../../../scripts/lib/windows-powershell.mjs';
-import { waitFor } from './wait.mjs';
+
+export { renameRetry } from '../../../../../scripts/lib/file-ops.mjs';
 
 export const WINDOWS = process.platform === 'win32';
-
-const RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EBUSY']);
-
-async function inspectTarget(targetPath) {
-  try {
-    const stats = await lstatFile(targetPath);
-    if (stats.isDirectory()) return 'directory';
-    if (stats.isFile()) return 'file';
-    return 'other';
-  } catch {
-    return 'other';
-  }
-}
-
-async function replaceByMovingAside(from, to, { rename, timeout, interval }) {
-  const aside = `${to}.${process.pid}.${randomUUID()}.replacing.tmp`;
-  try {
-    await rename(to, aside);
-  } catch {
-    return 'target-locked';
-  }
-  try {
-    await rename(from, to);
-  } catch {
-    await waitFor(
-      async () => {
-        await rename(aside, to);
-        return true;
-      },
-      `restore ${path.basename(to)}`,
-      { timeout, interval, fatal: (error) => !RETRYABLE_RENAME_CODES.has(error?.code) },
-    ).catch(() => undefined);
-    return 'source-failed';
-  }
-  await rmFile(aside, { force: true }).catch(() => undefined);
-  return 'replaced';
-}
-
-/**
- * Replaces `to` with `from`, retrying transient Windows `EPERM`/`EBUSY` errors through `waitFor`.
- * When `moveAside` is true (default) and replacing an open regular file fails with `EPERM` under
- * delete sharing, moves `to` aside, places `from` at `to`, and unlinks the moved-aside file
- * (restoring `to` if placing `from` fails). Callers that rely on `to` staying continuously present
- * (such as exclusive lock files) pass `moveAside: false`. Fails immediately when `to` is a directory.
- */
-export async function renameRetry(
-  from,
-  to,
-  { timeout = 3_000, interval = 50, rename = renameFile, moveAside = true, windows = WINDOWS } = {},
-) {
-  if (!windows) {
-    await rename(from, to);
-    return;
-  }
-  let checkedTarget = false;
-  let targetKind = 'other';
-  let moveAsideBlockedBySource = false;
-  await waitFor(
-    async () => {
-      try {
-        await rename(from, to);
-        return true;
-      } catch (error) {
-        const code = error?.code;
-        if (!RETRYABLE_RENAME_CODES.has(code)) throw error;
-        if (!checkedTarget) {
-          checkedTarget = true;
-          targetKind = await inspectTarget(to);
-        }
-        if (moveAside && code === 'EPERM' && targetKind === 'file' && !moveAsideBlockedBySource) {
-          const outcome = await replaceByMovingAside(from, to, { rename, timeout, interval });
-          if (outcome === 'replaced') return true;
-          if (outcome === 'source-failed') moveAsideBlockedBySource = true;
-        }
-        throw error;
-      }
-    },
-    `rename ${path.basename(from)} to ${path.basename(to)}`,
-    { timeout, interval, fatal: (error) => targetKind === 'directory' || !RETRYABLE_RENAME_CODES.has(error?.code) },
-  );
-}
 
 /** Whether a process runs; EPERM is a process of another user. */
 export const alive = (pid) => {
