@@ -11,6 +11,7 @@ import { SourceDetail } from '../../../../src/transport/web/sources/SourceDetail
 import { SourceDeclarationsProvider } from '../../../../src/transport/web/sources/source-declarations.js';
 import { PRODUCT_DECLARATIONS } from '../../../support/product-sources.js';
 import { flushMicrotasks } from '../../../support/wait.js';
+import { setupWebDom } from '../../../support/web-dom.js';
 
 let activeCleanup: (() => void) | null = null;
 afterEach(() => {
@@ -148,41 +149,24 @@ async function mountSourceDetail(
   onOpenActivityGroup: (groupId: string, returnPath: string) => void,
   options: { type?: string; id?: string; withSourceTypes?: boolean } = {},
 ): Promise<{ container: HTMLDivElement; DomEvent: typeof Event }> {
-  const dom = parseHTML('<!doctype html><html><body><div id="root"></div></body></html>');
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  vi.stubGlobal('window', dom.window);
-  vi.stubGlobal('document', dom.document);
-  vi.stubGlobal('HTMLElement', dom.HTMLElement);
-  vi.stubGlobal('HTMLInputElement', dom.HTMLInputElement);
-  vi.stubGlobal('HTMLSelectElement', dom.HTMLSelectElement);
-  vi.stubGlobal('Element', dom.Element);
-  vi.stubGlobal('Node', dom.Node);
-  vi.stubGlobal('Event', dom.Event);
+  const dom = setupWebDom();
   vi.stubGlobal('location', { pathname: '/unrelated-path' });
-
-  const container = dom.document.getElementById('root') as HTMLDivElement;
-  const root = createRoot(container);
-  await act(async () => {
-    root.render(createElement(SourceDeclarationsProvider, {
-      value: PRODUCT_DECLARATIONS,
-      children: createElement(SourceDetail, {
-        type: options.type ?? 'youtube',
-        id: options.id ?? 'UC/1',
-        sourceTypes: options.withSourceTypes ? ALL_SOURCE_TYPES : [],
-        schedule: null,
-        onBack: vi.fn(),
-        onOpenDocument: vi.fn(),
-        onOpenActivityGroup,
-        onNotice: vi.fn(),
-        onRemoved: vi.fn(),
-      }),
-    }));
-    await flushMicrotasks();
-  });
-  activeCleanup = () => {
-    act(() => { root.unmount(); });
-  };
-  return { container, DomEvent: dom.Event };
+  await dom.render(createElement(SourceDeclarationsProvider, {
+    value: PRODUCT_DECLARATIONS,
+    children: createElement(SourceDetail, {
+      type: options.type ?? 'youtube',
+      id: options.id ?? 'UC/1',
+      sourceTypes: options.withSourceTypes ? ALL_SOURCE_TYPES : [],
+      schedule: null,
+      onBack: vi.fn(),
+      onOpenDocument: vi.fn(),
+      onOpenActivityGroup,
+      onNotice: vi.fn(),
+      onRemoved: vi.fn(),
+    }),
+  }));
+  activeCleanup = () => dom.unmount();
+  return { container: dom.container, DomEvent: dom.DomEvent };
 }
 
 describe('SourceDetail', () => {

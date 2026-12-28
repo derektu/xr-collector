@@ -14,6 +14,8 @@ export const ISOLATED_TESTS = [
   'tests/shared/lib/json-file.retry.test.ts',
 ] as const;
 
+const VITEST_SETUP_FILES = ['./tests/support/vitest-setup.ts'] as const;
+
 export default defineConfig({
   test: {
     // A test fails on a missing state through its own wait (tests/support/wait.ts) before this bound.
@@ -28,6 +30,7 @@ export default defineConfig({
           name: 'shared',
           include: ['tests/**/*.test.ts'],
           exclude: [...ISOLATED_TESTS],
+          setupFiles: [...VITEST_SETUP_FILES],
           isolate: false,
         },
       },
@@ -35,6 +38,7 @@ export default defineConfig({
         test: {
           name: 'isolated',
           include: [...ISOLATED_TESTS],
+          setupFiles: [...VITEST_SETUP_FILES],
           isolate: true,
         },
       },
