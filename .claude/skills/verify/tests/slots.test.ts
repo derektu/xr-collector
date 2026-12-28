@@ -39,9 +39,9 @@ describe('port slots', () => {
     writeFileSync(lock(1), JSON.stringify({ pid: await deadPid(), owner: '/elsewhere/gone' }));
     const runDir = temp('run');
 
-    expect(VERIFY_POOL.tryLock(0, runDir)).toBe(false);
-    expect(VERIFY_POOL.tryLock(1, runDir)).toBe(true);
-    expect(VERIFY_POOL.tryLock(1, '/elsewhere/second')).toBe(false);
+    expect(await VERIFY_POOL.tryLock(0, runDir)).toBe(false);
+    expect(await VERIFY_POOL.tryLock(1, runDir)).toBe(true);
+    expect(await VERIFY_POOL.tryLock(1, '/elsewhere/second')).toBe(false);
     expect(VERIFY_POOL.holder(1)).toEqual({ pid: process.pid, owner: runDir });
     expect(VERIFY_POOL.holder(0).owner).toBe('/elsewhere/live');
     VERIFY_POOL.release(1, runDir);
@@ -57,7 +57,7 @@ describe('port slots', () => {
     expect(again.slot).toBe(last);
     DEV_POOL.release(last, worktree);
 
-    for (const { slot } of DEV_POOL.slots) DEV_POOL.hold(slot, `/elsewhere/${slot}`, process.pid);
+    for (const { slot } of DEV_POOL.slots) await DEV_POOL.hold(slot, `/elsewhere/${slot}`, process.pid);
     await expect(DEV_POOL.claim(worktree)).rejects.toThrow(/Timed out after 0 ms waiting for a free dev slot \(all 6 are busy\)/u);
   });
 });

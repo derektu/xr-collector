@@ -17,7 +17,7 @@ const write = (file: string, text = '') => {
 const at = (file: string, seconds: number) => utimesSync(file, seconds, seconds);
 const check = (target: { requires: Array<{ check: string; ok: boolean }> }, name: string) => target.requires.find((item) => item.check === name)?.ok;
 
-describe('development target', () => {
+describe.runIf(process.platform === 'darwin' || process.platform === 'win32')('development target', () => {
   it('is refused while dist/node or dist/web is older than the sources it was built from', () => {
     const checkout = temp('checkout');
     const sources = { web: path.join(checkout, 'src', 'transport', 'web', 'App.tsx'), node: path.join(checkout, 'src', 'shared', 'jobs', 'job-types.ts') };
@@ -33,6 +33,12 @@ describe('development target', () => {
     const target = desktopTarget({ checkout });
     expect(check(target, 'electronBuildCurrent')).toBe(false);
     expect(() => requireTarget(target)).toThrow(/electronWebCurrent: .*npm run build; the Web build is older than src\/transport\/web/u);
+  });
+});
+
+describe.runIf(process.platform !== 'darwin' && process.platform !== 'win32')('unsupported desktop platform', () => {
+  it('refuses Desktop targets on platforms other than macOS and Windows', () => {
+    expect(() => desktopTarget({ checkout: temp('checkout') })).toThrow(/Desktop runs support macOS and Windows/u);
   });
 });
 

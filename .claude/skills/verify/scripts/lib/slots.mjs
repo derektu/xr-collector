@@ -5,11 +5,11 @@
 // lock whose PID no longer runs is stale and taken over. Every tool that opens sessions on these
 // worktrees shares the same locks, so no session owns a fixed port.
 import { randomUUID } from 'node:crypto';
-import { linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { alive } from './platform.mjs';
+import { alive, renameRetry } from './platform.mjs';
 import { waitFor } from './wait.mjs';
 
 /** Whether nothing listens on `port` at 127.0.0.1. */
@@ -39,7 +39,7 @@ export function slotPool({ name, dir, slots, waitMs, busyHint }) {
   const portsOf = (slot) => Object.entries(slot).filter(([key]) => key !== 'slot').map(([, port]) => port);
 
   /** Takes the slot's lock for `owner` unless a running process holds it. */
-  function tryLock(slot, owner) {
+  async function tryLock(slot, owner) {
     mkdirSync(dir, { recursive: true });
     const temporary = `${lockPath(slot)}.${randomUUID()}.tmp`;
     writeFileSync(temporary, JSON.stringify({ pid: process.pid, owner }));
@@ -56,7 +56,7 @@ export function slotPool({ name, dir, slots, waitMs, busyHint }) {
           // slot between the read and the move, the moved lock is that claim's and goes back.
           const aside = `${lockPath(slot)}.${randomUUID()}.stale`;
           try {
-            renameSync(lockPath(slot), aside);
+            await renameRetry(lockPath(slot), aside);
           } catch (moveError) {
             if (moveError.code === 'ENOENT') continue;
             throw moveError;
@@ -77,10 +77,15 @@ export function slotPool({ name, dir, slots, waitMs, busyHint }) {
   }
 
   /** Records `pid` as the holder of the slot `owner` holds. */
-  function hold(slot, owner, pid) {
+  async function hold(slot, owner, pid) {
     const temporary = `${lockPath(slot)}.${randomUUID()}.tmp`;
     writeFileSync(temporary, JSON.stringify({ pid, owner }), { flag: 'wx' });
-    renameSync(temporary, lockPath(slot));
+    try {
+      await renameRetry(temporary, lockPath(slot));
+    } catch (error) {
+      rmSync(temporary, { force: true });
+      throw error;
+    }
   }
 
   /** The slot's lock ({ pid, owner }); null when nobody holds it, {} when it cannot be read. */
@@ -99,7 +104,7 @@ export function slotPool({ name, dir, slots, waitMs, busyHint }) {
     const order = [...slots].sort((a, b) => (b.slot === prefer) - (a.slot === prefer));
     const claimFree = async () => {
       for (const ports of order) {
-        if (!tryLock(ports.slot, owner)) continue;
+        if (!(await tryLock(ports.slot, owner))) continue;
         if ((await Promise.all(portsOf(ports).map(portFree))).every(Boolean)) return ports;
         release(ports.slot, owner);
       }

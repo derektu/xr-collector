@@ -3,11 +3,34 @@
 // through ps, lsof and sysctl; Windows has none of them, so it answers through PowerShell (CIM and
 // Get-NetTCPConnection), taskkill and the registry. Callers see the same shapes on both.
 import { execFileSync } from 'node:child_process';
+import { rename as renameFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { windowsPowerShellEnvironment } from '../../../../../scripts/lib/windows-powershell.mjs';
+import { waitFor } from './wait.mjs';
 
 export const WINDOWS = process.platform === 'win32';
+
+const RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
+
+/**
+ * Replaces `to` with `from`, retrying transient Windows `EPERM`/`EBUSY`/`EACCES` errors through
+ * `waitFor` when another process or scanner holds the target open briefly.
+ */
+export async function renameRetry(from, to, { timeout = 1_500, interval = 50, rename = renameFile, windows = WINDOWS } = {}) {
+  if (!windows) {
+    await rename(from, to);
+    return;
+  }
+  await waitFor(
+    async () => {
+      await rename(from, to);
+      return true;
+    },
+    `rename ${path.basename(from)} to ${path.basename(to)}`,
+    { timeout, interval, fatal: (error) => !RETRYABLE_RENAME_CODES.has(error?.code) },
+  );
+}
 
 /** Whether a process runs; EPERM is a process of another user. */
 export const alive = (pid) => {
@@ -22,8 +45,21 @@ export const exe = (name) => (WINDOWS ? `${name}.exe` : name);
 export const programName = (file) => path.basename(file ?? '').replace(/\.exe$/iu, '');
 
 /** Paths compare case-insensitively on Windows, as its file system does. */
-/** Whether any process of the group remains; EPERM is a member owned by another user. */
-export const groupAlive = (pgid) => { try { process.kill(-pgid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
+/** Whether any live (non-zombie) process of the group remains; EPERM is a member owned by another user. */
+export const groupAlive = (pgid) => {
+  try { process.kill(-pgid, 0); } catch (error) { return error.code === 'EPERM'; }
+  if (process.platform !== 'linux') return true;
+  try {
+    // On Linux, kill(-pgid, 0) still succeeds while an un-reaped zombie remains in the group.
+    const stdout = execFileSync('ps', ['-A', '-o', 'pgid=,stat='], { encoding: 'utf8', maxBuffer: BUFFER });
+    return stdout.split('\n').some((line) => {
+      const match = /^\s*(\d+)\s+(\S+)/u.exec(line);
+      return Boolean(match) && Number(match[1]) === pgid && !match[2].startsWith('Z');
+    });
+  } catch {
+    return true;
+  }
+};
 
 const fold = (value) => (WINDOWS ? String(value).toLowerCase() : String(value));
 

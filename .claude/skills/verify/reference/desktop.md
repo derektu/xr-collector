@@ -39,7 +39,7 @@ Windows 的 NSIS 安裝程式本身（安裝、捷徑、解除安裝）不經過
 
 打包版與使用者安裝的 App 是同一個 bundle id（`com.moneydj.xrcollector`）。profile、Vault、匯出與備份可導進 run 目錄，但 OS 登入項目不受這些路徑隔離。startup 的打包版使用全新隔離 profile、不切換登入自啟。登入項目的真實註冊、外部停用與登入行為依 [login-startup.md](../features/login-startup.md) 的 VM 前置條件與時段執行。
 
-**startup**：App 能正確啟動的檢查，開發版 Electron 與打包版、Mac 與 Windows 同一支，視窗隱藏、不需要互動與網路，不訂閱、不收集。全部通過 exit code 為 0，任一項失敗不為 0。nightly 在兩個平台各跑開發版與打包版：
+**startup**：App 能正確啟動的檢查，開發版 Electron 與打包版、Mac 與 Windows 同一支，視窗隱藏、不需要互動與網路，不訂閱、不收集。全部通過 exit code 為 0，任一項失敗不為 0。本機排程 Windows nightly 與手動雙平台 nightly 都會執行開發版與打包版（排程與範圍見 [專案驗證設定的門檻](../../../../docs/project-validation.md#門檻)）：
 
 ```sh
 npm run build
@@ -90,11 +90,11 @@ rm -rf "${CLONE:?}"
 ## 平台
 
 - **Mac arm64**：Web 模式與原生 Desktop（開發版、`.app`）。
-- **Windows x64**：原生 Desktop（開發版 Electron、`release/win-unpacked/XR Collector.exe`），以 Windows 11 ARM64 上模擬執行的 x64 Node 驗證，結果的 `environment.emulated` 為 true；尚未在 Intel／AMD 原生 x64 上驗證。
-  - Web 模式不在 Windows 執行（`launchWeb` 拒絕），共用 UI 的 Web 畫面驗證在 Mac 完成。
+- **Windows x64**：Web 模式與原生 Desktop（開發版 Electron、`release/win-unpacked/XR Collector.exe`）；開發機在 Windows 11 ARM64 上以模擬執行的 x64 Node 驗證時，`results.json` 的 `environment.emulated` 為 true，原生 x64 主機則為 false。
+  - Web 模式在 Windows 以 `process.execPath` 直接呼叫 Vite 與 `--import` 載入 `tsx` loader 在單一 Node 程序執行 `server.mts`，並透過 run 目錄內的 `shutdown-request` 觸發 `server.mts` 正常關閉。
   - 從 SSH 執行（session 0，沒有桌面）可以完成開發版與打包版的驗證：視窗不顯示，Playwright 照常操作頁面。session 0 的特性與 verify 的對應：
     - 從未顯示的視窗，Playwright 的頁面截圖每隔一次逾時，所以 Windows 的 `window.screenshot()` 由 Electron 的 `webContents.capturePage()` 產生，只寫 `path`、回傳 PNG，`clip`、`fullPage` 不適用。從未顯示的視窗不會畫新的畫面，capturePage 會拿到它上一次畫的內容，所以 verify 訂閱視窗的畫面（`beginFrameSubscription`）讓它持續繪製，每次截圖前再等兩個 animation frame。
     - 螢幕是 1024x768，視窗被限制在螢幕內（內容約 1008x717），截圖比 Mac 的 1280x900 小，窄寬度的版面因此出現在 Windows 的截圖中。
     - log 會出現 GPU process 的錯誤（`GPU process exited unexpectedly`），不影響操作與截圖。
     - Windows 的 `close()`／`relaunch()` 在視窗開著時經 Playwright 結束 App，走 App 自己的結束流程（與系統匣的「結束」相同）。App 結束後 Node 因 Playwright 連著 inspector 印出 `Debugger ending on …` 而不退出，verify 看到這一行才以 `taskkill /T` 結束程序樹。60 秒內沒有走到這一步，`close()`／`relaunch()` 都算失敗，startup 的 `STARTUP-06` 因此不通過。需要使用者桌面的能力在 session 0 無法驗證：視窗顯示與聚焦（`hidden: false`）、系統匣、通知、原生對話框本身、整個螢幕的截圖；這類 scenario 在驗收計畫標為實機目視，在登入的桌面上執行。
-  - `stop` 以 `taskkill /T /F` 結束 run 的程序，沒有給 runtime 正常關閉的機會（見 [Run](runs.md#cleanup)）。
+  - Desktop run 的 `stop` 以 `taskkill /T /F` 結束 run 的程序；Web run 的 `stop` 與 `restart()` 先寫入 `shutdown-request` 等待 `server.mts` 正常關閉，逾時才回退 `taskkill /T /F`（見 [Run](runs.md#cleanup)）。

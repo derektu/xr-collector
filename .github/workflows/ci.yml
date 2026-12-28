@@ -1,9 +1,10 @@
 name: CI
 
-# The pull request gate: unit and integration tests, typecheck and build on a Mac, plus the verify
+# The pull request gate: unit and integration tests, typecheck and build on Linux, plus the verify
 # skill's own tests when the change touches its scripts. Every pull request to main runs the
-# workflow; scripts/ci/code-change.mjs decides whether the change needs the Mac job, which a change
-# to Markdown that no test reads skips. Windows, the E2E flows and the startup check run in nightly.yml.
+# workflow; scripts/ci/code-change.mjs decides whether the change needs the verify job, which a
+# change to Markdown that no test reads skips. Windows, macOS, the E2E flows and the startup check
+# run in nightly.yml or scripts/ci/run-local-nightly.ps1.
 on:
   pull_request:
     branches: [main]
@@ -35,7 +36,7 @@ jobs:
         run: node scripts/ci/code-change.mjs HEAD^1 HEAD >> "$GITHUB_OUTPUT"
 
   verify:
-    name: Verify (Mac)
+    name: Verify (Linux)
     needs: changes
     # External: a job skipped by its `if` reports success and does not block a pull request, even as a
     # required check; an `if` without a status check function gets a default `success()`, so a failed
@@ -43,7 +44,7 @@ jobs:
     # https://docs.github.com/en/actions/writing-workflows/choosing-when-your-workflow-runs/using-conditions-to-control-job-execution
     # https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#status-check-functions
     if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.code != 'false') }}
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

@@ -14,7 +14,7 @@ node .local/ticket-artifacts/91/scripts/flow.mjs --label ticket
 
 ## 執行與寫法
 
-- **選取**：名稱、`--web`／`--desktop`、`--feature <功能檔>`（`subscriptions` 或 `subscriptions.md`，選 `covers` 含該檔任一子功能的流程）可以合併使用，結果依流程名排序。`--web` 是 nightly 在 Mac 跑的集合：Desktop 以外的全部流程；nightly 也在兩個平台以 `--desktop` 跑全部 Desktop 流程（視窗隱藏）。`--visible` 只選有 `visibleScenarios` 的 Desktop 流程，以顯示的視窗執行。
+- **選取**：名稱、`--web`／`--desktop`、`--feature <功能檔>`（`subscriptions` 或 `subscriptions.md`，選 `covers` 含該檔任一子功能的流程）可以合併使用，結果依流程名排序。`--web` 選取 Desktop 以外的全部流程；`--desktop` 選取全部 Desktop 流程（視窗隱藏）。`--visible` 只選有 `visibleScenarios` 的 Desktop 流程，以顯示的視窗執行。
 - **版本**：收錄流程與函式庫一律來自執行指令的 checkout（票的 worktree），`--checkout` 決定受測的 checkout：它的 `src/`、Web UI 與合成 verification server。
 - **證據**：`--label`（預設 `flows`）決定這次執行的新資料夾，規則與 `launch` 相同：`<issue>/<label>-<本地時間>/`。每支流程寫進其中的 `<流程名>/`：`results.json`、截圖與 server.log；`results.json` 另記 `flow`。流程還沒建立 recorder 就失敗（啟動 server 或瀏覽器失敗）時，照樣寫出 `passed: false` 的 `results.json`，沒跑成的流程不會從結果中消失。任一支流程失敗時 exit code 為 1。
 - **同時執行**：`--jobs <N>`（預設 1，最多等於 slot 數 10）先依列出順序同時執行最多 N 支非 Desktop 的 Web 流程，每支仍是自己的 instance 與 slot；所有 Web 流程結束後，再逐支獨自執行 Desktop 流程，回傳結果維持原本的流程順序。一支失敗或中途丟出例外不影響其他流程跑完。N 大於 1 時每行 log 以 `[<流程名>]` 開頭。slot 被其他 run 佔滿時，流程等 slot 空出來。結束時印出通過的支數與失敗的流程名。

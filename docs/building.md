@@ -110,17 +110,18 @@ node .claude/skills/verify/scripts/verify.mjs flows run --web --jobs 3 --issue 1
 node .claude/skills/verify/scripts/verify.mjs flows run --feature subscriptions --web --issue 123
 ```
 
-Web 模式的流程在 Mac 執行，Windows 執行 Electron 桌面流程。證據寫進 `.local/ticket-artifacts/<issue>/`。流程清單、功能地圖與操作方式見 [verify skill](../.claude/skills/verify/SKILL.md) 與 [功能地圖](../.claude/skills/verify/features/README.md)；驗證層級見 [專案驗證設定](project-validation.md#驗證層級)。
+Web 模式與原生 Desktop 流程在 Mac 與 Windows 皆可執行。證據寫進 `.local/ticket-artifacts/<issue>/`。流程清單、功能地圖與操作方式見 [verify skill](../.claude/skills/verify/SKILL.md) 與 [功能地圖](../.claude/skills/verify/features/README.md)；驗證層級見 [專案驗證設定](project-validation.md#驗證層級)。
 
 ### CI
 
-GitHub Actions（`.github/workflows/`）的工作：
+GitHub Actions（`.github/workflows/`）與本機排程的工作：
 
 | 工作 | 觸發 | 環境 | 內容 |
 | --- | --- | --- | --- |
-| Classify changes | 指向 main 的 pull request 與手動觸發 | Ubuntu | 判斷改動是否只有 Markdown，決定是否執行 Verify (Mac) |
-| Verify (Mac) | 同上；只改 Markdown 時略過，例外見 [專案驗證設定](project-validation.md#自動檢查) | macOS 15 | `npm ci`、`npm run verify` |
-| Nightly | 每天 02:00（台北）在 main，前 26 小時沒有新 commit 時跳過；也可在任何分支手動觸發 | macOS 15 與 Windows Server 2022 | 兩平台的完整驗證與打包，各 job 見 [專案驗證設定的門檻](project-validation.md#門檻) |
+| Classify changes | 指向 main 的 pull request 與手動觸發 | Ubuntu | 判斷改動是否只有 Markdown，決定是否執行 Verify (Linux) |
+| Verify (Linux) | 同上；只改 Markdown 時略過，例外見 [專案驗證設定](project-validation.md#自動檢查) | Ubuntu | `npm ci`、`npm run verify`（改動 verify skill 腳本或測試時加跑 `npm run test:verify-skill`） |
+| Nightly（GitHub） | 手動觸發（`workflow_dispatch`，可在任何分支與發布候選執行） | macOS 15 與 Windows Server 2022（Report 在 Ubuntu） | 兩平台的完整驗證與打包，各 job 見 [專案驗證設定的門檻](project-validation.md#門檻) |
+| Nightly（本機 Windows 排程） | 本機排程執行 `scripts/ci/run-local-nightly.ps1` | Windows x64 | 平日 Windows 全套驗證與回報，步驟與主機設定見 [專案驗證設定的門檻](project-validation.md#門檻) |
 | Code audit reminder | 每週一 09:00（台北）檢查 `main`；也可手動觸發並以 `force` 強制建票 | Ubuntu | 依最近授權結案基準計算 `src/` 變動與間隔，達門檻時開立 `code-audit` issue 並同步看板 |
 
 `nightly.yml` 與 `code-audit-reminder.yml` 共用 repo secret `NIGHTLY_PROJECT_TOKEN`（需具備 `project` scope）將 issue 加入 GitHub Project #3 看板並設定為 `Todo`。CI 不建置正式安裝包。各層驗證在哪裡執行見 [專案驗證設定](project-validation.md#門檻)。
