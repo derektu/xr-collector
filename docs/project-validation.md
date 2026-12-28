@@ -59,6 +59,8 @@ Electron 載入的是同一套 HTTP 畫面與 API，多數產品行為不依賴�
 
 路徑、檔案權限與 rename、程序與 lock、隨附 runtime、Electron、簽章、打包與更新屬於平台相依。某個平台跑得慢不是不跑的理由，要查出慢的原因。
 
+`scripts/ci/code-change.mjs` 依兩類訊號辨識需要 Windows 實機驗證的改動：固定邊界（`src/desktop/`、`scripts/`、`.claude/skills/verify/` 與套件／打包設定，排除純說明文字檔）以及 `src/` 內實際引用 Node 作業系統模組（`node:fs`、`node:fs/promises`、`node:child_process`、`node:sqlite`、`node:worker_threads`、`node:os`）或 `process.platform` 的檔案。`npm run verify` 在全部步驟通過後掃描相對 `origin/main` 與工作樹的改動，命中時於終端印出 `[cross-platform]` 提醒與命中檔案清單（不改變 exit code）；CI 的 `Classify changes` job 同步輸出 `cross_platform=true|false`，命中時將提醒與檔案清單寫入 Job Summary。自動偵測僅為提醒機制，是否需要雙平台驗證仍以上表「平台」判準為準。
+
 開發主力是 Mac，Windows 由 VM 或另一台機器補驗。需要 Windows 而那台機器無法使用時（例如 VM 沒開），暫停並通知使用者，由使用者決定補驗，或只完成 Mac 並把 Windows 標為待補；不自行啟動或關閉 VM。
 
 ### 另一個平台的完整驗證

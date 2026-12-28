@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { replaceFile } from '../../../shared/lib/json-file.js';
 import { checkImportFolder, checkPackageFile } from './transfer-files.js';
 import { writeVaultMarker } from '../vault-directory.js';
 import type { SourceRegistry } from '../../../shared/sources/source-registry.js';
@@ -66,7 +67,7 @@ export async function importNewVault(options: {
     await mkdir(staging, { mode: 0o700 });
     await unpackPackage(reader, staging, () => undefined);
     await writeVaultMarker(staging, options.createdBy);
-    await rename(staging, target);
+    await replaceFile(staging, target);
     return target;
   } catch (error) {
     await removeStaging(staging, options.log);

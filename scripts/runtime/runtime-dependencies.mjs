@@ -2,11 +2,12 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
+import { renameRetry } from '../lib/file-ops.mjs';
 import { runtimeCacheMiss, runtimeCacheRoot } from './runtime-cache.mjs';
 import { windowsPowerShellEnvironment } from '../lib/windows-powershell.mjs';
 
@@ -71,11 +72,11 @@ export async function prepareRuntimeDependencies(options, dependencies = {}) {
       const ytArchiveExecutable = path.join(ytStage, target.ytDlp.archiveExecutable);
       const ytInstalledName = path.basename(target.ytDlp.installedExecutable);
       if (path.basename(target.ytDlp.archiveExecutable) !== ytInstalledName) {
-        await rename(ytArchiveExecutable, path.join(ytStage, ytInstalledName));
+        await renameRetry(ytArchiveExecutable, path.join(ytStage, ytInstalledName), { moveAside: false });
       }
       const denoSource = path.join(denoStage, target.deno.archiveExecutable);
       const denoStaged = path.join(stage, path.basename(target.deno.installedExecutable));
-      await rename(denoSource, denoStaged);
+      await renameRetry(denoSource, denoStaged, { moveAside: false });
       await chmod(path.join(ytStage, ytInstalledName), 0o755);
       await chmod(denoStaged, 0o755);
       const stagedTarget = {
@@ -86,7 +87,7 @@ export async function prepareRuntimeDependencies(options, dependencies = {}) {
       if (!await versionsMatch(stage, stagedTarget, dependencies.reportsVersion ?? reportsVersion)) {
         throw new Error(`Extracted runtime dependencies do not report the pinned versions for ${options.target}.`);
       }
-      await rm(denoStage, { recursive: true, force: true });
+      await rm(denoStage, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       const files = await inventory(stage, ['yt-dlp', path.basename(target.deno.installedExecutable)]);
       const manifest = { ...expected, files };
       const stagedManifest = path.join(stage, 'runtime-dependencies.json');
@@ -99,7 +100,7 @@ export async function prepareRuntimeDependencies(options, dependencies = {}) {
       console.log(`Prepared pinned yt-dlp ${target.ytDlp.version} and Deno ${target.deno.version} for ${options.target}.`);
       return { target: options.target, outputDir, manifestPath, manifest, cacheHit: false };
     } finally {
-      await rm(stage, { recursive: true, force: true });
+      await rm(stage, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 }
@@ -146,14 +147,14 @@ async function verifiedArchive(name, pin, cacheRoot, request) {
     await pipeline(Readable.fromWeb(response.body), createWriteStream(staging, { flags: 'wx' }));
     const actual = await fileSha256(staging);
     if (actual !== pin.sha256) throw new Error(`Runtime dependency checksum mismatch for ${pin.url}: expected ${pin.sha256}, got ${actual}.`);
-    try { await rename(staging, destination); }
+    try { await renameRetry(staging, destination, { moveAside: false }); }
     catch (error) {
-      // Windows refuses to replace a file another checkout is reading; that file is already the pinned bytes.
+      // External: On Windows, MoveFileExW fails with EPERM when another process holds the destination open.
       if (!await exists(destination) || await fileSha256(destination) !== pin.sha256) throw error;
     }
     return destination;
   } finally {
-    await rm(staging, { force: true });
+    await rm(staging, { force: true, maxRetries: 5, retryDelay: 50 });
   }
 }
 
@@ -229,18 +230,18 @@ async function replaceOutputs(outputDir, replacements) {
     for (const replacement of replacements) {
       if (await exists(replacement.destination)) {
         const backup = path.join(outputDir, `.runtime-backup-${suffix}-${path.basename(replacement.destination)}`);
-        await rename(replacement.destination, backup);
+        await renameRetry(replacement.destination, backup, { moveAside: false });
         backups.push({ backup, destination: replacement.destination });
       }
-      await rename(replacement.source, replacement.destination);
+      await renameRetry(replacement.source, replacement.destination, { moveAside: false });
       installed.push(replacement.destination);
     }
   } catch (error) {
-    for (const destination of installed.reverse()) await rm(destination, { recursive: true, force: true });
-    for (const backup of backups.reverse()) await rename(backup.backup, backup.destination);
+    for (const destination of installed.reverse()) await rm(destination, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    for (const backup of backups.reverse()) await renameRetry(backup.backup, backup.destination, { moveAside: false });
     throw error;
   }
-  await Promise.allSettled(backups.map(({ backup }) => rm(backup, { recursive: true, force: true })));
+  await Promise.allSettled(backups.map(({ backup }) => rm(backup, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })));
 }
 
 async function withLock(lockPath, work) {
@@ -251,7 +252,7 @@ async function withLock(lockPath, work) {
     throw error;
   }
   try { return await work(); }
-  finally { await rm(lockPath, { force: true }); }
+  finally { await rm(lockPath, { force: true, maxRetries: 5, retryDelay: 50 }); }
 }
 
 async function readJson(target) {

@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 
 type Step = { name?: string; run?: string; uses?: string; with?: Record<string, unknown>; env?: Record<string, string> };
-type Job = { name?: string; 'runs-on'?: string; needs?: string | string[]; if?: string; env?: Record<string, string>; steps?: Step[]; strategy?: { matrix?: { include?: Array<{ target?: string }> } } };
+type Job = { name?: string; 'runs-on'?: string; needs?: string | string[]; if?: string; outputs?: Record<string, string>; env?: Record<string, string>; steps?: Step[]; strategy?: { matrix?: { include?: Array<{ target?: string }> } } };
 
 const root = path.resolve(import.meta.dirname, '../..');
 const workflowDir = path.join(root, '.github/workflows');
@@ -49,6 +49,8 @@ describe('CI workflows', () => {
     expect(required).toBeDefined();
     expect(required?.if).toBeUndefined();
     expect(required?.needs).toBeUndefined();
+    expect(required?.outputs?.code).toBe('${{ steps.classify.outputs.code }}');
+    expect(required?.outputs?.cross_platform).toBe('${{ steps.classify.outputs.cross_platform }}');
   });
 
   it('runs Verify (Linux) on ubuntu-latest unless the classification job reports Markdown only, also when that job fails, and always on dispatch', () => {

@@ -108,3 +108,31 @@ it('reports busy for an owner file not yet written, reports one that stays empty
   expect(failure.message).toContain('then delete it with: ');
   expect(await readdir(abandoned)).toEqual(['owner-a1.json']);
 });
+
+it('retries Windows EPERM when updating owner metadata without ever moving the owner file aside', async () => {
+  const lock = await lockRoot();
+  const ownerPath = path.join(lock, 'owner-b2.json');
+  let updateAttempts = 0;
+  let movedOwnerAside = false;
+  schedule.intercept = async ({ name, target }, run) => {
+    if (name === 'rename') {
+      if (target === ownerPath) movedOwnerAside = true;
+      if (target.startsWith(`${ownerPath}.update-`)) {
+        updateAttempts += 1;
+        if (updateAttempts <= 2) {
+          throw Object.assign(new Error('EPERM: transient Windows lock'), { code: 'EPERM' });
+        }
+      }
+    }
+    return run();
+  };
+
+  await withOwnedDirectoryLock(lock, async (tracker: { beforeSpawn: () => Promise<void> }) => {
+    await tracker.beforeSpawn();
+    const entries = await readdir(lock);
+    expect(entries).toEqual(['owner-b2.json']);
+  }, { ...lockOptions('b2', liveOwner), platform: 'win32' });
+
+  expect(updateAttempts).toBe(3);
+  expect(movedOwnerAside).toBe(false);
+});

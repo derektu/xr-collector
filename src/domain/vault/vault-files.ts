@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { access, mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { errorCode } from '../../shared/lib/errors.js';
-import { placeNewFile, writeJsonFile, writeTextFile } from '../../shared/lib/json-file.js';
+import { placeNewFile, replaceFile, writeJsonFile, writeTextFile } from '../../shared/lib/json-file.js';
 import type { SourceRegistry } from '../../shared/sources/source-registry.js';
 import type { VaultFiles } from '../../shared/vault/vault-files.js';
 import { PURGED_FILE } from './documents/purged-documents.js';
@@ -51,8 +51,6 @@ export class VaultFileWriter implements VaultFiles {
     await rm(this.absolute(relative), { force: true });
   }
 
-  // External: A rename within one file system replaces the target atomically:
-  // https://pubs.opengroup.org/onlinepubs/9799919799/functions/rename.html
   async place(relative: string, from: string): Promise<boolean> {
     try {
       await access(from);
@@ -64,7 +62,7 @@ export class VaultFileWriter implements VaultFiles {
     const target = this.absolute(relative);
     await mkdir(path.dirname(target), { recursive: true });
     try {
-      await rename(from, target);
+      await replaceFile(from, target);
       return true;
     } catch (error) {
       if (errorCode(error) === 'ENOENT') return false;

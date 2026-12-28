@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
-import { lstat, mkdir, readFile, readdir, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, readdir, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { renameRetry } from './file-ops.mjs';
 import { waitFor } from './wait.mjs';
 
 // Mutual exclusion rests on one atomic step: creating the lock directory succeeds for exactly one
@@ -81,7 +82,7 @@ async function acquire(lockPath, owner, options) {
   await waitFor(create, `lock ${lockPath}`, {
     timeout: options.busyWaitMs ?? 0, interval: BUSY_INTERVAL_MS, retryOn: (error) => error instanceof LockBusy, ...clock,
   });
-  return recordOwner(lockPath, owner);
+  return recordOwner(lockPath, owner, platform);
 }
 
 async function createLockDirectory(lockPath, options) {
@@ -96,7 +97,7 @@ async function createLockDirectory(lockPath, options) {
 }
 
 /** Writes the owner record into the directory this process just created, which no one else removes. */
-async function recordOwner(lockPath, owner) {
+async function recordOwner(lockPath, owner, platform) {
   const ownerPath = path.join(lockPath, `owner-${owner.token}.json`);
   try {
     await writeFile(ownerPath, `${JSON.stringify(owner)}\n`, { flag: 'wx', mode: 0o600 });
@@ -105,7 +106,7 @@ async function recordOwner(lockPath, owner) {
     await rmdir(lockPath).catch(() => {});
     throw error;
   }
-  return { lockPath, ownerPath, owner };
+  return { lockPath, ownerPath, owner, platform };
 }
 
 /**
@@ -225,8 +226,8 @@ async function updateOwnedMetadata(handle, update) {
   const temporary = `${handle.ownerPath}.update-${randomBytes(8).toString('hex')}`;
   try {
     await writeFile(temporary, `${JSON.stringify(update(recorded))}\n`, { flag: 'wx', mode: 0o600 });
-    await rename(temporary, handle.ownerPath);
-  } finally { await rm(temporary, { force: true }); }
+    await renameRetry(temporary, handle.ownerPath, { moveAside: false, windows: handle.platform === 'win32' });
+  } finally { await rm(temporary, { force: true, maxRetries: 5, retryDelay: 50 }); }
 }
 
 async function describeDirectory(lockPath, expectedUid, options) {

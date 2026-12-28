@@ -12,7 +12,7 @@
 // signals only the PID dev.json records, and only while its command line carries this worktree's
 // marker. macOS only: stop ends the server's process group.
 import { execFileSync, spawn } from 'node:child_process';
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,6 +20,7 @@ import { parseArgs } from 'node:util';
 import { cleanEnv } from '../.claude/skills/verify/scripts/lib/paths.mjs';
 import { alive, commandOf, groupAlive } from '../.claude/skills/verify/scripts/lib/platform.mjs';
 import { DEV_POOL, portFree } from '../.claude/skills/verify/scripts/lib/slots.mjs';
+import { writeJsonAtomic } from './lib/file-ops.mjs';
 import { deadline, waitFor } from './lib/wait.mjs';
 
 /** Every ticket is tried on the same Vault, so what a person collected carries over between tickets. */
@@ -48,10 +49,8 @@ function readRecord() {
   try { return JSON.parse(readFileSync(RECORD, 'utf8')); } catch { return null; }
 }
 
-function writeRecord(value) {
-  mkdirSync(LOCAL, { recursive: true });
-  writeFileSync(`${RECORD}.tmp`, JSON.stringify(value, null, 2));
-  renameSync(`${RECORD}.tmp`, RECORD);
+async function writeRecord(value) {
+  await writeJsonAtomic(RECORD, value);
 }
 
 /** Whether the recorded PID still runs this worktree's dev server. */
@@ -75,7 +74,7 @@ async function stop() {
     }
   }
   if (Number.isInteger(record.slot)) DEV_POOL.release(record.slot, ROOT);
-  writeRecord({ ...record, pid: null, url: null, stoppedAt: new Date().toISOString() });
+  await writeRecord({ ...record, pid: null, url: null, stoppedAt: new Date().toISOString() });
   return { stopped: true, killed };
 }
 
@@ -104,7 +103,7 @@ async function start({ vault, build }) {
 
   const url = `http://127.0.0.1:${ports.ui}`;
   const record = { url, ports, slot: ports.slot, pid: child.pid, vault, log: LOG, startedAt: new Date().toISOString() };
-  writeRecord(record);
+  await writeRecord(record);
   const exited = new Error(`dev server exited; see ${LOG}`);
   try {
     await waitFor(async () => {

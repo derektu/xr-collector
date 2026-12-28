@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { createFileExtractor } from '../../dist/node/domain/file-extraction/index.js';
 import { fileExtensionOf, isSupportedFileExtension } from '../../dist/node/shared/files/file-limits.js';
+import { writeJsonAtomic } from '../lib/file-ops.mjs';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..');
 const LOCAL_DIR = path.join(REPO_ROOT, '.local', 'doc-engine-verify');
@@ -117,13 +118,6 @@ function compareWithBaseline(baseline, files, workerStats) {
     sourceChangedCount: sourceChangedFiles.length,
     contentHashChangesCount: contentHashChanges.length,
   };
-}
-
-function writeJsonAtomic(targetPath, data) {
-  fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-  const tmpPath = `${targetPath}.${process.pid}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2));
-  fs.renameSync(tmpPath, targetPath);
 }
 
 export async function runCorpus({
@@ -241,7 +235,7 @@ export async function runCorpus({
     } else if (failed > 0 && !forceBaseline) {
       baselineRefusedReason = `corpus_has_failures:${failed}`;
     } else {
-      writeJsonAtomic(BASELINE_PATH, snapshot);
+      await writeJsonAtomic(BASELINE_PATH, snapshot);
       baselineUpdated = true;
     }
   }

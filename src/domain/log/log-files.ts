@@ -1,5 +1,6 @@
-import { appendFile, mkdir, open, rename } from 'node:fs/promises';
+import { appendFile, mkdir, open } from 'node:fs/promises';
 import path from 'node:path';
+import { replaceFile } from '../../shared/lib/json-file.js';
 
 export const MAX_LOG_FILE_BYTES = 5 * 1024 * 1024;
 export const CURRENT_FILE = 'collector.jsonl';
@@ -64,7 +65,7 @@ export class LogFiles {
 
   private async rotate(): Promise<boolean> {
     try {
-      await rename(this.current, this.previous);
+      await replaceFile(this.current, this.previous);
       return true;
     } catch (error) {
       this.report(error);
