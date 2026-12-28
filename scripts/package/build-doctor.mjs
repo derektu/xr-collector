@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 import { execFile } from 'node:child_process';
-import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { access, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { checkDeveloperIdIdentity, loadMacSigningConfiguration } from './mac-signing.mjs';
+import { checkNodeMajorVersion, npmExecPath } from '../lib/node-runtime.mjs';
 import { probePhysicalHost } from '../lib/physical-host.mjs';
 import { prepareRuntimeCommand } from '../runtime/runtime-cache.mjs';
 import { prepareRuntimeDependencies } from '../runtime/runtime-dependencies.mjs';
@@ -91,17 +92,18 @@ async function checkHost({ target, probePhysicalHost: probe }) {
 }
 
 async function checkNode({ root, nodeVersion }) {
-  const pinned = (await readFile(path.join(root, '.nvmrc'), 'utf8')).trim();
+  const result = checkNodeMajorVersion(root, nodeVersion);
   const label = 'Node';
-  const fix = `nvm install ${pinned} && nvm use ${pinned}`;
-  if (nodeVersion === pinned) return ok(label, nodeVersion);
-  if (nodeVersion.split('.')[0] !== pinned.split('.')[0]) return missing(label, `${nodeVersion}; .nvmrc pins ${pinned}`, fix);
-  return note(label, `${nodeVersion}; .nvmrc pins ${pinned}, and the artifact manifest records the version used`, fix);
+  if (!result.pinned) return missing(label, result.message);
+  const fix = `nvm install ${result.pinned} && nvm use ${result.pinned}`;
+  if (result.status === 'exact') return ok(label, result.actual);
+  if (!result.ok) return missing(label, `${result.actual}; .nvmrc pins ${result.pinned}`, fix);
+  return note(label, `${result.actual}; .nvmrc pins ${result.pinned}, and the artifact manifest records the version used`, fix);
 }
 
 async function checkNpm({ environment }) {
-  const execPath = environment.npm_execpath;
-  if (!execPath || !path.isAbsolute(execPath)) return missing('npm', 'not run through an npm script', 'Run npm run doctor:build.');
+  const execPath = npmExecPath(environment);
+  if (!execPath) return missing('npm', 'not run through an npm script', 'Run npm run doctor:build.');
   return ok('npm', /npm\/(\S+)/u.exec(environment.npm_config_user_agent ?? '')?.[1] ?? execPath);
 }
 

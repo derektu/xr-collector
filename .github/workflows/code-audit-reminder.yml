@@ -29,15 +29,13 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
+          fetch-tags: true
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version-file: .nvmrc
-      - name: Open or sync code-audit issue
+      - name: Open code-audit issue
         env:
           GH_TOKEN: ${{ github.token }}
-          PROJECT_TOKEN: ${{ secrets.NIGHTLY_PROJECT_TOKEN }}
-          PROJECT_OWNER: derektu
-          PROJECT_NUMBER: '3'
           INITIAL_AUDIT_COMMIT: '07e8be2ab6bbeb4930c90117a2af6e2e25aa5f7c'
           INITIAL_AUDIT_DATE: '2026-12-21'
           MIN_SRC_COMMITS: '15'

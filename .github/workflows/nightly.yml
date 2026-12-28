@@ -4,8 +4,8 @@ name: Nightly
 # property exploration, the startup check of the development and the packaged app, every Web flow
 # (Mac) and every Desktop flow that runs with its window hidden. Scheduled weekday verification runs
 # on Windows via scripts/ci/run-local-nightly.mjs. Dispatched runs report only when `report` is
-# enabled: a failure opens the nightly issue (or comments on the open one) and puts a new issue on
-# the project board; a passing run comments on the open nightly issue.
+# enabled: a failure opens the nightly issue (or comments on the open one); a passing run comments
+# on the open nightly issue.
 on:
   workflow_dispatch:
     inputs:
@@ -208,9 +208,6 @@ jobs:
       - name: Open, update or close out the nightly issue
         env:
           GH_TOKEN: ${{ github.token }}
-          PROJECT_TOKEN: ${{ secrets.NIGHTLY_PROJECT_TOKEN }}
-          PROJECT_OWNER: derektu
-          PROJECT_NUMBER: '3'
           RESULTS_DIR: .data/nightly-results
           RUN_ID: ${{ github.run_id }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

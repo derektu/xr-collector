@@ -1,110 +1,82 @@
 #!/usr/bin/env node
-// Runs the scheduled local Windows nightly verification suite in a dedicated clean checkout and
-// reports results through scripts/ci/nightly-report.mjs.
 import { execFileSync, spawn } from 'node:child_process';
 import {
   appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { checkNodeMajorVersion, resolveNpmCommand } from '../lib/node-runtime.mjs';
 import { windowsPowerShellEnvironment } from '../lib/windows-powershell.mjs';
+import { DEFAULT_WEB_FLOW_JOBS, LOCAL_PREP_STAGE_NAMES, createLocalNightlyStages } from './nightly-stages.mjs';
 
 const RM_RETRY = { recursive: true, force: true, maxRetries: 20, retryDelay: 100 };
 const RM_FILE_RETRY = { force: true, maxRetries: 20, retryDelay: 100 };
-
-const VERIFICATION_STAGE_NAMES = [
-  'Verify (win32-x64)',
-  'Verify skill tests (win32-x64)',
-  'Startup (dev, win32-x64)',
-  'Web flows (win32-x64)',
-  'Desktop flows (win32-x64)',
-  'Package and startup (win32-x64)',
-];
 
 /** Derives the repository root from this script's own path. */
 export function defaultWorkDir(scriptUrl = import.meta.url) {
   return path.resolve(path.dirname(fileURLToPath(scriptUrl)), '..', '..');
 }
 
-/** Parses CLI arguments for the local nightly runner. */
-export function parseNightlyArgs(argv, defaults = {}) {
-  const options = {
-    workDir: defaults.workDir ?? defaultWorkDir(),
-    repo: defaults.repo ?? 'derektu/xr-collector',
-    branch: defaults.branch ?? 'main',
-    hostLabel: defaults.hostLabel ?? 'win32-x64 (local)',
-    npmRegistry: defaults.npmRegistry ?? '',
-    npmCache: defaults.npmCache ?? '',
-    webJobs: defaults.webJobs ?? 3,
-    retentionDays: defaults.retentionDays ?? 14,
-    force: defaults.force ?? false,
-    skipReport: defaults.skipReport ?? false,
-  };
-
-  const nextValue = (index, flag) => {
-    const value = argv[index + 1];
-    if (value === undefined || value.startsWith('--')) {
-      throw new Error(`Missing value for ${flag}`);
-    }
-    return value;
-  };
-
-  const parseIntFlag = (raw, flag, min) => {
-    const parsed = Number(raw);
-    if (!Number.isInteger(parsed) || parsed < min) {
-      throw new Error(`Invalid integer for ${flag}: ${raw}`);
-    }
-    return parsed;
-  };
-
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    switch (arg) {
-      case '--work-dir':
-        options.workDir = nextValue(index, arg);
-        index += 1;
-        break;
-      case '--repo':
-        options.repo = nextValue(index, arg);
-        index += 1;
-        break;
-      case '--branch':
-        options.branch = nextValue(index, arg);
-        index += 1;
-        break;
-      case '--host-label':
-        options.hostLabel = nextValue(index, arg);
-        index += 1;
-        break;
-      case '--npm-registry':
-        options.npmRegistry = nextValue(index, arg);
-        index += 1;
-        break;
-      case '--npm-cache':
-        options.npmCache = nextValue(index, arg);
-        index += 1;
-        break;
-      case '--web-jobs':
-        options.webJobs = parseIntFlag(nextValue(index, arg), arg, 1);
-        index += 1;
-        break;
-      case '--retention-days':
-        options.retentionDays = parseIntFlag(nextValue(index, arg), arg, 0);
-        index += 1;
-        break;
-      case '--force':
-        options.force = true;
-        break;
-      case '--skip-report':
-        options.skipReport = true;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
+function parseIntFlag(raw, flag, min) {
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < min) {
+    throw new Error(`Invalid integer for ${flag}: ${raw}`);
   }
+  return parsed;
+}
 
-  options.workDir = path.resolve(options.workDir);
-  return options;
+/**
+ * Parses CLI arguments for the local nightly runner.
+ * @param {string[]} argv
+ * @param {Partial<{
+ *   workDir: string,
+ *   repo: string,
+ *   branch: string,
+ *   hostLabel: string,
+ *   npmRegistry: string,
+ *   npmCache: string,
+ *   webJobs: number,
+ *   retentionDays: number,
+ *   force: boolean,
+ *   skipReport: boolean,
+ * }>} [defaults]
+ */
+export function parseNightlyArgs(argv, defaults = {}) {
+  const { values } = parseArgs({
+    args: argv,
+    strict: true,
+    allowPositionals: false,
+    options: {
+      'work-dir': { type: 'string' },
+      repo: { type: 'string' },
+      branch: { type: 'string' },
+      'host-label': { type: 'string' },
+      'npm-registry': { type: 'string' },
+      'npm-cache': { type: 'string' },
+      'web-jobs': { type: 'string' },
+      'retention-days': { type: 'string' },
+      force: { type: 'boolean' },
+      'skip-report': { type: 'boolean' },
+    },
+  });
+
+  return {
+    workDir: path.resolve(values['work-dir'] ?? defaults.workDir ?? defaultWorkDir()),
+    repo: values.repo ?? defaults.repo ?? 'derektu/xr-collector',
+    branch: values.branch ?? defaults.branch ?? 'main',
+    hostLabel: values['host-label'] ?? defaults.hostLabel ?? 'win32-x64 (local)',
+    npmRegistry: values['npm-registry'] ?? defaults.npmRegistry ?? '',
+    npmCache: values['npm-cache'] ?? defaults.npmCache ?? '',
+    webJobs: values['web-jobs'] !== undefined
+      ? parseIntFlag(values['web-jobs'], '--web-jobs', 1)
+      : (defaults.webJobs ?? DEFAULT_WEB_FLOW_JOBS),
+    retentionDays: values['retention-days'] !== undefined
+      ? parseIntFlag(values['retention-days'], '--retention-days', 0)
+      : (defaults.retentionDays ?? 14),
+    force: values.force ?? defaults.force ?? false,
+    skipReport: values['skip-report'] ?? defaults.skipReport ?? false,
+  };
 }
 
 /** Formats local timestamp `yyyyMMdd-HHmmss` for log and artifact folder names. */
@@ -169,54 +141,6 @@ export function releaseNightlyLock(lockFile, pid = process.pid) {
   } catch {
     return;
   }
-}
-
-/** Checks that the running Node major version matches `.nvmrc` in `workDir`. */
-export function checkNodeMajorVersion(workDir, actualVersion = process.version) {
-  const nvmrcPath = path.join(workDir, '.nvmrc');
-  if (!existsSync(nvmrcPath)) {
-    return { ok: false, message: `ERROR: .nvmrc not found at ${nvmrcPath}` };
-  }
-  const expected = readFileSync(nvmrcPath, 'utf8').trim();
-  const actual = actualVersion.replace(/^v/u, '');
-  const expectedMajor = expected.split('.')[0];
-  const actualMajor = actual.split('.')[0];
-  if (!expectedMajor || actualMajor !== expectedMajor) {
-    return {
-      ok: false,
-      message: `ERROR: Node major version mismatch. Expected ${expectedMajor}.x (.nvmrc pins ${expected}), got ${actualVersion}.`,
-    };
-  }
-  if (actual !== expected) {
-    return { ok: true, message: `Note: Node ${actualVersion} matches major ${expectedMajor} (.nvmrc pins ${expected}).` };
-  }
-  return { ok: true, message: `Node version OK: ${actualVersion}` };
-}
-
-/**
- * Resolves how to invoke npm reliably without shell quoting hazards on Windows (Node v22 refuses
- * spawning `.cmd` directly without a shell: https://nodejs.org/en/blog/vulnerability/april-2024-security-releases-2).
- */
-export function resolveNpmCommand(args, {
-  platform = process.platform,
-  execPath = process.execPath,
-  env = process.env,
-  fileExists = existsSync,
-} = {}) {
-  const envNpm = env.npm_execpath;
-  if (envNpm && path.isAbsolute(envNpm) && fileExists(envNpm)) {
-    return { command: execPath, args: [envNpm, ...args] };
-  }
-  const bundledCandidates = platform === 'win32'
-    ? [path.join(path.dirname(execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js')]
-    : [path.resolve(path.dirname(execPath), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js')];
-  for (const candidate of bundledCandidates) {
-    if (fileExists(candidate)) return { command: execPath, args: [candidate, ...args] };
-  }
-  if (platform === 'win32') {
-    return { command: env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', 'npm.cmd', ...args] };
-  }
-  return { command: 'npm', args };
 }
 
 function escapeRegExp(value) {
@@ -388,6 +312,13 @@ function defaultRunCapture(command, args, { cwd, env }) {
  *   stdoutWrite?: (line: string) => void,
  *   resolveNpmCommand?: (args: string[], env: Record<string, string | undefined>) => { command: string, args: string[] },
  * }} [deps]
+ * @returns {Promise<{
+ *   exitCode: number,
+ *   skipped: boolean,
+ *   sha?: string,
+ *   stages: Array<{ name: string, conclusion: string, durationSeconds: number, log?: string }>,
+ *   jobsFile?: string,
+ * }>}
  */
 export async function runLocalNightly(options, deps = {}) {
   const workDir = path.resolve(options.workDir);
@@ -444,6 +375,7 @@ export async function runLocalNightly(options, deps = {}) {
     removeOldEntries(path.join(localDir, 'ticket-artifacts', 'nightly'), options.retentionDays, { nowMs, log });
 
     mkdirSync(runEvidenceDir, { recursive: true });
+    const verificationStages = createLocalNightlyStages({ stamp, runEvidenceDir, webJobs: options.webJobs });
     const stages = [];
 
     const invokeLogged = async (command, args, env = baseEnv) => {
@@ -488,7 +420,7 @@ export async function runLocalNightly(options, deps = {}) {
 
     const addSkipped = (name) => stages.push({ name, conclusion: 'skipped', durationSeconds: 0 });
     const addAllVerificationSkipped = () => {
-      for (const name of VERIFICATION_STAGE_NAMES) addSkipped(name);
+      for (const stage of verificationStages) addSkipped(stage.name);
     };
 
     const headCapture = runCapture('git', ['rev-parse', 'HEAD'], { cwd: workDir, env: baseEnv });
@@ -498,7 +430,7 @@ export async function runLocalNightly(options, deps = {}) {
     const fetchCode = await invokeLogged('git', ['fetch', 'origin', options.branch]);
     if (fetchCode !== 0) {
       stages.push({
-        name: 'Sync repository (win32-x64)',
+        name: LOCAL_PREP_STAGE_NAMES.sync,
         conclusion: 'failure',
         durationSeconds: 0,
         log: `git fetch exited with ${fetchCode}`,
@@ -507,7 +439,7 @@ export async function runLocalNightly(options, deps = {}) {
       const resolved = runCapture('git', ['rev-parse', `origin/${options.branch}`], { cwd: workDir, env: baseEnv });
       if (resolved.code !== 0 || !resolved.stdout.trim()) {
         stages.push({
-          name: 'Sync repository (win32-x64)',
+          name: LOCAL_PREP_STAGE_NAMES.sync,
           conclusion: 'failure',
           durationSeconds: 0,
           log: `unable to resolve origin/${options.branch}`,
@@ -526,7 +458,7 @@ export async function runLocalNightly(options, deps = {}) {
           }
         }
 
-        syncPassed = await invokeStage('Sync repository (win32-x64)', async () => {
+        syncPassed = await invokeStage(LOCAL_PREP_STAGE_NAMES.sync, async () => {
           const resetCode = await invokeLogged('git', ['reset', '--hard', `origin/${options.branch}`]);
           if (resetCode !== 0) return resetCode;
           return invokeLogged('git', ['clean', '-fd', '-e', '.local']);
@@ -535,7 +467,7 @@ export async function runLocalNightly(options, deps = {}) {
     }
 
     if (!syncPassed) {
-      addSkipped('Install dependencies and runtimes (win32-x64)');
+      addSkipped(LOCAL_PREP_STAGE_NAMES.setup);
       addAllVerificationSkipped();
     } else {
       const runEnv = { ...baseEnv };
@@ -549,7 +481,7 @@ export async function runLocalNightly(options, deps = {}) {
       }
 
       try {
-        const setupPassed = await invokeStage('Install dependencies and runtimes (win32-x64)', async () => {
+        const setupPassed = await invokeStage(LOCAL_PREP_STAGE_NAMES.setup, async () => {
           const nodeCheck = checkNode(workDir, process.version);
           log(nodeCheck.message);
           if (!nodeCheck.ok) return false;
@@ -565,76 +497,41 @@ export async function runLocalNightly(options, deps = {}) {
         if (!setupPassed) {
           addAllVerificationSkipped();
         } else {
-          const verifyPassed = await invokeStage('Verify (win32-x64)', () => invokeNpm(
-            ['run', 'verify'],
-            { ...runEnv, PBT_RANDOM: '1', PBT_RUNS: '500' },
-          ));
+          let buildReady = false;
+          let fallbackBuildAttempted = false;
 
-          await invokeStage('Verify skill tests (win32-x64)', () => invokeNpm(['run', 'test:verify-skill'], runEnv));
+          for (const stage of verificationStages) {
+            if (stage.requiresBuild && !buildReady && !fallbackBuildAttempted) {
+              fallbackBuildAttempted = true;
+              log('Verify failed before or during build; running npm run build before dev startup and Desktop flows.');
+              buildReady = (await invokeNpm(['run', 'build'], runEnv)) === 0;
+            }
+            if (stage.requiresBuild && !buildReady) {
+              addSkipped(stage.name);
+              continue;
+            }
 
-          let buildReady = verifyPassed;
-          if (!buildReady) {
-            log('Verify failed before or during build; running npm run build before dev startup and Desktop flows.');
-            buildReady = (await invokeNpm(['run', 'build'], runEnv)) === 0;
-          }
-
-          if (buildReady) {
-            await invokeStage('Startup (dev, win32-x64)', () => invokeLogged(
-              execPath,
-              ['.claude/skills/verify/scripts/startup.mjs', '--evidence', path.join(runEvidenceDir, 'startup-dev')],
-              runEnv,
-            ));
-          } else {
-            addSkipped('Startup (dev, win32-x64)');
-          }
-
-          const webLabel = `${stamp}-web`;
-          await invokeStage('Web flows (win32-x64)', async () => {
-            const code = await invokeLogged(
-              execPath,
-              [
-                '.claude/skills/verify/scripts/verify.mjs', 'flows', 'run',
-                '--web', '--jobs', String(options.webJobs), '--issue', 'nightly', '--label', webLabel,
-              ],
-              runEnv,
-            );
-            copyFlowEvidence(localDir, webLabel, path.join(runEvidenceDir, 'web'), log);
-            return code;
-          });
-
-          if (buildReady) {
-            const desktopLabel = `${stamp}-desktop`;
-            await invokeStage('Desktop flows (win32-x64)', async () => {
-              const code = await invokeLogged(
-                execPath,
-                [
-                  '.claude/skills/verify/scripts/verify.mjs', 'flows', 'run',
-                  '--desktop', '--issue', 'nightly', '--label', desktopLabel,
-                ],
-                runEnv,
-              );
-              copyFlowEvidence(localDir, desktopLabel, path.join(runEvidenceDir, 'desktop'), log);
-              return code;
+            const passed = await invokeStage(stage.name, async () => {
+              if (stage.cleanReleaseDir) {
+                const releaseDir = path.join(workDir, 'release');
+                if (existsSync(releaseDir)) rmSync(releaseDir, RM_RETRY);
+              }
+              let exitCode = 0;
+              for (const step of stage.steps) {
+                const stepEnv = step.env ? { ...runEnv, ...step.env } : runEnv;
+                exitCode = step.kind === 'npm'
+                  ? await invokeNpm(step.args, stepEnv)
+                  : await invokeLogged(execPath, step.args, stepEnv);
+                if (exitCode !== 0) break;
+              }
+              if (stage.evidenceCopy) {
+                copyFlowEvidence(localDir, stage.evidenceCopy.labelPrefix, stage.evidenceCopy.destination, log);
+              }
+              return exitCode;
             });
-          } else {
-            addSkipped('Desktop flows (win32-x64)');
-          }
 
-          await invokeStage('Package and startup (win32-x64)', async () => {
-            const releaseDir = path.join(workDir, 'release');
-            if (existsSync(releaseDir)) rmSync(releaseDir, RM_RETRY);
-            const packageCode = await invokeNpm(['run', 'package:win'], runEnv);
-            if (packageCode !== 0) return packageCode;
-            return invokeLogged(
-              execPath,
-              [
-                '.claude/skills/verify/scripts/startup.mjs',
-                '--app', path.join('release', 'win-unpacked', 'XR Collector.exe'),
-                '--evidence', path.join(runEvidenceDir, 'startup-packaged'),
-              ],
-              runEnv,
-            );
-          });
+            if (stage.providesBuild && passed) buildReady = true;
+          }
         }
       } finally {
         stopWorkspaceProcesses(workDir, log);
@@ -657,7 +554,6 @@ export async function runLocalNightly(options, deps = {}) {
     if (options.skipReport) {
       log('SkipReport is set; skipped nightly-report.mjs and did not advance nightly-state.json.');
     } else {
-      const projectOwner = options.repo.split('/')[0] ?? '';
       const reportEnv = {
         ...baseEnv,
         JOBS_FILE: jobsFile,
@@ -668,8 +564,6 @@ export async function runLocalNightly(options, deps = {}) {
         HOST_LABEL: options.hostLabel,
         LOG_PATH: relativeLogPath,
         EVIDENCE_DIR: relativeEvidenceDir,
-        PROJECT_OWNER: projectOwner,
-        PROJECT_NUMBER: '3',
       };
       const reportCode = await invokeLogged(execPath, ['scripts/ci/nightly-report.mjs'], reportEnv);
       reportSucceeded = reportCode === 0;

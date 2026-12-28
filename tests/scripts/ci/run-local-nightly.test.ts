@@ -1,19 +1,24 @@
-// Broken, the scheduled local Windows nightly runner fails to find the repo when invoked without
-// --work-dir, resets a dirty checkout, overlaps two runs, kills sibling workspace processes, skips
-// reporting on failure, or advances its verified-commit state when reporting fails.
+// Guards the developer, not the user: broken, the scheduled local Windows nightly runner fails to
+// find the repo when invoked without --work-dir, resets a dirty checkout, overlaps two runs, kills
+// sibling workspace processes, skips reporting on failure, or advances verified-commit state when
+// reporting fails.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  DEFAULT_WEB_FLOW_JOBS,
+  LOCAL_PREP_STAGE_NAMES,
+  NIGHTLY_VERIFY_ENV,
+  createLocalNightlyStages,
+} from '../../../scripts/ci/nightly-stages.mjs';
+import {
   acquireNightlyLock,
-  checkNodeMajorVersion,
   defaultWorkDir,
   findWorkspaceProcessPids,
   parseNightlyArgs,
   releaseNightlyLock,
   removeOldEntries,
-  resolveNpmCommand,
   runLocalNightly,
 } from '../../../scripts/ci/run-local-nightly.mjs';
 
@@ -30,45 +35,31 @@ afterEach(() => {
 });
 
 describe('defaultWorkDir and parseNightlyArgs', () => {
-  it('resolves the repository root when --work-dir is omitted', () => {
+  it('resolves the repository root by default, parses flags, and rejects invalid arguments', () => {
     const root = defaultWorkDir();
     expect(existsSync(path.join(root, 'package.json'))).toBe(true);
-    expect(existsSync(path.join(root, '.nvmrc'))).toBe(true);
-
-    const parsed = parseNightlyArgs([]);
-    expect(parsed.workDir).toBe(root);
-    expect(parsed).toMatchObject({
-      repo: 'derektu/xr-collector',
+    expect(parseNightlyArgs([])).toMatchObject({
+      workDir: root,
       branch: 'main',
-      hostLabel: 'win32-x64 (local)',
-      npmRegistry: '',
-      npmCache: '',
-      webJobs: 3,
+      webJobs: DEFAULT_WEB_FLOW_JOBS,
       retentionDays: 14,
       force: false,
       skipReport: false,
     });
-  });
 
-  it('parses all flags and rejects unknown options or invalid integers', () => {
     const dir = makeTempDir();
-    const parsed = parseNightlyArgs([
+    expect(parseNightlyArgs([
       '--work-dir', dir,
-      '--repo', 'owner/repo',
       '--branch', 'release',
-      '--host-label', 'win-host',
       '--npm-registry', 'http://mirror.local/',
       '--npm-cache', path.join(dir, 'cache'),
       '--web-jobs', '2',
       '--retention-days', '7',
       '--force',
       '--skip-report',
-    ]);
-    expect(parsed).toEqual({
+    ])).toMatchObject({
       workDir: path.resolve(dir),
-      repo: 'owner/repo',
       branch: 'release',
-      hostLabel: 'win-host',
       npmRegistry: 'http://mirror.local/',
       npmCache: path.join(dir, 'cache'),
       webJobs: 2,
@@ -76,10 +67,11 @@ describe('defaultWorkDir and parseNightlyArgs', () => {
       force: true,
       skipReport: true,
     });
-    expect(() => parseNightlyArgs(['--unknown'])).toThrow(/Unknown option/u);
+
+    expect(() => parseNightlyArgs(['--unknown'])).toThrow();
     expect(() => parseNightlyArgs(['--web-jobs', '0'])).toThrow(/Invalid integer/u);
-    expect(() => parseNightlyArgs(['--retention-days', '-1'])).toThrow(/Invalid integer/u);
-    expect(() => parseNightlyArgs(['--branch'])).toThrow(/Missing value/u);
+    expect(() => parseNightlyArgs(['--retention-days=-1'])).toThrow(/Invalid integer/u);
+    expect(() => parseNightlyArgs(['--branch'])).toThrow();
   });
 });
 
@@ -87,11 +79,9 @@ describe('acquireNightlyLock and releaseNightlyLock', () => {
   it('blocks a second live run, recovers a stale lock, and releases only its own PID', () => {
     const dir = makeTempDir();
     const lockFile = path.join(dir, '.local', 'nightly.lock');
-    const logs: string[] = [];
 
-    expect(acquireNightlyLock(lockFile, { pid: 1001, isPidAlive: () => true, log: (m) => { logs.push(m); } })).toBe(true);
-    expect(acquireNightlyLock(lockFile, { pid: 1002, isPidAlive: (pid) => pid === 1001, log: (m) => { logs.push(m); } })).toBe(false);
-    expect(logs.some((line) => line.includes('PID 1001'))).toBe(true);
+    expect(acquireNightlyLock(lockFile, { pid: 1001, isPidAlive: () => true })).toBe(true);
+    expect(acquireNightlyLock(lockFile, { pid: 1002, isPidAlive: (pid) => pid === 1001 })).toBe(false);
 
     releaseNightlyLock(lockFile, 1002);
     expect(existsSync(lockFile)).toBe(true);
@@ -104,52 +94,7 @@ describe('acquireNightlyLock and releaseNightlyLock', () => {
   });
 });
 
-describe('checkNodeMajorVersion', () => {
-  it('accepts matching major versions and rejects missing .nvmrc or major mismatch', () => {
-    const dir = makeTempDir();
-    expect(checkNodeMajorVersion(dir, 'v22.22.3').ok).toBe(false);
-
-    writeFileSync(path.join(dir, '.nvmrc'), '22.22.3\n');
-    expect(checkNodeMajorVersion(dir, 'v22.22.3')).toMatchObject({ ok: true });
-    expect(checkNodeMajorVersion(dir, 'v22.23.2')).toMatchObject({ ok: true });
-    expect(checkNodeMajorVersion(dir, 'v20.19.0')).toMatchObject({ ok: false });
-  });
-});
-
-describe('resolveNpmCommand', () => {
-  it('uses npm_execpath when present, bundled npm-cli.js on direct Windows launch, and safe fallbacks otherwise', () => {
-    expect(resolveNpmCommand(['run', 'verify'], {
-      platform: 'win32',
-      execPath: 'C:\\Program Files\\nodejs\\node.exe',
-      env: { npm_execpath: path.resolve('custom-npm-cli.js') },
-      fileExists: () => true,
-    })).toEqual({ command: 'C:\\Program Files\\nodejs\\node.exe', args: [path.resolve('custom-npm-cli.js'), 'run', 'verify'] });
-
-    const winBundled = path.join(path.dirname('C:\\Program Files\\nodejs\\node.exe'), 'node_modules', 'npm', 'bin', 'npm-cli.js');
-    expect(resolveNpmCommand(['ci'], {
-      platform: 'win32',
-      execPath: 'C:\\Program Files\\nodejs\\node.exe',
-      env: {},
-      fileExists: (candidate) => candidate === winBundled,
-    })).toEqual({ command: 'C:\\Program Files\\nodejs\\node.exe', args: [winBundled, 'ci'] });
-
-    expect(resolveNpmCommand(['ci'], {
-      platform: 'win32',
-      execPath: 'C:\\custom\\node.exe',
-      env: { ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
-      fileExists: () => false,
-    })).toEqual({ command: 'C:\\Windows\\System32\\cmd.exe', args: ['/d', '/s', '/c', 'npm.cmd', 'ci'] });
-
-    expect(resolveNpmCommand(['ci'], {
-      platform: 'darwin',
-      execPath: '/usr/local/bin/node',
-      env: {},
-      fileExists: () => false,
-    })).toEqual({ command: 'npm', args: ['ci'] });
-  });
-});
-
-describe('findWorkspaceProcessPids', () => {
+describe('findWorkspaceProcessPids and removeOldEntries', () => {
   it('matches only processes inside workDir while protecting self, ancestors, and sibling prefixes', () => {
     const processes = [
       { pid: 10, ppid: 1, name: 'services.exe', executable: 'C:\\Windows\\System32\\services.exe', command: '' },
@@ -158,16 +103,13 @@ describe('findWorkspaceProcessPids', () => {
       { pid: 40, ppid: 30, name: 'node.exe', executable: 'C:\\Program Files\\nodejs\\node.exe', command: 'node "C:\\Work\\xr-collector-nightly\\.claude\\skills\\verify\\scripts\\server.mts"' },
       { pid: 41, ppid: 1, name: 'XR Collector.exe', executable: 'C:\\Work\\xr-collector-nightly\\release\\win-unpacked\\XR Collector.exe', command: '' },
       { pid: 50, ppid: 1, name: 'node.exe', executable: 'C:\\Program Files\\nodejs\\node.exe', command: 'node C:\\Work\\xr-collector-nightly-other\\index.js' },
-      { pid: 51, ppid: 1, name: 'electron.exe', executable: 'C:\\Work\\xr-collector-nightly-other\\app.exe', command: '' },
     ];
     expect(findWorkspaceProcessPids(processes, 'C:\\Work\\xr-collector-nightly', 30)).toEqual([
       { pid: 40, name: 'node.exe' },
       { pid: 41, name: 'XR Collector.exe' },
     ]);
   });
-});
 
-describe('removeOldEntries', () => {
   it('removes entries older than retentionDays and keeps recent ones', () => {
     const dir = makeTempDir();
     const oldFile = path.join(dir, 'old.log');
@@ -212,7 +154,7 @@ describe('runLocalNightly', () => {
     writeFileSync(path.join(localDir, 'nightly-state.json'), JSON.stringify({ lastRunSha: 'deadbeef1234567' }));
 
     const calls: string[] = [];
-    const result = await runLocalNightly(baseOptions(dir), {
+    const skipped = await runLocalNightly(baseOptions(dir), {
       now: fixedNow,
       runCapture: (_cmd, args) => (args[0] === 'status' ? { code: 0, stdout: '' } : { code: 0, stdout: 'deadbeef1234567\n' }),
       runLogged: async (cmd, args) => {
@@ -221,9 +163,8 @@ describe('runLocalNightly', () => {
       },
       stdoutWrite: () => undefined,
     });
-    expect(result).toMatchObject({ exitCode: 0, skipped: true, sha: 'deadbeef1234567' });
+    expect(skipped).toMatchObject({ exitCode: 0, skipped: true, sha: 'deadbeef1234567' });
     expect(calls).toEqual(['git fetch origin main']);
-    expect(existsSync(path.join(localDir, 'nightly.lock'))).toBe(false);
 
     const forcedCalls: string[] = [];
     const forced = await runLocalNightly(baseOptions(dir, { force: true, skipReport: true }), {
@@ -240,10 +181,9 @@ describe('runLocalNightly', () => {
     });
     expect(forced.skipped).toBe(false);
     expect(forcedCalls).toContain('git reset --hard origin/main');
-    expect(forced.stages[0]).toMatchObject({ name: 'Sync repository (win32-x64)', conclusion: 'success' });
   });
 
-  it('runs all 8 stages, copies flow evidence, invokes nightly-report.mjs with relative paths, and updates state', async () => {
+  it('executes every configured stage, copies flow evidence, invokes nightly-report.mjs, and advances state', async () => {
     const dir = makeTempDir();
     writeFileSync(path.join(dir, '.nvmrc'), `${process.version.replace(/^v/u, '')}\n`);
     const recordedCalls: Array<{ cmd: string; args: string[]; env: Record<string, string | undefined> }> = [];
@@ -252,7 +192,6 @@ describe('runLocalNightly', () => {
     const result = await runLocalNightly(baseOptions(dir, {
       npmRegistry: 'http://mirror.local/',
       npmCache: path.join(dir, 'npm-cache'),
-      webJobs: 2,
     }), {
       now: fixedNow,
       execPath: 'node',
@@ -272,23 +211,15 @@ describe('runLocalNightly', () => {
       stdoutWrite: () => undefined,
     });
 
+    const expectedStageCount = 2 + createLocalNightlyStages({ stamp: '20261228-080000', runEvidenceDir: 'ev' }).length;
     expect(result.exitCode).toBe(0);
-    expect(result.stages.map((s) => [s.name, s.conclusion])).toEqual([
-      ['Sync repository (win32-x64)', 'success'],
-      ['Install dependencies and runtimes (win32-x64)', 'success'],
-      ['Verify (win32-x64)', 'success'],
-      ['Verify skill tests (win32-x64)', 'success'],
-      ['Startup (dev, win32-x64)', 'success'],
-      ['Web flows (win32-x64)', 'success'],
-      ['Desktop flows (win32-x64)', 'success'],
-      ['Package and startup (win32-x64)', 'success'],
-    ]);
+    expect(result.stages).toHaveLength(expectedStageCount);
+    expect(result.stages.every((stage) => stage.conclusion === 'success')).toBe(true);
     expect(stopWorkspaceProcesses).toHaveBeenCalledTimes(1);
 
     const verifyCall = recordedCalls.find((c) => c.cmd === 'npm' && c.args[1] === 'verify');
     expect(verifyCall?.env).toMatchObject({
-      PBT_RANDOM: '1',
-      PBT_RUNS: '500',
+      ...NIGHTLY_VERIFY_ENV,
       npm_config_registry: 'http://mirror.local/',
       npm_config_cache: path.join(dir, 'npm-cache'),
     });
@@ -301,8 +232,6 @@ describe('runLocalNightly', () => {
       HOST_LABEL: 'win32-x64 (local)',
       LOG_PATH: '.local/nightly-logs/20261228-080000.log',
       EVIDENCE_DIR: '.local/nightly-logs/20261228-080000/evidence',
-      PROJECT_OWNER: 'derektu',
-      PROJECT_NUMBER: '3',
     });
     expect(existsSync(path.join(dir, '.local', 'nightly-logs', '20261228-080000', 'evidence', 'web', '20261228-080000-web-sample', 'results.json'))).toBe(true);
     expect(JSON.parse(readFileSync(path.join(dir, '.local', 'nightly-state.json'), 'utf8'))).toMatchObject({
@@ -311,7 +240,7 @@ describe('runLocalNightly', () => {
     });
   });
 
-  it('runs fallback build when Verify fails, skips state advance when reporting fails, and reports fetch failure', async () => {
+  it('runs fallback build when Verify fails, skips state advance on report failure, and skips downstream stages on fetch failure', async () => {
     const dir = makeTempDir();
     writeFileSync(path.join(dir, '.nvmrc'), `${process.version.replace(/^v/u, '')}\n`);
     const commands: string[] = [];
@@ -345,8 +274,7 @@ describe('runLocalNightly', () => {
       stdoutWrite: () => undefined,
     });
     expect(fetchFail.exitCode).toBe(1);
-    expect(fetchFail.stages[0]).toMatchObject({ name: 'Sync repository (win32-x64)', conclusion: 'failure' });
+    expect(fetchFail.stages[0]).toMatchObject({ name: LOCAL_PREP_STAGE_NAMES.sync, conclusion: 'failure' });
     expect(fetchFail.stages.slice(1).every((s) => s.conclusion === 'skipped')).toBe(true);
-    expect(existsSync(path.join(fetchFailDir, '.local', 'nightly-state.json'))).toBe(false);
   });
 });

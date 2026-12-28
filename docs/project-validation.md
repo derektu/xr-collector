@@ -28,7 +28,7 @@ XR Collector 怎麼證明一張票做對了：驗收計畫、指令、驗證層�
 - 外層程序（`scripts/verify.mjs` 或 `flows run` 的 supervisor）本身被 SIGKILL 時無法收拾；連同子孫程序一起結束的呼叫端不受影響。
 - Desktop 流程在 `electron.launch` 之後、記下 App 的 PID 之前卡在同步迴圈時，supervisor 找不到那個 Electron，在 Mac 上會留下來。
 
-只改 Markdown 的修改不跑 `npm run verify`，只確認連結有效與呈現正確；CI 照常執行，但略過 `Verify (Linux)`，GitHub 把略過的 job 視為通過。`skills/xr-collector-agent/SKILL.md`、`.claude/skills/verify/features/*.md` 與 `docs/code-guidelines.md` 例外：測試會讀它們，改動時照常跑 `npm run verify`，CI 也執行 `Verify (Linux)`（純改這幾份 Markdown 時本機不需另跑全部 E2E 回歸流程）。CI 依 `scripts/ci/code-change.mjs` 判斷改動是否只有 Markdown。同一次修改含有其他檔案時照常跑。
+只改未被 `tests/` 原始碼引用的 `docs/**/*.md` 時不跑 `npm run verify`，只確認連結有效與呈現正確；CI 照常執行，但略過 `Verify (Linux)`，GitHub 把略過的 job 視為通過。改動其他任何檔案（包含 `AGENTS.md`、`README.md`、`skills/xr-collector-agent/SKILL.md`、`.claude/skills/verify/features/*.md` 或被 `tests/` 引用的 `docs/*.md`）時照常跑 `npm run verify`，CI 也執行 `Verify (Linux)`（純改受測試引用的 Markdown 時本機不需另跑全部 E2E 回歸流程）。CI 依 `scripts/ci/code-change.mjs` 判定是否需要執行 `Verify (Linux)`。
 
 **測試的等待**：可直接等的 promise 就等它，其餘經 `tests/support/wait.ts` 的共用 helper 輪詢，上限統一 10 秒。Vitest 的 `testTimeout` 與 `hookTimeout` 統一 30 秒。由什麼強制見 [程式規範](code-guidelines.md#時間與非同步)。證明「某件事沒有發生」時，等產品排在那件事之後的步驟，再斷言；要證明某個狀態在一段時間內不變時，觀察窗寫成具名的取樣並註明為什麼需要。審查新測試時，把被測那段程式拿掉，測試必須失敗。發現新的不穩定寫法且界線明確時，補進 lint 或 `tests/tooling/test-waits.test.ts`，並在錯誤訊息寫出該怎麼改。
 
@@ -59,7 +59,7 @@ Electron 載入的是同一套 HTTP 畫面與 API，多數產品行為不依賴�
 
 路徑、檔案權限與 rename、程序與 lock、隨附 runtime、Electron、簽章、打包與更新屬於平台相依。某個平台跑得慢不是不跑的理由，要查出慢的原因。
 
-`scripts/ci/code-change.mjs` 依兩類訊號辨識需要 Windows 實機驗證的改動：固定邊界（`src/desktop/`、`scripts/`、`.claude/skills/verify/` 與套件／打包設定，排除純說明文字檔）以及 `src/` 內實際引用 Node 作業系統模組（`node:fs`、`node:fs/promises`、`node:child_process`、`node:sqlite`、`node:worker_threads`、`node:os`）或 `process.platform` 的檔案。`npm run verify` 在全部步驟通過後掃描相對 `origin/main` 與工作樹的改動，命中時於終端印出 `[cross-platform]` 提醒與命中檔案清單（不改變 exit code）；CI 的 `Classify changes` job 同步輸出 `cross_platform=true|false`，命中時將提醒與檔案清單寫入 Job Summary。自動偵測僅為提醒機制，是否需要雙平台驗證仍以上表「平台」判準為準。
+`scripts/ci/code-change.mjs` 依跨平台高風險目錄與設定檔辨識需要 Windows 實機驗證的改動：`src/desktop/`、`scripts/package/`、`scripts/runtime/`、`scripts/lib/`、`.claude/skills/verify/`（排除 `.md`／`.txt`）與根目錄的 `package.json`、`package-lock.json`、`.nvmrc`、`electron-builder*`。`npm run verify` 在全部步驟通過後掃描相對 `origin/main` 與工作樹的改動，命中時於終端印出 `[cross-platform]` 提醒與命中檔案清單（不改變 exit code）。自動偵測僅為提醒機制，是否需要雙平台驗證仍以上表「平台」判準為準；一般產品檔的跨平台回歸由 Windows nightly 兜底。
 
 開發主力是 Mac，Windows 由 VM 或另一台機器補驗。需要 Windows 而那台機器無法使用時（例如 VM 沒開），暫停並通知使用者，由使用者決定補驗，或只完成 Mac 並把 Windows 標為待補；不自行啟動或關閉 VM。
 
@@ -105,10 +105,10 @@ node .claude/skills/verify/scripts/verify.mjs flows run --jobs 3 --issue <issue>
 
 **nightly 與發布前**：平日排程的 Windows nightly 由本機 Windows 主機執行 `scripts/ci/run-local-nightly.mjs`；GitHub 上的 `.github/workflows/nightly.yml` 採手動觸發（`workflow_dispatch`），可在任何分支與發布候選的 commit 執行雙平台完整驗證，勾選 `report` 時把結果寫進 issue。
 
-本機排程 Windows nightly（`scripts/ci/run-local-nightly.mjs`）執行於專用的乾淨 checkout（工作樹有未提交變更時拒絕執行，並以 `.local/nightly.lock` 防止同一目錄重疊執行）。未傳 `--work-dir` 時由腳本自身路徑自動推導工作目錄；腳本單向同步至 `origin/main`（同一個 commit 已成功回報過時略過，傳 `--force` 可強制重跑），同步後核對 Node 主版本與 `.nvmrc` 一致，依序執行 `Sync repository`、`Install dependencies and runtimes`、`Verify (win32-x64)`（`PBT_RANDOM=1`、`PBT_RUNS=500`）、`Verify skill tests`、`Startup (dev)`、`Web flows`（`--web --jobs 3`）、`Desktop flows`（`--desktop`）與 `Package and startup`（`npm run package:win`＋打包版 `startup`）。執行紀錄與階段摘要存於 `.local/nightly-logs/<時間戳>.log` 與 `.local/nightly-logs/<時間戳>/jobs.json`，流程證據留存於 `.local/nightly-logs/<時間戳>/evidence/`，已驗證 commit 記於 `.local/nightly-state.json`，超過 14 天的舊紀錄與證據會自動清理；結束後依工作目錄路徑邊界清理殘留子程序，並經 `scripts/ci/nightly-report.mjs`（`JOBS_FILE` 模式）回報結果。本機模式貼上公開 GitHub issue 的內容僅包含階段名稱、結果、耗時、失敗流程名與檢查項 ID 及相對路徑，原始錯誤訊息留在本機 log。
+本機排程 Windows nightly（`scripts/ci/run-local-nightly.mjs`）執行於專用的乾淨 checkout（工作樹有未提交變更時拒絕執行，並以 `.local/nightly.lock` 防止同一目錄重疊執行）。未傳 `--work-dir` 時由腳本自身路徑自動推導工作目錄；腳本單向同步至 `origin/main`（同一個 commit 已成功回報過時略過，傳 `--force` 可強制重跑），同步後經 `scripts/lib/node-runtime.mjs` 核對 Node 主版本與 `.nvmrc` 一致，依 `scripts/ci/nightly-stages.mjs` 定義的階段表依序執行 `Sync repository`、`Install dependencies and runtimes`、`Verify (win32-x64)`（`PBT_RANDOM=1`、`PBT_RUNS=500`）、`Verify skill tests`、`Startup (dev)`、`Web flows`（`--web --jobs 3`）、`Desktop flows`（`--desktop`）與 `Package and startup`（`npm run package:win`＋打包版 `startup`）。執行紀錄與階段摘要存於 `.local/nightly-logs/<時間戳>.log` 與 `.local/nightly-logs/<時間戳>/jobs.json`，流程證據留存於 `.local/nightly-logs/<時間戳>/evidence/`，已驗證 commit 記於 `.local/nightly-state.json`，超過 14 天的舊紀錄與證據會自動清理；結束後依工作目錄路徑邊界清理殘留子程序，並經 `scripts/ci/nightly-report.mjs`（`JOBS_FILE` 模式）回報結果。
 
 本機排程主機設定方式：
-- **一次性前置**：建立專用的乾淨 checkout；安裝與 `.nvmrc` 同主版本的 Windows x64 Node；以具備 `repo` 與 `project` 權限的帳號執行 `gh auth login -h github.com --scopes repo,project --insecure-storage`（讓非互動排程器可讀取 `gh` 認證）；安裝專案鎖定的 Playwright Chromium（`node node_modules/playwright/cli.js install chromium`）。
+- **一次性前置**：建立專用的乾淨 checkout；安裝與 `.nvmrc` 同主版本的 Windows x64 Node；以具備 `repo` 權限的帳號執行 `gh auth login -h github.com --scopes repo --insecure-storage`（讓非互動排程器可讀取 `gh` 認證）；安裝專案鎖定的 Playwright Chromium（`node node_modules/playwright/cli.js install chromium`）。
 - **Windows 工作排程器**：設定週一至週五 08:00 執行 `node.exe <WorkDir>\scripts\ci\run-local-nightly.mjs`（以已登入 `gh` 的本機帳號執行，排程設定選「若工作已在執行，不要啟動新的執行個體」）。若環境需要內部 npm 鏡像站或指定快取目錄，由排程參數 `--npm-registry <url>` 與 `--npm-cache <dir>` 注入，不寫入 repo 檔案；手動排查時可加 `--force` 強制重跑、`--skip-report` 略過開票與狀態推進，或 `--branch <分支>` 驗證特定分支。
 
 GitHub Actions 手動觸發的 `.github/workflows/nightly.yml` 涵蓋雙平台：
@@ -124,7 +124,7 @@ GitHub Actions 上需要 yt-dlp 與 Deno 的 job（Desktop 流程與打包）經
 
 GitHub Windows runner 在 job 開始時把 workspace 與 TEMP 加進 Defender 排除；開發者與排程主機不改 Defender。GitHub Actions 每次 run 的 `results.json`、截圖與 server log 上傳成 artifact，保存 14 天。
 
-失敗時，`scripts/ci/nightly-report.mjs` 在帶 `nightly` label 的 open issue 留言並檢查該票是否已加入看板（缺漏時自動補掛為 `Todo`，已有狀態則保留不動），沒有 open issue 就開一張並加入看板 `Todo`（GitHub Actions 使用 repo secret `NIGHTLY_PROJECT_TOKEN`；本機排程模式可使用已授權 `repo` 與 `project` scope 的 `gh` 登入狀態）。nightly issue 排在所有新功能之前；修正照一般的票交付，PR 寫 `Closes #<nightly issue>`，merge 後透過本機排程重跑或手動觸發 `nightly.yml` 並勾選 `report` 確認通過。
+失敗時，`scripts/ci/nightly-report.mjs` 在帶 `nightly` label 的 open issue 留言，沒有 open issue 就開一張。貼上公開 GitHub issue 的內容統一採保守格式，只包含失敗的階段／job、結果、耗時、失敗流程名、檢查項 ID 與相對路徑或 run 連結，原始錯誤訊息留在本機 log 或 Actions artifacts。nightly issue 排在所有新功能之前；修正照一般的票交付，PR 寫 `Closes #<nightly issue>`，merge 後透過本機排程重跑或手動觸發 `nightly.yml` 並勾選 `report` 確認通過。
 
 ## 打包與簽章
 

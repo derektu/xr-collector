@@ -2,7 +2,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ensureIssueOnBoard, gh, requireEnv } from './github-board.mjs';
+import { gh, requireEnv } from './gh.mjs';
 
 const LABEL = 'nightly';
 
@@ -12,15 +12,12 @@ const LABEL = 'nightly';
  *   conclusion: string,
  *   url?: string,
  *   durationSeconds?: number,
- *   log?: string,
  * }} FailedJob
  *
  * @typedef {{
  *   file: string,
  *   flow?: string,
  *   unreadable?: boolean,
- *   error?: string | null,
- *   checks: string[],
  *   checkIds: string[],
  * }} FailedResult
  */
@@ -45,7 +42,6 @@ export function failedJobsFromFile(file) {
       ...(typeof job?.durationSeconds === 'number' && Number.isFinite(job.durationSeconds)
         ? { durationSeconds: job.durationSeconds }
         : {}),
-      ...(typeof job?.log === 'string' && job.log.trim() ? { log: job.log.trim() } : {}),
     }));
 }
 
@@ -53,7 +49,7 @@ export function failedJobsFromFile(file) {
  * Reads failed jobs from a GitHub Actions workflow run through `gh api`.
  * @param {string} repo
  * @param {string} runId
- * @param {(args: string[], token?: string) => string} [runGh]
+ * @param {(args: string[]) => string} [runGh]
  * @returns {FailedJob[]}
  */
 export function failedJobsFromActions(repo, runId, runGh = gh) {
@@ -64,7 +60,8 @@ export function failedJobsFromActions(repo, runId, runGh = gh) {
 }
 
 /**
- * Recursively reads failed verify `results.json` files beneath `dir`.
+ * Recursively reads failed verify `results.json` files beneath `dir`, retaining only structured
+ * flow and check IDs so raw error text is never copied to public GitHub issues.
  * @param {string} dir
  * @returns {FailedResult[]}
  */
@@ -74,33 +71,27 @@ export function failedResults(dir) {
     .flatMap((file) => {
       const normalized = file.replaceAll('\\', '/');
       let result;
-      try { result = JSON.parse(readFileSync(path.join(dir, file), 'utf8')); } catch { return [{ file: normalized, unreadable: true, checks: [], checkIds: [] }]; }
+      try { result = JSON.parse(readFileSync(path.join(dir, file), 'utf8')); } catch { return [{ file: normalized, unreadable: true, checkIds: [] }]; }
       if (result.passed) return [];
-      const failedChecks = (result.results ?? []).flatMap((scenario) => (scenario.checks ?? []).filter((check) => !check.ok)
-        .map((check) => ({
-          id: `${scenario.id} ${check.id ?? ''}`.replace(/\s+/gu, ' ').trim(),
-          full: `${scenario.id} ${check.id ?? ''} ${check.text}`.replace(/\s+/gu, ' ').trim(),
-        })));
+      const checkIds = (result.results ?? []).flatMap((scenario) => (scenario.checks ?? [])
+        .filter((check) => !check.ok)
+        .map((check) => `${scenario.id} ${check.id ?? ''}`.replace(/\s+/gu, ' ').trim()));
       return [{
         file: normalized,
         flow: result.flow ?? result.target?.kind ?? path.basename(path.dirname(file)),
-        error: result.error ?? result.cleanupError ?? null,
-        checks: failedChecks.map((check) => check.full),
-        checkIds: failedChecks.map((check) => check.id),
+        checkIds,
       }];
     });
 }
 
-function formatJobLine(job, mode) {
+function formatJobLine(job) {
   if (job.url) return `- [${job.name}](${job.url})：${job.conclusion}`;
   const duration = typeof job.durationSeconds === 'number' ? `（${Math.round(job.durationSeconds)}s）` : '';
-  if (mode === 'local') return `- ${job.name}：${job.conclusion}${duration}`;
-  const detail = job.log ? ` — ${job.log.split('\n')[0]}` : '';
-  return `- ${job.name}：${job.conclusion}${duration}${detail}`;
+  return `- ${job.name}：${job.conclusion}${duration}`;
 }
 
 /**
- * Formats the issue or comment body for a failed nightly run.
+ * Formats the conservative issue or comment body for a failed nightly run.
  * @param {{
  *   mode: 'actions' | 'local',
  *   refName: string,
@@ -120,18 +111,13 @@ export function formatFailureBody({ mode, refName, sha, runUrl, hostLabel, logPa
     ? `Nightly（${hostLabel ?? 'local'}）在 \`${refName}\`（${shortSha}）失敗`
     : `Nightly 在 \`${refName}\`（${shortSha}）失敗：${runUrl}`;
   const lines = [headline, '', '**失敗的 job**', ''];
-  lines.push(...(jobs.length ? jobs.map((job) => formatJobLine(job, mode)) : ['- （沒有讀到失敗的 job）']));
+  lines.push(...(jobs.length ? jobs.map(formatJobLine) : ['- （沒有讀到失敗的 job）']));
   if (results.length) {
     lines.push('', '**失敗的流程**', '');
     for (const result of results) {
       const flowLabel = result.flow ? `（${result.flow}）` : '';
       lines.push(`- \`${result.file}\`${flowLabel}${result.unreadable ? '：results.json 無法解析' : ''}`);
-      if (mode === 'local') {
-        for (const checkId of (result.checkIds ?? []).slice(0, 10)) lines.push(`  - ${checkId}`);
-      } else {
-        if (result.error) lines.push(`  - ${String(result.error).split('\n')[0]}`);
-        for (const check of result.checks.slice(0, 10)) lines.push(`  - ${check}`);
-      }
+      for (const checkId of (result.checkIds ?? []).slice(0, 10)) lines.push(`  - ${checkId}`);
     }
   }
   if (mode === 'local') {
@@ -169,30 +155,25 @@ export function formatPassBody({ mode, refName, sha, runUrl, hostLabel }) {
 
 /**
  * Evaluates a nightly run (either GitHub Actions or local `JOBS_FILE` mode) and opens, comments on,
- * or reports recovery on the `nightly` issue, syncing newly opened or open issues onto Project #3.
+ * or reports recovery on the `nightly` issue.
  * @param {{
  *   env?: Record<string, string | undefined>,
- *   runGh?: (args: string[], token?: string) => string,
- *   ensureBoard?: typeof ensureIssueOnBoard,
+ *   runGh?: (args: string[]) => string,
  *   now?: () => Date,
  *   log?: (line: string) => void,
- *   warn?: (line: string) => void,
  * }} [options]
  * @returns {{ outcome: 'passed' | 'failed', issueNumber: number | null, action: 'none' | 'commented_pass' | 'commented_failure' | 'opened' }}
  */
 export function runNightlyReport(options = {}) {
   const env = options.env ?? process.env;
   const runGh = options.runGh ?? gh;
-  const ensureBoard = options.ensureBoard ?? ensureIssueOnBoard;
   const now = options.now ?? (() => new Date());
   const log = options.log ?? ((line) => console.log(line));
-  const warn = options.warn ?? ((line) => console.error(line));
 
   const repo = requireEnv('GITHUB_REPOSITORY', env);
   const refName = requireEnv('REF_NAME', env);
   const sha = requireEnv('SHA', env);
   const mode = env.JOBS_FILE ? 'local' : 'actions';
-  const allowDefaultAuth = mode === 'local';
 
   const jobs = mode === 'local'
     ? failedJobsFromFile(requireEnv('JOBS_FILE', env))
@@ -229,15 +210,6 @@ export function runNightlyReport(options = {}) {
   if (open) {
     runGh(['issue', 'comment', String(open.number), '--repo', repo, '--body', body]);
     log(`Failed; commented on #${open.number} (${open.url}).`);
-    if (env.PROJECT_TOKEN || allowDefaultAuth) {
-      try {
-        const board = ensureBoard(open.number, { env, allowDefaultAuth });
-        log(`Board status of #${open.number}: ${board.projectTitle} / ${board.status} (${board.action}).`);
-      } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error);
-        warn(`::warning::Open nightly issue #${open.number} board check failed: ${reason}`);
-      }
-    }
     return { outcome: 'failed', issueNumber: open.number, action: 'commented_failure' };
   }
 
@@ -245,15 +217,6 @@ export function runNightlyReport(options = {}) {
   const url = runGh(['issue', 'create', '--repo', repo, '--title', `Nightly 失敗：${now().toISOString().slice(0, 10)}`, '--label', LABEL, '--body', body]).trim();
   const number = Number(url.split('/').pop());
   log(`Failed; opened ${url}.`);
-  try {
-    if (!allowDefaultAuth && !env.PROJECT_TOKEN) throw new Error('the NIGHTLY_PROJECT_TOKEN secret is not set');
-    const board = ensureBoard(number, { env, allowDefaultAuth });
-    log(`Board status of #${number}: ${board.projectTitle} / ${board.status} (${board.action}).`);
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    runGh(['issue', 'comment', String(number), '--repo', repo, '--body', `issue 已建立，看板設定尚未完成：${reason}`]);
-    warn(`::warning::Issue opened, board not set: ${reason}`);
-  }
   return { outcome: 'failed', issueNumber: number, action: 'opened' };
 }
 

@@ -20,32 +20,28 @@ description: 對 XR Collector 執行定期全倉唯讀程式碼結構巡檢。�
 
 ### 1. 鎖定起迄基準與範圍
 
-1. **同步 `origin/main`、固定終點 SHA 並驗證歷史歸屬**：
+1. **同步 `origin/main` 與 tags、固定終點 SHA 並驗證歷史歸屬**：
    ```sh
-   git fetch origin main
+   git fetch origin main --tags
    END_SHA=$(git rev-parse HEAD)
    git status --short -uall
    git merge-base --is-ancestor "$END_SHA" origin/main
    ```
    若 `"$END_SHA"` 不在 `origin/main` 歷史上，停止掃描並請使用者切換至 `origin/main` 的 commit，避免白掃。工作樹須無未提交修改（`git status --short -uall` 為空）才可推進基準；若存在未提交修改，於報告中明確記錄（並另列 `src/` 是否有追蹤差異或未追蹤檔）且停止於報告階段。
-2. **讀取上次授權基準、驗證前進方向與閱讀前次決議**：
+2. **讀取上次巡檢基準、驗證前進方向與閱讀前次決議**：
    ```sh
    BASELINE_JSON=$(node scripts/ci/code-audit-reminder.mjs --print-baseline)
    printf '%s\n' "$BASELINE_JSON"
    BASELINE_SHA=$(printf '%s' "$BASELINE_JSON" | node -e "const d = JSON.parse(require('node:fs').readFileSync(0,'utf8')); console.log(d.baseline?.commit ?? '');")
    BASELINE_DATE=$(printf '%s' "$BASELINE_JSON" | node -e "const d = JSON.parse(require('node:fs').readFileSync(0,'utf8')); console.log(d.baseline?.date ?? '');")
    ```
-   腳本以分頁 GraphQL 查詢已關閉的 `code-audit` issues（單票留言超過 50 則時自動往前翻頁），**只從 `authorAssociation` 為 `OWNER`、`MEMBER` 或 `COLLABORATOR` 且於關票前（`createdAt <= closedAt`）送出的留言**解析獨立成行、非程式碼區塊的單行標記（不從 issue body 解析，亦不採信非上述身分或關票後的留言）：
-   ```html
-   <!-- code-audit-baseline: commit=<40碼SHA> date=<YYYY-MM-DD> -->
-   ```
-   來源優先順序為：已關閉授權 `code-audit` issue（`source: "issue"`）→ 成對環境變數 `INITIAL_AUDIT_COMMIT` 與 `INITIAL_AUDIT_DATE`（`source: "env"`）→ `.github/workflows/code-audit-reminder.yml` 中的初始設定（`source: "workflow"`）。記錄輸出中的 `source` 欄位，確認 `BASELINE_SHA` 為 40 碼小寫十六進位且 `BASELINE_DATE` 為合法曆法日期，並驗證前進方向（允許起迄相同，禁止終點倒退到基準之前、缺少物件或分叉）：
+   腳本從本機 git 查詢 `audit/code/<YYYY-MM-DD>` 輕量 tag（依曆法日期取最新合法的一筆），來源優先順序為：git tag（`source: "tag"`）→ 成對環境變數 `INITIAL_AUDIT_COMMIT` 與 `INITIAL_AUDIT_DATE`（`source: "env"`）→ `.github/workflows/code-audit-reminder.yml` 中的初始設定（`source: "workflow"`）。記錄輸出中的 `source` 與 `tag` 欄位，確認 `BASELINE_SHA` 為 40 碼小寫十六進位且 `BASELINE_DATE` 為合法曆法日期，並驗證前進方向（允許起迄相同，禁止終點倒退到基準之前、缺少物件或分叉）：
    ```sh
    git merge-base --is-ancestor "$BASELINE_SHA" "$END_SHA"
    ```
    驗證失敗時停止並回報原因，不得推進基準。每次開啟新 shell 執行後續步驟時，皆須重新填入本輪實際固定的 `BASELINE_SHA` 與 `END_SHA`。
 
-   同時檢視最近已關閉 `code-audit` issue 中 `OWNER`、`MEMBER` 或 `COLLABORATOR` 的結案決議；前次拍板維持現狀的項目依 `docs/code-audit-checklist.md` 的「不要報什麼」原則處理（未出現新的結構退化時不重複翻出）。
+   同時檢視最近已關閉 `code-audit` issue 的結案決議；前次拍板維持現狀的項目依 `docs/code-audit-checklist.md` 的「不要報什麼」原則處理（未出現新的結構退化時不重複翻出）。
 3. **核對產品範圍**：
    以 `tooling/source-structure.ts` 的 `LAYERS` 為產品原始碼範圍，並檢查 repo 頂層與 `src/` 第一層是否出現尚未納入 `LAYERS` 的產品目錄。
 
@@ -151,13 +147,14 @@ fi
    ```sh
    gh issue list --label code-audit --state open --json number,url
    ```
-   若已有開著的 `code-audit` issue，直接使用該票；若尚無開著的巡檢票，以 `gh workflow run code-audit-reminder.yml -f force=true` 建立，並等待該次 workflow 執行完成後再重新查詢 open `code-audit` issue 與看板狀態。若該 workflow 尚未進入 `main`，經使用者同意後手動建立帶 `code-audit` label 的巡檢 issue 並依 `AGENTS.md` 加入看板。
-3. **於關閉前留下授權結案留言與獨立成行的單行基準標記**：
-   由具 `OWNER`、`MEMBER` 或 `COLLABORATOR` 身分的帳號留言，摘要開出的後續重構票號、維持現狀決議與理由，並附上**獨立成行、非程式碼區塊**的單行 HTML 註解標記：
-   ```html
-   <!-- code-audit-baseline: commit=<實際完整掃描的40碼SHA> date=<YYYY-MM-DD> -->
+   若已有開著的 `code-audit` issue，直接使用該票；若尚無開著的巡檢票，以 `gh workflow run code-audit-reminder.yml -f force=true` 建立（或在取得使用者同意後建立帶 `code-audit` label 的巡檢 issue）。
+3. **建立並推送輕量基準 tag**：
+   建立指向本輪實際完整掃描終點 commit 的輕量 tag 並推送至 `origin`：
+   ```sh
+   AUDIT_TAG="audit/code/$(date +%Y-%m-%d)"
+   git tag "$AUDIT_TAG" "$END_SHA"
+   git push origin "$AUDIT_TAG"
    ```
-   必須先送出結案標記留言再關閉該 issue（自動化只採信 `createdAt <= closedAt` 的授權留言；若日後需人工更正基準，先重開該票補留言後再關閉）。
-4. **關閉巡檢 issue**：確認留言已成功寫入且標記格式正確後，再關閉該 `code-audit` issue。
+4. **留言摘要並關閉巡檢 issue**：在 `code-audit` issue 留言摘要開出的後續重構票號、維持現狀決議與基準 tag，確認 tag 已推送後再關閉該 issue。
 
 若本輪巡檢沒有需要修改清單或新增規則，整個巡檢結案不需要任何 commit 或 PR。

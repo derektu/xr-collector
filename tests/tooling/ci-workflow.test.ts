@@ -5,6 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
+import { DEFAULT_WEB_FLOW_JOBS, NIGHTLY_VERIFY_ENV } from '../../scripts/ci/nightly-stages.mjs';
 
 type Step = { name?: string; run?: string; uses?: string; with?: Record<string, unknown>; env?: Record<string, string> };
 type Job = { name?: string; 'runs-on'?: string; needs?: string | string[]; if?: string; outputs?: Record<string, string>; env?: Record<string, string>; steps?: Step[]; strategy?: { matrix?: { include?: Array<{ target?: string }> } } };
@@ -50,7 +51,6 @@ describe('CI workflows', () => {
     expect(required?.if).toBeUndefined();
     expect(required?.needs).toBeUndefined();
     expect(required?.outputs?.code).toBe('${{ steps.classify.outputs.code }}');
-    expect(required?.outputs?.cross_platform).toBe('${{ steps.classify.outputs.cross_platform }}');
   });
 
   it('runs Verify (Linux) on ubuntu-latest unless the classification job reports Markdown only, also when that job fails, and always on dispatch', () => {
@@ -72,8 +72,10 @@ describe('CI workflows', () => {
 
   it('runs nightly verify with random property-test exploration and an increased run count, while PR CI keeps the fixed seed', () => {
     const nightlyVerify = nightly.jobs.verify?.steps?.find((step) => step.run === 'npm run verify');
-    expect(nightlyVerify?.env?.PBT_RANDOM).toBe('1');
-    expect(nightlyVerify?.env?.PBT_RUNS).toBe('500');
+    expect(nightlyVerify?.env?.PBT_RANDOM).toBe(NIGHTLY_VERIFY_ENV.PBT_RANDOM);
+    expect(nightlyVerify?.env?.PBT_RUNS).toBe(NIGHTLY_VERIFY_ENV.PBT_RUNS);
+    const nightlyWeb = nightly.jobs.web?.steps?.find((step) => step.run?.includes('--web'));
+    expect(nightlyWeb?.run).toContain(`--jobs ${DEFAULT_WEB_FLOW_JOBS}`);
 
     const prVerify = ci.jobs.verify?.steps?.find((step) => step.run === 'npm run verify');
     expect(prVerify).toBeDefined();
