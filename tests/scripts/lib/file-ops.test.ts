@@ -1,13 +1,15 @@
 // Guards the developer, not the user.
-// Broken on Windows, packaging, runtime installation, dev records, verify flows, and owned directory
-// locks fail on transient EPERM/EBUSY errors, leave targets missing after a failed placement, waste
-// the retry window on directory targets, or move lock owner files aside during concurrent reads.
+// Broken on Windows, packaging, runtime installation, dev records, and verify flows fail on
+// transient EPERM/EBUSY errors, leave targets missing after a failed placement, or waste the retry
+// window on directory targets.
+import { createHash } from 'node:crypto';
 import { linkSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { renameRetry, writeJsonAtomic } from '../../../scripts/lib/file-ops.mjs';
+import { fileSha256, renameRetry, writeJsonAtomic } from '../../../scripts/lib/file-ops.mjs';
+import { itOnPosix } from '../../support/platform.js';
 
 type RenameOverride = (
   oldPath: string,
@@ -211,5 +213,24 @@ describe('writeJsonAtomic', () => {
 
     await expect(writeJsonAtomic(targetDir, { ok: false })).rejects.toThrow();
     expect(await readdir(dir)).toEqual(['record.json']);
+  });
+
+  itOnPosix('applies the requested file mode when writing private JSON atomically', async () => {
+    const dir = await makeTemp('xr-file-ops-mode-');
+    const target = path.join(dir, 'receipt.json');
+
+    await writeJsonAtomic(target, { secret: true }, { mode: 0o600 });
+
+    expect((await stat(target)).mode & 0o777).toBe(0o600);
+  });
+});
+
+describe('fileSha256', () => {
+  it('computes the hex SHA-256 digest of a file', async () => {
+    const dir = await makeTemp('xr-file-ops-hash-');
+    const target = path.join(dir, 'payload.txt');
+    await writeFile(target, 'xr-collector');
+
+    expect(await fileSha256(target)).toBe(createHash('sha256').update('xr-collector').digest('hex'));
   });
 });

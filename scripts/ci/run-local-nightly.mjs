@@ -7,11 +7,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { checkNodeMajorVersion, resolveNpmCommand } from '../lib/node-runtime.mjs';
+import { withPidLock } from '../lib/pid-lock.mjs';
 import { windowsPowerShellEnvironment } from '../lib/windows-powershell.mjs';
 import { DEFAULT_WEB_FLOW_JOBS, LOCAL_PREP_STAGE_NAMES, createLocalNightlyStages } from './nightly-stages.mjs';
 
 const RM_RETRY = { recursive: true, force: true, maxRetries: 20, retryDelay: 100 };
-const RM_FILE_RETRY = { force: true, maxRetries: 20, retryDelay: 100 };
 
 /** Derives the repository root from this script's own path. */
 export function defaultWorkDir(scriptUrl = import.meta.url) {
@@ -88,59 +88,6 @@ export function formatRunStamp(date = new Date()) {
 function formatLogClock(date = new Date()) {
   const pad = (value) => String(value).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
-}
-
-function isPidAliveDefault(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error?.code === 'EPERM';
-  }
-}
-
-/**
- * Acquires an exclusive per-checkout lock file, recovering stale locks whose PID has exited.
- * @param {string} lockFile
- * @param {{ pid?: number, isPidAlive?: (pid: number) => boolean, log?: (message: string) => void }} [options]
- * @returns {boolean}
- */
-export function acquireNightlyLock(lockFile, { pid = process.pid, isPidAlive = isPidAliveDefault, log = () => undefined } = {}) {
-  mkdirSync(path.dirname(lockFile), { recursive: true });
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      writeFileSync(lockFile, `${pid}\n`, { encoding: 'utf8', flag: 'wx' });
-      return true;
-    } catch (error) {
-      if (error?.code !== 'EEXIST') throw error;
-      let existingText = '';
-      try {
-        existingText = readFileSync(lockFile, 'utf8').trim();
-      } catch {
-        existingText = '';
-      }
-      const existingPid = Number(existingText);
-      if (Number.isInteger(existingPid) && existingPid > 0 && isPidAlive(existingPid)) {
-        log(`ERROR: another nightly run (PID ${existingPid}) already holds ${lockFile}; exiting.`);
-        return false;
-      }
-      rmSync(lockFile, RM_FILE_RETRY);
-    }
-  }
-  log(`ERROR: unable to acquire lock ${lockFile}.`);
-  return false;
-}
-
-/** Releases the lock file only when it still names `pid`. */
-export function releaseNightlyLock(lockFile, pid = process.pid) {
-  if (!existsSync(lockFile)) return;
-  try {
-    const holder = readFileSync(lockFile, 'utf8').trim();
-    if (holder === String(pid)) rmSync(lockFile, RM_FILE_RETRY);
-  } catch {
-    return;
-  }
 }
 
 function escapeRegExp(value) {
@@ -327,7 +274,7 @@ export async function runLocalNightly(options, deps = {}) {
   const platform = deps.platform ?? process.platform;
   const execPath = deps.execPath ?? process.execPath;
   const baseEnv = { ...(deps.env ?? process.env) };
-  const isPidAlive = deps.isPidAlive ?? isPidAliveDefault;
+  const isPidAlive = deps.isPidAlive;
   const runLogged = deps.runLogged ?? defaultRunLogged;
   const runCapture = deps.runCapture ?? defaultRunCapture;
   const stopWorkspaceProcesses = deps.stopWorkspaceProcesses ?? stopWorkspaceProcessesDefault;
@@ -355,11 +302,8 @@ export async function runLocalNightly(options, deps = {}) {
   };
   const log = (message) => writeRawLine(`[${formatLogClock(now())}] ${message}`);
 
-  if (!acquireNightlyLock(lockFile, { pid, isPidAlive, log })) {
-    return { exitCode: 1, skipped: false, stages: [] };
-  }
-
   try {
+    return await withPidLock(lockFile, async () => {
     log(`Starting local Windows nightly in ${workDir} (repo=${options.repo}, branch=${options.branch}, host=${options.hostLabel})`);
 
     const status = runCapture('git', ['status', '--porcelain'], { cwd: workDir, env: baseEnv });
@@ -580,8 +524,13 @@ export async function runLocalNightly(options, deps = {}) {
     }
     log(`Local Windows nightly FAILED for ${sha}.`);
     return { exitCode: 1, skipped: false, sha, stages, jobsFile };
-  } finally {
-    releaseNightlyLock(lockFile, pid);
+    }, { label: 'nightly run', pid, ...(isPidAlive ? { isPidAlive } : {}) });
+  } catch (error) {
+    if (error?.code === 'PID_LOCK_BUSY') {
+      log(`ERROR: ${error.message} Exiting.`);
+      return { exitCode: 1, skipped: false, stages: [] };
+    }
+    throw error;
   }
 }
 

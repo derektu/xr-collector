@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
-import { createHash, randomBytes } from 'node:crypto';
-import { createReadStream, createWriteStream } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { createWriteStream } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
-import { renameRetry } from '../lib/file-ops.mjs';
+import { fileSha256, renameRetry } from '../lib/file-ops.mjs';
+import { withPidLock } from '../lib/pid-lock.mjs';
 import { runtimeCacheMiss, runtimeCacheRoot } from './runtime-cache.mjs';
 import { windowsPowerShellEnvironment } from '../lib/windows-powershell.mjs';
 
@@ -49,7 +50,7 @@ export async function prepareRuntimeDependencies(options, dependencies = {}) {
     ? () => { throw runtimeCacheMiss(`Pinned ${name} ${pin.version} archive for ${options.target}`, path.join(cacheRoot, archiveName(name, pin)), options.target); }
     : (dependencies.fetch ?? fetch));
 
-  return withLock(path.join(outputDir, '.runtime-dependencies.lock'), async () => {
+  return withPidLock(path.join(outputDir, '.runtime-dependencies.lock'), async () => {
     // Packaging requires the cached archives even when the installed copy is current, because the
     // signed afterPack check rebuilds the runtime from them.
     const cachedArchives = options.cacheOnly ? [await archive('yt-dlp', target.ytDlp), await archive('deno', target.deno)] : null;
@@ -102,7 +103,7 @@ export async function prepareRuntimeDependencies(options, dependencies = {}) {
     } finally {
       await rm(stage, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
-  });
+  }, { label: 'runtime dependency installation' });
 }
 
 export async function verifyRuntimeDependencyInstallation(outputDir, manifest, targetId = manifest?.target, pinsOverride) {
@@ -244,17 +245,6 @@ async function replaceOutputs(outputDir, replacements) {
   await Promise.allSettled(backups.map(({ backup }) => rm(backup, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })));
 }
 
-async function withLock(lockPath, work) {
-  try {
-    await writeFile(lockPath, `${JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() })}\n`, { flag: 'wx' });
-  } catch (error) {
-    if (error.code === 'EEXIST') throw new Error(`Another runtime dependency installation owns ${lockPath}.`);
-    throw error;
-  }
-  try { return await work(); }
-  finally { await rm(lockPath, { force: true, maxRetries: 5, retryDelay: 50 }); }
-}
-
 async function readJson(target) {
   try { return JSON.parse(await readFile(target, 'utf8')); }
   catch (error) { if (error.code === 'ENOENT' || error instanceof SyntaxError) return null; throw error; }
@@ -267,12 +257,6 @@ async function exists(target) {
 
 function safeRelativePath(value) {
   return typeof value === 'string' && value.length > 0 && !path.isAbsolute(value) && !value.split('/').includes('..') && !value.includes('\\');
-}
-
-async function fileSha256(filePath) {
-  const hash = createHash('sha256');
-  for await (const chunk of createReadStream(filePath)) hash.update(chunk);
-  return hash.digest('hex');
 }
 
 function exactJson(actual, expected) { return JSON.stringify(actual) === JSON.stringify(expected); }

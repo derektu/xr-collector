@@ -1,21 +1,17 @@
 #!/usr/bin/env node
 import { extractFile } from '@electron/asar';
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
 import { assertBuildEnvironment } from './build-doctor.mjs';
+import { fileSha256 } from '../lib/file-ops.mjs';
 import { npmExecPath } from '../lib/node-runtime.mjs';
 import { probePhysicalHost } from '../lib/physical-host.mjs';
+import { withPidLock } from '../lib/pid-lock.mjs';
 import { verifyRuntimeDependencyInstallation } from '../runtime/runtime-dependencies.mjs';
-import { withOwnedDirectoryLock } from '../lib/owned-directory-lock.mjs';
-import { windowsPowerShellEnvironment } from '../lib/windows-powershell.mjs';
-import { inspectOwnedProcessTree, runOwnedProcess } from '../lib/owned-process.mjs';
-import { BUILDER_TIMINGS_ENV, createStageTimer, noStageTimer, recordBuilderTimings, runWithTimingReport } from '../lib/stage-timings.mjs';
 import {
   DEVELOPER_ID_POLICY, describeArtifact, loadMacSigningConfiguration, notarizeAndStaple,
   runCaptured, signedBuilderEnvironment, validateNotarizedApplication, verifyDeveloperIdApplication, verifyDeveloperIdDiskImage,
@@ -59,185 +55,123 @@ export function parsePackageArguments(argv) {
   return result;
 }
 
-/**
- * Builds, signs, verifies and hands off one target's package. Each stage's wall time is
- * recorded; once the checkout lock is held, the run prints a timing table and writes
- * `XR-Collector-<version>-<target>-timings.json` to the output directory, whether the
- * run succeeds or fails.
- */
+async function runStep(label, work, log) {
+  const startedAt = Date.now();
+  log(`[package] ${label}...`);
+  const result = await work();
+  log(`[package] ${label} (${((Date.now() - startedAt) / 1000).toFixed(1)}s)`);
+  return result;
+}
+
+/** Builds, signs, verifies and writes the artifact manifest for one target's package. */
 export async function packageApplication(options, dependencies = {}) {
   const run = dependencies.run ?? runCommand;
+  const log = dependencies.log ?? console.log;
   const probeHost = dependencies.probePhysicalHost ?? (() => probePhysicalHost({ run: runForOutput }));
   const ownCheckout = dependencies.withPackageCheckoutLock ?? withPackageCheckoutLock;
   const outputDir = dependencies.outputDir ?? path.join(projectRoot, 'release');
-  return ownCheckout(path.join(projectRoot, '.local/package-app.lock'), async ({ signal, processTracker }) => {
-    const timer = dependencies.timer ?? createStageTimer();
-    const report = { command: 'package', target: options.target,
-      signingPolicy: options.macSigningMode ?? (options.target === 'darwin-arm64' ? 'ad-hoc' : 'unsigned') };
-    const describeRun = () => ({
-      file: path.join(dependencies.timingReportDirectory ?? outputDir, `XR-Collector-${report.version ?? 'unknown'}-${options.target}-timings.json`),
-      ...report,
-    });
-    return runWithTimingReport(timer, describeRun, async () => {
-    const lifecycleRun = (command, args, runOptions = {}) => run(command, args, {
-      ...runOptions, signal, processTracker, processTrackers: runOptions.processTrackers ?? [processTracker],
-    });
-    const { commit } = await timer.time('read commit and require a clean checkout', () => (dependencies.readPackagingGitIdentity ?? readPackagingGitIdentity)(projectRoot));
-    report.commit = commit;
+  return ownCheckout(path.join(projectRoot, '.local/package-app.lock'), async ({ signal }) => {
+    const lifecycleRun = (command, args, runOptions = {}) => run(command, args, { ...runOptions, signal });
+    const verifyRun = (command, args) => (dependencies.runCaptured ?? runCaptured)(command, args, { signal });
+    const { commit } = await (dependencies.readPackagingGitIdentity ?? readPackagingGitIdentity)(projectRoot);
     const signingConfiguration = options.macSigningMode
-      ? await timer.time('load signing configuration', () => (dependencies.loadMacSigningConfiguration ?? loadMacSigningConfiguration)({ environmentFile: options.macSigningEnv, pathRoot: options.macSigningRoot }))
+      ? await (dependencies.loadMacSigningConfiguration ?? loadMacSigningConfiguration)({ environmentFile: options.macSigningEnv, pathRoot: options.macSigningRoot })
       : null;
     const build = async (signingContext = null) => {
-    const buildProcessTrackers = signingContext?.processTrackers ?? [processTracker];
-    const buildLifecycleRun = (command, args, runOptions = {}) => lifecycleRun(command, args, {
-      ...runOptions, processTrackers: runOptions.processTrackers ?? buildProcessTrackers,
-    });
-    // Verifiers parse codesign, spctl and stapler output, so they get a runner that captures it.
-    const verifyRun = (command, args) => (dependencies.runCaptured ?? runCaptured)(command, args, {
-      signal, processTracker, processTrackers: buildProcessTrackers,
-    });
-    const packageJson = JSON.parse(await readFile(path.join(projectRoot, 'package.json'), 'utf8'));
-    const version = options.validationVersion ?? packageJson.version;
-    report.version = version;
-    const npmCli = npmCliPath();
-    const electronBuilderCli = path.join(projectRoot, 'node_modules/electron-builder/cli.js');
-    await stat(npmCli);
-    await stat(electronBuilderCli);
-    await timer.time('check build environment', () => (dependencies.assertBuildEnvironment ?? assertBuildEnvironment)({ target: options.target }));
-    const targetArg = options.target === 'darwin-arm64' ? 'mac' : 'win';
-    // Packaging installs runtimes only from the per-user cache; `npm run prepare:runtime` fills it.
-    await timer.time('runtime: install yt-dlp/Deno from cache', () => buildLifecycleRun(process.execPath, [
-      path.join(projectRoot, 'scripts/runtime/prepare-runtime.mjs'), targetArg, '--cache-only']));
-    await timer.time('build: npm run build', () => buildLifecycleRun(process.execPath, [npmCli, 'run', 'build'],
-      { environment: { ...packageChildEnvironment(), ...validationBuildEnvironment(options) } }));
-    await timer.time('build: write BuildInfo', () => buildLifecycleRun(process.execPath, [path.join(projectRoot, 'scripts/package/write-build-info.mjs'), '--kind', 'packaged', '--target', options.target,
-      ...(options.validationVersion ? ['--version-override', options.validationVersion] : [])]));
-    await timer.time('build: stage BuildInfo sidecar', () => (dependencies.stageBuildInfoSidecar ?? stageBuildInfoSidecar)(projectRoot));
-    await timer.time('clear previous artifacts', () => (dependencies.clearPreviousArtifactSet ?? clearPreviousArtifactSet)(outputDir, [
-      expectedArtifactPrefix(version, options.target),
-      `XR-Collector-${version}-${options.target}`,
-      updateFeedName(options.target),
-    ]));
-    const signed = signingConfiguration !== null;
-    const commonBuilderArgs = [...(signed ? ['--config', 'electron-builder.signed.yml'] : []),
-      ...validationBuilderArguments(options), '--publish', 'never'];
-    const builderEnvironment = signedBuilderEnvironmentForPackage(signingConfiguration, signingContext);
-    let signingReceipt = null;
-    let verifiedAppIdentity = null;
-    if (signed) {
-      const identityOverride = signedBuilderIdentityOverride(signingContext.identity);
-      const firstArgs = [...commonBuilderArgs, '--mac', '--dir', identityOverride];
-      await timeElectronBuilder(timer, 'electron-builder --dir (pack, afterPack runtime signing, App codesign)', { signedAfterPack: true },
-        (hookArgs, hookEnvironment) => buildLifecycleRun(process.execPath, [electronBuilderCli, ...firstArgs, ...hookArgs], { environment: { ...builderEnvironment, ...hookEnvironment } }));
-      const productName = options.validationProductName ?? 'XR Collector';
-      const appPath = path.join(outputDir, 'mac-arm64', `${productName}.app`);
-      const verifyApp = dependencies.verifyDeveloperIdApplication ?? verifyDeveloperIdApplication;
-      const validateNotarized = dependencies.validateNotarizedApplication ?? validateNotarizedApplication;
-      // The App is notarized once and stapled; the DMG and ZIP are both built from that stapled App,
-      // and the DMG is then notarized and stapled itself. The full Developer ID gate runs on the App
-      // before notarization and on the stapled App; the App inside the DMG and the ZIP, and the
-      // packaged App, are then byte-compared with the stapled App instead of re-running that gate.
-      const notarize = dependencies.notarizeAndStaple ?? notarizeAndStaple;
-      await timer.group('verify: App Developer ID before notarization', (child) => verifyApp(appPath, signingConfiguration.teamId, { run: verifyRun, timer: child }));
-      const evidenceDirectory = path.join(projectRoot, '.local/ticket-artifacts/35/notary', version);
-      const app = await timer.group('notarize: App', (child) => notarize({
-        kind: 'app', artifactPath: appPath, credentials: signingConfiguration.notary, evidenceDirectory,
-      }, { signal, processTrackers: signingContext.processTrackers, timer: child }));
-      signal.throwIfAborted();
-      await timer.group('verify: stapled App Developer ID', (child) => verifyApp(appPath, signingConfiguration.teamId, { run: verifyRun, timer: child }));
-      await timer.group('verify: stapled App Gatekeeper', (child) => validateNotarized(appPath, { run: verifyRun, timer: child, stapleValidated: app.stapleValidated }));
-      const installerArgs = [...commonBuilderArgs, '--mac', 'dmg', 'zip', '--prepackaged', appPath, identityOverride];
-      await timeElectronBuilder(timer, 'electron-builder --prepackaged (signed DMG, ZIP)', { signedAfterPack: true },
-        (hookArgs, hookEnvironment) => buildLifecycleRun(process.execPath, [electronBuilderCli, ...installerArgs, ...hookArgs], { environment: { ...builderEnvironment, ...hookEnvironment } }));
-      const dmgPath = await findUniqueArtifact(outputDir, expectedArtifactPrefix(version, options.target), '.dmg');
-      const zipPath = await findUniqueArtifact(outputDir, expectedArtifactPrefix(version, options.target), '.zip');
-      const dmg = await timer.group('notarize: DMG', (child) => notarize({
-        kind: 'dmg', artifactPath: dmgPath, credentials: signingConfiguration.notary, evidenceDirectory,
-      }, { signal, processTrackers: signingContext.processTrackers, timer: child }));
-      signal.throwIfAborted();
-      const dmgCheck = await timer.group('verify: DMG Developer ID and Gatekeeper', (child) => (dependencies.verifyDeveloperIdDiskImage ?? verifyDeveloperIdDiskImage)(dmgPath, signingConfiguration.teamId, { run: verifyRun, timer: child, stapleValidated: dmg.stapleValidated }));
-      (dependencies.log ?? console.log)(`DMG Gatekeeper assessment (spctl --type open): source=${dmgCheck.gatekeeper.source}`);
-      const appGate = { run: verifyRun, expectedAppIdentity: app.stapled, verifyDeveloperId: false };
-      await timer.group('verify: DMG contents', (child) => (dependencies.verifySignedMacDmgContents ?? verifySignedMacDmgContents)(dmgPath, productName, signingConfiguration.teamId, { ...appGate, timer: child }));
-      await timer.group('verify: ZIP contents', (child) => (dependencies.verifySignedMacZip ?? verifySignedMacZip)(zipPath, productName, signingConfiguration.teamId, { ...appGate, timer: child }));
-      verifiedAppIdentity = app.stapled;
-      signingReceipt = {
-        policy: DEVELOPER_ID_POLICY,
-        credentialDiscovery: false,
-        teamId: signingConfiguration.teamId,
-        identity: { sha1: signingContext.identity.sha1, name: signingContext.identity.name },
-        actualVerification: { kind: 'developer-id-notarized', app, dmg, gatekeeperDownload: 'pending-clean-browser-acceptance' },
-      };
-    } else {
-      const builderArgs = [...commonBuilderArgs, options.target === 'darwin-arm64' ? '--mac' : '--win'];
-      if (options.target === 'win32-x64') builderArgs.push('--x64');
-      await timeElectronBuilder(timer, `electron-builder ${options.target === 'darwin-arm64' ? '--mac (pack, ad-hoc codesign, ZIP, DMG)' : '--win (pack, NSIS)'}`, { signedAfterPack: false },
-        (hookArgs, hookEnvironment) => buildLifecycleRun(process.execPath, [electronBuilderCli, ...builderArgs, ...hookArgs], { environment: { ...packageChildEnvironment(), ...hookEnvironment } }));
-    }
-    const expected = { commit, version, target: options.target,
-      ...(options.validationProductName ? { productName: options.validationProductName, appId: options.validationAppId } : {}),
-      updateRepository: options.validationUpdateRepository ?? productionUpdateRepository };
-    const verified = await timer.group('verify: packaged App (BuildInfo, runtime, resources)', (child) => verifyPackagedApplication({ outputDir, ...expected,
-      signingPolicy: signingReceipt?.policy, verifiedAppIdentity }, { run: verifyRun, timer: child }));
-    const artifacts = await findReleaseArtifacts(outputDir, expected, signingReceipt?.policy);
-    const { host, toolVersions } = await timer.time('read host and tool versions', async () => ({
-      host: await probeHost(),
-      toolVersions: {
+      const packageJson = JSON.parse(await readFile(path.join(projectRoot, 'package.json'), 'utf8'));
+      const version = options.validationVersion ?? packageJson.version;
+      const npmCli = npmCliPath();
+      const electronBuilderCli = path.join(projectRoot, 'node_modules/electron-builder/cli.js');
+      await stat(npmCli);
+      await stat(electronBuilderCli);
+      await (dependencies.assertBuildEnvironment ?? assertBuildEnvironment)({ target: options.target });
+      const targetArg = options.target === 'darwin-arm64' ? 'mac' : 'win';
+      await runStep('install runtimes from cache', () => lifecycleRun(process.execPath, [
+        path.join(projectRoot, 'scripts/runtime/prepare-runtime.mjs'), targetArg, '--cache-only']), log);
+      await runStep('build application', () => lifecycleRun(process.execPath, [npmCli, 'run', 'build'],
+        { environment: { ...packageChildEnvironment(), ...validationBuildEnvironment(options) } }), log);
+      await lifecycleRun(process.execPath, [path.join(projectRoot, 'scripts/package/write-build-info.mjs'), '--kind', 'packaged', '--target', options.target,
+        ...(options.validationVersion ? ['--version-override', options.validationVersion] : [])]);
+      await (dependencies.stageBuildInfoSidecar ?? stageBuildInfoSidecar)(projectRoot);
+      await (dependencies.clearPreviousArtifactSet ?? clearPreviousArtifactSet)(outputDir, [
+        expectedArtifactPrefix(version, options.target),
+        `XR-Collector-${version}-${options.target}`,
+        updateFeedName(options.target),
+      ]);
+      const signed = signingConfiguration !== null;
+      const commonBuilderArgs = [...(signed ? ['--config', 'electron-builder.signed.yml'] : []),
+        ...validationBuilderArguments(options), '--publish', 'never'];
+      const builderEnvironment = signedBuilderEnvironmentForPackage(signingConfiguration, signingContext);
+      let signingReceipt = null;
+      let verifiedAppIdentity = null;
+      if (signed) {
+        const identityOverride = signedBuilderIdentityOverride(signingContext.identity);
+        const firstArgs = [...commonBuilderArgs, '--mac', '--dir', identityOverride];
+        await runStep('pack and sign App', () => lifecycleRun(process.execPath, [electronBuilderCli, ...firstArgs], { environment: builderEnvironment }), log);
+        const productName = options.validationProductName ?? 'XR Collector';
+        const appPath = path.join(outputDir, 'mac-arm64', `${productName}.app`);
+        const verifyApp = dependencies.verifyDeveloperIdApplication ?? verifyDeveloperIdApplication;
+        const validateNotarized = dependencies.validateNotarizedApplication ?? validateNotarizedApplication;
+        const notarize = dependencies.notarizeAndStaple ?? notarizeAndStaple;
+        await verifyApp(appPath, signingConfiguration.teamId, { run: verifyRun });
+        const evidenceDirectory = path.join(projectRoot, '.local/notary', version);
+        const app = await runStep('notarize App', () => notarize({
+          kind: 'app', artifactPath: appPath, credentials: signingConfiguration.notary, evidenceDirectory,
+        }, { signal }), log);
+        signal.throwIfAborted();
+        await verifyApp(appPath, signingConfiguration.teamId, { run: verifyRun });
+        await validateNotarized(appPath, { run: verifyRun, stapleValidated: app.stapleValidated });
+        const installerArgs = [...commonBuilderArgs, '--mac', 'dmg', 'zip', '--prepackaged', appPath, identityOverride];
+        await runStep('package DMG and ZIP', () => lifecycleRun(process.execPath, [electronBuilderCli, ...installerArgs], { environment: builderEnvironment }), log);
+        const dmgPath = await findUniqueArtifact(outputDir, expectedArtifactPrefix(version, options.target), '.dmg');
+        const zipPath = await findUniqueArtifact(outputDir, expectedArtifactPrefix(version, options.target), '.zip');
+        const dmg = await runStep('notarize DMG', () => notarize({
+          kind: 'dmg', artifactPath: dmgPath, credentials: signingConfiguration.notary, evidenceDirectory,
+        }, { signal }), log);
+        signal.throwIfAborted();
+        const dmgCheck = await (dependencies.verifyDeveloperIdDiskImage ?? verifyDeveloperIdDiskImage)(dmgPath, signingConfiguration.teamId, { run: verifyRun, stapleValidated: dmg.stapleValidated });
+        log(`DMG Gatekeeper assessment (spctl --type open): source=${dmgCheck.gatekeeper.source}`);
+        const appGate = { run: verifyRun, expectedAppIdentity: app.stapled, verifyDeveloperId: false };
+        await (dependencies.verifySignedMacDmgContents ?? verifySignedMacDmgContents)(dmgPath, productName, signingConfiguration.teamId, appGate);
+        await (dependencies.verifySignedMacZip ?? verifySignedMacZip)(zipPath, productName, signingConfiguration.teamId, appGate);
+        verifiedAppIdentity = app.stapled;
+        signingReceipt = {
+          policy: DEVELOPER_ID_POLICY,
+          credentialDiscovery: false,
+          teamId: signingConfiguration.teamId,
+          identity: { sha1: signingContext.identity.sha1, name: signingContext.identity.name },
+          actualVerification: { kind: 'developer-id-notarized', app, dmg, gatekeeperDownload: 'pending-clean-browser-acceptance' },
+        };
+      } else {
+        const builderArgs = [...commonBuilderArgs, options.target === 'darwin-arm64' ? '--mac' : '--win'];
+        if (options.target === 'win32-x64') builderArgs.push('--x64');
+        await runStep('electron-builder package', () => lifecycleRun(process.execPath, [electronBuilderCli, ...builderArgs], { environment: packageChildEnvironment() }), log);
+      }
+      const expected = { commit, version, target: options.target,
+        ...(options.validationProductName ? { productName: options.validationProductName, appId: options.validationAppId } : {}),
+        updateRepository: options.validationUpdateRepository ?? productionUpdateRepository };
+      const verified = await runStep('verify packaged App', () => verifyPackagedApplication({ outputDir, ...expected,
+        signingPolicy: signingReceipt?.policy, verifiedAppIdentity }, { run: verifyRun }), log);
+      const artifacts = await findReleaseArtifacts(outputDir, expected, signingReceipt?.policy);
+      const host = await probeHost();
+      const toolVersions = {
         node: process.version,
         npm: (await capture(process.execPath, [npmCli, '--version'])).trim(),
         electron: packageJson.devDependencies.electron,
         electronBuilder: (await capture(process.execPath, [electronBuilderCli, '--version'])).trim(),
-      },
-    }));
-    const handoff = await writeArtifactHandoff({ outputDir, ...expected, timer, buildInfo: verified.buildInfo, artifacts, host,
-      toolVersions, runtimeIdentity: {
-        dependencies: verified.dependencyManifest,
-        searchLexicon: verified.lexiconManifest,
-      },
-      signing: signingReceipt ?? (options.target === 'darwin-arm64'
-        ? { policy: 'ad-hoc', credentialDiscovery: false, actualVerification: { kind: 'codesign-deep-strict', notarization: 'not-requested', gatekeeperDownload: 'not-trusted' } }
-        : { policy: 'unsigned', credentialDiscovery: false, actualVerification: 'pending-native-package-check' }),
-    });
-    report.artifacts = handoff.manifest.artifacts;
-    return handoff;
+      };
+      return writeArtifactHandoff({ outputDir, ...expected, buildInfo: verified.buildInfo, artifacts, host,
+        toolVersions, runtimeIdentity: {
+          dependencies: verified.dependencyManifest,
+          searchLexicon: verified.lexiconManifest,
+        },
+        signing: signingReceipt ?? (options.target === 'darwin-arm64'
+          ? { policy: 'ad-hoc', credentialDiscovery: false, actualVerification: { kind: 'codesign-deep-strict', notarization: 'not-requested', gatekeeperDownload: 'not-trusted' } }
+          : { policy: 'unsigned', credentialDiscovery: false, actualVerification: 'pending-native-package-check' }),
+      });
     };
     if (!signingConfiguration) return build();
-    const sessionStartedAt = timer.now();
-    let buildStarted = false;
-    let buildEndedAt = null;
-    const timedBuild = async (signingContext) => {
-      buildStarted = true;
-      timer.record('signing keychain: create and import identity', { startedAt: sessionStartedAt, ms: timer.now() - sessionStartedAt });
-      try { return await build(signingContext); } finally { buildEndedAt = timer.now(); }
-    };
-    try {
-      return await (dependencies.withTemporarySigningKeychain ?? withTemporarySigningKeychain)(signingConfiguration, timedBuild, { signal, processTracker });
-    } finally {
-      if (!buildStarted) timer.record('signing keychain: create and import identity', { startedAt: sessionStartedAt, ms: timer.now() - sessionStartedAt, status: 'failed' });
-      else timer.record('signing keychain: remove', { startedAt: buildEndedAt, ms: timer.now() - buildEndedAt });
-    }
-    }, { log: dependencies.timingLog });
-  });
-}
-
-const timingHook = './scripts/package/package-timing-hook.mjs';
-
-/**
- * Runs one electron-builder invocation as a stage. The timing hooks append events to a private
- * file that is read back as child stages after the builder exits, also when it fails. A Developer
- * ID build keeps its signing afterPack hook, which records its own afterPack marks and stages.
- */
-async function timeElectronBuilder(timer, name, { signedAfterPack }, runBuilder) {
-  return timer.group(name, async (child) => {
-    const directory = await mkdtemp(path.join(tmpdir(), 'xr-builder-timings-'));
-    const eventsFile = path.join(directory, 'events.jsonl');
-    const hooks = ['beforePack', ...(signedAfterPack ? [] : ['afterPack']), 'afterSign', 'artifactBuildStarted', 'artifactBuildCompleted'];
-    try {
-      return await runBuilder(hooks.map((hook) => `--config.${hook}=${timingHook}`), { [BUILDER_TIMINGS_ENV]: eventsFile });
-    } finally {
-      try { await recordBuilderTimings(child, eventsFile); }
-      finally { await rm(directory, { recursive: true, force: true }); }
-    }
+    return (dependencies.withTemporarySigningKeychain ?? withTemporarySigningKeychain)(signingConfiguration, build, { signal });
   });
 }
 
@@ -314,12 +248,11 @@ export async function verifyPackagedApplication({ outputDir, commit, version, ta
   const resources = appPath
     ? path.join(appPath, 'Contents/Resources')
     : path.join(outputDir, 'win-unpacked/resources');
-  const timer = dependencies.timer ?? noStageTimer;
   if (appPath) {
     if (signingPolicy === DEVELOPER_ID_POLICY) {
-      const actual = await timer.time('hash App identity', () => (dependencies.describeArtifact ?? describeArtifact)(appPath));
+      const actual = await (dependencies.describeArtifact ?? describeArtifact)(appPath);
       if (!verifiedAppIdentity || JSON.stringify(actual) !== JSON.stringify(verifiedAppIdentity)) throw new Error('Packaged App differs from the verified stapled App.');
-    } else await timer.time('codesign --verify --deep --strict', () => (dependencies.verifyMacBundle ?? verifyMacBundleSignature)(appPath, dependencies.run));
+    } else await (dependencies.verifyMacBundle ?? verifyMacBundleSignature)(appPath, dependencies.run);
   }
   const asarPath = path.join(resources, 'app.asar');
   const packageMetadata = JSON.parse(extractFile(asarPath, 'package.json').toString('utf8'));
@@ -336,27 +269,27 @@ export async function verifyPackagedApplication({ outputDir, commit, version, ta
   if (signingPolicy === DEVELOPER_ID_POLICY) {
     const trustedDependencies = JSON.parse(await readFile(path.join(projectRoot, 'resources/bin/mac/runtime-dependencies.json'), 'utf8'));
     if (dependencyManifest.target !== target || JSON.stringify(dependencyManifest) !== JSON.stringify(trustedDependencies)) throw new Error('Signed package raw runtime producer identity is invalid.');
-  } else if (dependencyManifest.target !== target || !await timer.time('yt-dlp/Deno inventory', () => verifyRuntimeDependencyInstallation(bin, dependencyManifest))) throw new Error('Packaged yt-dlp/Deno inventory is invalid.');
+  } else if (dependencyManifest.target !== target || !await verifyRuntimeDependencyInstallation(bin, dependencyManifest)) throw new Error('Packaged yt-dlp/Deno inventory is invalid.');
   const lexiconDirectory = path.join(resources, 'search');
   const lexiconManifest = JSON.parse(await readFile(path.join(lexiconDirectory, 'coct-main.json'), 'utf8'));
   const trustedLexiconManifest = dependencies.trustedLexiconManifest
     ?? JSON.parse(await readFile(path.join(projectRoot, 'resources/search/coct-main.json'), 'utf8'));
   if (JSON.stringify(lexiconManifest) !== JSON.stringify(trustedLexiconManifest)) throw new Error('Packaged search lexicon manifest does not match the source resource identity.');
   const lexicon = path.join(lexiconDirectory, lexiconManifest.output?.file ?? '');
-  if ((await stat(lexicon)).size !== lexiconManifest.output?.bytes || await sha256(lexicon) !== lexiconManifest.output?.sha256) {
+  if ((await stat(lexicon)).size !== lexiconManifest.output?.bytes || await fileSha256(lexicon) !== lexiconManifest.output?.sha256) {
     throw new Error('Packaged search lexicon bytes do not match its manifest.');
   }
   const sourceSearchDirectory = dependencies.sourceSearchDirectory ?? path.join(projectRoot, 'resources/search');
   for (const name of ['char-variants.txt', 'aliases.txt', 'domain-terms.txt']) {
     const packagedFile = path.join(lexiconDirectory, name);
     const sourceFile = path.join(sourceSearchDirectory, name);
-    if ((await stat(packagedFile)).size !== (await stat(sourceFile)).size || await sha256(packagedFile) !== await sha256(sourceFile)) {
+    if ((await stat(packagedFile)).size !== (await stat(sourceFile)).size || await fileSha256(packagedFile) !== await fileSha256(sourceFile)) {
       throw new Error(`Packaged search resource ${name} does not match the source artifact.`);
     }
   }
   const packagedSkill = path.join(resources, 'skills/xr-collector-agent/SKILL.md');
   const sourceSkill = dependencies.sourceSkillPath ?? path.join(projectRoot, 'skills/xr-collector-agent/SKILL.md');
-  if ((await stat(packagedSkill)).size !== (await stat(sourceSkill)).size || await sha256(packagedSkill) !== await sha256(sourceSkill)) {
+  if ((await stat(packagedSkill)).size !== (await stat(sourceSkill)).size || await fileSha256(packagedSkill) !== await fileSha256(sourceSkill)) {
     throw new Error('Packaged Agent Skill does not match the source artifact.');
   }
   return { resources, buildInfo, packageMetadata, dependencyManifest, lexiconManifest };
@@ -373,11 +306,10 @@ export async function verifyMacBundleSignature(appPath, run = runVerificationCom
 export async function verifySignedMacZip(zipPath, productName, expectedTeamId, dependencies = {}) {
   const temporary = await (dependencies.mkdtemp ?? mkdtemp)(path.join(tmpdir(), 'xr-signed-zip-'));
   const run = dependencies.run ?? runVerificationCommand;
-  const timer = dependencies.timer ?? noStageTimer;
   try {
-    await timer.time('extract ZIP (ditto)', () => run('/usr/bin/ditto', ['-x', '-k', zipPath, temporary]));
+    await run('/usr/bin/ditto', ['-x', '-k', zipPath, temporary]);
     const appPath = await requireOnlyExpectedApplication(temporary, productName);
-    return await verifyStapledAppInArtifact(appPath, 'ZIP', expectedTeamId, { ...dependencies, run, timer });
+    return await verifyStapledAppInArtifact(appPath, 'ZIP', expectedTeamId, { ...dependencies, run });
   } finally { await (dependencies.rm ?? rm)(temporary, { recursive: true, force: true }); }
 }
 
@@ -385,15 +317,14 @@ export async function verifySignedMacDmgContents(dmgPath, productName, expectedT
   const temporary = await (dependencies.mkdtemp ?? mkdtemp)(path.join(tmpdir(), 'xr-signed-dmg-'));
   const mount = path.join(temporary, 'mount');
   const run = dependencies.run ?? runVerificationCommand;
-  const timer = dependencies.timer ?? noStageTimer;
   let mounted = false;
   let primaryError;
   try {
     await mkdir(mount);
-    await timer.time('attach DMG (hdiutil)', () => run('/usr/bin/hdiutil', ['attach', '-readonly', '-nobrowse', '-mountpoint', mount, dmgPath]));
+    await run('/usr/bin/hdiutil', ['attach', '-readonly', '-nobrowse', '-mountpoint', mount, dmgPath]);
     mounted = true;
     const appPath = await requireOnlyExpectedApplication(mount, productName);
-    return await verifyStapledAppInArtifact(appPath, 'DMG', expectedTeamId, { ...dependencies, run, timer });
+    return await verifyStapledAppInArtifact(appPath, 'DMG', expectedTeamId, { ...dependencies, run });
   } catch (error) { primaryError = error; throw error; }
   finally {
     let detachError;
@@ -409,20 +340,14 @@ export async function verifySignedMacDmgContents(dmgPath, productName, expectedT
   }
 }
 
-/**
- * Checks the stapled App inside a DMG or ZIP. When `expectedAppIdentity` is given, the App bytes must
- * equal it. The full Developer ID gate runs unless `verifyDeveloperId` is false, which the packager
- * passes because those exact bytes already passed it as the stapled App. `stapler validate`,
- * `syspolicy_check` and `spctl` always run on the App as it sits in the artifact.
- */
 async function verifyStapledAppInArtifact(appPath, container, expectedTeamId, dependencies) {
-  const { run, timer } = dependencies;
-  const appIdentity = await timer.time('hash App identity', () => (dependencies.describeArtifact ?? describeArtifact)(appPath));
+  const { run } = dependencies;
+  const appIdentity = await (dependencies.describeArtifact ?? describeArtifact)(appPath);
   if (dependencies.expectedAppIdentity && JSON.stringify(appIdentity) !== JSON.stringify(dependencies.expectedAppIdentity)) {
     throw new Error(`The App inside the ${container} differs from the stapled App.`);
   }
-  if (dependencies.verifyDeveloperId !== false) await timer.group('App Developer ID', (child) => (dependencies.verifyDeveloperIdApplication ?? verifyDeveloperIdApplication)(appPath, expectedTeamId, { run, timer: child }));
-  await timer.group('App notarization and Gatekeeper', (child) => (dependencies.validateNotarizedApplication ?? validateNotarizedApplication)(appPath, { run, timer: child }));
+  if (dependencies.verifyDeveloperId !== false) await (dependencies.verifyDeveloperIdApplication ?? verifyDeveloperIdApplication)(appPath, expectedTeamId, { run });
+  await (dependencies.validateNotarizedApplication ?? validateNotarizedApplication)(appPath, { run });
   return { appIdentity };
 }
 
@@ -456,16 +381,11 @@ export function assertPackagedUpdateConfig(config, repository) {
  */
 export async function writeArtifactHandoff(input) {
   const base = `XR-Collector-${input.version}-${input.target}`;
-  const timer = input.timer ?? noStageTimer;
   const feedName = updateFeedName(input.target);
   const feed = input.artifacts.find((artifact) => path.basename(artifact) === feedName);
   if (!feed) throw new Error(`electron-builder wrote no ${feedName} for ${input.target}.`);
   assertUpdateFeed(parseYaml(await readFile(feed, 'utf8')), input.version, input.artifacts.map((artifact) => path.basename(artifact)));
-  const described = await timer.time('hash: artifact sha256 inventory', async (stage) => {
-    const files = await Promise.all(input.artifacts.map(async (artifact) => ({ path: path.basename(artifact), ...await describeFile(artifact) })));
-    stage.bytes = files.reduce((total, artifact) => total + artifact.bytes, 0);
-    return files;
-  }, { count: input.artifacts.length });
+  const described = await Promise.all(input.artifacts.map(async (artifact) => ({ path: path.basename(artifact), ...await describeFile(artifact) })));
   const artifactManifest = path.join(input.outputDir, `${base}-artifacts.json`);
   const document = {
     schemaVersion: 1, version: input.version, commit: input.commit, target: input.target,
@@ -475,7 +395,7 @@ export async function writeArtifactHandoff(input) {
     artifacts: described,
     acceptanceEvidence: [],
   };
-  await timer.time('manifest: write artifact manifest', () => writeFile(artifactManifest, `${JSON.stringify(document, null, 2)}\n`));
+  await writeFile(artifactManifest, `${JSON.stringify(document, null, 2)}\n`);
   return { artifactManifest, manifest: document };
 }
 
@@ -484,7 +404,7 @@ export async function writeArtifactHandoff(input) {
  * `latest.yml` on Windows.
  */
 export function updateFeedName(target) {
-  // electron-updater appends "-mac" to the channel name on macOS and nothing on Windows.
+  // External: electron-updater appends "-mac" to the channel name on macOS and nothing on Windows.
   // https://github.com/electron-userland/electron-builder/blob/electron-updater%406.8.12/packages/electron-updater/src/providers/Provider.ts
   return target === 'darwin-arm64' ? 'latest-mac.yml' : 'latest.yml';
 }
@@ -534,55 +454,21 @@ function npmCliPath() {
   return value;
 }
 
-export async function withPackageCheckoutLock(lock, work, dependencies = {}) {
-  await mkdir(path.dirname(lock), { recursive: true });
-  const identity = await (dependencies.processIdentity ?? readPackagingProcessIdentity)(process.pid);
-  if (!identity) throw new Error('Unable to identify the packaging process owner.');
-  const inspect = dependencies.processIdentity ?? readPackagingProcessIdentity;
-  return withOwnedDirectoryLock(lock, async (processTracker) => {
+export function withPackageCheckoutLock(lock, work, dependencies = {}) {
+  return withPidLock(lock, async () => {
     const controller = new AbortController();
     let interruptedSignal = null;
     const unregister = registerAbortSignals(controller, (signal) => { interruptedSignal ??= signal; }, dependencies);
-    try { return await work({ signal: controller.signal, processTracker }); }
+    try { return await work({ signal: controller.signal }); }
     finally {
       unregister();
       if (interruptedSignal) (dependencies.terminateAfterSignal ?? ((name) => { process.exitCode = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 }[name]; }))(interruptedSignal);
     }
   }, {
-    ownerIdentity: async () => identity,
-    inspectOwner: inspect,
-    inspectUnsafeTree: dependencies.inspectProcessTree ?? inspectOwnedProcessTree,
-    ownerGraceMs: dependencies.lockOwnerGraceMs,
-    busyMessage: `Another whole-checkout packaging run owns ${lock}.`,
-    holderDescription: 'packaging run in this checkout',
-    randomToken: dependencies.randomLockToken,
+    label: 'whole-checkout packaging run',
+    ...(dependencies.pid !== undefined ? { pid: dependencies.pid } : {}),
+    ...(dependencies.isPidAlive ? { isPidAlive: dependencies.isPidAlive } : {}),
   });
-}
-
-export async function readPackagingProcessIdentity(pid, dependencies = {}) {
-  const platform = dependencies.platform ?? process.platform;
-  const query = dependencies.capture ?? capture;
-  try {
-    if (platform === 'win32') {
-      const script = `$p=Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = ${pid}" -ErrorAction Stop; if($null -eq $p){exit 44}; $owner=Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid -ErrorAction Stop; if($owner.ReturnValue -ne 0 -or [string]::IsNullOrWhiteSpace($owner.Sid)){throw 'Unable to resolve process owner SID'}; [Console]::Write(('{0}|{1}|{2}' -f $p.ProcessId,$p.CreationDate.ToUniversalTime().Ticks,$owner.Sid))`;
-      const output = await query('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { environment: windowsPowerShellEnvironment() });
-      const fields = output.split('|');
-      const [recordedPid, startedAt, uid] = fields;
-      if (fields.length !== 3 || Number(recordedPid) !== pid || !/^\d+$/u.test(startedAt ?? '') || !uid) {
-        throw new Error(`PowerShell returned malformed process identity for ${pid}.`);
-      }
-      return { pid, uid, startedAt };
-    }
-    const output = await query('/bin/ps', ['-o', 'uid=', '-o', 'lstart=', '-p', String(pid)], { environment: { ...process.env, LC_ALL: 'C' } });
-    const match = /^\s*(\d+)\s+(.+?)\s*$/u.exec(output);
-    if (!match) throw new Error(`ps returned malformed packaging process identity for ${pid}.`);
-    return { pid, uid: Number(match[1]), startedAt: match[2] };
-  } catch (error) {
-    if (platform === 'win32' && /exited with status 44\b/u.test(String(error?.message))) return null;
-    if (platform !== 'win32' && /exited with status 1\b/u.test(String(error?.message))) return null;
-    if (/malformed (?:packaging )?process identity/u.test(String(error?.message))) throw error;
-    throw new Error(`Unable to inspect packaging process ${pid}.`, { cause: error });
-  }
 }
 
 function registerAbortSignals(controller, onSignal, dependencies) {
@@ -596,14 +482,26 @@ function registerAbortSignals(controller, onSignal, dependencies) {
 }
 
 function runCommand(command, args, options = {}) {
-  return runOwnedProcess(command, args, {
-    cwd: projectRoot,
-    stdio: 'inherit',
-    environment: options.environment ?? packageChildEnvironment(),
-    signal: options.signal,
-    processTracker: options.processTracker,
-    processTrackers: options.processTrackers,
-  }).then(() => undefined);
+  return new Promise((resolve, reject) => {
+    if (options.signal?.aborted) {
+      reject(options.signal.reason ?? new Error(`${path.basename(command)} was aborted.`));
+      return;
+    }
+    const child = spawn(command, args, {
+      cwd: options.cwd ?? projectRoot,
+      stdio: 'inherit',
+      env: options.environment ?? packageChildEnvironment(),
+      signal: options.signal,
+    });
+    let settled = false;
+    const settle = (fn, value) => { if (!settled) { settled = true; fn(value); } };
+    child.once('error', (error) => settle(reject, options.signal?.aborted ? (options.signal.reason ?? error) : error));
+    child.once('close', (code, signal) => {
+      if (options.signal?.aborted) { settle(reject, options.signal.reason ?? new Error(`${path.basename(command)} was aborted.`)); return; }
+      if (code === 0) settle(resolve, undefined);
+      else settle(reject, new Error(`${path.basename(command)} exited with ${code === null ? `signal ${signal ?? 'unknown'}` : `status ${code}`}`));
+    });
+  });
 }
 
 export function capture(command, args, options = {}) {
@@ -617,8 +515,6 @@ export function capture(command, args, options = {}) {
     let settled = false;
     child.stdout.on('data', (chunk) => { output += chunk.toString(); });
     child.once('error', (error) => { if (!settled) { settled = true; reject(error); } });
-    // A child can exit while a descendant still owns its stdout pipe. `close` is emitted only after
-    // the process has ended and its stdio has drained, so the captured output is complete here.
     child.once('close', (code, signal) => {
       if (settled) return;
       settled = true;
@@ -665,8 +561,7 @@ function samePath(left, right) {
   return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
 }
 
-async function describeFile(filePath) { const info = await stat(filePath); return { bytes: info.size, sha256: await sha256(filePath) }; }
-async function sha256(filePath) { const hash = createHash('sha256'); for await (const chunk of createReadStream(filePath)) hash.update(chunk); return hash.digest('hex'); }
+async function describeFile(filePath) { const info = await stat(filePath); return { bytes: info.size, sha256: await fileSha256(filePath) }; }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   packageApplication(parsePackageArguments(process.argv.slice(2))).then(({ artifactManifest }) => console.log(`Package handoff ready: ${artifactManifest}`)).catch((error) => {

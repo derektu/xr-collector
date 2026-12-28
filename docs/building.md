@@ -4,7 +4,7 @@ XR Collector 是 Node.js／TypeScript 專案：Fastify 提供 API 與 Web UI，E
 
 指令範例中，Mac 使用 Terminal（zsh），Windows 使用命令提示字元（cmd）。
 
-`package.json` 的指令與 CI 呼叫的工具在 `scripts/`：根目錄是開發用的 `dev.mjs` 與系統匣圖示的 `render-tray-icons.mjs`，`runtime/` 準備隨附的 runtime 與釘住的版本，`package/` 檢查建置環境、打包、簽章與上傳發布，`ci/` 是只在 CI 執行的工具，`doc-engine-verify/` 是本機文件轉換引擎的語料與探針回歸評測工具（用法見 [scripts/doc-engine-verify/README.md](../scripts/doc-engine-verify/README.md)），`lib/` 是這些工具共用的程序、鎖、等待與計時。
+`package.json` 的指令與 CI 呼叫的工具在 `scripts/`：根目錄是開發用的 `dev.mjs` 與系統匣圖示的 `render-tray-icons.mjs`，`runtime/` 準備隨附的 runtime 與釘住的版本，`package/` 檢查建置環境、打包、簽章與上傳發布，`ci/` 是只在 CI 執行的工具，`doc-engine-verify/` 是本機文件轉換引擎的語料與探針回歸評測工具（用法見 [scripts/doc-engine-verify/README.md](../scripts/doc-engine-verify/README.md)），`lib/` 是這些工具共用的程序、鎖、檔案操作與等待工具。
 
 ## 先安裝
 
@@ -135,7 +135,7 @@ CI 不建置正式安裝包。各層驗證在哪裡執行見 [專案驗證設定
 | `npm run package:mac` | DMG 與 ZIP，在 `release/` |
 | `npm run package:win` | NSIS 安裝檔，在 `release/` |
 
-打包前先執行 `prepare:runtime`；打包只從 runtime cache 安裝，不下載，缺少時指出要執行的指令。打包要求乾淨的 checkout（沒有未 commit 的修改），執行期間持有整個 checkout 的獨占鎖（`.local/package-app.lock`），所有入口都使用 `--publish never`。打包程序被強制結束時鎖會留下；下次打包報錯，指出留下鎖的程序、鎖的路徑與刪除指令。確認沒有打包在跑後刪掉該資料夾再打包。Developer ID 簽章共用的 keychain 搜尋清單鎖也是同樣的處理。完成後從實際的 `app.asar` 與 resources 讀回並核對版本、commit、runtime 與 SHA-256，任一不一致都不交付；App 內 `app-update.yml` 指向的更新 repository 也一併核對。每次建置另在 `release/` 留下兩份檔案：
+打包前先執行 `prepare:runtime`；打包只從 runtime cache 安裝，不下載，缺少時指出要執行的指令。打包要求乾淨的 checkout（沒有未 commit 的修改），執行期間以單機 PID 鎖（`.local/package-app.lock`）防止同一 checkout 重疊打包，所有入口都使用 `--publish never`；原持有程序已結束時下次執行會自動清理殘留鎖檔，仍存活時以忙碌錯誤中止。Developer ID 簽章共用的 keychain 搜尋清單鎖採用同一套 PID 鎖。完成後從實際的 `app.asar` 與 resources 讀回並核對版本、commit、runtime 與 SHA-256，任一不一致都不交付；App 內 `app-update.yml` 指向的更新 repository 也一併核對。每次建置另在 `release/` 留下兩份檔案：
 
 - 該平台的更新 feed：electron-builder 產生的 `latest-mac.yml` 或 `latest.yml`，記錄版本與更新檔的檔名、大小與 sha512。打包核對 feed 的版本是這次的版本、指向的檔案都在這次的產物中。它和安裝檔一起上傳，App 的 electron-updater 靠它找到自己平台的更新檔（見 [更新來源](update-source.md)）。
 - artifact manifest：`XR-Collector-<版本>-<target>-artifacts.json`，記錄這次建置要上傳的所有產物與 SHA-256、runtime、簽章、工具版本與建置機架構，留在建置機，不上傳。
@@ -159,10 +159,10 @@ env 只接受 `CSC_LINK`、`CSC_KEY_PASSWORD`、`APPLE_API_KEY`、`APPLE_API_KEY
 
 1. electron-builder `--dir` 產 App；afterPack 簽署 staged runtime，再以 Developer ID 簽署 App。
 2. 公證前對 App 跑完整 Developer ID gate：Team、hardened runtime、entitlements、sealed resources 與每個已簽署的 runtime 檔案。
-3. App 只送公證一次：以 `ditto` 壓成上傳用 ZIP，`notarytool submit` 後立即用 upload SHA、Team 與用途保存 submission ID，再等待結果並取回 log；中斷後只續查同一 submission，不能盲目重送。`Accepted`、零 issues 才 `stapler staple` 並 `stapler validate` App。
-4. 對已 staple 的 App 跑完整 Developer ID gate、`syspolicy_check distribution` 與 `spctl --assess --type execute`；這份 App 的 identity 記為 App 收據的 `stapled`。
+3. App 只送公證一次：以 `ditto` 壓成暫存 ZIP 上傳後立即刪除暫存檔，`notarytool submit` 取得 submission ID 後寫入收據（`.local/notary/<版本>/app-submission.json`，記錄 submission ID、類型與成品雜湊）再等待結果並取回 log；若相同成品雜湊已有收據，重跑時直接續等同一 submission。`Accepted`、零 issues 才 `stapler staple`、`stapler validate` 並刪除收據。
+4. 對已 staple 的 App 跑完整 Developer ID gate、`syspolicy_check distribution` 與 `spctl --assess --type execute`；驗證通過的 App 雜湊記為 `stapled`，供後續封裝比對。
 5. electron-builder 以 `--prepackaged` 由已 staple 的 App 一次產出 DMG 與 ZIP。
-6. DMG 只送公證一次：直接上傳 DMG 本身，與 App 共用同一套 submission 保存、續查與收據規則；`Accepted`、零 issues 才 `stapler staple` 並 `stapler validate` DMG。DMG 收據的 `stapled` 是最終 DMG 的 bytes。
+6. DMG 只送公證一次：直接上傳 DMG 本身，與 App 共用同一套 submission 保存、續查與驗證規則；`Accepted`、零 issues 才 `stapler staple`、`stapler validate` 並刪除收據。
 7. DMG gate：`codesign --verify --strict` 與 Team，並以 `spctl --assess --type open --context context:primary-signature -vv` 評估；該命令 exit code 非零，或 `source=` 不是 `Notarized Developer ID`，即失敗。`source=` 行印在 log。
 8. 唯讀掛載 DMG，其中唯一的 App bytes 必須等於 `stapled`，並對它跑 `stapler validate`、`syspolicy_check distribution` 與 `spctl --assess --type execute` 各一次。
 9. 以 `ditto` 解開 ZIP，其中唯一的 App 做與第 8 步相同的比對與檢查。

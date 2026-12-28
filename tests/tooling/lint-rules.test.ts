@@ -238,7 +238,7 @@ describe('module boundary and file-ops rules', () => {
       "import { renameSync } from 'node:fs';",
       'export async function move(a: string, b: string) { await rename(a, b); renameSync(a, b); }',
     ].join('\n');
-    for (const lintedAs of ['src/domain/jobs/job-store.ts', 'scripts/ci/sample.mjs', '.claude/skills/verify/flows/sample.mjs']) {
+    for (const lintedAs of ['src/domain/jobs/job-store.ts', 'scripts/ci/sample.mjs', 'scripts/package/mac-signing.mjs', '.claude/skills/verify/flows/sample.mjs']) {
       expect(located(await lintSnippet(bad, lintedAs)), lintedAs).toEqual([
         'no-restricted-imports:1',
         'no-restricted-imports:2',
@@ -250,7 +250,7 @@ describe('module boundary and file-ops rules', () => {
     const ok = "export async function move(a: string, b: string, replaceFile: (x: string, y: string) => Promise<void>) { await replaceFile(a, b); }\n";
     expect(await lintSnippet(ok, 'src/domain/jobs/job-store.ts')).toEqual([]);
 
-    for (const allowed of ['src/shared/lib/json-file.ts', 'scripts/lib/file-ops.mjs', 'scripts/package/mac-signing.mjs', '.claude/skills/verify/tests/sample.test.ts']) {
+    for (const allowed of ['src/shared/lib/json-file.ts', 'scripts/lib/file-ops.mjs', '.claude/skills/verify/tests/sample.test.ts']) {
       expect(await lintSnippet(bad, allowed), allowed).toEqual([]);
     }
   });

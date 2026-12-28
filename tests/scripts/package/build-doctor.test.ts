@@ -53,7 +53,7 @@ async function check(target: string, options: { host?: object; tools?: Responses
   });
 }
 
-interface CheckResult { label: string; status: string }
+interface CheckResult { label: string; status: string; detail?: string; fix?: string }
 
 const byLabel = (results: CheckResult[], prefix: string) => results.find((result) => result.label.startsWith(prefix));
 const statuses = (results: CheckResult[]) => Object.fromEntries(results.map((result) => [result.label, result.status]));
@@ -157,12 +157,10 @@ it('reports the runtime cache and Mac signing state without failing on either', 
   });
 });
 
-it.skipIf(process.platform === 'win32')('prints the path, holder and delete command of a keychain search-list lock left behind', async () => {
-  const root = await mkdtemp(path.join(tmpdir(), 'xr-doctor-left-lock-'));
+it.skipIf(process.platform === 'win32')('reports when a live process holds the keychain search-list lock', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'xr-doctor-busy-lock-'));
   const lock = path.join(root, 'search-list.lock');
-  const uid = process.getuid?.() ?? 501;
-  await mkdir(lock, { mode: 0o700 });
-  await writeFile(path.join(lock, 'owner-a1.json'), JSON.stringify({ pid: 424242, uid, startedAt: 'stale', token: 'a1' }), { mode: 0o600 });
+  await writeFile(lock, '424242\n');
   const security = async (_command: string, args: string[]) => ({
     stdout: args[0] === 'find-identity' ? `1) ${'A'.repeat(40)} "Developer ID Application: Example (ABCDE12345)"` : '', stderr: '',
   });
@@ -174,14 +172,14 @@ it.skipIf(process.platform === 'win32')('prints the path, holder and delete comm
       loadMacSigningConfiguration: async () => ({ teamId: 'ABCDE12345' }),
       checkDeveloperIdIdentity: (configuration: object) => checkDeveloperIdIdentity(configuration, {
         run: security, randomPassword: () => 'temporary-password', tempRoot: root, keychainSearchLock: lock,
-        processIdentity: async (pid: number) => pid === process.pid ? { pid, uid, startedAt: 'current' } : null,
+        isPidAlive: (pid: number) => pid === 424242,
       }),
     },
   });
-  expect(formatResults([byLabel(results, 'Mac Developer ID')])).toBe([
-    `  missing Mac Developer ID signing: Owned lock ${lock} was left by process 424242 (started stale), which has ended, as have the child processes it recorded. The lock is not removed automatically.`,
-    `          fix: Confirm that no Developer ID signing or identity check on this Mac is running, then delete it with: rm -r '${lock}'`,
-  ].join('\n'));
+  const signingResult = byLabel(results, 'Mac Developer ID');
+  expect(signingResult).toMatchObject({ status: 'missing' });
+  expect(signingResult?.detail).toContain('PID 424242');
+  expect(signingResult?.detail).toContain(lock);
   await rm(root, { recursive: true, force: true });
 });
 

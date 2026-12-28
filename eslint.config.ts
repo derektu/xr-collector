@@ -53,7 +53,6 @@ const RENAME_EXCEPTIONS = [
   '.claude/skills/verify/tests/**',
   'src/shared/lib/json-file.ts',
   'scripts/lib/file-ops.mjs',
-  'scripts/package/mac-signing.mjs',
 ];
 const RENAME_MESSAGE =
   'Do not call fs rename/renameSync directly; Windows transient locks need retry handling. Use replaceFile/writeTextFile/writeJsonFile (src/shared/lib/json-file.ts) in src/, renameRetry/writeJsonAtomic (scripts/lib/file-ops.mjs) in scripts/, or renameRetry (.claude/skills/verify/scripts/lib/platform.mjs) in verify skill. See docs/code-guidelines.md, section 型別.';

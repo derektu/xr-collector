@@ -1,13 +1,12 @@
+import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import { lstat, mkdir, mkdtemp, open, readFile, readdir, readlink, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, open, readFile, readdir, readlink, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import plist from 'plist';
+import { fileSha256, writeJsonAtomic } from '../lib/file-ops.mjs';
+import { withPidLock } from '../lib/pid-lock.mjs';
 import { prepareRuntimeDependencies, verifyRuntimeDependencyInstallation } from '../runtime/runtime-dependencies.mjs';
-import { OWNED_LOCK_LEFT_BEHIND as LOCK_LEFT_BEHIND, withOwnedDirectoryLock } from '../lib/owned-directory-lock.mjs';
-import { inspectOwnedProcessTree, runOwnedProcess } from '../lib/owned-process.mjs';
-import { noStageTimer } from '../lib/stage-timings.mjs';
 
 export const DEVELOPER_ID_POLICY = 'developer-id-notarized';
 /** Upper bound on concurrent `codesign` processes for runtime Mach-O files. */
@@ -38,8 +37,7 @@ export async function loadMacSigningConfiguration({ environmentFile, pathRoot },
   assertInside(root, envPath, 'signing environment file');
   assertProtectedFile(await inspect(envPath), 'signing environment file');
   const values = parseProtectedEnvironment(await load(envPath, 'utf8'));
-  const required = [...ENV_KEYS];
-  for (const key of required) if (!values[key]) throw new Error(`Signing environment is missing ${key}.`);
+  for (const key of ENV_KEYS) if (!values[key]) throw new Error(`Signing environment is missing ${key}.`);
   if (!/^[A-Z0-9]{10}$/u.test(values.APPLE_TEAM_ID)) throw new Error('Signing environment APPLE_TEAM_ID is invalid.');
   if (!/^[A-Z0-9]{10}$/u.test(values.APPLE_API_KEY_ID)) throw new Error('Signing environment APPLE_API_KEY_ID is invalid.');
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(values.APPLE_API_ISSUER)) {
@@ -97,11 +95,9 @@ export async function withTemporarySigningKeychain(configuration, work, dependen
   const unregisterSignals = controller
     ? registerSigningAbortSignals(controller, (name) => { interruptedSignal ??= name; }, dependencies)
     : () => {};
-  let sessionProcessTracker = null;
-  const lifecycleRun = async (command, args, runOptions = {}) => {
+  const lifecycleRun = async (command, args) => {
     signal.throwIfAborted();
-    const processTrackers = [dependencies.processTracker, sessionProcessTracker, ...(runOptions.processTrackers ?? [])].filter(Boolean);
-    const result = await run(command, args, { signal, processTrackers });
+    const result = await run(command, args, { signal });
     signal.throwIfAborted();
     return result;
   };
@@ -120,43 +116,36 @@ export async function withTemporarySigningKeychain(configuration, work, dependen
   }
   const keychain = path.join(directory, 'signing.keychain-db');
   let created = false;
-  let cleanupPromise;
   let primaryError;
-  const cleanup = () => cleanupPromise ??= (async () => {
+  const cleanup = async () => {
     const cleanupErrors = [];
-    try {
-      if (created) await withKeychainSearchLock((lockTracker) => run('/usr/bin/security', ['delete-keychain', keychain], {
-        processTrackers: [dependencies.processTracker, sessionProcessTracker, lockTracker].filter(Boolean),
-      }), dependencies);
-    } catch (cleanupError) {
-      if (cleanupError?.preserveOwnedResources) throw cleanupError;
-      cleanupErrors.push(cleanupError);
-      // The fallback needs the same search-list lock, which a lock left behind keeps refusing.
-      if (cleanupError?.code !== LOCK_LEFT_BEHIND) try {
-        await withKeychainSearchLock(async (lockTracker) => {
-          const trackedRun = (command, args) => run(command, args, {
-            processTrackers: [dependencies.processTracker, sessionProcessTracker, lockTracker].filter(Boolean),
-          });
-          const current = parseUserKeychainList((await trackedRun('/usr/bin/security', ['list-keychains', '-d', 'user'])).stdout);
-          if (current.includes(keychain)) {
-            await trackedRun('/usr/bin/security', ['list-keychains', '-d', 'user', '-s', ...current.filter((entry) => entry !== keychain)]);
-            const remaining = parseUserKeychainList((await trackedRun('/usr/bin/security', ['list-keychains', '-d', 'user'])).stdout);
-            if (remaining.includes(keychain)) throw new Error('Owned signing keychain remains in the user search list after cleanup fallback.');
+    if (created) {
+      try {
+        await withKeychainSearchLock(() => run('/usr/bin/security', ['delete-keychain', keychain]), dependencies);
+      } catch (cleanupError) {
+        cleanupErrors.push(cleanupError);
+        if (cleanupError?.code !== 'PID_LOCK_BUSY') {
+          try {
+            await withKeychainSearchLock(async () => {
+              const current = parseUserKeychainList((await run('/usr/bin/security', ['list-keychains', '-d', 'user'])).stdout);
+              if (current.includes(keychain)) {
+                await run('/usr/bin/security', ['list-keychains', '-d', 'user', '-s', ...current.filter((entry) => entry !== keychain)]);
+                const remaining = parseUserKeychainList((await run('/usr/bin/security', ['list-keychains', '-d', 'user'])).stdout);
+                if (remaining.includes(keychain)) throw new Error('Owned signing keychain remains in the user search list after cleanup fallback.');
+              }
+            }, dependencies);
+          } catch (fallbackError) {
+            cleanupErrors.push(fallbackError);
           }
-        }, dependencies);
-      } catch (fallbackError) {
-        if (fallbackError?.preserveOwnedResources) throw fallbackError;
-        cleanupErrors.push(fallbackError);
+        }
       }
     }
-    try { await remove(directory, { recursive: true, force: true }); } catch (error) { cleanupErrors.push(error); }
+    try { await remove(directory, { recursive: true, force: true }); }
+    catch (error) { cleanupErrors.push(error); }
     if (cleanupErrors.length) throw cleanupErrors.length === 1 ? cleanupErrors[0] : new AggregateError(cleanupErrors, 'Temporary signing keychain cleanup failed.');
-  })();
+  };
   try {
-    const sessionOwner = await signingOwnerIdentity(dependencies);
-    const sessionOwnerPath = path.join(directory, 'owner.json');
-    await write(sessionOwnerPath, `${JSON.stringify(sessionOwner)}\n`, { flag: 'wx', mode: 0o600 });
-    sessionProcessTracker = createSigningSessionProcessTracker(sessionOwnerPath, sessionOwner);
+    await write(path.join(directory, 'pid'), `${dependencies.pid ?? process.pid}\n`, { flag: 'wx', mode: 0o600 });
     await lifecycleRun('/usr/bin/security', ['create-keychain', '-p', password, keychain]);
     created = true;
     signal.throwIfAborted();
@@ -173,12 +162,11 @@ export async function withTemporarySigningKeychain(configuration, work, dependen
       throw error;
     }
     await lifecycleRun('/usr/bin/security', ['set-key-partition-list', '-S', 'apple-tool:,apple:,codesign:', '-s', '-k', password, keychain]);
-    if (appendToSearchList) await withKeychainSearchLock(async (lockTracker) => {
-      const tracked = { processTrackers: [lockTracker] };
-      const userKeychains = parseUserKeychainList((await lifecycleRun('/usr/bin/security', ['list-keychains', '-d', 'user'], tracked)).stdout);
+    if (appendToSearchList) await withKeychainSearchLock(async () => {
+      const userKeychains = parseUserKeychainList((await lifecycleRun('/usr/bin/security', ['list-keychains', '-d', 'user'])).stdout);
       if (userKeychains.includes(keychain)) throw new Error('Owned signing keychain unexpectedly already exists in the user search list.');
-      await lifecycleRun('/usr/bin/security', ['list-keychains', '-d', 'user', '-s', ...userKeychains, keychain], tracked);
-      const activeKeychains = parseUserKeychainList((await lifecycleRun('/usr/bin/security', ['list-keychains', '-d', 'user'], tracked)).stdout);
+      await lifecycleRun('/usr/bin/security', ['list-keychains', '-d', 'user', '-s', ...userKeychains, keychain]);
+      const activeKeychains = parseUserKeychainList((await lifecycleRun('/usr/bin/security', ['list-keychains', '-d', 'user'])).stdout);
       if (!userKeychains.every((entry, index) => activeKeychains[index] === entry)
         || activeKeychains.filter((entry) => entry === keychain).length !== 1 || activeKeychains.indexOf(keychain) < userKeychains.length) {
         throw new Error('Temporary signing keychain was not appended without reordering the existing user search list.');
@@ -188,88 +176,32 @@ export async function withTemporarySigningKeychain(configuration, work, dependen
     const matching = parseDeveloperIdIdentities(valid.stdout).some(({ teamId }) => teamId === configuration.teamId)
       ? '' : (await lifecycleRun('/usr/bin/security', ['find-identity', '-p', 'codesigning', keychain])).stdout;
     const identity = selectDeveloperIdIdentity(valid.stdout, configuration.teamId, matching);
-    return await work({ keychain, identity, signal, processTracker: sessionProcessTracker,
-      processTrackers: [dependencies.processTracker, sessionProcessTracker].filter(Boolean) });
+    return await work({ keychain, identity, signal });
   } catch (error) {
     primaryError = error;
-    if (error?.preserveOwnedResources) {
-      try {
-        const ownerPath = path.join(directory, 'owner.json');
-        const owner = JSON.parse(await readFile(ownerPath, 'utf8'));
-        await writeJsonAtomic(ownerPath, { ...owner, unsafeProcessTree: error.processTree });
-      } catch (markError) {
-        const failure = new AggregateError([error, markError], 'Unsafe signing process state could not be recorded for recovery.');
-        failure.preserveOwnedResources = true;
-        failure.processTree = error.processTree;
-        primaryError = failure;
-        throw failure;
-      }
-    }
     throw error;
   } finally {
     unregisterSignals();
-    if (!primaryError?.preserveOwnedResources) {
-      try { await cleanup(); }
-      catch (cleanupFailure) {
-        if (primaryError) {
-          // A search-list lock left behind refuses signing and cleanup alike; it is reported once, as
-          // the error itself, so its path and delete command reach the person running the build.
-          if (primaryError.code === LOCK_LEFT_BEHIND && cleanupFailure?.code === LOCK_LEFT_BEHIND) throw primaryError;
-          const failure = new AggregateError([primaryError, cleanupFailure], cleanupFailure?.code === LOCK_LEFT_BEHIND
-            ? `Signing failed and its temporary keychain cleanup also failed. ${cleanupFailure.message}`
-            : 'Signing failed and its temporary keychain cleanup also failed.');
-          if (cleanupFailure?.preserveOwnedResources) {
-            failure.preserveOwnedResources = true;
-            failure.processTree = cleanupFailure.processTree;
-          }
-          throw failure;
-        }
-        throw cleanupFailure;
+    try { await cleanup(); }
+    catch (cleanupFailure) {
+      if (primaryError) {
+        if (primaryError.code === 'PID_LOCK_BUSY' && cleanupFailure?.code === 'PID_LOCK_BUSY') throw primaryError;
+        throw new AggregateError([primaryError, cleanupFailure], 'Signing failed and its temporary keychain cleanup also failed.');
       }
+      throw cleanupFailure;
     }
     if (interruptedSignal) (dependencies.terminateAfterSignal ?? ((name) => { process.exitCode = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 }[name]; }))(interruptedSignal);
   }
 }
 
-async function signingOwnerIdentity(dependencies) {
-  const inspect = dependencies.processIdentity ?? inspectSigningProcess;
-  const identity = await inspect(process.pid);
-  if (!identity) throw new Error('Unable to identify the signing process owner.');
-  return identity;
-}
-
-function createSigningSessionProcessTracker(ownerPath, expectedOwner) {
-  const update = async (processState) => {
-    const owner = JSON.parse(await readFile(ownerPath, 'utf8'));
-    if (owner.pid !== expectedOwner.pid || owner.uid !== expectedOwner.uid || owner.startedAt !== expectedOwner.startedAt) {
-      throw new Error('Signing session owner changed before process state could be persisted.');
-    }
-    const next = { ...owner };
-    if (processState) next.processState = processState;
-    else delete next.processState;
-    await writeJsonAtomic(ownerPath, next);
-  };
-  return {
-    beforeSpawn: () => update({ status: 'starting' }),
-    started: (processTree) => update({ status: 'active', processTree }),
-    finished: () => update(null),
-  };
-}
-
-async function inspectSigningProcess(pid) {
-  try {
-    const result = await runCaptured('/bin/ps', ['-o', 'uid=', '-o', 'lstart=', '-p', String(pid)], { environment: { ...process.env, LC_ALL: 'C' } });
-    const match = /^\s*(\d+)\s+(.+?)\s*$/u.exec(result.stdout);
-    if (!match) throw new Error(`ps returned malformed signing process identity for ${pid}.`);
-    return { pid, uid: Number(match[1]), startedAt: match[2] };
-  } catch (error) {
-    if (/exited with status 1\b/u.test(String(error?.message))) return null;
-    throw new Error(`Unable to inspect signing process ${pid}.`, { cause: error });
-  }
+function defaultIsPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; }
+  catch (error) { return error?.code === 'EPERM'; }
 }
 
 async function recoverStaleSigningKeychains(dependencies) {
-  const inspect = dependencies.processIdentity ?? inspectSigningProcess;
+  const isAlive = dependencies.isPidAlive ?? defaultIsPidAlive;
   const tempRoot = dependencies.tempRoot ?? tmpdir();
   const canonicalize = dependencies.realpath ?? realpath;
   const canonicalTemp = await canonicalize(tempRoot);
@@ -283,36 +215,20 @@ async function recoverStaleSigningKeychains(dependencies) {
     const canonicalDirectory = await canonicalize(directory);
     const relative = path.relative(canonicalTemp, canonicalDirectory);
     if (!relative || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) continue;
-    let owner;
-    try { owner = JSON.parse(await readFile(path.join(directory, 'owner.json'), 'utf8')); }
-    catch (error) {
-      if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
-      if (Date.now() - info.mtimeMs < (dependencies.ownerGraceMs ?? 5_000)) continue;
-      try { await stat(path.join(directory, 'signing.keychain-db')); continue; }
-      catch (keychainError) { if (keychainError.code !== 'ENOENT') throw keychainError; }
-      await dependencies.remove(directory, { recursive: true, force: true });
-      continue;
-    }
-    if (owner.uid !== info.uid || typeof owner.startedAt !== 'string') continue;
-    const current = Number.isInteger(owner.pid) ? await inspect(owner.pid) : null;
-    if (current && current.uid === owner.uid && current.startedAt === owner.startedAt) continue;
-    if (owner.processState?.status === 'starting') continue;
-    if (owner.processState?.status === 'active') {
-      const active = await (dependencies.inspectProcessTree ?? inspectOwnedProcessTree)(owner.processState.processTree);
-      if (active !== false) continue;
-    }
-    if (owner.unsafeProcessTree) {
-      const active = await (dependencies.inspectProcessTree ?? inspectOwnedProcessTree)(owner.unsafeProcessTree);
-      if (active !== false) continue;
-    }
-    const keychain = path.join(directory, 'signing.keychain-db');
-    await withKeychainSearchLock(async (lockTracker) => {
-      const run = (command, args) => dependencies.run(command, args, {
-        processTrackers: [dependencies.processTracker, lockTracker].filter(Boolean),
-      });
-      const listed = parseUserKeychainList((await run('/usr/bin/security', ['list-keychains', '-d', 'user'])).stdout);
-      if (listed.includes(keychain)) await run('/usr/bin/security', ['list-keychains', '-d', 'user', '-s', ...listed.filter((item) => item !== keychain)]);
-      try { await run('/usr/bin/security', ['delete-keychain', keychain]); } catch { /* directory removal below is the final recovery */ }
+    let pidText;
+    try { pidText = (await readFile(path.join(directory, 'pid'), 'utf8')).trim(); }
+    catch (error) { if (error.code === 'ENOENT') continue; throw error; }
+    const ownerPid = Number(pidText);
+    if (!Number.isInteger(ownerPid) || ownerPid <= 0 || await isAlive(ownerPid)) continue;
+    const keychain = path.join(canonicalDirectory, 'signing.keychain-db');
+    await withKeychainSearchLock(async () => {
+      try { await dependencies.run('/usr/bin/security', ['delete-keychain', keychain]); }
+      catch {
+        const listed = parseUserKeychainList((await dependencies.run('/usr/bin/security', ['list-keychains', '-d', 'user'])).stdout);
+        if (listed.includes(keychain)) {
+          await dependencies.run('/usr/bin/security', ['list-keychains', '-d', 'user', '-s', ...listed.filter((item) => item !== keychain)]);
+        }
+      }
     }, dependencies);
     await dependencies.remove(directory, { recursive: true, force: true });
   }
@@ -346,8 +262,6 @@ export function selectDeveloperIdIdentity(validOutput, expectedTeamId, matchingO
   const listed = [...new Map(parseDeveloperIdIdentities(matchingOutput).map((identity) => [identity.sha1, identity])).values()];
   const untrusted = listed.find((identity) => identity.teamId === expectedTeamId && !validSha1.has(identity.sha1));
   if (untrusted) {
-    // A certificate whose chain stops short of the Apple root is listed with no reason or with
-    // CSSMERR_TP_NOT_TRUSTED; any other reason, such as an expired certificate, names its own fault.
     const { problem } = untrusted;
     if (!problem || /NOT_TRUSTED/u.test(problem)) {
       throw signingIdentityError(`the Developer ID Application identity for Team ${expectedTeamId} is not trusted${problem ? ` (${problem})` : ''}; `
@@ -372,7 +286,6 @@ function parseDeveloperIdIdentities(output) {
   });
 }
 
-/** A signing-identity failure whose `detail` and `fix` the build doctor reports as separate fields. */
 function signingIdentityError(detail, fix, cause) {
   return Object.assign(new Error(`Developer ID signing: ${detail}. Fix: ${fix}`, cause ? { cause } : undefined), { detail: `${detail[0].toUpperCase()}${detail.slice(1)}.`, fix });
 }
@@ -402,48 +315,40 @@ export function signedBuilderEnvironment(base, { keychain, identity, teamId, sou
 
 export async function signStagedMacRuntimes({ appPath, sourceBin, identitySha1, expectedTeamId, keychain }, dependencies = {}) {
   const run = dependencies.run ?? runCaptured;
-  const timer = dependencies.timer ?? noStageTimer;
   const bin = path.join(appPath, 'Contents/Resources/bin');
   const dependencyManifestPath = path.join(bin, 'runtime-dependencies.json');
   const sourceDependencyManifestPath = path.join(sourceBin, 'runtime-dependencies.json');
   const [dependencyManifest, sourceDependencyManifest] = await Promise.all([readJson(dependencyManifestPath), readJson(sourceDependencyManifestPath)]);
-  await timer.time('check runtime provenance (independent archive extraction)', async () => {
-    const reconstructed = await (dependencies.mkdtemp ?? mkdtemp)(path.join(tmpdir(), 'xr-runtime-provenance-'));
-    try {
-      await (dependencies.prepareRuntimeDependencies ?? prepareRuntimeDependencies)({ target: 'darwin-arm64', outputDir: reconstructed, cacheOnly: true });
-      const reconstructedManifest = await readJson(path.join(reconstructed, 'runtime-dependencies.json'));
-      if (JSON.stringify(dependencyManifest) !== JSON.stringify(reconstructedManifest)
-        || JSON.stringify(sourceDependencyManifest) !== JSON.stringify(reconstructedManifest)
-        || !await verifyRuntimeDependencyInstallation(reconstructed, reconstructedManifest)
-        || !await verifyRuntimeDependencyInstallation(bin, dependencyManifest)
-        || !await verifyRuntimeDependencyInstallation(sourceBin, sourceDependencyManifest)) {
-        throw new Error('Staged runtime dependencies do not match an independent extraction of the hash-pinned archives.');
-      }
-    } finally {
-      await (dependencies.rm ?? rm)(reconstructed, { recursive: true, force: true });
+  const reconstructed = await (dependencies.mkdtemp ?? mkdtemp)(path.join(tmpdir(), 'xr-runtime-provenance-'));
+  try {
+    await (dependencies.prepareRuntimeDependencies ?? prepareRuntimeDependencies)({ target: 'darwin-arm64', outputDir: reconstructed, cacheOnly: true });
+    const reconstructedManifest = await readJson(path.join(reconstructed, 'runtime-dependencies.json'));
+    if (JSON.stringify(dependencyManifest) !== JSON.stringify(reconstructedManifest)
+      || JSON.stringify(sourceDependencyManifest) !== JSON.stringify(reconstructedManifest)
+      || !await verifyRuntimeDependencyInstallation(reconstructed, reconstructedManifest)
+      || !await verifyRuntimeDependencyInstallation(bin, dependencyManifest)
+      || !await verifyRuntimeDependencyInstallation(sourceBin, sourceDependencyManifest)) {
+      throw new Error('Staged runtime dependencies do not match an independent extraction of the hash-pinned archives.');
     }
-  });
+  } finally {
+    await (dependencies.rm ?? rm)(reconstructed, { recursive: true, force: true });
+  }
   await repairPythonFramework(path.join(bin, 'yt-dlp/_internal/Python.framework'));
   const denoPath = path.join(bin, dependencyManifest.executables.deno);
   const codeFiles = (await listMachOFiles(bin)).filter((file) => file !== denoPath).sort(deepestFirst);
   const signArgs = (target) => ['--force', '--sign', identitySha1, '--keychain', keychain, '--options', 'runtime', '--timestamp', target];
-  // Signing is inside-out: every leaf Mach-O file is signed before the bundle that contains it.
-  // Leaf files do not contain one another, so they are signed concurrently; the framework waits
-  // for all of them.
-  await timer.time('codesign --timestamp runtime Mach-O files', () => mapConcurrent(codeFiles, RUNTIME_SIGNING_CONCURRENCY,
-    (file) => run('/usr/bin/codesign', signArgs(file))), { count: codeFiles.length });
+  await mapConcurrent(codeFiles, RUNTIME_SIGNING_CONCURRENCY, (file) => run('/usr/bin/codesign', signArgs(file)));
   const framework = path.join(bin, 'yt-dlp/_internal/Python.framework');
-  await timer.time('codesign --timestamp Python.framework', () => run('/usr/bin/codesign', signArgs(framework)), { count: 1 });
+  await run('/usr/bin/codesign', signArgs(framework));
 
-  return timer.group('verify signed runtime files', (child) => verifySignedRuntimeFiles(bin, expectedTeamId, { run, timer: child, concurrency: RUNTIME_SIGNING_CONCURRENCY }));
+  return verifySignedRuntimeFiles(bin, expectedTeamId, { run, concurrency: RUNTIME_SIGNING_CONCURRENCY });
 }
 
 /** Checks the Developer ID signature of every runtime Mach-O file and the Python framework, and Deno's pinned entitlements. */
 export async function verifySignedRuntimeFiles(bin, expectedTeamId, dependencies = {}) {
   const run = dependencies.run ?? runCaptured;
-  const timer = dependencies.timer ?? noStageTimer;
   const files = [...await listMachOFiles(bin), path.join(bin, 'yt-dlp/_internal/Python.framework')];
-  const signatures = await timer.time('codesign verify runtime files', () => mapConcurrent(files, dependencies.concurrency ?? 1, async (file) => {
+  const signatures = await mapConcurrent(files, dependencies.concurrency ?? 1, async (file) => {
     const relative = bundlePath(bin, file);
     await run('/usr/bin/codesign', ['--verify', '--strict', file]);
     const metadata = parseCodeSignature((await run('/usr/bin/codesign', ['-dv', '--verbose=4', file])).stderr);
@@ -454,23 +359,18 @@ export async function verifySignedRuntimeFiles(bin, expectedTeamId, dependencies
       assertDenoEntitlements(metadata.entitlements);
     }
     return metadata;
-  }), { count: files.length });
+  });
   return Object.fromEntries(files.map((file, index) => [bundlePath(bin, file), signatures[index]]));
 }
 
 export async function verifyDeveloperIdApplication(appPath, expectedTeamId, dependencies = {}) {
   const run = dependencies.run ?? runCaptured;
-  const timer = dependencies.timer ?? noStageTimer;
-  await timer.time('codesign --verify --deep --strict', () => run('/usr/bin/codesign', ['--verify', '--deep', '--strict', appPath]));
-  const signature = await timer.time('App signature and entitlements', async () => {
-    const metadata = parseCodeSignature((await run('/usr/bin/codesign', ['-dv', '--verbose=4', appPath])).stderr);
-    assertDeveloperIdSignature(metadata, expectedTeamId, path.basename(appPath));
-    await assertExactElectronEntitlements(appPath, run);
-    for (const helper of await listNestedApplications(path.join(appPath, 'Contents/Frameworks'))) await assertExactElectronEntitlements(helper, run);
-    return metadata;
-  });
-  // One file at a time: the packaging checkout lock records the single child process it tracks.
-  const runtime = await timer.group('signed runtime files', (child) => verifySignedRuntimeFiles(path.join(appPath, 'Contents/Resources/bin'), expectedTeamId, { run, timer: child }));
+  await run('/usr/bin/codesign', ['--verify', '--deep', '--strict', appPath]);
+  const signature = parseCodeSignature((await run('/usr/bin/codesign', ['-dv', '--verbose=4', appPath])).stderr);
+  assertDeveloperIdSignature(signature, expectedTeamId, path.basename(appPath));
+  await assertExactElectronEntitlements(appPath, run);
+  for (const helper of await listNestedApplications(path.join(appPath, 'Contents/Frameworks'))) await assertExactElectronEntitlements(helper, run);
+  const runtime = await verifySignedRuntimeFiles(path.join(appPath, 'Contents/Resources/bin'), expectedTeamId, { run });
   return { signature, runtime };
 }
 
@@ -510,14 +410,12 @@ export const NOTARIZED_DEVELOPER_ID_SOURCE = 'Notarized Developer ID';
  */
 export async function verifyDeveloperIdDiskImage(dmgPath, expectedTeamId, dependencies = {}) {
   const run = dependencies.run ?? runCaptured;
-  const timer = dependencies.timer ?? noStageTimer;
-  if (!dependencies.stapleValidated) await timer.time('stapler validate', () => run('/usr/bin/xcrun', ['stapler', 'validate', '-v', dmgPath]));
-  await timer.time('codesign --verify --strict', () => run('/usr/bin/codesign', ['--verify', '--strict', dmgPath]));
+  if (!dependencies.stapleValidated) await run('/usr/bin/xcrun', ['stapler', 'validate', '-v', dmgPath]);
+  await run('/usr/bin/codesign', ['--verify', '--strict', dmgPath]);
   const signature = parseCodeSignature((await run('/usr/bin/codesign', ['-dv', '--verbose=4', dmgPath])).stderr);
   if (signature.teamId !== expectedTeamId || !signature.authorities.some((value) => value.startsWith('Developer ID Application:'))
     || !signature.secureTimestamp) throw new Error('DMG does not have the expected timestamped Developer ID Application signature.');
-  const assessment = await timer.time('spctl --assess open', () => run('/usr/sbin/spctl', ['--assess', '--type', 'open', '--context', 'context:primary-signature', '-vv', dmgPath]));
-  // spctl names the assessed file; only its basename is kept so the evidence holds no local path.
+  const assessment = await run('/usr/sbin/spctl', ['--assess', '--type', 'open', '--context', 'context:primary-signature', '-vv', dmgPath]);
   const output = `${assessment.stdout ?? ''}${assessment.stderr ?? ''}`.split(dmgPath).join(path.basename(dmgPath)).trim();
   const source = output.split(/\r?\n/u).find((line) => line.startsWith('source='))?.slice('source='.length) ?? null;
   if (source !== NOTARIZED_DEVELOPER_ID_SOURCE) throw new Error(`DMG Gatekeeper source is ${source ?? 'missing'}, not ${NOTARIZED_DEVELOPER_ID_SOURCE}.`);
@@ -525,119 +423,67 @@ export async function verifyDeveloperIdDiskImage(dmgPath, expectedTeamId, depend
 }
 
 /**
- * Notarizes and staples one signed artifact, `kind` `app` or `dmg`. An App is zipped with `ditto`
- * for upload; a DMG is uploaded as itself. The submission ID is saved with the exact upload identity
- * before waiting, so an interrupted run resumes the same submission and never resubmits blindly.
- * The receipt records the upload, the Apple log and the stapled artifact identity.
+ * Notarizes and staples one signed artifact (`kind`: `'app'` or `'dmg'`). An App is zipped into a
+ * temporary archive for upload and deleted immediately after submission; a DMG is uploaded as
+ * itself. After `notarytool submit` returns a submission ID, a receipt `{ submissionId, kind,
+ * artifactSha256 }` is written atomically so a rerun on the same artifact skips re-uploading and
+ * goes straight to `notarytool wait`. The receipt is removed once stapling and validation pass.
  */
 export async function notarizeAndStaple({ kind, artifactPath, credentials, evidenceDirectory }, dependencies = {}) {
   if (!['app', 'dmg'].includes(kind)) throw new Error(`Unsupported notarization kind ${kind}.`);
   const baseRun = dependencies.run ?? runCaptured;
-  const run = (command, args) => baseRun(command, args, { signal: dependencies.signal,
-    processTracker: dependencies.processTracker, processTrackers: dependencies.processTrackers });
-  const timer = dependencies.timer ?? noStageTimer;
+  const run = (command, args) => baseRun(command, args, { signal: dependencies.signal });
   await mkdir(evidenceDirectory, { recursive: true });
-  const completedPath = path.join(evidenceDirectory, `${kind}-completed.json`);
-  const completed = await readOptionalJson(completedPath);
-  if (completed?.schemaVersion === 1 && completed.kind === kind && completed.teamId === credentials.teamId
-    && completed.status === 'Accepted' && completed.issues === 0 && /^[0-9a-f-]{36}$/iu.test(completed.submissionId ?? '')
-    && /^[0-9a-f]{64}$/u.test(completed.logSha256 ?? '') && validNonEmptyFileIdentity(completed.submitted)
-    && sameFileIdentity(completed.stapled, await describeArtifact(artifactPath))) {
-    await timer.time('stapler validate (completed receipt)', () => run('/usr/bin/xcrun', ['stapler', 'validate', '-v', artifactPath]));
-    const resumed = { ...completed, stapleValidated: true };
-    await writeJsonAtomic(completedPath, resumed);
-    return resumed;
-  }
-  const resumable = await timer.time('resume check for an earlier Accepted submission',
-    () => resumeStapledOperation({ kind, artifactPath, credentials, evidenceDirectory, completedPath, run }, dependencies));
-  if (resumable) return resumable;
-  const uploadPath = kind === 'app'
-    ? await timer.time('ZIP App for upload (ditto)', () => preparePersistentAppUpload(artifactPath, evidenceDirectory, run))
-    : artifactPath;
+  const artifactIdentity = await describeArtifact(artifactPath);
+  const receiptPath = path.join(evidenceDirectory, `${kind}-submission.json`);
   const auth = ['--key', credentials.apiKeyPath, '--key-id', credentials.keyId, '--issuer', credentials.issuer];
-  const submittedIdentity = await timer.time('hash upload', async (stage) => {
-    const identity = await describeFile(uploadPath);
-    stage.bytes = identity.bytes;
-    return identity;
-  });
-  const receiptPath = path.join(evidenceDirectory, `${kind}-${submittedIdentity.sha256}-submission.json`);
   const prior = await readOptionalJson(receiptPath);
   let submissionId;
-  if (prior) {
-    if (prior.schemaVersion !== 1 || prior.kind !== kind || prior.teamId !== credentials.teamId
-      || !sameFileIdentity(prior.submitted, submittedIdentity) || typeof prior.submissionId !== 'string') {
-      throw new Error(`Existing ${kind} notarization receipt does not match this Team and exact upload bytes.`);
-    }
-    if (prior.status === 'Accepted' && !prior.signedCodeIdentity) throw new Error(`Existing Accepted ${kind} receipt failed full log validation and cannot be resumed.`);
+  if (prior?.kind === kind && prior.artifactSha256 === artifactIdentity.sha256 && /^[0-9a-f-]{36}$/iu.test(prior.submissionId ?? '')) {
     submissionId = prior.submissionId;
   } else {
-    const submitted = parseJsonOutput(await timer.time('notarytool submit', () => run('/usr/bin/xcrun', ['notarytool', 'submit', uploadPath, ...auth, '--output-format', 'json']),
-      { bytes: submittedIdentity.bytes }), 'notarytool submit');
-    if (typeof submitted.id !== 'string' || !/^[0-9a-f-]{36}$/iu.test(submitted.id)) throw new Error('notarytool submit did not return a valid submission ID; the result is ambiguous and will not be resubmitted automatically.');
+    let submitted;
+    if (kind === 'app') {
+      const tempDir = await mkdtemp(path.join(tmpdir(), 'xr-notary-upload-'));
+      try {
+        const uploadPath = path.join(tempDir, 'upload.zip');
+        await run('/usr/bin/ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', artifactPath, uploadPath]);
+        submitted = parseJsonOutput(await run('/usr/bin/xcrun', ['notarytool', 'submit', uploadPath, ...auth, '--output-format', 'json']), 'notarytool submit');
+      } finally {
+        await rm(tempDir, { recursive: true, force: true });
+      }
+    } else {
+      submitted = parseJsonOutput(await run('/usr/bin/xcrun', ['notarytool', 'submit', artifactPath, ...auth, '--output-format', 'json']), 'notarytool submit');
+    }
+    if (typeof submitted.id !== 'string' || !/^[0-9a-f-]{36}$/iu.test(submitted.id)) {
+      throw new Error('notarytool submit did not return a valid submission ID; the result is ambiguous and will not be resubmitted automatically.');
+    }
     submissionId = submitted.id;
-    await writeJsonAtomic(receiptPath, {
-      schemaVersion: 1, kind, teamId: credentials.teamId, submissionId, status: submitted.status ?? 'Submitted', submitted: submittedIdentity,
-    });
+    await writeJsonAtomic(receiptPath, { submissionId, kind, artifactSha256: artifactIdentity.sha256 }, { mode: 0o600 });
   }
-  const waited = parseJsonOutput(await timer.time('notarytool wait', () => run('/usr/bin/xcrun', ['notarytool', 'wait', submissionId, ...auth, '--timeout', '30m', '--output-format', 'json'])), 'notarytool wait');
+  const waited = parseJsonOutput(await run('/usr/bin/xcrun', ['notarytool', 'wait', submissionId, ...auth, '--timeout', '30m', '--output-format', 'json']), 'notarytool wait');
   const logPath = path.join(evidenceDirectory, `${kind}-${submissionId}-notary-log.json`);
-  await timer.time('notarytool log', () => run('/usr/bin/xcrun', ['notarytool', 'log', submissionId, ...auth, logPath]));
+  await run('/usr/bin/xcrun', ['notarytool', 'log', submissionId, ...auth, logPath]);
   const log = await readJson(logPath);
-  const logIdentity = await describeFile(logPath);
   const issueCount = log.issues === null ? 0 : (Array.isArray(log.issues) ? log.issues.length : null);
-  await writeJsonAtomic(receiptPath, {
-    schemaVersion: 1, kind, teamId: credentials.teamId, submissionId, status: waited.status ?? log.status ?? 'Unknown',
-    submitted: submittedIdentity, logSha256: logIdentity.sha256, issues: issueCount,
-  });
   if (waited.id !== submissionId || waited.status !== 'Accepted' || log.jobId?.toLowerCase() !== submissionId.toLowerCase()
-    || log.status !== 'Accepted' || log.sha256?.toLowerCase() !== submittedIdentity.sha256 || issueCount !== 0) {
+    || log.status !== 'Accepted' || issueCount !== 0
+    || (kind === 'dmg' && log.sha256?.toLowerCase() !== artifactIdentity.sha256)) {
     throw new Error(`${kind} notarization did not produce an Accepted, issue-free log for submission ${submissionId}.`);
   }
-  const signedCodeIdentity = await (dependencies.describeStableCodeIdentity ?? describeStableCodeIdentity)(artifactPath, credentials.teamId, run);
-  await writeJsonAtomic(receiptPath, {
-    schemaVersion: 1, kind, teamId: credentials.teamId, submissionId, status: 'Accepted', submitted: submittedIdentity,
-    logSha256: logIdentity.sha256, issues: 0, signedCodeIdentity,
-  });
-  await timer.time('stapler staple', () => run('/usr/bin/xcrun', ['stapler', 'staple', '-v', artifactPath]));
-  if (dependencies.afterStaple) await dependencies.afterStaple();
-  const finalReceipt = {
-    schemaVersion: 1, kind, teamId: credentials.teamId, submissionId, status: 'Accepted', issues: 0,
-    logSha256: logIdentity.sha256, submitted: submittedIdentity, signedCodeIdentity,
-    stapled: await timer.time(`hash stapled ${kind === 'app' ? 'App' : 'DMG'}`, () => describeArtifact(artifactPath)), stapleValidated: false,
+  await run('/usr/bin/xcrun', ['stapler', 'staple', '-v', artifactPath]);
+  await run('/usr/bin/xcrun', ['stapler', 'validate', '-v', artifactPath]);
+  await rm(receiptPath, { force: true });
+  return {
+    kind,
+    teamId: credentials.teamId,
+    submissionId,
+    status: 'Accepted',
+    issues: 0,
+    logSha256: await fileSha256(logPath),
+    stapled: await describeArtifact(artifactPath),
+    stapleValidated: true,
   };
-  await writeJsonAtomic(completedPath, finalReceipt);
-  await timer.time('stapler validate', () => run('/usr/bin/xcrun', ['stapler', 'validate', '-v', artifactPath]));
-  const validated = { ...finalReceipt, stapleValidated: true };
-  await writeJsonAtomic(completedPath, validated);
-  return validated;
-}
-
-async function resumeStapledOperation(input, dependencies) {
-  const names = await readdir(input.evidenceDirectory);
-  const receipts = [];
-  for (const name of names.filter((value) => value.startsWith(`${input.kind}-`) && value.endsWith('-submission.json'))) {
-    const receipt = await readOptionalJson(path.join(input.evidenceDirectory, name));
-    if (receipt?.schemaVersion === 1 && receipt.kind === input.kind && receipt.teamId === input.credentials.teamId
-      && receipt.status === 'Accepted' && receipt.issues === 0 && /^[0-9a-f-]{36}$/iu.test(receipt.submissionId ?? '')
-      && /^[0-9a-f]{64}$/u.test(receipt.logSha256 ?? '') && validNonEmptyFileIdentity(receipt.submitted)
-      && receipt.signedCodeIdentity) receipts.push(receipt);
-  }
-  if (receipts.length === 0) return null;
-  const current = await (dependencies.describeStableCodeIdentity ?? describeStableCodeIdentity)(input.artifactPath, input.credentials.teamId, input.run);
-  const matching = receipts.filter((receipt) => JSON.stringify(receipt.signedCodeIdentity) === JSON.stringify(current));
-  if (matching.length > 1) throw new Error(`Ambiguous Accepted ${input.kind} notarization operations match the current signed artifact.`);
-  if (matching.length === 0) return null;
-  try { await input.run('/usr/bin/xcrun', ['stapler', 'validate', '-v', input.artifactPath]); }
-  catch { return null; }
-  const receipt = { ...matching[0], stapled: await describeArtifact(input.artifactPath), stapleValidated: true };
-  await writeJsonAtomic(input.completedPath, receipt);
-  return receipt;
-}
-
-async function describeStableCodeIdentity(target, expectedTeamId, run) {
-  const signature = parseCodeSignature((await run('/usr/bin/codesign', ['-dv', '--verbose=4', target])).stderr);
-  if (signature.teamId !== expectedTeamId || !/^[0-9a-f]{40}$/iu.test(signature.cdHash ?? '')) throw new Error('Notarization artifact lacks the expected stable signed CodeDirectory identity.');
-  return { teamId: signature.teamId, cdHash: signature.cdHash.toLowerCase(), identifier: signature.identifier };
 }
 
 /**
@@ -647,10 +493,9 @@ async function describeStableCodeIdentity(target, expectedTeamId, run) {
  */
 export async function validateNotarizedApplication(appPath, dependencies = {}) {
   const run = dependencies.run ?? runCaptured;
-  const timer = dependencies.timer ?? noStageTimer;
-  if (!dependencies.stapleValidated) await timer.time('stapler validate', () => run('/usr/bin/xcrun', ['stapler', 'validate', '-v', appPath]));
-  await timer.time('syspolicy_check distribution', () => run('/usr/bin/syspolicy_check', ['distribution', appPath]));
-  await timer.time('spctl --assess execute', () => run('/usr/sbin/spctl', ['--assess', '--type', 'execute', '--verbose=4', appPath]));
+  if (!dependencies.stapleValidated) await run('/usr/bin/xcrun', ['stapler', 'validate', '-v', appPath]);
+  await run('/usr/bin/syspolicy_check', ['distribution', appPath]);
+  await run('/usr/sbin/spctl', ['--assess', '--type', 'execute', '--verbose=4', appPath]);
 }
 
 export function parseCodeSignature(output) {
@@ -681,19 +526,12 @@ function assertDenoEntitlements(actual) {
   if (JSON.stringify(actual) !== JSON.stringify([...DENO_ENTITLEMENTS].sort())) throw new Error('Deno vendor entitlements do not match the pinned five-key policy.');
 }
 
-async function withKeychainSearchLock(work, dependencies = {}) {
+function withKeychainSearchLock(work, dependencies = {}) {
   const lockPath = dependencies.keychainSearchLock ?? KEYCHAIN_SEARCH_LOCK;
-  const inspect = dependencies.processIdentity ?? inspectSigningProcess;
-  const identity = await signingOwnerIdentity(dependencies);
-  return withOwnedDirectoryLock(lockPath, (processTracker) => work(processTracker), {
-    ownerIdentity: async () => identity,
-    inspectOwner: inspect,
-    inspectUnsafeTree: dependencies.inspectProcessTree ?? inspectOwnedProcessTree,
-    ownerGraceMs: dependencies.keychainOwnerGraceMs,
-    busyWaitMs: 30_000,
-    busyMessage: 'Timed out waiting for the shared macOS keychain search-list lock.',
-    holderDescription: 'Developer ID signing or identity check on this Mac',
-    randomToken: dependencies.randomLockToken,
+  return withPidLock(lockPath, work, {
+    label: 'macOS keychain search-list operation',
+    ...(dependencies.pid !== undefined ? { pid: dependencies.pid } : {}),
+    ...(dependencies.isPidAlive ? { isPidAlive: dependencies.isPidAlive } : {}),
   });
 }
 
@@ -822,16 +660,7 @@ function parseJsonOutput(result, label) {
 
 async function readJson(file) { return JSON.parse(await readFile(file, 'utf8')); }
 async function readOptionalJson(file) { try { return await readJson(file); } catch (error) { if (error.code === 'ENOENT') return null; throw error; } }
-async function writeJsonAtomic(file, value) {
-  const temporary = `${file}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
-  try {
-    await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
-    await rename(temporary, file);
-  } finally { await rm(temporary, { force: true }); }
-}
-function sameFileIdentity(left, right) { return left?.bytes === right?.bytes && left?.sha256 === right?.sha256; }
-function validNonEmptyFileIdentity(value) { return Number.isSafeInteger(value?.bytes) && value.bytes > 0 && /^[0-9a-f]{64}$/u.test(value.sha256 ?? ''); }
-async function describeFile(file) { const info = await stat(file); return { bytes: info.size, sha256: await sha256(file) }; }
+async function describeFile(file) { const info = await stat(file); return { bytes: info.size, sha256: await fileSha256(file) }; }
 export async function describeArtifact(target) {
   const info = await lstat(target);
   if (info.isFile()) return describeFile(target);
@@ -842,37 +671,33 @@ export async function describeArtifact(target) {
     sha256: createHash('sha256').update(JSON.stringify(inventory)).digest('hex'),
   };
 }
-async function preparePersistentAppUpload(appPath, evidenceDirectory, run) {
-  const bundleIdentity = await describeArtifact(appPath);
-  const destination = path.join(evidenceDirectory, `app-${bundleIdentity.sha256}-upload.zip`);
-  const identityFile = `${destination}.json`;
-  try {
-    const info = await lstat(destination);
-    if (!info.isFile()) throw new Error(`Persisted notarization upload is not a file: ${destination}.`);
-    const recorded = await readOptionalJson(identityFile);
-    if (recorded && sameFileIdentity(recorded.bundle, bundleIdentity) && sameFileIdentity(recorded.upload, await describeFile(destination))) return destination;
-    if (recorded) throw new Error('Persisted App notarization upload no longer matches its exact bundle and upload identities.');
-    await rm(destination, { force: true });
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
-  }
-  const staging = `${destination}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
-  try {
-    await run('/usr/bin/ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', appPath, staging]);
-    await rename(staging, destination);
-    await writeJsonAtomic(identityFile, { schemaVersion: 1, bundle: bundleIdentity, upload: await describeFile(destination) });
-    return destination;
-  } finally { await rm(staging, { force: true }); }
-}
-async function sha256(file) { const hash = createHash('sha256'); for await (const chunk of createReadStream(file)) hash.update(chunk); return hash.digest('hex'); }
 
 export function runCaptured(command, args, options = {}) {
-  return runOwnedProcess(command, args, {
-    cwd: options.cwd,
-    environment: options.environment,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    signal: options.signal,
-    processTracker: options.processTracker,
-    processTrackers: options.processTrackers,
+  return new Promise((resolve, reject) => {
+    if (options.signal?.aborted) {
+      reject(options.signal.reason ?? new Error(`${path.basename(command)} was aborted.`));
+      return;
+    }
+    const child = spawn(command, args, {
+      cwd: options.cwd,
+      env: options.environment,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      signal: options.signal,
+    });
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    const settle = (fn, value) => { if (!settled) { settled = true; fn(value); } };
+    child.stdout?.on('data', (chunk) => { stdout += chunk.toString(); });
+    child.stderr?.on('data', (chunk) => { stderr += chunk.toString(); });
+    child.once('error', (error) => settle(reject, options.signal?.aborted ? (options.signal.reason ?? error) : error));
+    child.once('close', (code, signal) => {
+      if (options.signal?.aborted) { settle(reject, options.signal.reason ?? new Error(`${path.basename(command)} was aborted.`)); return; }
+      if (code === 0) settle(resolve, { stdout, stderr });
+      else settle(reject, Object.assign(
+        new Error(`${path.basename(command)} exited with status ${code}${signal ? ` (${signal})` : ''}: ${(stderr || stdout).trim() || 'no diagnostic output'}`),
+        { exitCode: code },
+      ));
+    });
   });
 }
