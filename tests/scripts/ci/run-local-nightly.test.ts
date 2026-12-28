@@ -13,11 +13,9 @@ import {
   createLocalNightlyStages,
 } from '../../../scripts/ci/nightly-stages.mjs';
 import {
-  acquireNightlyLock,
   defaultWorkDir,
   findWorkspaceProcessPids,
   parseNightlyArgs,
-  releaseNightlyLock,
   removeOldEntries,
   runLocalNightly,
 } from '../../../scripts/ci/run-local-nightly.mjs';
@@ -75,25 +73,6 @@ describe('defaultWorkDir and parseNightlyArgs', () => {
   });
 });
 
-describe('acquireNightlyLock and releaseNightlyLock', () => {
-  it('blocks a second live run, recovers a stale lock, and releases only its own PID', () => {
-    const dir = makeTempDir();
-    const lockFile = path.join(dir, '.local', 'nightly.lock');
-
-    expect(acquireNightlyLock(lockFile, { pid: 1001, isPidAlive: () => true })).toBe(true);
-    expect(acquireNightlyLock(lockFile, { pid: 1002, isPidAlive: (pid) => pid === 1001 })).toBe(false);
-
-    releaseNightlyLock(lockFile, 1002);
-    expect(existsSync(lockFile)).toBe(true);
-
-    expect(acquireNightlyLock(lockFile, { pid: 1003, isPidAlive: () => false })).toBe(true);
-    expect(readFileSync(lockFile, 'utf8').trim()).toBe('1003');
-
-    releaseNightlyLock(lockFile, 1003);
-    expect(existsSync(lockFile)).toBe(false);
-  });
-});
-
 describe('findWorkspaceProcessPids and removeOldEntries', () => {
   it('matches only processes inside workDir while protecting self, ancestors, and sibling prefixes', () => {
     const processes = [
@@ -133,6 +112,36 @@ describe('runLocalNightly', () => {
   function baseOptions(workDir: string, overrides: Record<string, unknown> = {}) {
     return parseNightlyArgs(['--work-dir', workDir], overrides);
   }
+
+  it('exits with code 1 when another live nightly run holds the lock and recovers a stale lock', async () => {
+    const dir = makeTempDir();
+    const localDir = path.join(dir, '.local');
+    mkdirSync(localDir, { recursive: true });
+    writeFileSync(path.join(localDir, 'nightly.lock'), '1001\n');
+    const lines: string[] = [];
+
+    const busy = await runLocalNightly(baseOptions(dir), {
+      now: fixedNow,
+      pid: 1002,
+      isPidAlive: (pid) => pid === 1001,
+      stdoutWrite: (line) => lines.push(line),
+    });
+    expect(busy).toEqual({ exitCode: 1, skipped: false, stages: [] });
+    expect(lines.some((line) => line.includes('PID 1001') && line.includes('nightly.lock'))).toBe(true);
+    expect(readFileSync(path.join(localDir, 'nightly.lock'), 'utf8').trim()).toBe('1001');
+
+    writeFileSync(path.join(localDir, 'nightly-state.json'), JSON.stringify({ lastRunSha: 'deadbeef1234567' }));
+    const recovered = await runLocalNightly(baseOptions(dir), {
+      now: fixedNow,
+      pid: 1003,
+      isPidAlive: () => false,
+      runCapture: (_cmd, args) => (args[0] === 'status' ? { code: 0, stdout: '' } : { code: 0, stdout: 'deadbeef1234567\n' }),
+      runLogged: async () => 0,
+      stdoutWrite: () => undefined,
+    });
+    expect(recovered).toMatchObject({ exitCode: 0, skipped: true });
+    expect(existsSync(path.join(localDir, 'nightly.lock'))).toBe(false);
+  });
 
   it('refuses to run in a dirty checkout without touching git', async () => {
     const dir = makeTempDir();

@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { constants } from 'node:os';
-import { runOwnedProcess, terminateOwnedProcessTree, UnsafeProcessTreeError } from './owned-process.mjs';
+import { runOwnedProcess, terminateOwnedProcessTree } from './owned-process.mjs';
 import { deadline } from './wait.mjs';
 
 const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
@@ -46,23 +46,20 @@ export async function runWithinLimit(name, command, args, { limit, environment, 
   timeout.addEventListener('abort', onTimeout, { once: true });
   for (const signal of SIGNALS) process.on(signal, onSignal);
   try {
-    await runOwnedProcess(command, args, {
-      environment, stdio: 'inherit', signal: controller.signal,
-      processTracker: { beforeSpawn: async () => {}, started: async (tree) => { pid = tree.pid; }, finished: async () => {} },
+    const { exitCode } = await runOwnedProcess(command, args, {
+      environment,
+      stdio: 'inherit',
+      signal: controller.signal,
+      onStart: (childPid) => { pid = childPid; },
     });
-    return 0;
-  } catch (error) {
-    if (error instanceof StoppedRun) throw error;
-    if (error instanceof UnsafeProcessTreeError && !controller.signal.aborted) {
+    if (process.platform !== 'win32' && Number.isInteger(pid) && isPosixGroupAlive(pid)) {
       const left = groupMembers(pid);
       if (left.length) {
         await terminateOwnedProcessTree(pid);
         console.error(`Warning: ${name} exited with processes of its group still running; ended them:${listed(left)}`);
-        return Number.isInteger(error.exitCode) ? error.exitCode : 1;
       }
     }
-    if (Number.isInteger(error.exitCode)) return error.exitCode;
-    throw error;
+    return exitCode;
   } finally {
     timeout.removeEventListener('abort', onTimeout);
     for (const signal of SIGNALS) process.off(signal, onSignal);
@@ -72,6 +69,15 @@ export async function runWithinLimit(name, command, args, { limit, environment, 
 const formatLimit = (ms) => (ms % 60_000 === 0 ? `${ms / 60_000} min` : `${ms} ms`);
 
 const listed = (processes) => processes.map(({ pid, command }) => `\n  ${pid} ${command}`).join('');
+
+function isPosixGroupAlive(pid) {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code !== 'ESRCH';
+  }
+}
 
 function groupMembers(pgid) {
   if (!Number.isInteger(pgid)) return [];

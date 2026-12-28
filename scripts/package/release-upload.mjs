@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { fileSha256 } from '../lib/file-ops.mjs';
 import { updateFeedName } from './package-app.mjs';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -144,10 +144,7 @@ async function optional(lookup, statuses = [404]) {
 }
 
 async function describeFile(filePath) {
-  const bytes = (await stat(filePath)).size;
-  const hash = createHash('sha256');
-  for await (const chunk of createReadStream(filePath)) hash.update(chunk);
-  return { bytes, sha256: hash.digest('hex') };
+  return { bytes: (await stat(filePath)).size, sha256: await fileSha256(filePath) };
 }
 
 /**

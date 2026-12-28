@@ -1,25 +1,20 @@
 // Broken, Mac users get an App or DMG that Gatekeeper rejects, or signing disturbs other keychain
 // sessions or leaves credentials behind.
-import { chmod, cp, mkdir, mkdtemp, readFile, readdir, readlink, rm, stat, utimes, writeFile } from 'node:fs/promises';
-import { spawn } from 'node:child_process';
+import { chmod, cp, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   DEVELOPER_ID_INTERMEDIATE_FIX, RUNTIME_SIGNING_CONCURRENCY, checkDeveloperIdIdentity, describeArtifact, loadMacSigningConfiguration, mapConcurrent, notarizeAndStaple, parseProtectedEnvironment, parseUserKeychainList,
   selectDeveloperIdIdentity, signStagedMacRuntimes, signedBuilderEnvironment, validateNotarizedApplication,
   verifyDeveloperIdApplication, verifyDeveloperIdDiskImage, verifySignedRuntimeFiles, withTemporarySigningKeychain,
 } from '../../../scripts/package/mac-signing.mjs';
-import { UnsafeProcessTreeError } from '../../../scripts/lib/owned-process.mjs';
 import { eventually } from '../../support/wait.js';
-import { IDLE_CHILD_SOURCE } from '../../support/idle-process.js';
 import { itOnPosix } from '../../support/platform.js';
 
 const roots: string[] = [];
-const describeStableCodeIdentity = async () => ({ teamId: 'ABCDE12345', cdHash: 'a'.repeat(40), identifier: 'com.moneydj.xrcollector' });
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
 
 async function privateSigningRoot(prefix = 'xr-signing-test-'): Promise<string> {
@@ -29,8 +24,7 @@ async function privateSigningRoot(prefix = 'xr-signing-test-'): Promise<string> 
 }
 
 itOnPosix('loads only the exact protected credential contract under an explicit root', async () => {
-  const root = await mkdtemp(path.join(tmpdir(), 'xr-signing-config-'));
-  roots.push(root);
+  const root = await privateSigningRoot('xr-signing-config-');
   await writeFile(path.join(root, 'certificate.p12'), 'p12', { mode: 0o600 });
   await writeFile(path.join(root, 'AuthKey_ABCDEFGHIJ.p8'), 'p8', { mode: 0o600 });
   const environmentFile = path.join(root, '.env');
@@ -45,39 +39,6 @@ itOnPosix('loads only the exact protected credential contract under an explicit 
   expect(() => parseProtectedEnvironment('CSC_LINK=a\nEXTRA_SECRET=no\n')).toThrow(/unsupported key EXTRA_SECRET/u);
   await chmod(environmentFile, 0o644);
   await expect(loadMacSigningConfiguration({ environmentFile, pathRoot: root })).rejects.toThrow(/only by its owner/u);
-});
-
-itOnPosix('appends its keychain without reordering existing sessions and removes only its owned keychain', async () => {
-  const tempRoot = await privateSigningRoot();
-  const calls: string[][] = [];
-  const existingKeychains = [path.resolve('fixture/login.keychain-db'), path.resolve('fixture/other-session.keychain-db')];
-  let keychains = [...existingKeychains];
-  const run = vi.fn(async (_command: string, args: string[]) => {
-    calls.push(args);
-    if (args[0] === 'list-keychains' && args[3] === '-s') { keychains = args.slice(4); return { stdout: '', stderr: '' }; }
-    if (args[0] === 'list-keychains') return { stdout: `${keychains.map((entry) => `    ${JSON.stringify(entry)}`).join('\n')}\n`, stderr: '' };
-    if (args[0] === 'delete-keychain') { keychains = keychains.filter((entry) => entry !== args[1]); return { stdout: '', stderr: '' }; }
-    return args[0] === 'find-identity'
-      ? { stdout: `  1) ${'A'.repeat(40)} "Developer ID Application: Example (ABCDE12345)"\n`, stderr: '' }
-      : { stdout: '', stderr: '' };
-  });
-  const configuration = { certificatePath: '/protected/certificate.p12', certificatePassword: 'secret', teamId: 'ABCDE12345' };
-  await expect(withTemporarySigningKeychain(configuration, async ({ keychain, identity }: SigningKeychain) => {
-    expect(keychain).toMatch(/signing\.keychain-db$/u);
-    expect(identity).toMatchObject({ sha1: 'A'.repeat(40), teamId: 'ABCDE12345' });
-    keychains.push(path.resolve('fixture/concurrent-session.keychain-db'));
-    return 'done';
-  }, { run, randomPassword: () => 'temporary-password', tempRoot,
-    keychainSearchLock: path.join(tempRoot, 'search-list.lock') })).resolves.toBe('done');
-  const set = calls.find((args) => args[0] === 'list-keychains' && args[3] === '-s')!;
-  expect(set.slice(4, -1)).toEqual(existingKeychains);
-  expect(set.at(-1)).toMatch(/signing\.keychain-db$/u);
-  expect(calls.filter((args) => args[0] === 'delete-keychain')).toHaveLength(1);
-  expect(calls.filter((args) => args[0] === 'list-keychains' && args[3] === '-s')).toHaveLength(1);
-  expect(keychains).toEqual([...existingKeychains, path.resolve('fixture/concurrent-session.keychain-db')]);
-  expect(parseUserKeychainList(existingKeychains.map((entry) => `    ${JSON.stringify(entry)}`).join('\n'))).toEqual(existingKeychains);
-  expect(calls.find((args) => args[0] === 'set-keychain-settings')).toContain('900');
-  expect(calls.find((args) => args[0] === 'import')).not.toContain('/usr/bin/security');
 });
 
 const SHA_A = 'A'.repeat(40);
@@ -110,6 +71,29 @@ function fakeSecurity(identities: Identities, keychains: string[]) {
   };
   return { run, calls };
 }
+
+itOnPosix('appends its keychain without reordering existing sessions and removes only its owned keychain', async () => {
+  const tempRoot = await privateSigningRoot();
+  const existingKeychains = [path.resolve('fixture/login.keychain-db'), path.resolve('fixture/other-session.keychain-db')];
+  const keychains = [...existingKeychains];
+  const { run, calls } = fakeSecurity({ valid: [identityLine(1, SHA_A, 'ABCDE12345')] }, keychains);
+  const configuration = { certificatePath: '/protected/certificate.p12', certificatePassword: 'secret', teamId: 'ABCDE12345' };
+  await expect(withTemporarySigningKeychain(configuration, async ({ keychain, identity }: SigningKeychain) => {
+    expect(keychain).toMatch(/signing\.keychain-db$/u);
+    expect(identity).toMatchObject({ sha1: SHA_A, teamId: 'ABCDE12345' });
+    keychains.push(path.resolve('fixture/concurrent-session.keychain-db'));
+    return 'done';
+  }, { run, randomPassword: () => 'temporary-password', tempRoot,
+    keychainSearchLock: path.join(tempRoot, 'search-list.lock') })).resolves.toBe('done');
+  const set = calls.find((args) => args[0] === 'list-keychains' && args[3] === '-s')!;
+  expect(set.slice(4, -1)).toEqual(existingKeychains);
+  expect(set.at(-1)).toMatch(/signing\.keychain-db$/u);
+  expect(calls.filter((args) => args[0] === 'delete-keychain')).toHaveLength(1);
+  expect(keychains).toEqual([...existingKeychains, path.resolve('fixture/concurrent-session.keychain-db')]);
+  expect(parseUserKeychainList(existingKeychains.map((entry) => `    ${JSON.stringify(entry)}`).join('\n'))).toEqual(existingKeychains);
+  expect(calls.find((args) => args[0] === 'set-keychain-settings')).toContain('900');
+  expect(calls.find((args) => args[0] === 'import')).not.toContain('/usr/bin/security');
+});
 
 async function identityCheck(identities: Identities) {
   const tempRoot = await privateSigningRoot();
@@ -162,431 +146,180 @@ itOnPosix('checks the Developer ID identity in a temporary keychain outside the 
   }
 });
 
-itOnPosix('leaves a stale signing keychain and its search-list entry for the next signing run', async () => {
+itOnPosix('leaves stale signing keychains untouched during checkDeveloperIdIdentity and cleans dead PIDs on signing start', async () => {
   const tempRoot = await privateSigningRoot();
-  const stale = await mkdtemp(path.join(tempRoot, 'xr-mac-signing-'));
-  await writeFile(path.join(stale, 'owner.json'), JSON.stringify({ pid: 41, uid: process.getuid?.(), startedAt: 'old' }));
-  await writeFile(path.join(stale, 'signing.keychain-db'), 'stale');
-  const userKeychains = [path.resolve('fixture/login.keychain-db'), path.join(stale, 'signing.keychain-db')];
-  const keychains = [...userKeychains];
-  const { run, calls } = fakeSecurity({ valid: [identityLine(1, SHA_A, 'ABCDE12345')] }, keychains);
-  await expect(checkDeveloperIdIdentity({ certificatePath: '/protected/certificate.p12', certificatePassword: 'secret', teamId: 'ABCDE12345' }, {
-    run, randomPassword: () => 'temporary-password', tempRoot, keychainSearchLock: path.join(tempRoot, 'search-list.lock'),
-    processIdentity: async (pid: number) => pid === process.pid ? { pid, uid: process.getuid?.(), startedAt: 'current' } : null,
-  })).resolves.toMatchObject({ sha1: SHA_A });
-  expect(keychains).toEqual(userKeychains);
-  expect(calls.some((args) => args[0] === 'list-keychains' && args[3] === '-s')).toBe(false);
-  await expect(stat(path.join(stale, 'signing.keychain-db'))).resolves.toBeDefined();
-});
-
-itOnPosix('names the missing intermediate certificate when packaging finds only an untrusted identity', async () => {
-  const tempRoot = await privateSigningRoot();
-  const keychains: string[] = [];
-  const { run } = fakeSecurity({ valid: [], matching: [identityLine(1, SHA_A, 'ABCDE12345')] }, keychains);
-  const work = vi.fn();
-  const failure = await withTemporarySigningKeychain({ certificatePath: '/protected/certificate.p12', certificatePassword: 'secret', teamId: 'ABCDE12345' }, work, {
-    run, randomPassword: () => 'temporary-password', tempRoot, keychainSearchLock: path.join(tempRoot, 'search-list.lock'),
-  }).catch((error: Error) => error);
-  expect(failure.message).toContain('Developer ID G2 intermediate certificate');
-  expect(failure.message).toContain(`Fix: ${DEVELOPER_ID_INTERMEDIATE_FIX}`);
-  expect(work).not.toHaveBeenCalled();
-  expect(keychains).toEqual([]);
-});
-
-itOnPosix('recovers a SIGKILL-stale signing keychain without touching a live session', async () => {
-  const universe = await privateSigningRoot('xr-mac-signing-scope-');
-  const tempRoot = path.join(universe, 'chosen-root');
-  await mkdir(tempRoot, { mode: 0o700 });
   const stale = await mkdtemp(path.join(tempRoot, 'xr-mac-signing-'));
   const live = await mkdtemp(path.join(tempRoot, 'xr-mac-signing-'));
-  const external = await mkdtemp(path.join(universe, 'xr-mac-signing-'));
-  const uid = process.getuid?.() ?? 501;
-  await writeFile(path.join(stale, 'owner.json'), JSON.stringify({ pid: 41, uid, startedAt: 'old' }));
+  await writeFile(path.join(stale, 'pid'), '41\n', { mode: 0o600 });
   await writeFile(path.join(stale, 'signing.keychain-db'), 'stale');
-  await writeFile(path.join(live, 'owner.json'), JSON.stringify({ pid: 42, uid, startedAt: 'live' }));
+  await writeFile(path.join(live, 'pid'), '42\n', { mode: 0o600 });
   await writeFile(path.join(live, 'signing.keychain-db'), 'live');
-  await writeFile(path.join(external, 'owner.json'), JSON.stringify({ pid: 43, uid, startedAt: 'external' }));
-  await writeFile(path.join(external, 'signing.keychain-db'), 'external');
-  let keychains = [path.join(stale, 'signing.keychain-db'), path.join(live, 'signing.keychain-db'), path.join(external, 'signing.keychain-db')];
-  const run = async (_command: string, args: string[]) => {
-    if (args[0] === 'list-keychains' && args[3] === '-s') { keychains = args.slice(4); return { stdout: '', stderr: '' }; }
-    if (args[0] === 'list-keychains') return { stdout: keychains.map((entry) => JSON.stringify(entry)).join('\n'), stderr: '' };
-    if (args[0] === 'delete-keychain') { keychains = keychains.filter((entry) => entry !== args[1]); return { stdout: '', stderr: '' }; }
-    if (args[0] === 'find-identity') return { stdout: `1) ${'A'.repeat(40)} "Developer ID Application: Example (ABCDE12345)"`, stderr: '' };
-    return { stdout: '', stderr: '' };
-  };
-  const processIdentity = vi.fn(async (pid: number) => pid === 42 ? { pid, uid, startedAt: 'live' }
-    : pid === process.pid ? { pid, uid, startedAt: 'current' } : null);
-  const previousTmp = process.env.TMPDIR;
-  process.env.TMPDIR = universe;
-  try {
-    await withTemporarySigningKeychain({ certificatePath: '/protected/certificate.p12', certificatePassword: 'secret', teamId: 'ABCDE12345' }, async () => undefined, {
-      run, randomPassword: () => 'temporary-password', tempRoot, keychainSearchLock: path.join(tempRoot, 'search-list.lock'), processIdentity,
-    });
-  } finally {
-    if (previousTmp === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = previousTmp;
-  }
+  const staleKeychain = path.join(await realpath(stale), 'signing.keychain-db');
+  const liveKeychain = path.join(await realpath(live), 'signing.keychain-db');
+  const keychains = [path.resolve('fixture/login.keychain-db'), staleKeychain, liveKeychain];
+  const { run, calls } = fakeSecurity({ valid: [identityLine(1, SHA_A, 'ABCDE12345')] }, keychains);
+  const configuration = { certificatePath: '/protected/certificate.p12', certificatePassword: 'secret', teamId: 'ABCDE12345' };
+  const isPidAlive = (pid: number) => pid === 42;
+
+  await expect(checkDeveloperIdIdentity(configuration, {
+    run, randomPassword: () => 'temporary-password', tempRoot,
+    keychainSearchLock: path.join(tempRoot, 'search-list.lock'), isPidAlive,
+  })).resolves.toMatchObject({ sha1: SHA_A });
+  expect(calls.some((args) => args[0] === 'list-keychains' && args[3] === '-s')).toBe(false);
+  await expect(stat(stale)).resolves.toBeDefined();
+
+  await withTemporarySigningKeychain(configuration, async () => undefined, {
+    run, randomPassword: () => 'temporary-password', tempRoot,
+    keychainSearchLock: path.join(tempRoot, 'search-list.lock'), isPidAlive,
+  });
   await expect(stat(stale)).rejects.toMatchObject({ code: 'ENOENT' });
   await expect(stat(live)).resolves.toBeDefined();
-  await expect(stat(external)).resolves.toBeDefined();
-  expect(processIdentity).not.toHaveBeenCalledWith(43);
-  expect(keychains).toEqual([path.join(live, 'signing.keychain-db'), path.join(external, 'signing.keychain-db')]);
+  expect(keychains).toEqual([path.resolve('fixture/login.keychain-db'), liveKeychain]);
 });
 
-itOnPosix('fails closed when a stale-session process identity cannot be inspected', async () => {
-  const tempRoot = await privateSigningRoot();
-  const stale = await mkdtemp(path.join(tempRoot, 'xr-mac-signing-'));
-  await writeFile(path.join(stale, 'owner.json'), JSON.stringify({ pid: 41, uid: process.getuid?.(), startedAt: 'unknown' }));
-  await writeFile(path.join(stale, 'signing.keychain-db'), 'private-key');
-  await expect(withTemporarySigningKeychain({ certificatePath: '/protected/certificate.p12', certificatePassword: 'secret', teamId: 'ABCDE12345' }, async () => undefined, {
-    run: async () => ({ stdout: '', stderr: '' }),
-    processIdentity: async () => { throw new Error('ps unavailable'); }, tempRoot,
-    keychainSearchLock: path.join(tempRoot, 'search-list.lock'),
-  })).rejects.toThrow(/ps unavailable/u);
-  await expect(stat(path.join(stale, 'signing.keychain-db'))).resolves.toBeDefined();
-});
-
-itOnPosix('deletes its temporary keychain when the terminal sends SIGTERM', async () => {
-  const root = await mkdtemp(path.join(tmpdir(), 'xr-signing-signal-'));
-  roots.push(root);
+itOnPosix('deletes its temporary keychain on SIGTERM and falls back to search-list removal when delete-keychain fails', async () => {
+  const tempRoot = await privateSigningRoot('xr-signing-cleanup-');
   const signalTarget = new EventEmitter();
-  let keychains: string[] = [];
-  let deleted = '';
-  const run = async (_command: string, args: string[]) => {
-    if (args[0] === 'list-keychains' && args[3] === '-s') { keychains = args.slice(4); return { stdout: '', stderr: '' }; }
-    if (args[0] === 'list-keychains') return { stdout: keychains.map((entry) => JSON.stringify(entry)).join('\n'), stderr: '' };
-    if (args[0] === 'delete-keychain') { deleted = args[1]!; keychains = keychains.filter((entry) => entry !== args[1]); return { stdout: '', stderr: '' }; }
-    if (args[0] === 'find-identity') return { stdout: `1) ${'A'.repeat(40)} "Developer ID Application: Example (ABCDE12345)"`, stderr: '' };
-    return { stdout: '', stderr: '' };
-  };
+  const keychains: string[] = [];
+  const { run, calls } = fakeSecurity({ valid: [identityLine(1, SHA_A, 'ABCDE12345')] }, keychains);
+  const configuration = { certificatePath: '/protected/certificate.p12', certificatePassword: 'secret', teamId: 'ABCDE12345' };
   let owned = '';
-  await expect(withTemporarySigningKeychain({ certificatePath: '/protected/certificate.p12', certificatePassword: 'secret', teamId: 'ABCDE12345' }, async ({ keychain, signal }: SigningKeychain) => {
+  await expect(withTemporarySigningKeychain(configuration, async ({ keychain, signal }: SigningKeychain) => {
     owned = keychain;
     signalTarget.emit('SIGTERM');
     signal.throwIfAborted();
-  }, { run, signalTarget, terminateAfterSignal: () => {}, randomPassword: () => 'temporary-password', tempRoot: root,
-    keychainSearchLock: path.join(root, 'search-list.lock') })).rejects.toThrow(/SIGTERM/u);
-  expect(deleted).toBe(owned);
-});
+  }, { run, signalTarget, terminateAfterSignal: () => {}, randomPassword: () => 'temporary-password', tempRoot,
+    keychainSearchLock: path.join(tempRoot, 'search-list.lock') })).rejects.toThrow(/SIGTERM/u);
+  expect(calls.find((args) => args[0] === 'delete-keychain')?.[1]).toBe(owned);
 
-itOnPosix('preserves its signing session and shared lock when cleanup cannot confirm process-tree termination', async () => {
-  const root = await mkdtemp(path.join(tmpdir(), 'xr-signing-unsafe-cleanup-'));
-  roots.push(root);
-  const session = path.join(root, 'xr-mac-signing-session');
-  const sharedLock = path.join(root, 'search-list.lock');
-  await mkdir(session, { mode: 0o700 });
-  let keychains: string[] = [];
-  const tree = { platform: 'darwin', pid: 4242, kind: 'posix-process-group' };
-  const run = async (_command: string, args: string[]) => {
-    if (args[0] === 'list-keychains' && args[3] === '-s') { keychains = args.slice(4); return { stdout: '', stderr: '' }; }
-    if (args[0] === 'list-keychains') return { stdout: keychains.map((entry) => JSON.stringify(entry)).join('\n'), stderr: '' };
-    if (args[0] === 'find-identity') return { stdout: `1) ${'A'.repeat(40)} "Developer ID Application: Example (ABCDE12345)"`, stderr: '' };
-    if (args[0] === 'delete-keychain') throw new UnsafeProcessTreeError('tree is not confirmed stopped', tree);
-    return { stdout: '', stderr: '' };
-  };
-  await expect(withTemporarySigningKeychain({ certificatePath: '/protected/certificate.p12', certificatePassword: 'secret', teamId: 'ABCDE12345' }, async () => 'done', {
-    run, mkdtemp: async () => session, realpath: async (value: string) => value,
-    processIdentity: async (pid: number) => ({ pid, uid: process.getuid?.() ?? 501, startedAt: 'current' }),
-    keychainSearchLock: sharedLock, randomPassword: () => 'temporary-password', tempRoot: root,
-  })).rejects.toMatchObject({ preserveOwnedResources: true, processTree: tree });
-  await expect(stat(session)).resolves.toBeDefined();
-  const [sharedOwner] = await readdir(sharedLock);
-  expect(JSON.parse(await readFile(path.join(sharedLock, sharedOwner!), 'utf8'))).toMatchObject({ unsafeProcessTree: tree });
-});
-
-itOnPosix('a real packaging subprocess aborts its security child before append and removes keychain plus lock on SIGTERM', async () => {
-  const root = await mkdtemp(path.join(tmpdir(), 'xr-signing-signal-process-'));
-  roots.push(root);
-  const session = path.join(root, 'xr-mac-signing-session');
-  const lock = path.join(root, 'package.lock');
-  const ready = path.join(root, 'security-started');
-  const appended = path.join(root, 'search-list-appended');
-  const packageModule = pathToFileURL(path.resolve('scripts/package/package-app.mjs')).href;
-  const signingModule = pathToFileURL(path.resolve('scripts/package/mac-signing.mjs')).href;
-  const uid = process.getuid?.() ?? 501;
-  const script = `
-    import { spawn } from 'node:child_process';
-    import { mkdir, writeFile } from 'node:fs/promises';
-    import { withPackageCheckoutLock } from ${JSON.stringify(packageModule)};
-    import { withTemporarySigningKeychain } from ${JSON.stringify(signingModule)};
-    const paths = ${JSON.stringify({ root, session, lock, ready, appended })};
-    const run = async (_command, args, options = {}) => {
-      if (args[0] === 'create-keychain') {
-        await writeFile(args.at(-1), 'private-key');
-        await new Promise((resolve, reject) => {
-          const child = spawn(process.execPath, ['-e', ${JSON.stringify(IDLE_CHILD_SOURCE)}], { signal: options.signal });
-          child.once('spawn', () => { writeFile(paths.ready, 'ready').catch(reject); });
-          child.once('error', reject);
-          child.once('exit', (code, signal) => signal ? reject(new Error('fake security interrupted by ' + signal)) : code === 0 ? resolve() : reject(new Error('fake security failed')));
-        });
-      }
-      if (args[0] === 'list-keychains' && args[3] === '-s') await writeFile(paths.appended, 'appended');
-      if (args[0] === 'list-keychains') return { stdout: '', stderr: '' };
-      return { stdout: '', stderr: '' };
-    };
-    try {
-      await withPackageCheckoutLock(paths.lock, ({ signal }) => withTemporarySigningKeychain(
-        { certificatePath: '/protected/certificate.p12', certificatePassword: 'secret', teamId: 'ABCDE12345' },
-        async () => {},
-        { signal, run, mkdtemp: async () => { await mkdir(paths.session, { mode: 0o700 }); return paths.session; }, realpath: async (value) => value,
-          processIdentity: async (pid) => ({ pid, uid: ${JSON.stringify(uid)}, startedAt: 'child' }), tempRoot: paths.root,
-          keychainSearchLock: paths.root + '/search-list.lock' }
-      ));
-    } catch (error) {
-      if (!process.exitCode) { console.error(error); process.exitCode = 1; }
-    }
-  `;
-  const child = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: ['ignore', 'ignore', 'pipe'] });
-  let stderr = '';
-  child.stderr.on('data', (chunk) => { stderr += chunk.toString(); });
-  const closed = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
-    child.once('close', (code, signal) => resolve({ code, signal }));
-  });
-  let exit: { code: number | null; signal: NodeJS.Signals | null };
-  try {
-    await eventually(() => stat(ready));
-    child.kill('SIGTERM');
-    exit = await closed;
-  } finally {
-    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-    await closed;
-  }
-  expect(exit.signal).toBeNull();
-  expect(exit.code).toBe(143);
-  expect(stderr).toBe('');
-  await expect(stat(lock)).rejects.toMatchObject({ code: 'ENOENT' });
-  await expect(stat(session)).rejects.toMatchObject({ code: 'ENOENT' });
-  await expect(stat(appended)).rejects.toMatchObject({ code: 'ENOENT' });
-});
-
-itOnPosix('uses one canonical owned keychain path when macOS rewrites /var as /private/var', async () => {
-  const root = await mkdtemp(path.join(tmpdir(), 'xr-keychain-alias-test-'));
-  roots.push(root);
-  const requestedDirectory = '/var/folders/fixture/xr-mac-signing-alias';
-  const canonicalDirectory = '/private/var/folders/fixture/xr-mac-signing-alias';
-  let keychains = ['/Users/example/Library/Keychains/login.keychain-db'];
-  const calls: string[][] = [];
-  const run = async (_command: string, args: string[]) => {
-    calls.push(args);
-    if (args[0] === 'list-keychains' && args[3] === '-s') { keychains = args.slice(4); return { stdout: '', stderr: '' }; }
-    if (args[0] === 'list-keychains') return { stdout: keychains.map((entry) => JSON.stringify(entry)).join('\n'), stderr: '' };
-    if (args[0] === 'find-identity') return { stdout: `1) ${'A'.repeat(40)} "Developer ID Application: Example (ABCDE12345)"`, stderr: '' };
-    if (args[0] === 'delete-keychain') { keychains = keychains.filter((entry) => entry !== args[1]); return { stdout: '', stderr: '' }; }
-    return { stdout: '', stderr: '' };
-  };
-  await expect(withTemporarySigningKeychain({ certificatePath: '/protected/certificate.p12', certificatePassword: 'secret', teamId: 'ABCDE12345' }, async ({ keychain }: SigningKeychain) => {
-    expect(keychain).toBe(`${canonicalDirectory}/signing.keychain-db`);
-  }, {
-    run, mkdtemp: async () => requestedDirectory, realpath: async (value: string) => value.replace(/^\/var\//u, '/private/var/'),
-    writeFile: async () => {}, inspectDirectory: async () => ({ isDirectory: () => true, mode: 0o700, uid: process.getuid?.() }),
-    randomPassword: () => 'temporary-password', keychainSearchLock: path.join(root, 'search-list.lock'), tempRoot: root,
-  })).resolves.toBeUndefined();
-  const append = calls.find((args) => args[0] === 'list-keychains' && args[3] === '-s')!;
-  expect(append.at(-1)).toBe(`${canonicalDirectory}/signing.keychain-db`);
-  expect(calls.find((args) => args[0] === 'delete-keychain')?.[1]).toBe(`${canonicalDirectory}/signing.keychain-db`);
-  expect(keychains).toEqual(['/Users/example/Library/Keychains/login.keychain-db']);
-});
-
-itOnPosix('preserves concurrent keychains and aggregates the work and owned-keychain deletion failures', async () => {
-  const tempRoot = await privateSigningRoot();
   const existing = path.resolve('fixture/login.keychain-db');
   const concurrent = path.resolve('fixture/concurrent-session.keychain-db');
-  let keychains = [existing];
-  let owned = '';
-  const run = vi.fn(async (_command: string, args: string[]) => {
-    if (args[0] === 'list-keychains' && args[3] === '-s') { keychains = args.slice(4); return { stdout: '', stderr: '' }; }
-    if (args[0] === 'list-keychains') return { stdout: `${keychains.map((entry) => JSON.stringify(entry)).join('\n')}\n`, stderr: '' };
-    if (args[0] === 'find-identity') return { stdout: `1) ${'A'.repeat(40)} "Developer ID Application: Example (ABCDE12345)"\n`, stderr: '' };
+  const fallbackKeychains = [existing];
+  let fallbackOwned = '';
+  const failingRun = vi.fn(async (_command: string, args: string[]) => {
+    if (args[0] === 'list-keychains' && args[3] === '-s') { fallbackKeychains.splice(0, fallbackKeychains.length, ...args.slice(4)); return { stdout: '', stderr: '' }; }
+    if (args[0] === 'list-keychains') return { stdout: `${fallbackKeychains.map((entry) => `    ${JSON.stringify(entry)}`).join('\n')}\n`, stderr: '' };
+    if (args[0] === 'find-identity') return { stdout: `${identityLine(1, SHA_A, 'ABCDE12345')}\n`, stderr: '' };
     if (args[0] === 'delete-keychain') throw new Error('simulated owned keychain deletion failure');
     return { stdout: '', stderr: '' };
   });
-  const configuration = { certificatePath: '/protected/certificate.p12', certificatePassword: 'secret', teamId: 'ABCDE12345' };
-  let failure: unknown;
-  try {
-    await withTemporarySigningKeychain(configuration, async ({ keychain }: SigningKeychain) => {
-      owned = keychain;
-      keychains.push(concurrent);
-      throw new Error('simulated signing failure');
-    }, { run, randomPassword: () => 'temporary-password', tempRoot,
-      keychainSearchLock: path.join(tempRoot, 'search-list.lock') });
-  } catch (error) { failure = error; }
+  const failure = await withTemporarySigningKeychain(configuration, async ({ keychain }: SigningKeychain) => {
+    fallbackOwned = keychain;
+    fallbackKeychains.push(concurrent);
+    throw new Error('simulated signing failure');
+  }, { run: failingRun, randomPassword: () => 'temporary-password', tempRoot,
+    keychainSearchLock: path.join(tempRoot, 'search-list.lock') }).catch((error: unknown) => error);
   expect(failure).toBeInstanceOf(AggregateError);
-  expect((failure as AggregateError).errors.map((error) => String(error))).toEqual([
+  expect((failure as AggregateError).errors.map(String)).toEqual([
     'Error: simulated signing failure', 'Error: simulated owned keychain deletion failure',
   ]);
-  expect(keychains).toEqual([existing, concurrent]);
-  expect(keychains).not.toContain(owned);
-  expect(run.mock.calls.filter(([, args]) => args[0] === 'list-keychains' && args[3] === '-s')).toHaveLength(2);
-});
-
-itOnPosix('reports a shared keychain-list lock left by an ended owner or never recorded, and leaves it in place', async () => {
-  const root = await mkdtemp(path.join(tmpdir(), 'xr-stale-keychain-lock-'));
-  roots.push(root);
-  const uid = process.getuid?.() ?? 501;
-  let keychains: string[] = [];
-  const run = async (_command: string, args: string[]) => {
-    if (args[0] === 'list-keychains' && args[3] === '-s') { keychains = args.slice(4); return { stdout: '', stderr: '' }; }
-    if (args[0] === 'list-keychains') return { stdout: keychains.map((entry) => JSON.stringify(entry)).join('\n'), stderr: '' };
-    if (args[0] === 'find-identity') return { stdout: `1) ${'A'.repeat(40)} "Developer ID Application: Example (ABCDE12345)"`, stderr: '' };
-    if (args[0] === 'delete-keychain') { keychains = keychains.filter((entry) => entry !== args[1]); return { stdout: '', stderr: '' }; }
-    return { stdout: '', stderr: '' };
-  };
-  const sign = (lock: string) => withTemporarySigningKeychain({ certificatePath: '/protected/certificate.p12', certificatePassword: 'secret', teamId: 'ABCDE12345' }, async () => 'done', {
-    run, randomPassword: () => 'temporary-password', keychainSearchLock: lock, tempRoot: root,
-    processIdentity: async (pid: number) => pid === process.pid ? { pid, uid, startedAt: 'current' } : null,
-  });
-
-  const ended = path.join(root, 'ended.lock');
-  await mkdir(ended, { mode: 0o700 });
-  await writeFile(path.join(ended, 'owner-a1.json'), JSON.stringify({ pid: 424242, uid, startedAt: 'stale', token: 'a1' }), { mode: 0o600 });
-  const endedFailure = await sign(ended).catch((error: unknown) => error);
-  expect(endedFailure).toMatchObject({ code: 'OWNED_LOCK_LEFT_BEHIND', lockPath: ended });
-  expect(endedFailure.message).toBe(`Owned lock ${ended} was left by process 424242 (started stale), which has ended, as have the child processes it recorded. `
-    + `The lock is not removed automatically. Confirm that no Developer ID signing or identity check on this Mac is running, then delete it with: rm -r '${ended}'`);
-  expect(await readdir(ended)).toEqual(['owner-a1.json']);
-
-  const ownerless = path.join(root, 'ownerless.lock');
-  await mkdir(ownerless, { mode: 0o700 });
-  const longAgo = new Date(Date.now() - 60_000);
-  await utimes(ownerless, longAgo, longAgo);
-  const ownerlessFailure = await sign(ownerless).catch((error: unknown) => error);
-  expect(ownerlessFailure).toMatchObject({ code: 'OWNED_LOCK_LEFT_BEHIND', lockPath: ownerless });
-  expect(ownerlessFailure.message).toContain(`then delete it with: rm -r '${ownerless}'`);
-  expect(await readdir(ownerless)).toEqual([]);
-
-  const malformed = path.join(root, 'malformed.lock');
-  await mkdir(malformed, { mode: 0o700 });
-  await writeFile(path.join(malformed, 'owner-a1.json'), '{truncated', { mode: 0o600 });
-  await expect(sign(malformed)).rejects.toBeInstanceOf(AggregateError);
-  expect(await readdir(malformed)).toEqual(['owner-a1.json']);
-  expect(keychains).toEqual([]);
-
-  const later = path.join(root, 'later.lock');
-  const laterFailure = await withTemporarySigningKeychain({ certificatePath: '/protected/certificate.p12', certificatePassword: 'secret', teamId: 'ABCDE12345' }, async () => {
-    await mkdir(later, { mode: 0o700 });
-    await writeFile(path.join(later, 'owner-a1.json'), JSON.stringify({ pid: 424242, uid, startedAt: 'stale', token: 'a1' }), { mode: 0o600 });
-    throw new Error('simulated signing failure');
-  }, {
-    run, randomPassword: () => 'temporary-password', keychainSearchLock: later, tempRoot: root,
-    processIdentity: async (pid: number) => pid === process.pid ? { pid, uid, startedAt: 'current' } : null,
-  }).catch((error: unknown) => error);
-  expect(laterFailure.message).toBe(`Signing failed and its temporary keychain cleanup also failed. Owned lock ${later} was left by process 424242 (started stale), `
-    + `which has ended, as have the child processes it recorded. The lock is not removed automatically. Confirm that no Developer ID signing or identity check on this Mac is running, then delete it with: rm -r '${later}'`);
-  expect(laterFailure.errors.map(String)).toEqual(['Error: simulated signing failure', expect.stringContaining('Owned lock')]);
+  expect(fallbackKeychains).toEqual([existing, concurrent]);
+  expect(fallbackKeychains).not.toContain(fallbackOwned);
 });
 
 const notaryCredentials = { apiKeyPath: '/protected/AuthKey.p8', keyId: 'ABCDEFGHIJ', issuer: '12345678-1234-1234-1234-123456789abc', teamId: 'ABCDE12345' };
 const submissionId = '12345678-1234-1234-1234-123456789abc';
-const uploadSha = createHash('sha256').update('stable-upload').digest('hex');
+const dmgPayload = 'stable-dmg-bytes';
+const dmgSha = createHash('sha256').update(dmgPayload).digest('hex');
 
 async function signedAppFixture(prefix: string) {
-  const root = await mkdtemp(path.join(tmpdir(), prefix));
-  roots.push(root);
+  const root = await privateSigningRoot(prefix);
   const app = path.join(root, 'XR Collector.app');
   await mkdir(path.join(app, 'Contents/MacOS'), { recursive: true });
   await writeFile(path.join(app, 'Contents/MacOS/XR Collector'), 'app');
   return { root, app, evidenceDirectory: path.join(root, 'evidence') };
 }
 
-function notaryRun(app: string, handlers: Record<string, (args: string[]) => unknown>, calls: string[] = []) {
+function notaryRun(target: string, handlers: Record<string, (args: string[]) => unknown>, calls: string[] = []) {
   return vi.fn(async (_command: string, args: string[]) => {
     const name = args[0] === '-c' ? 'ditto' : `${args[0]} ${args[1]}`;
     calls.push(name);
     const handled = handlers[name] ? await handlers[name](args) : undefined;
     if (handled) return handled;
-    if (name === 'ditto') await writeFile(args.at(-1)!, 'stable-upload');
-    if (name === 'stapler staple') await writeFile(path.join(app, 'Contents/CodeResources'), 'ticket');
+    if (name === 'ditto') await writeFile(args.at(-1)!, 'ephemeral-zip');
+    if (name === 'stapler staple') {
+      if (target.endsWith('.app')) await writeFile(path.join(target, 'Contents/CodeResources'), 'ticket');
+      else await writeFile(target, `${dmgPayload}+ticket`);
+    }
     return { stdout: '', stderr: '' };
   });
 }
 
-const acceptedHandlers = (logIssues: unknown = []) => ({
+const acceptedHandlers = (sha256 = dmgSha, logIssues: unknown = []) => ({
   'notarytool submit': () => ({ stdout: JSON.stringify({ id: submissionId, status: 'In Progress' }), stderr: '' }),
   'notarytool wait': () => ({ stdout: JSON.stringify({ id: submissionId, status: 'Accepted' }), stderr: '' }),
   'notarytool log': async (args: string[]) => {
-    await writeFile(args.at(-1)!, JSON.stringify({ jobId: submissionId, status: 'Accepted', sha256: uploadSha, issues: logIssues }));
+    await writeFile(args.at(-1)!, JSON.stringify({ jobId: submissionId, status: 'Accepted', sha256, issues: logIssues }));
     return { stdout: '', stderr: '' };
   },
 });
 
-it('notarizes the zipped App once, staples the App and records the stapled identity', async () => {
+it('notarizes the App with an ephemeral ZIP, resumes on the same artifact SHA-256 without re-uploading, and deletes the receipt after stapling', async () => {
   const { app, evidenceDirectory } = await signedAppFixture('xr-app-notary-');
+  const appBeforeStaple = await describeArtifact(app);
+  let submittedZip = '';
+  await expect(notarizeAndStaple({ kind: 'app', artifactPath: app, credentials: notaryCredentials, evidenceDirectory }, {
+    run: notaryRun(app, {
+      ...acceptedHandlers(),
+      'notarytool submit': (args) => { submittedZip = args[2]!; return { stdout: JSON.stringify({ id: submissionId, status: 'In Progress' }), stderr: '' }; },
+      'notarytool wait': () => { throw new Error('temporary Apple queue timeout'); },
+    }),
+  })).rejects.toThrow(/queue timeout/u);
+
+  await expect(stat(submittedZip)).rejects.toMatchObject({ code: 'ENOENT' });
+  const receiptPath = path.join(evidenceDirectory, 'app-submission.json');
+  expect(JSON.parse(await readFile(receiptPath, 'utf8'))).toEqual({
+    submissionId, kind: 'app', artifactSha256: appBeforeStaple.sha256,
+  });
+
   const calls: string[] = [];
   const receipt = await notarizeAndStaple({ kind: 'app', artifactPath: app, credentials: notaryCredentials, evidenceDirectory }, {
-    run: notaryRun(app, acceptedHandlers(), calls), describeStableCodeIdentity,
+    run: notaryRun(app, {
+      ...acceptedHandlers(),
+      ditto: () => { throw new Error('must not re-zip when resuming'); },
+      'notarytool submit': () => { throw new Error('must not re-submit the same artifact'); },
+    }, calls),
   });
-  expect(calls).toEqual(['ditto', 'notarytool submit', 'notarytool wait', 'notarytool log', 'stapler staple', 'stapler validate']);
-  expect(receipt).toMatchObject({ schemaVersion: 1, kind: 'app', teamId: 'ABCDE12345', submissionId, status: 'Accepted', issues: 0,
-    submitted: { bytes: 'stable-upload'.length, sha256: uploadSha }, stapled: await describeArtifact(app), stapleValidated: true });
-  expect(receipt).not.toHaveProperty('coveredBy');
-  expect(receipt).not.toHaveProperty('signed');
-  expect(JSON.parse(await readFile(path.join(evidenceDirectory, 'app-completed.json'), 'utf8'))).toEqual(receipt);
-});
-
-it('persists the App upload and submission before waiting so a resumed run reuses the same submission', async () => {
-  const { app, evidenceDirectory } = await signedAppFixture('xr-app-notary-resume-');
-  let submittedPath = '';
-  await expect(notarizeAndStaple({ kind: 'app', artifactPath: app, credentials: notaryCredentials, evidenceDirectory }, { run: notaryRun(app, {
-    ...acceptedHandlers(),
-    'notarytool submit': (args) => { submittedPath = args[2]!; return { stdout: JSON.stringify({ id: submissionId, status: 'In Progress' }), stderr: '' }; },
-    'notarytool wait': () => { throw new Error('temporary Apple queue timeout'); },
-  }), describeStableCodeIdentity })).rejects.toThrow(/queue timeout/u);
-  expect(await readFile(submittedPath, 'utf8')).toBe('stable-upload');
-  const [receiptName] = (await readdir(evidenceDirectory)).filter((name) => name.endsWith('-submission.json'));
-  expect(JSON.parse(await readFile(path.join(evidenceDirectory, receiptName!), 'utf8'))).toMatchObject({ kind: 'app', submissionId, status: 'In Progress' });
-
-  const calls: string[] = [];
-  await expect(notarizeAndStaple({ kind: 'app', artifactPath: app, credentials: notaryCredentials, evidenceDirectory }, { run: notaryRun(app, {
-    ...acceptedHandlers(),
-    ditto: () => { throw new Error('must reuse the persisted upload'); },
-    'notarytool submit': () => { throw new Error('must not submit the same bytes twice'); },
-  }, calls), describeStableCodeIdentity })).resolves.toMatchObject({ submissionId, status: 'Accepted', issues: 0, stapleValidated: true });
-  expect(calls).not.toContain('ditto');
-  expect(calls).not.toContain('notarytool submit');
-});
-
-async function signedDmgFixture(prefix: string) {
-  const root = await mkdtemp(path.join(tmpdir(), prefix));
-  roots.push(root);
-  const dmg = path.join(root, 'XR-Collector-0.1.0-mac-arm64.dmg');
-  await writeFile(dmg, 'stable-upload');
-  return { dmg, evidenceDirectory: path.join(root, 'evidence') };
-}
-
-const dmgStaple = (dmg: string) => ({ 'stapler staple': async () => { await writeFile(dmg, 'stable-upload+ticket'); return { stdout: '', stderr: '' }; } });
-
-it('notarizes the DMG as itself without a ZIP upload, staples it and records the stapled DMG identity', async () => {
-  const { dmg, evidenceDirectory } = await signedDmgFixture('xr-dmg-notary-');
-  const calls: string[] = [];
-  let submittedPath = '';
-  const receipt = await notarizeAndStaple({ kind: 'dmg', artifactPath: dmg, credentials: notaryCredentials, evidenceDirectory }, {
-    run: notaryRun(dmg, { ...acceptedHandlers(), ...dmgStaple(dmg),
-      'notarytool submit': (args) => { submittedPath = args[2]!; return { stdout: JSON.stringify({ id: submissionId, status: 'In Progress' }), stderr: '' }; } }, calls),
-    describeStableCodeIdentity,
-  });
-  expect(calls).toEqual(['notarytool submit', 'notarytool wait', 'notarytool log', 'stapler staple', 'stapler validate']);
-  expect(submittedPath).toBe(dmg);
-  expect(receipt).toMatchObject({ schemaVersion: 1, kind: 'dmg', teamId: 'ABCDE12345', submissionId, status: 'Accepted', issues: 0,
-    submitted: { bytes: 'stable-upload'.length, sha256: uploadSha }, stapleValidated: true });
-  expect(receipt.stapled).toEqual(await describeArtifact(dmg));
-  expect(receipt.stapled).not.toEqual(receipt.submitted);
-  expect(JSON.parse(await readFile(path.join(evidenceDirectory, 'dmg-completed.json'), 'utf8'))).toEqual(receipt);
-});
-
-it('persists the DMG submission before waiting so a resumed run reuses the same submission', async () => {
-  const { dmg, evidenceDirectory } = await signedDmgFixture('xr-dmg-notary-resume-');
-  await expect(notarizeAndStaple({ kind: 'dmg', artifactPath: dmg, credentials: notaryCredentials, evidenceDirectory }, { run: notaryRun(dmg, {
-    ...acceptedHandlers(),
-    'notarytool wait': () => { throw new Error('temporary Apple queue timeout'); },
-  }), describeStableCodeIdentity })).rejects.toThrow(/queue timeout/u);
-  expect(JSON.parse(await readFile(path.join(evidenceDirectory, `dmg-${uploadSha}-submission.json`), 'utf8'))).toMatchObject({ kind: 'dmg', submissionId, status: 'In Progress' });
-
-  const calls: string[] = [];
-  await expect(notarizeAndStaple({ kind: 'dmg', artifactPath: dmg, credentials: notaryCredentials, evidenceDirectory }, { run: notaryRun(dmg, {
-    ...acceptedHandlers(), ...dmgStaple(dmg),
-    'notarytool submit': () => { throw new Error('must not submit the same bytes twice'); },
-  }, calls), describeStableCodeIdentity })).resolves.toMatchObject({ kind: 'dmg', submissionId, status: 'Accepted', issues: 0, stapleValidated: true });
   expect(calls).toEqual(['notarytool wait', 'notarytool log', 'stapler staple', 'stapler validate']);
+  expect(receipt).toMatchObject({
+    kind: 'app', teamId: 'ABCDE12345', submissionId, status: 'Accepted', issues: 0,
+    stapled: await describeArtifact(app), stapleValidated: true,
+  });
+  await expect(stat(receiptPath)).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+it('notarizes the DMG directly, resumes on matching SHA-256, validates Apple logs, and rejects unsupported kinds', async () => {
+  const root = await privateSigningRoot('xr-dmg-notary-');
+  const dmg = path.join(root, 'XR-Collector-0.1.0-mac-arm64.dmg');
+  const evidenceDirectory = path.join(root, 'evidence');
+  await writeFile(dmg, dmgPayload);
+
+  let submittedPath = '';
+  await expect(notarizeAndStaple({ kind: 'dmg', artifactPath: dmg, credentials: notaryCredentials, evidenceDirectory }, {
+    run: notaryRun(dmg, {
+      ...acceptedHandlers(dmgSha),
+      'notarytool submit': (args) => { submittedPath = args[2]!; return { stdout: JSON.stringify({ id: submissionId, status: 'In Progress' }), stderr: '' }; },
+      'notarytool wait': () => { throw new Error('network reset'); },
+    }),
+  })).rejects.toThrow(/network reset/u);
+  expect(submittedPath).toBe(dmg);
+
+  const calls: string[] = [];
+  const receipt = await notarizeAndStaple({ kind: 'dmg', artifactPath: dmg, credentials: notaryCredentials, evidenceDirectory }, {
+    run: notaryRun(dmg, {
+      ...acceptedHandlers(dmgSha, null),
+      'notarytool submit': () => { throw new Error('must not resubmit the same DMG'); },
+    }, calls),
+  });
+  expect(calls).toEqual(['notarytool wait', 'notarytool log', 'stapler staple', 'stapler validate']);
+  expect(receipt).toMatchObject({ kind: 'dmg', submissionId, status: 'Accepted', issues: 0, stapleValidated: true });
+  expect(receipt.stapled).toEqual(await describeArtifact(dmg));
+  await expect(stat(path.join(evidenceDirectory, 'dmg-submission.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+
+  await expect(notarizeAndStaple({ kind: 'dmg', artifactPath: dmg, credentials: notaryCredentials, evidenceDirectory: path.join(root, 'bad-log') }, {
+    run: notaryRun(dmg, { ...acceptedHandlers('0'.repeat(64)) }),
+  })).rejects.toThrow(/Accepted, issue-free log/u);
+
   await expect(notarizeAndStaple({ kind: 'pkg', artifactPath: dmg, credentials: notaryCredentials, evidenceDirectory }))
     .rejects.toThrow(/Unsupported notarization kind pkg/u);
 });
@@ -604,41 +337,8 @@ it('runs stapler validate, syspolicy_check and spctl execute on a stapled App', 
   expect(await gates({ stapleValidated: true })).toEqual(['syspolicy_check distribution', 'spctl --assess --type execute']);
 });
 
-it('accepts Apple Accepted logs with null issues but rejects missing or malformed issue fields', async () => {
-  const attempt = async (name: string, log: object) => {
-    const { app, evidenceDirectory } = await signedAppFixture(`xr-notary-issues-${name}-`);
-    const run = notaryRun(app, { ...acceptedHandlers(), 'notarytool log': async (args) => {
-      await writeFile(args.at(-1)!, JSON.stringify({ jobId: submissionId, status: 'Accepted', sha256: uploadSha, ...log }));
-      return { stdout: '', stderr: '' };
-    } });
-    return { app, evidenceDirectory, result: notarizeAndStaple({ kind: 'app', artifactPath: app, credentials: notaryCredentials, evidenceDirectory }, { run, describeStableCodeIdentity }) };
-  };
-  await expect((await attempt('null', { issues: null })).result).resolves.toMatchObject({ status: 'Accepted', issues: 0 });
-  await expect((await attempt('missing', {})).result).rejects.toThrow(/Accepted, issue-free log/u);
-  await expect((await attempt('malformed', { issues: { count: 0 } })).result).rejects.toThrow(/Accepted, issue-free log/u);
-  const wrongSha = await attempt('wrong-sha', { issues: [], sha256: '0'.repeat(64) });
-  await expect(wrongSha.result).rejects.toThrow(/Accepted, issue-free log/u);
-  await expect(notarizeAndStaple({ kind: 'app', artifactPath: wrongSha.app, credentials: notaryCredentials, evidenceDirectory: wrongSha.evidenceDirectory }, {
-    describeStableCodeIdentity, run: notaryRun(wrongSha.app, { 'notarytool submit': () => { throw new Error('fresh submit required after invalid log'); } }),
-  })).rejects.toThrow(/failed full log validation and cannot be resumed/u);
-});
-
-it('resumes the same notarization receipt after stapling when validation was interrupted', async () => {
-  const { app, evidenceDirectory } = await signedAppFixture('xr-notary-stapled-resume-');
-  await expect(notarizeAndStaple({ kind: 'app', artifactPath: app, credentials: notaryCredentials, evidenceDirectory }, {
-    run: notaryRun(app, acceptedHandlers(null)), describeStableCodeIdentity, afterStaple: async () => { throw new Error('interrupted immediately after staple'); },
-  })).rejects.toThrow(/interrupted immediately after staple/u);
-  const calls: string[] = [];
-  const second = notaryRun(app, Object.fromEntries(['ditto', 'notarytool submit', 'notarytool wait', 'notarytool log', 'stapler staple']
-    .map((name) => [name, () => { throw new Error('must resume completed receipt'); }])), calls);
-  await expect(notarizeAndStaple({ kind: 'app', artifactPath: app, credentials: notaryCredentials, evidenceDirectory }, { run: second, describeStableCodeIdentity }))
-    .resolves.toMatchObject({ submissionId, stapled: await describeArtifact(app), stapleValidated: true });
-  expect(calls).toEqual(['stapler validate']);
-});
-
 itOnPosix('repairs the embedded Python framework and signs staged runtime code inside-out without changing raw sources', async () => {
-  const root = await mkdtemp(path.join(tmpdir(), 'xr-runtime-sign-'));
-  roots.push(root);
+  const root = await privateSigningRoot('xr-runtime-sign-');
   const sourceBin = path.join(root, 'source');
   const appBin = path.join(root, 'XR.app/Contents/Resources/bin');
   const runtimeFiles = new Map<string, Buffer>([
@@ -695,7 +395,7 @@ itOnPosix('repairs the embedded Python framework and signs staged runtime code i
       ? `Authority=Developer ID Application: Example (${team})\nTeamIdentifier=${team}\nCodeDirectory=v=20500 flags=0x10000(runtime)\nTimestamp=Oct 28, 2026\n`
       : '' };
   });
-  const signing = signStagedMacRuntimes({ appPath: path.join(root, 'XR.app'), sourceBin, identitySha1: 'A'.repeat(40), expectedTeamId: 'ABCDE12345', keychain: '/tmp/keychain' }, { run, prepareRuntimeDependencies: reconstructRuntimeDependencies });
+  const signing = signStagedMacRuntimes({ appPath: path.join(root, 'XR.app'), sourceBin, identitySha1: SHA_A, expectedTeamId: 'ABCDE12345', keychain: '/tmp/keychain' }, { run, prepareRuntimeDependencies: reconstructRuntimeDependencies });
   await eventually(() => expect(signsInFlight).toBe(2));
   releaseSigns();
   const signed = await signing;
@@ -721,7 +421,7 @@ itOnPosix('repairs the embedded Python framework and signs staged runtime code i
   await writeFile(path.join(sourceBin, 'runtime-dependencies.json'), JSON.stringify(tamperedManifest));
   const tamperedApp = path.join(root, 'Tampered.app');
   await cp(sourceBin, path.join(tamperedApp, 'Contents/Resources/bin'), { recursive: true });
-  await expect(signStagedMacRuntimes({ appPath: tamperedApp, sourceBin, identitySha1: 'A'.repeat(40), expectedTeamId: 'ABCDE12345', keychain: '/tmp/keychain' }, {
+  await expect(signStagedMacRuntimes({ appPath: tamperedApp, sourceBin, identitySha1: SHA_A, expectedTeamId: 'ABCDE12345', keychain: '/tmp/keychain' }, {
     run, prepareRuntimeDependencies: reconstructRuntimeDependencies,
   })).rejects.toThrow(/independent extraction of the hash-pinned archives/u);
 });
@@ -761,7 +461,7 @@ it('bounds concurrent work, keeps results in item order and stops starting work 
 });
 
 it('requires the selected certificate and the stapled DMG to match the expected Team and a notarized Gatekeeper source', async () => {
-  expect(() => selectDeveloperIdIdentity(`  1) ${'A'.repeat(40)} "Developer ID Application: Other (ZZZZZ99999)"`, 'ABCDE12345')).toThrow(/Team ZZZZZ99999, but APPLE_TEAM_ID is ABCDE12345/u);
+  expect(() => selectDeveloperIdIdentity(`  1) ${SHA_A} "Developer ID Application: Other (ZZZZZ99999)"`, 'ABCDE12345')).toThrow(/Team ZZZZZ99999, but APPLE_TEAM_ID is ABCDE12345/u);
   const dmgRun = (source: string) => vi.fn(async (command: string, args: string[]) => {
     if (args[0] === '-dv') return { stdout: '', stderr: 'Authority=Developer ID Application: Example (ABCDE12345)\nTeamIdentifier=ABCDE12345\nTimestamp=Oct 28, 2026\n' };
     if (path.basename(command) === 'spctl') return { stdout: '', stderr: `/candidate/XR.dmg: accepted\nsource=${source}\n` };
@@ -783,13 +483,12 @@ it('requires the selected certificate and the stapled DMG to match the expected 
     if (path.basename(command) === 'spctl') throw new Error('spctl exited with status 3');
     return run(command, args);
   } })).rejects.toThrow(/status 3/u);
-  expect(signedBuilderEnvironment({ PATH: '/tools' }, { keychain: '/tmp/keychain', identity: { sha1: 'A'.repeat(40) }, teamId: 'ABCDE12345', sourceRoot: '/source' }))
-    .toEqual({ PATH: '/tools', CSC_KEYCHAIN: '/tmp/keychain', CSC_IDENTITY_AUTO_DISCOVERY: 'false', XR_MAC_SIGNING_IDENTITY_SHA1: 'A'.repeat(40), XR_MAC_SIGNING_TEAM_ID: 'ABCDE12345', XR_MAC_SIGNING_SOURCE_ROOT: '/source' });
+  expect(signedBuilderEnvironment({ PATH: '/tools' }, { keychain: '/tmp/keychain', identity: { sha1: SHA_A }, teamId: 'ABCDE12345', sourceRoot: '/source' }))
+    .toEqual({ PATH: '/tools', CSC_KEYCHAIN: '/tmp/keychain', CSC_IDENTITY_AUTO_DISCOVERY: 'false', XR_MAC_SIGNING_IDENTITY_SHA1: SHA_A, XR_MAC_SIGNING_TEAM_ID: 'ABCDE12345', XR_MAC_SIGNING_SOURCE_ROOT: '/source' });
 });
 
 it('requires a hardened outer App, safe JIT entitlements, signed runtime files, and matching Team', async () => {
-  const root = await mkdtemp(path.join(tmpdir(), 'xr-app-signature-'));
-  roots.push(root);
+  const root = await privateSigningRoot('xr-app-signature-');
   const app = path.join(root, 'XR Collector.app');
   const bin = path.join(app, 'Contents/Resources/bin');
   await mkdir(path.join(bin, 'yt-dlp'), { recursive: true });

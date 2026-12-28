@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { lstat as lstatFile, mkdir, rename as renameFile, rm as rmFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { waitFor } from './wait.mjs';
@@ -119,15 +120,32 @@ export async function renameRetry(
  *
  * @param {string} filePath
  * @param {unknown} value
+ * @param {{ mode?: number }} [options]
  * @returns {Promise<void>}
  */
-export async function writeJsonAtomic(filePath, value) {
+export async function writeJsonAtomic(filePath, value, { mode } = {}) {
   await mkdir(path.dirname(filePath), { recursive: true });
   const temporary = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
-  await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf8', flag: 'wx' });
+  await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, {
+    encoding: 'utf8',
+    flag: 'wx',
+    ...(mode === undefined ? {} : { mode }),
+  });
   try {
     await renameRetry(temporary, filePath);
   } finally {
     await rmFile(temporary, { force: true, maxRetries: 5, retryDelay: 50 }).catch(() => undefined);
   }
+}
+
+/**
+ * Computes the lowercase hexadecimal SHA-256 digest of `filePath`.
+ *
+ * @param {string} filePath
+ * @returns {Promise<string>}
+ */
+export async function fileSha256(filePath) {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(filePath)) hash.update(chunk);
+  return hash.digest('hex');
 }

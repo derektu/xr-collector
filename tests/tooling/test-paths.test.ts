@@ -32,12 +32,12 @@ describe('test paths', () => {
   });
 
   it('match a test to its src or scripts file, also an aspect of it, and report the path a stray test expected', () => {
-    const tested = ['src/domain/jobs/job-queue.ts', 'src/transport/server/app.ts', 'src/transport/web/documents/MarkdownBody.tsx', 'src/transport/web/electron.d.ts', 'scripts/lib/owned-directory-lock.mjs'];
+    const tested = ['src/domain/jobs/job-queue.ts', 'src/transport/server/app.ts', 'src/transport/web/documents/MarkdownBody.tsx', 'src/transport/web/electron.d.ts', 'scripts/lib/pid-lock.mjs'];
     expect(misplacedTests([
       'tests/domain/jobs/job-queue.test.ts',
       'tests/transport/server/app.vault-access.test.ts',
       'tests/transport/web/documents/MarkdownBody.test.ts',
-      'tests/scripts/lib/owned-directory-lock.race.test.ts',
+      'tests/scripts/lib/pid-lock.race.test.ts',
       'tests/transport/web/electron.test.ts',
       'tests/transport/server/server-close.test.ts',
       'tests/scripts/package/package-tools.test.ts',
