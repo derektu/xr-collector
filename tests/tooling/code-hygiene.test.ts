@@ -1,6 +1,6 @@
 // Guards the developer against silent drift: plugins augmenting core types with `declare module`,
 // duplicate helpers shadowing `src/shared/lib/` exports, direct `rename`/`renameSync` bypassing
-// `replaceFile`'s Windows EPERM retry, and undocumented files in `src/shared/lib/`.
+// `replaceFile`'s Windows transient lock retry, and undocumented files in `src/shared/lib/`.
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
