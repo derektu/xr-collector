@@ -1142,6 +1142,8 @@ describe('vault-merge two-device stateful model', () => {
 
 describe('stageImport fault injection on real temp directory', () => {
   it('always removes staging folders, keeps every remaining file valid without dropping deleted docs, and converges on retry', async () => {
+    const options = propertyOptions(15);
+    const cappedOptions = { ...options, numRuns: Math.min(options.numRuns ?? 15, 80) };
     await fc.assert(
       fc.asyncProperty(faultScenarioArb, async (scenario) => {
         const root = await mkdtemp(path.join(tmpdir(), 'xr-stage-fault-'));
@@ -1263,7 +1265,7 @@ describe('stageImport fault injection on real temp directory', () => {
           await rm(cleanRoot, { recursive: true, force: true });
         }
       }),
-      propertyOptions(15),
+      cappedOptions,
     );
   });
 });

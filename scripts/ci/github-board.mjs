@@ -176,6 +176,7 @@ function readItemStatusStrict(item, runGraphql, token) {
  * @param {number} number
  * @param {{
  *   token?: string,
+ *   allowDefaultAuth?: boolean,
  *   owner?: string,
  *   projectNumber?: number,
  *   repository?: string,
@@ -186,7 +187,9 @@ function readItemStatusStrict(item, runGraphql, token) {
  */
 export function ensureIssueOnBoard(number, options = {}) {
   const env = options.env ?? process.env;
-  const token = options.token ?? requireEnv('PROJECT_TOKEN', env);
+  const token = options.token !== undefined
+    ? options.token
+    : (options.allowDefaultAuth ? (env.PROJECT_TOKEN || undefined) : requireEnv('PROJECT_TOKEN', env));
   const owner = options.owner ?? requireEnv('PROJECT_OWNER', env);
   const projectNumber = options.projectNumber ?? Number(requireEnv('PROJECT_NUMBER', env));
   if (!Number.isInteger(projectNumber) || projectNumber <= 0) {

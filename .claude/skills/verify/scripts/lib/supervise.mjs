@@ -34,7 +34,9 @@ export async function superviseFlows(args, { limit = FLOWS_RUN_LIMIT, runs = run
 
 function startedAt(runDir) {
   const recorded = Date.parse(readRecord(runDir)?.startedAt ?? '');
-  return Number.isNaN(recorded) ? statSync(runDir).birthtimeMs : recorded;
+  if (!Number.isNaN(recorded)) return recorded;
+  const stats = statSync(runDir);
+  return stats.birthtimeMs > 0 ? stats.birthtimeMs : stats.mtimeMs;
 }
 
 async function stopLeftRun(runDir) {

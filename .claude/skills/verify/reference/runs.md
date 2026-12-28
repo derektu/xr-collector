@@ -4,7 +4,7 @@
 
 - **Port**：port registry 為本 skill 預留 10 個 slot（7250–7289），每個 slot 占四個連續 port：第一個是 UI/API，第三個是 Agent API，第四個是合成 feed，第二個保留不用。`launch` 取第一個 lock 沒被占用、三個使用中的 port 都空著的 slot。lock 在使用者家目錄的 `.xr-collector/verify-slots/<slot>.json`（Mac 是 `~/.xr-collector`，Windows 是 `%USERPROFILE%\.xr-collector`），跨 worktree 共用，內容是持有者的 PID 與 run 目錄；PID 已不在執行的 lock 由下一個 launch 接手。10 個都忙時 `launch` 等其中一個空出來，最多 10 分鐘。
 - **資料**：每次 `launch` 在執行指令的 worktree 建立新的 `.local/verify-runs/<issue>[-<label>]-<本地時間>-<PID>/`，內含 profile、Vault、這次的 Web UI、`catalog.json`、`server.log`、`run.json`。同一 issue 同時啟動也各有自己的目錄。匯出與備份的預設目錄（產品的「XR Collector 匯出／備份」）也在 run 目錄的 `documents/` 內，不碰 `~/Documents`。啟動的程序不繼承 shell 的 `XR_COLLECTOR_*` 設定。
-- **程序**：`run.json` 記錄 run 的程式：Web run 的 `pid` 是 detached 啟動的 server，Electron run 的 `appPid` 是 App。`stop` 只在這個 PID 的命令列帶有 `--xr-verify-run=<run 目錄>/` 標記時才送訊號；Mac 對它的程序群組送訊號，它啟動的程式（例如 yt-dlp）在同一個群組，跟著結束。群組的 leader 已結束而群組還有程序時，群組 ID 在群組存在期間不會被新程序使用，所以照樣對群組送訊號。Windows 以 `taskkill /T /F` 結束記錄的 PID 與它啟動的程序。永遠不按程序名稱結束程序，不碰使用者正在用的 App（它用自己的 profile 與 7222／7175 等 port），也不碰命令列只是提到 run 目錄的其他程序（`pgrep -f`、`tail` 它的 log）。
+- **程序**：`run.json` 記錄 run 的程式：Web run 的 `pid` 是 detached 啟動的 server，Electron run 的 `appPid` 是 App。`stop` 只在這個 PID 的命令列帶有 `--xr-verify-run=<run 目錄>/` 標記時才介入；Mac 對它的程序群組送訊號，它啟動的程式（例如 yt-dlp）在同一個群組，跟著結束。群組的 leader 已結束而群組還有程序時，群組 ID 在群組存在期間不會被新程序使用，所以照樣對群組送訊號。Windows 的 Web run 先透過 run 目錄內的 `shutdown-request` 請求 `server.mts` 正常關閉，15 秒內未結束再以 `taskkill /T /F` 結束程序樹；Desktop run 則直接以 `taskkill /T /F` 結束記錄的 PID 與它啟動的程序。永遠不按程序名稱結束程序，不碰使用者正在用的 App（它用自己的 profile 與 7222／7175 等 port），也不碰命令列只是提到 run 目錄的其他程序（`pgrep -f`、`tail` 它的 log）。
 - **證據**：預設是執行指令所在 worktree 的 `.local/ticket-artifacts/<issue>/`（gitignored，不 commit），與票的流程腳本放在一起；`--checkout` 只決定受測版本，不影響證據位置。每次 run 都建立新的資料夾 `<issue>/<label>-<本地時間>/`（沒有 label 時是 `<issue>/<本地時間>/`；同一秒的第二個 run 加 `-2`），label（CLI `--label baseline`、`launchWeb({ label })`）只含英數、`.`、`-`、`_`，不能是 `.` 或 `..`。前一次 run 的截圖與 `results.json` 不會混進這一次。實際的資料夾記在 instance 的 `evidence`、`launch` 的輸出；報告引用證據時寫這個路徑。在另一台機器跑完再整批取回時，以 `--evidence <dir>`（函式庫的 `evidence` 選項）指定證據目錄：`results.json`、截圖與 log 只寫進該目錄，預設位置不寫入；目錄必須不存在或是空的，已有檔案時拒絕啟動。`stop` 把 `server.log` 複製進去後才刪 scratch；清理永遠不刪證據。
 - **受測版本**：預設是執行指令所在的 Git worktree，可用 `--checkout` 指定。`run.json` 記錄啟動時的 commit 與未提交內容的雜湊；每次 `launch` 都從受測 checkout build Web UI 與 Extension 進 run 目錄，伺服器用受測 checkout 自己的 `server.mts` 載入它的 `src/`。程式改了（commit 或未提交都算）就重新 `launch`；`check` 會把舊程式的證據列為不計入。
 
@@ -36,8 +36,8 @@ expect(state.index.documents === state.api.documents.total, '索引筆數與 API
 當機後接續、重啟後狀態保留這類 scenario，用 `instance.restart()` 在同一個 run 上重啟 server：同一份 runtime 程式、profile、Vault、`catalog.json`、port 與 slot。
 
 ```js
-await instance.restart({ page });                // 正常關閉（SIGTERM，runtime 走自己的關閉流程）後重啟
-await instance.restart({ crash: true, page });   // 非正常結束：SIGKILL run 的程序群組，不走關閉流程
+await instance.restart({ page });                // 正常關閉（Mac 送 SIGTERM；Windows 寫入 shutdown-request，讓 server.mts 走自己的關閉流程）後重啟
+await instance.restart({ crash: true, page });   // 非正常結束：Mac 送 SIGKILL、Windows 以 taskkill /T /F 強制結束，不走關閉流程
 const { jobs } = await instance.api('/api/jobs?state=all&limit=100');   // 例如 crash 後 recovery.lastStop 為 crash
 ```
 
@@ -64,4 +64,4 @@ node .claude/skills/verify/scripts/verify.mjs stop --run <runDir>          # 停
 node .claude/skills/verify/scripts/verify.mjs stop --run <runDir> --keep   # 同上但保留 profile 與 Vault 供檢查
 ```
 
-`stop` 對 run 記錄的程式的程序群組送 SIGTERM，讓 runtime 正常關閉，等到群組內沒有程序；30 秒內沒結束才送 SIGKILL。記錄的 PID 若仍在執行卻不帶 run marker（PID 已被別的程式使用），`stop` 拒絕並報錯。Windows 沒有程序群組，也沒有程序可以處理的結束訊號，`stop` 以 `taskkill /T /F` 立即結束記錄的程式與它啟動的程序；Desktop 流程的 `close()` 先經 Electron 正常結束 App，`stop` 只收拾 crash 留下的程序。流程腳本中途 crash 時，server 仍在跑：拿 `runDir` 跑 `stop`；slot lock 內容寫有持有它的 run 目錄。`launch` 失敗時會結束自己的 server、把 `server.log` 複製進證據資料夾供診斷、釋放 slot 並刪掉 run 目錄。清理不刪 `.local/ticket-artifacts/`。
+`stop` 在 Mac 對 run 記錄的程式的程序群組送 SIGTERM，讓 runtime 正常關閉，等到群組內沒有程序；30 秒內沒結束才送 SIGKILL。記錄的 PID 若仍在執行卻不帶 run marker（PID 已被別的程式使用），`stop` 拒絕並報錯。Windows 沒有程序群組與 POSIX 結束訊號：Web run 先在 run 目錄寫入 `shutdown-request`，由 `server.mts` 執行正常關閉，15 秒內未結束再以 `taskkill /T /F` 強制結束程序樹；Desktop 流程的 `close()` 先經 Electron 正常結束 App，`stop` 只以 `taskkill /T /F` 收拾 crash 留下的程序。流程腳本中途 crash 時，server 仍在跑：拿 `runDir` 跑 `stop`；slot lock 內容寫有持有它的 run 目錄。`launch` 失敗時會結束自己的 server、把 `server.log` 複製進證據資料夾供診斷、釋放 slot 並刪掉 run 目錄。清理不刪 `.local/ticket-artifacts/`。

@@ -100,7 +100,7 @@ async function start({ vault, build }) {
   child.once('error', () => undefined);
   child.unref();
   closeSync(log);
-  DEV_POOL.hold(ports.slot, ROOT, child.pid);
+  await DEV_POOL.hold(ports.slot, ROOT, child.pid);
 
   const url = `http://127.0.0.1:${ports.ui}`;
   const record = { url, ports, slot: ports.slot, pid: child.pid, vault, log: LOG, startedAt: new Date().toISOString() };

@@ -40,6 +40,8 @@ const kept = true;
 Last paragraph of the transcript.
 `;
 
+const LINE_END = process.platform === 'darwin' ? 'Meta+ArrowRight' : 'End';
+
 export async function run({ instance, page, record, waitFor }) {
   const by = (id) => page.getByTestId(id);
   const catalog = await instance.catalog();
@@ -61,7 +63,7 @@ export async function run({ instance, page, record, waitFor }) {
   const paragraph = (text) => page.locator('[data-testid="reader-body"] p', { hasText: text });
   const typeAtEnd = async (text, words) => {
     await paragraph(text).click();
-    await page.keyboard.press('Meta+ArrowRight');
+    await page.keyboard.press(LINE_END);
     await page.keyboard.type(words);
   };
   const open = async (shown = 'Last paragraph') => {
@@ -83,7 +85,7 @@ export async function run({ instance, page, record, waitFor }) {
     expect(JSON.stringify(editing) === JSON.stringify({ save: 1, discard: 1, status: 0, source: 0, remove: 0 }), '有修改時按鈕列換成捨棄修改與儲存',
       { id: 'edit.dirty.actions', expected: { save: 1, discard: 1, status: 0, source: 0, remove: 0 }, actual: editing });
     await themed('dirty');
-    await page.keyboard.press('Meta+s');
+    await page.keyboard.press('ControlOrMeta+s');
     await waitFor(async () => !(await dirty()) && await by('reader-status').count() === 1, 'saved with ⌘S');
     const after = await stored();
     const expectedBody = bodyOf(before).replace("potions class.", "potions class. 新增的字");
@@ -110,12 +112,12 @@ export async function run({ instance, page, record, waitFor }) {
     await by('format-h2').click();
     await waitFor(async () => await pressed('h2') === 'true', 'H2 is active at the cursor');
     const heading = { h2: await pressed('h2'), paragraph: await pressed('paragraph') };
-    await page.keyboard.press('Meta+ArrowRight');
+    await page.keyboard.press(LINE_END);
     await page.keyboard.press('Enter');
     await page.keyboard.type('項目');
     await by('format-bullet').click();
     await waitFor(async () => await pressed('bullet') === 'true', 'bullet list is active at the cursor');
-    await page.keyboard.press('Meta+ArrowRight');
+    await page.keyboard.press(LINE_END);
     await by('format-bold').click();
     await page.keyboard.type('粗字');
     await waitFor(async () => await pressed('bold') === 'true', 'bold is active at the cursor');
@@ -243,7 +245,7 @@ export async function run({ instance, page, record, waitFor }) {
     await title.fill('送出的標題');
     await waitFor(dirty, 'dirty after editing the title');
     await by('reader-save').click();
-    await title.press('Meta+ArrowRight');
+    await title.press(LINE_END);
     await page.keyboard.type(' 之後打的字');
     release();
     await waitFor(async () => (await stored()).includes('\ntitle: 送出的標題\n') && await by('reader-save').isEnabled(), 'the held save finished');
@@ -254,7 +256,7 @@ export async function run({ instance, page, record, waitFor }) {
 
     await by('reader-back').click();
     await by('confirm-leave').waitFor();
-    await page.keyboard.press('Meta+s');
+    await page.keyboard.press('ControlOrMeta+s');
     await waitFor(async () => (await stored()).includes('\ntitle: 送出的標題 之後打的字\n'), 'saved with ⌘S while the dialog is open');
     await by('leave-save').click();
     await by('page-documents').waitFor();

@@ -103,9 +103,9 @@ async function quit({ app, child, debuggerWait }) {
 const CONNECTION = 'playwright-electron';
 
 /** Records the PID of the app now running, which stop ends when a crashed flow leaves the app behind. */
-function recordApp(record, current) {
+async function recordApp(record, current) {
   record.appPid = current.app.process().pid;
-  writeJsonAtomic(path.join(record.runDir, 'run.json'), record);
+  await writeJsonAtomic(path.join(record.runDir, 'run.json'), record);
 }
 
 /**
@@ -192,7 +192,7 @@ export async function launchElectron({
     target: { kind: target.kind, app: target.app, executable: target.executable, version: null, platform: process.platform, arch: null, connection: CONNECTION },
     startedAt: new Date().toISOString(),
   };
-  writeJsonAtomic(path.join(runDir, 'run.json'), record);
+  await writeJsonAtomic(path.join(runDir, 'run.json'), record);
   const log = path.join(runDir, 'server.log');
   // Every window the run opens, across relaunches; an uncaught exception in one fails the run.
   const errors = { consoleErrors: [], pageErrors: [] };
@@ -234,7 +234,7 @@ export async function launchElectron({
     current = await start();
     // The program reports its own version and architecture, the same way for both kinds of target.
     Object.assign(record.target, await current.app.evaluate(({ app }) => ({ version: app.getVersion(), arch: process.arch })));
-    recordApp(record, current);
+    await recordApp(record, current);
   } catch (error) {
     try { if (current) await quit(current); } catch { /* already closed */ }
     if (current) record.appPid = current.child.pid;
@@ -295,7 +295,7 @@ export async function launchElectron({
     /** Quits through the app's own shutdown path and starts again with the same profile. */
     async relaunch() {
       await quit(current); await terminateRun(record); current = await start();
-      recordApp(record, current);
+      await recordApp(record, current);
       return current;
     },
     /**

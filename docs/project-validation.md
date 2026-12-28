@@ -11,7 +11,7 @@ XR Collector 怎麼證明一張票做對了：驗收計畫、指令、驗證層�
 **驗證資產維運**：功能地圖不抄寫畫面文案、`data-testid`、流程操作步驟或單元測試檔名，避免隨實作腐壞。維運採三層隨票運作，不另外安排事後大掃除：
 1. **隨票更新**：新增或改變使用者入口、子功能、驗證陷阱，或收錄／調整回歸流程時，在同一張票同步更新對應功能檔與總表。改到沒有已收錄流程的功能（例如外觀主題）或流程未涵蓋的子功能時，驗收計畫須明確寫出採用下層測試、一次性驗證或實機目視，不能因流程清單為空而略過驗證。
 2. **靜態把關**：`tests/tooling/verify-flows.test.ts` 於每個 PR 檢查功能檔五段結構、原始清單格式、總表與 `Regression flows` 與流程 `covers` 一致、`Backlog` ID 合法且不點名流程，以及不嵌入 `tests/` 路徑。
-3. **活體把關**：merge 門檻全跑本機回歸流程、每日 nightly 跑雙平台測試與打包啟動，任一流程失效立即攔截或自動開 nightly issue。
+3. **活體把關**：merge 門檻全跑本機回歸流程，平日 Windows 本機排程與手動雙平台 nightly 執行測試與打包啟動，任一流程失效立即攔截或自動開 nightly issue。
 
 每個測試檔與流程開頭寫出它防什麼：壞掉時使用者、Agent 或開發者會遇到什麼。只防開發者的標明 “Guards the developer, not the user”。
 
@@ -28,7 +28,7 @@ XR Collector 怎麼證明一張票做對了：驗收計畫、指令、驗證層�
 - 外層程序（`scripts/verify.mjs` 或 `flows run` 的 supervisor）本身被 SIGKILL 時無法收拾；連同子孫程序一起結束的呼叫端不受影響。
 - Desktop 流程在 `electron.launch` 之後、記下 App 的 PID 之前卡在同步迴圈時，supervisor 找不到那個 Electron，在 Mac 上會留下來。
 
-只改 Markdown 的修改不跑 `npm run verify`，只確認連結有效與呈現正確；CI 照常執行，但略過 `Verify (Mac)`，GitHub 把略過的 job 視為通過。`skills/xr-collector-agent/SKILL.md`、`.claude/skills/verify/features/*.md` 與 `docs/code-guidelines.md` 例外：測試會讀它們，改動時照常跑 `npm run verify`，CI 也執行 `Verify (Mac)`（純改這幾份 Markdown 時本機不需另跑全部 E2E 回歸流程）。CI 依 `scripts/ci/code-change.mjs` 判斷改動是否只有 Markdown。同一次修改含有其他檔案時照常跑。
+只改 Markdown 的修改不跑 `npm run verify`，只確認連結有效與呈現正確；CI 照常執行，但略過 `Verify (Linux)`，GitHub 把略過的 job 視為通過。`skills/xr-collector-agent/SKILL.md`、`.claude/skills/verify/features/*.md` 與 `docs/code-guidelines.md` 例外：測試會讀它們，改動時照常跑 `npm run verify`，CI 也執行 `Verify (Linux)`（純改這幾份 Markdown 時本機不需另跑全部 E2E 回歸流程）。CI 依 `scripts/ci/code-change.mjs` 判斷改動是否只有 Markdown。同一次修改含有其他檔案時照常跑。
 
 **測試的等待**：可直接等的 promise 就等它，其餘經 `tests/support/wait.ts` 的共用 helper 輪詢，上限統一 10 秒。Vitest 的 `testTimeout` 與 `hookTimeout` 統一 30 秒。由什麼強制見 [程式規範](code-guidelines.md#時間與非同步)。證明「某件事沒有發生」時，等產品排在那件事之後的步驟，再斷言；要證明某個狀態在一段時間內不變時，觀察窗寫成具名的取樣並註明為什麼需要。審查新測試時，把被測那段程式拿掉，測試必須失敗。發現新的不穩定寫法且界線明確時，補進 lint 或 `tests/tooling/test-waits.test.ts`，並在錯誤訊息寫出該怎麼改。
 
@@ -39,7 +39,7 @@ Electron 載入的是同一套 HTTP 畫面與 API，多數產品行為不依賴�
 | 層級 | 內容 |
 | --- | --- |
 | 自動檢查 | `npm run verify` |
-| Web 畫面 | verify skill 的 Web 模式（Mac）：隔離的 instance 與 headless Playwright |
+| Web 畫面 | verify skill 的 Web 模式（Mac 與 Windows）：隔離的 instance 與 headless Playwright |
 | 原生 Desktop | verify skill 的 Electron 背景模式，Mac 與 Windows 用同一支流程腳本 |
 
 依賴 Electron 或平台能力的 scenario 才用原生 Desktop：原生對話框、preload bridge、路徑與權限、程序生命週期、視窗行為、Tray／選單列、登入自啟、安裝與更新。其餘以 Web 畫面截圖作證據，截圖說明標示為 Web 模式；Web 畫面證據不替代原生 UI 證據。
@@ -69,7 +69,7 @@ Windows 上的完整測試正常需要 55～70 秒，Mac 約 5 秒（整套 `npm
 
 ### Windows 的原生 Desktop 驗收
 
-與 Mac 用同一支流程腳本與同一套證據格式；Web 模式只在 Mac 執行。受測程式是開發版 Electron，或 `npm run package:win` 留在 `release/win-unpacked/` 的 `XR Collector.exe`（`launchElectron({ app })`、`--app`）。受測的 checkout 先執行 `npm ci`、`npm run download:runtime:win` 與 `npm run build`：
+與 Mac 用同一支流程腳本與同一套證據格式；Web 模式與原生 Desktop 都能在 Windows 執行。受測程式是開發版 Electron，或 `npm run package:win` 留在 `release/win-unpacked/` 的 `XR Collector.exe`（`launchElectron({ app })`、`--app`）。受測的 checkout 先執行 `npm ci`、`npm run download:runtime:win` 與 `npm run build`：
 
 ```powershell
 node .claude\skills\verify\scripts\startup.mjs --evidence <證據目錄>
@@ -92,7 +92,7 @@ SSH 登入的 Windows session 0 可以完成開發版與打包版的背景模式
 
 **merge 門檻**分兩部分，都通過才 merge：
 
-- **CI**：Mac 一個 job（`Verify (Mac)`），`npm ci`、`npm run verify`，改到 verify skill 的 `scripts/` 或 `tests/` 時加跑 `npm run test:verify-skill`。main 的分支保護只接受以最新 main 為基礎的 PR，admin 也一樣，所以落後 main 的 PR 要 rebase，讓 CI 在新的組合上重跑才能 merge。GitHub 只在有必須通過的檢查時執行這條規則，main 指定的是 `Classify changes`：它在 Ubuntu 上幾秒跑完，GitHub 的 Mac runner 不足時也會回報。`Verify (Mac)` 沒通過時 GitHub 不會擋下 merge，merge 前自行確認它的結果。
+- **CI**：Ubuntu 上的一個 job（`Verify (Linux)`），執行 `npm ci`、`npm run verify`，改到 verify skill 的 `scripts/` 或 `tests/` 時加跑 `npm run test:verify-skill`。main 的分支保護只接受以最新 main 為基礎的 PR，admin 也一樣，所以落後 main 的 PR 要 rebase，讓 CI 在新的組合上重跑才能 merge。GitHub 只在有必須通過的檢查時執行這條規則，main 指定的是 `Classify changes`：它在 Ubuntu 上幾秒跑完。`Verify (Linux)` 沒通過時 GitHub 不會擋下 merge，merge 前自行確認它的結果。
 - **本機全部回歸流程**：rebase 到最新 main 之後、merge 之前，在受驗的 checkout 跑全部已收錄流程（Web 與 Desktop，Desktop 為背景模式，不跳視窗）。在 Mac 上約 2.5 分鐘。跨功能的版面互動（改 A 的版面蓋到 B 的按鈕）按功能挑流程時最容易漏，所以 merge 前不挑、全跑。
 
 ```sh
@@ -101,20 +101,28 @@ node .claude/skills/verify/scripts/verify.mjs flows run --jobs 3 --issue <issue>
 
 開發中的快速回合依功能地圖挑相關的流程跑。只改 Markdown 的修改不跑這兩部分。
 
-**nightly 與發布前**：`.github/workflows/nightly.yml` 每天台北時間 02:00 在 main 執行，main 前 26 小時沒有新 commit 時跳過；也可以在任何分支手動觸發，勾選 `report` 時才把結果寫進 issue。發布前在發布候選的 commit 手動觸發同一個 workflow。
+**nightly 與發布前**：平日排程的 Windows nightly 由本機 Windows 主機執行 `scripts/ci/run-local-nightly.ps1`；GitHub 上的 `.github/workflows/nightly.yml` 採手動觸發（`workflow_dispatch`），可在任何分支與發布候選的 commit 執行雙平台完整驗證，勾選 `report` 時把結果寫進 issue。
+
+本機排程 Windows nightly（`scripts/ci/run-local-nightly.ps1`）執行於專用的乾淨 checkout（工作樹有未提交變更時拒絕執行，並以 `.local/nightly.lock` 防止同一目錄重疊執行）。腳本單向同步至 `origin/main`（同一個 commit 已成功回報過時略過，傳 `-Force` 可強制重跑），同步後核對 Node 主版本與 `.nvmrc` 一致，依序執行 `Sync repository`、`Install dependencies and runtimes`、`Verify (win32-x64)`（`PBT_RANDOM=1`、`PBT_RUNS=500`）、`Verify skill tests`、`Startup (dev)`、`Web flows`（`--web --jobs 3`）、`Desktop flows`（`--desktop`）與 `Package and startup`（`npm run package:win`＋打包版 `startup`）。執行紀錄與階段摘要存於 `.local/nightly-logs/<時間戳>.log` 與 `.local/nightly-logs/<時間戳>/jobs.json`，流程證據留存於 `.local/nightly-logs/<時間戳>/evidence/`，已驗證 commit 記於 `.local/nightly-state.json`，超過 14 天的舊紀錄與證據會自動清理；結束後依工作目錄路徑邊界清理殘留子程序，並經 `scripts/ci/nightly-report.mjs`（`JOBS_FILE` 模式）回報結果。本機模式貼上公開 GitHub issue 的內容僅包含階段名稱、結果、耗時、失敗流程名與檢查項 ID 及相對路徑，原始錯誤訊息留在本機 log。
+
+本機排程主機設定方式：
+- **一次性前置**：建立專用的乾淨 checkout；安裝與 `.nvmrc` 同主版本的 Windows x64 Node；以具備 `repo` 與 `project` 權限的帳號執行 `gh auth login -h github.com --scopes repo,project --insecure-storage`（讓非互動排程器可讀取 `gh` 認證）；安裝專案鎖定的 Playwright Chromium（`node node_modules/playwright/cli.js install chromium`）。
+- **Windows 工作排程器**：設定週一至週五 08:00 執行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File <WorkDir>\scripts\ci\run-local-nightly.ps1`（以已登入 `gh` 的本機帳號執行，排程設定選「若工作已在執行，不要啟動新的執行個體」）。若環境需要內部 npm 鏡像站或指定快取目錄，由排程參數 `-NpmRegistry <url>` 與 `-NpmCache <dir>` 注入，不寫入 repo 檔案；手動排查時可加 `-Force` 強制重跑、`-SkipReport` 略過開票與狀態推進，或 `-Branch <分支>` 驗證特定分支。
+
+GitHub Actions 手動觸發的 `.github/workflows/nightly.yml` 涵蓋雙平台：
 
 | Job | 內容 |
 | --- | --- |
-| Verify | Mac 與 Windows：`npm run verify` 與 `npm run test:verify-skill` |
+| Verify | Mac 與 Windows：`npm run verify`（`PBT_RANDOM=1`、`PBT_RUNS=500`）與 `npm run test:verify-skill` |
 | Startup and Desktop flows | Mac 與 Windows：開發版的 startup 檢查與 `flows run --desktop` |
 | Web flows | Mac：`flows run --web --jobs 3` |
 | Package and startup | Mac 與 Windows：未簽章測試包，再以 `startup --app` 檢查打包版 |
 
-nightly 需要 yt-dlp 與 Deno 的 job（Desktop 流程與打包）經由 `.github/actions/pinned-runtimes` 準備 runtime。它先從 Actions cache 還原 runtime cache，cache key 包含平台、準備指令，以及 runtime pins 檔與 runtime cache 相關腳本的 hash。命中時不連 GitHub Releases；沒命中時照常下載，準備完成後立即存回 cache，後面的測試失敗也不影響這一份 cache。
+GitHub Actions 上需要 yt-dlp 與 Deno 的 job（Desktop 流程與打包）經由 `.github/actions/pinned-runtimes` 準備 runtime。它先從 Actions cache 還原 runtime cache，cache key 包含平台、準備指令，以及 runtime pins 檔與 runtime cache 相關腳本的 hash。命中時不連 GitHub Releases；沒命中時照常下載，準備完成後立即存回 cache，後面的測試失敗也不影響這一份 cache。
 
-Windows runner 在 job 開始時把 workspace 與 TEMP 加進 Defender 排除；開發者與公司的機器不改 Defender。每次 run 的 `results.json`、截圖與 server log 上傳成 artifact，保存 14 天。
+GitHub Windows runner 在 job 開始時把 workspace 與 TEMP 加進 Defender 排除；開發者與排程主機不改 Defender。GitHub Actions 每次 run 的 `results.json`、截圖與 server log 上傳成 artifact，保存 14 天。
 
-失敗時，report job 在帶 `nightly` label 的 open issue 留言並檢查該票是否已加入看板（缺漏時自動補掛為 `Todo`，已有狀態則保留不動），沒有 open issue 就開一張並加入看板 `Todo`（以 repo secret `NIGHTLY_PROJECT_TOKEN` 寫看板）。nightly issue 排在所有新功能之前；修正照一般的票交付，PR 寫 `Closes #<nightly issue>`，merge 後手動觸發 nightly 並勾選 `report` 確認通過。
+失敗時，`scripts/ci/nightly-report.mjs` 在帶 `nightly` label 的 open issue 留言並檢查該票是否已加入看板（缺漏時自動補掛為 `Todo`，已有狀態則保留不動），沒有 open issue 就開一張並加入看板 `Todo`（GitHub Actions 使用 repo secret `NIGHTLY_PROJECT_TOKEN`；本機排程模式可使用已授權 `repo` 與 `project` scope 的 `gh` 登入狀態）。nightly issue 排在所有新功能之前；修正照一般的票交付，PR 寫 `Closes #<nightly issue>`，merge 後透過本機排程重跑或手動觸發 `nightly.yml` 並勾選 `report` 確認通過。
 
 ## 打包與簽章
 

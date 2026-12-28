@@ -15,6 +15,8 @@ export const covers = ['note-write'];
 
 const noteFiles = (state) => (state.vault.documents ?? []).filter((document) => document.path.startsWith('documents/note/'));
 
+const LINE_END = process.platform === 'darwin' ? 'Meta+ArrowRight' : 'End';
+
 export async function run({ instance, page, record, waitFor }) {
   const by = (id) => page.getByTestId(id);
   const catalog = await instance.catalog();
@@ -97,7 +99,7 @@ export async function run({ instance, page, record, waitFor }) {
     expect(whileReading === 0, '再次開啟時等讀到目前版本才顯示編輯區，不沿用建立當下的內容',
       { id: 'note.reopen.reads-current', expected: 0, actual: whileReading });
     await by('reader-body').locator('p', { hasText: '筆記的第一段' }).click();
-    await page.keyboard.press('Meta+ArrowRight');
+    await page.keyboard.press(LINE_END);
     await page.keyboard.type(' 發布前補上的字');
     await waitFor(dirty, 'dirty after typing in the draft');
     const buttons = { discard: await by('reader-discard').count(), save: await by('reader-save').getAttribute('data-status'),

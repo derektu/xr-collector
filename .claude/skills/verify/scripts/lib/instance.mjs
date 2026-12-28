@@ -1,27 +1,33 @@
 // Launching, attaching to and stopping one verification instance (Web mode): server.mts on a slot
 // of VERIFY_POOL (slots.mjs), with its own profile, Vault and Web build under .local/verify-runs/<issue>-<time>-<pid>/.
 // stop ends the PID run.json records, and only while its command line carries the run marker, so the
-// user's own App, terminals and other agents' runs are never touched. Web mode runs on macOS; slots
-// and stop also serve Desktop runs on Windows.
+// user's own App, terminals and other agents' runs are never touched. Web mode runs on macOS and
+// Windows; slots and stop also serve Desktop runs.
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { checkoutRoot, claimEvidence, cleanEnv, dropUnusedEvidence, commitOf, hasMarker, runMarker, runsRoot, stamp } from './paths.mjs';
 import { VERIFY_POOL } from './slots.mjs';
-import { alive, commandOf, groupAlive, endWindowsTree, WINDOWS } from './platform.mjs';
+import { alive, commandOf, groupAlive, endWindowsTree, renameRetry, WINDOWS } from './platform.mjs';
 import { readState } from './state.mjs';
 import { defaultCatalog, syntheticAddresses } from './synthetic.mjs';
 import { waitFor } from './wait.mjs';
 
 /** Writes JSON through a temporary file and a rename, so readers never see a partial file. */
-export function writeJsonAtomic(file, value) {
+export async function writeJsonAtomic(file, value) {
   const temporary = `${file}.${randomUUID()}.tmp`;
   // Run metadata can contain profile-local paths. The renamed destination keeps this mode on POSIX;
   // Windows continues to rely on the containing user's ACL.
   writeFileSync(temporary, JSON.stringify(value, null, 2), { mode: 0o600, flag: 'wx' });
-  renameSync(temporary, file);
+  try {
+    await renameRetry(temporary, file);
+  } catch (error) {
+    rmSync(temporary, { force: true });
+    throw error;
+  }
 }
 
 /** A run's run.json; null when missing, { unreadable: true } when it cannot be parsed. */
@@ -71,6 +77,18 @@ export function runsLaunchedBy(pid, root = runsRoot()) {
   return readdirSync(root).filter((name) => launched.test(name)).map((name) => path.join(root, name));
 }
 
+/** Resolves the checkout's Node entry points for Vite and the tsx ESM loader so launches avoid `.bin` shims and wrapper child processes. */
+export function webToolPaths(checkout) {
+  const root = path.resolve(checkout);
+  return {
+    vite: path.join(root, 'node_modules', 'vite', 'bin', 'vite.js'),
+    tsxLoader: path.join(root, 'node_modules', 'tsx', 'dist', 'loader.mjs'),
+  };
+}
+
+/** Run-local sentinel file that requests a graceful shutdown from server.mts on Windows. */
+export const shutdownRequestPath = (runDir) => path.join(runDir, 'shutdown-request');
+
 /**
  * Ends a launch that failed: the run's log goes to the evidence folder for diagnosis, the slot is
  * released and the scratch folder removed; an evidence folder left empty is removed too.
@@ -82,7 +100,11 @@ export function abandonRun({ runDir, ports, evidence }) {
     copyFileSync(log, path.join(evidence, `${path.basename(runDir)}-server.log`));
   }
   VERIFY_POOL.release(ports.slot, runDir);
-  rmSync(runDir, { recursive: true, force: true });
+  try {
+    rmSync(runDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  } catch (cleanupError) {
+    void cleanupError;
+  }
   dropUnusedEvidence({ evidence });
 }
 
@@ -95,7 +117,6 @@ export function abandonRun({ runDir, ports, evidence }) {
  */
 export async function launchWeb({ issue, label, evidence, checkout = checkoutRoot(), data = 'synthetic', vault = 'selected', catalog } = {}) {
   if (!issue) throw new Error('launchWeb needs an issue (number or label) for the evidence folder');
-  if (process.platform !== 'darwin') throw new Error(`Web mode runs on macOS; on ${process.platform} use the Desktop runs (launchElectron)`);
   checkout = path.resolve(checkout);
   const claimed = claimEvidence(issue, label, { evidence });
   let run;
@@ -111,10 +132,12 @@ export async function launchWeb({ issue, label, evidence, checkout = checkoutRoo
   try {
     const initial = data === 'synthetic' ? (catalog ?? defaultCatalog()) : { youtube: { channels: [] }, feeds: {} };
     await writeFile(path.join(runDir, 'catalog.json'), JSON.stringify(initial, null, 2));
-    execFileSync(path.join(checkout, 'node_modules', '.bin', 'vite'), ['build', '--outDir', path.join(runDir, 'web'), '--emptyOutDir', '--logLevel', 'warn'],
-      { cwd: checkout, stdio: ['ignore', 'inherit', 'inherit'] });
-    execFileSync(path.join(checkout, 'node_modules', '.bin', 'vite'), ['build', '--config', 'vite.extension.config.ts',
-      '--outDir', path.join(runDir, 'extension'), '--emptyOutDir', '--logLevel', 'warn'], { cwd: checkout, stdio: ['ignore', 'inherit', 'inherit'] });
+    const { vite } = webToolPaths(checkout);
+    execFileSync(process.execPath, [vite, 'build', '--outDir', path.join(runDir, 'web'), '--emptyOutDir', '--logLevel', 'warn'],
+      { cwd: checkout, stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true });
+    execFileSync(process.execPath, [vite, 'build', '--config', 'vite.extension.config.ts',
+      '--outDir', path.join(runDir, 'extension'), '--emptyOutDir', '--logLevel', 'warn'],
+      { cwd: checkout, stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true });
     const record = {
       kind: 'web', issue: String(issue), ...(claimed.label ? { label: claimed.label } : {}), runDir, evidence: claimed.evidence,
       checkout, ...commitOf(checkout), data, vault, ports, pid: null, url: `http://127.0.0.1:${ports.ui}`,
@@ -122,15 +145,19 @@ export async function launchWeb({ issue, label, evidence, checkout = checkoutRoo
       startedAt: new Date().toISOString(),
     };
     if (data === 'synthetic') record.synthetic = syntheticAddresses(initial, record.feedsOrigin);
-    pid = spawnServer(record);
+    pid = await spawnServer(record);
     record.pid = pid;
-    writeJsonAtomic(path.join(runDir, 'run.json'), record);
+    await writeJsonAtomic(path.join(runDir, 'run.json'), record);
     await serverReady(record);
     return instance(record);
   } catch (error) {
-    // The server is this launch's own: it leads its own process group.
     if (pid) {
-      try { process.kill(-pid, 'SIGKILL'); } catch { /* already gone */ }
+      if (WINDOWS) {
+        endWindowsTree(pid);
+        await waitFor(() => !alive(pid), 'abandoned run exit', { timeout: 5_000 }).catch(() => undefined);
+      } else {
+        try { process.kill(-pid, 'SIGKILL'); } catch { /* already gone */ }
+      }
     }
     abandonRun({ runDir, ports, evidence: claimed.evidence });
     throw error;
@@ -138,15 +165,17 @@ export async function launchWeb({ issue, label, evidence, checkout = checkoutRoo
 }
 
 /**
- * Starts the run's server.mts detached (leading its own process group), its output appended to the
- * run's server.log, and records the new PID in the slot lock. Returns the PID.
+ * Starts the run's server.mts detached (leading its own process group on POSIX), its output
+ * appended to the run's server.log, and records the new PID in the slot lock. Returns the PID.
  */
-function spawnServer(record) {
+async function spawnServer(record) {
   const { checkout, runDir, ports } = record;
+  rmSync(shutdownRequestPath(runDir), { force: true });
   const log = openSync(path.join(runDir, 'server.log'), 'a');
+  const { tsxLoader } = webToolPaths(checkout);
   // server.mts does not read the marker; stop checks it before signalling the recorded PID.
-  const server = spawn(path.join(checkout, 'node_modules', '.bin', 'tsx'), [record.server, runMarker(runDir)], {
-    cwd: checkout, detached: true, stdio: ['ignore', log, log],
+  const server = spawn(process.execPath, ['--import', pathToFileURL(tsxLoader).href, record.server, runMarker(runDir)], {
+    cwd: checkout, detached: true, windowsHide: true, stdio: ['ignore', log, log],
     env: {
       ...cleanEnv(), XR_VERIFY_CHECKOUT: checkout, XR_VERIFY_RUN: runDir, XR_VERIFY_DATA: record.data, XR_VERIFY_VAULT_MODE: record.vault,
       XR_VERIFY_UI_PORT: String(ports.ui),
@@ -155,7 +184,7 @@ function spawnServer(record) {
   });
   server.unref();
   closeSync(log);
-  VERIFY_POOL.hold(ports.slot, runDir, server.pid);
+  await VERIFY_POOL.hold(ports.slot, runDir, server.pid);
   return server.pid;
 }
 
@@ -203,7 +232,7 @@ function instance(record) {
     /** Edits the synthetic catalog; the server reads it again on its next request. */
     async updateCatalog(edit) {
       const current = JSON.parse(await readFile(catalogFile, 'utf8'));
-      writeJsonAtomic(catalogFile, edit(current) ?? current);
+      await writeJsonAtomic(catalogFile, edit(current) ?? current);
     },
     /** What the synthetic server holds now, by key (see server.mts): for example { 'capture:<video ID>': 1 }. */
     async held() {
@@ -226,12 +255,12 @@ function instance(record) {
       if (page) await page.goto('about:blank');
       // Between the old server's exit and the new server's start the lock names this flow, so the
       // slot never looks stale to another launch.
-      VERIFY_POOL.hold(record.ports.slot, record.runDir, process.pid);
+      await VERIFY_POOL.hold(record.ports.slot, record.runDir, process.pid);
       await terminateRun(record, { kill: crash });
       appendFileSync(path.join(record.runDir, 'server.log'), `\n--- verify restart (${crash ? 'crash' : 'graceful'}) ${new Date().toISOString()} ---\n`);
-      record.pid = spawnServer(record);
+      record.pid = await spawnServer(record);
       self.pid = record.pid;
-      writeJsonAtomic(path.join(record.runDir, 'run.json'), record);
+      await writeJsonAtomic(path.join(record.runDir, 'run.json'), record);
       await serverReady(record);
       if (page) await page.goto(`${record.url}${route}`);
     },
@@ -255,16 +284,35 @@ export function runProcesses(record) {
 }
 
 /**
- * Ends the run's program through its own SIGTERM shutdown, with SIGKILL after 30 seconds; `kill:
- * true` sends SIGKILL at once, an unclean stop that skips the runtime's shutdown. The detached
- * server and Playwright's Electron each lead their own process group, which holds the processes
- * they start, so the group is signalled. A group outlives its leader while any member runs, and its
- * ID is not handed to a new process meanwhile, so a group whose leader died still belongs to the run;
- * a live leader is signalled only while its command line carries the run marker.
- *
- * Windows has neither process groups nor a shutdown signal, so there the recorded program is ended
- * with the processes it started (taskkill /T /F) at once. A Desktop flow quits the app through
- * Electron before this, so only what a crashed app or flow left behind is ended this way.
+ * Ends a Windows run: a Web run without `kill` writes the run-local shutdown request file so
+ * server.mts runs its own shutdown and exits cleanly; after `gracefulTimeoutMs` (or immediately
+ * when `kill` is true or for Desktop runs) it ends the process tree via `taskkill /T /F`.
+ */
+export async function terminateWindowsRun(record, {
+  kill = false,
+  gracefulTimeoutMs = 15_000,
+  killTimeoutMs = 10_000,
+  isAlive = alive,
+  endTree = endWindowsTree,
+  wait = waitFor,
+  requestShutdown = (runDir) => writeFileSync(shutdownRequestPath(runDir), `${Date.now()}\n`),
+} = {}) {
+  const pid = programPid(record);
+  if (!pid || !isAlive(pid)) return;
+  if (!kill && record.kind === 'web') {
+    requestShutdown(record.runDir);
+    if (await wait(() => !isAlive(pid), 'run exit', { timeout: gracefulTimeoutMs }).then(() => true, () => false)) return;
+  }
+  endTree(pid);
+  await wait(() => !isAlive(pid), 'run kill', { timeout: killTimeoutMs });
+}
+
+/**
+ * Ends the run's program through its own shutdown, falling back to a forced kill: on POSIX via
+ * SIGTERM to its process group (with SIGKILL after 30 seconds), and on Windows via the run-local
+ * shutdown request file for Web runs (with `taskkill /T /F` after 15 seconds). `kill: true` skips
+ * graceful shutdown and kills at once, simulating an unclean stop. A live leader is signalled only
+ * while its command line carries the run marker.
  */
 export async function terminateRun(record, { kill = false } = {}) {
   const pid = programPid(record);
@@ -273,9 +321,7 @@ export async function terminateRun(record, { kill = false } = {}) {
     throw new Error(`PID ${pid} in ${record.runDir}/run.json is no longer this run's program; end the run's processes by hand`);
   }
   if (WINDOWS) {
-    if (!alive(pid)) return;
-    endWindowsTree(pid);
-    await waitFor(() => !alive(pid), 'run kill', { timeout: 10_000 });
+    await terminateWindowsRun(record, { kill });
     return;
   }
   if (!groupAlive(pid)) return;
@@ -308,6 +354,6 @@ export async function stopRun(runDir, { keep = false } = {}) {
     await copyFile(path.join(runDir, 'server.log'), path.join(record.evidence, `${path.basename(runDir)}-server.log`));
   }
   VERIFY_POOL.release(record.ports.slot, runDir);
-  if (!keep) await rm(runDir, { recursive: true, force: true });
+  if (!keep) await rm(runDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   return { runDir, removed: !keep, evidence: record.evidence };
 }

@@ -39,7 +39,7 @@
 // Environment: XR_VERIFY_CHECKOUT, XR_VERIFY_RUN, XR_VERIFY_DATA, XR_VERIFY_VAULT_MODE (selected | fixed | none),
 // XR_VERIFY_UI_PORT, XR_VERIFY_AGENT_PORT, XR_VERIFY_FEEDS_PORT.
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { simulateLatency } from './lib/simulated-latency.mjs';
@@ -82,6 +82,7 @@ const vaultPath = path.join(run, 'vault');
 const catalogPath = path.join(run, 'catalog.json');
 const loginStartupFixturePath = path.join(run, 'login-startup-fixture.json');
 const scheduleTriggerPath = path.join(run, 'schedule-trigger');
+const shutdownRequestPath = path.join(run, 'shutdown-request');
 const heldPath = path.join(run, 'held.json');
 const catalog = () => JSON.parse(readFileSync(catalogPath, 'utf8'));
 /** Writes through a temporary file and a rename, so a flow reading the file never sees part of it. */
@@ -470,10 +471,18 @@ function logFailedRequests(server: import('node:http').Server): void {
   });
 }
 
+const stopShutdownWatch = backgroundTimers.every(50, () => {
+  if (!existsSync(shutdownRequestPath)) return;
+  stopShutdownWatch();
+  rmSync(shutdownRequestPath, { force: true });
+  void stop();
+});
+
 let stopping = false;
 async function stop(): Promise<void> {
   if (stopping) return;
   stopping = true;
+  stopShutdownWatch();
   stopScheduleTrigger?.();
   try {
     await updateService?.close();

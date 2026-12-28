@@ -264,4 +264,39 @@ describe('ensureIssueOnBoard', () => {
       'the board has no Status field with a Todo option',
     );
   });
+
+  it('requires PROJECT_TOKEN by default and allows gh default auth only when allowDefaultAuth is enabled', () => {
+    const env = {
+      PROJECT_OWNER: 'derektu',
+      PROJECT_NUMBER: '3',
+      GITHUB_REPOSITORY: 'derektu/xr-collector',
+    };
+    const fakeDefault = createFakeBoardGraphql([]);
+    expect(() => ensureIssueOnBoard(480, { env, runGraphql: fakeDefault.runGraphql })).toThrow('PROJECT_TOKEN is not set');
+
+    const receivedTokens: Array<string | undefined> = [];
+    const fakeAllowed = createFakeBoardGraphql([]);
+    const result = ensureIssueOnBoard(480, {
+      env,
+      allowDefaultAuth: true,
+      runGraphql: (query, variables, token) => {
+        receivedTokens.push(token);
+        return fakeAllowed.runGraphql(query, variables);
+      },
+    });
+    expect(result).toEqual({ projectTitle: 'XR Collector', status: 'Todo', action: 'added' });
+    expect(receivedTokens.every((token) => token === undefined)).toBe(true);
+
+    const explicitTokens: Array<string | undefined> = [];
+    const fakeWithToken = createFakeBoardGraphql([]);
+    ensureIssueOnBoard(480, {
+      env: { ...env, PROJECT_TOKEN: 'explicit-tok' },
+      allowDefaultAuth: true,
+      runGraphql: (query, variables, token) => {
+        explicitTokens.push(token);
+        return fakeWithToken.runGraphql(query, variables);
+      },
+    });
+    expect(explicitTokens.every((token) => token === 'explicit-tok')).toBe(true);
+  });
 });

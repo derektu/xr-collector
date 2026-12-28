@@ -1,15 +1,12 @@
 name: Nightly
 
-# Everything the pull request gate leaves out, on both delivery targets: the full tests, the
-# startup check of the development and the packaged app, every Web flow (Mac) and every Desktop
-# flow that runs with its window hidden. Scheduled on main, skipped when main has no commit in the
-# last 26 hours; a dispatch runs on any branch. A failure opens the nightly issue (or
-# comments on the open one) and puts a new issue on the project board; each passing run comments on
-# the open nightly issue. Dispatched runs report only when asked to.
+# Full dual-platform verification on demand via workflow_dispatch: the full tests with randomized
+# property exploration, the startup check of the development and the packaged app, every Web flow
+# (Mac) and every Desktop flow that runs with its window hidden. Scheduled weekday verification runs
+# on Windows via scripts/ci/run-local-nightly.ps1. Dispatched runs report only when `report` is
+# enabled: a failure opens the nightly issue (or comments on the open one) and puts a new issue on
+# the project board; a passing run comments on the open nightly issue.
 on:
-  schedule:
-    # 02:00 in Taipei.
-    - cron: '0 18 * * *'
   workflow_dispatch:
     inputs:
       report:
@@ -26,32 +23,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  changes:
-    name: New commits
-    runs-on: macos-15
-    outputs:
-      run: ${{ steps.check.outputs.run }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      # A scheduled run starts late by a varying amount, so a one-day window can miss a commit that
-      # lands between two runs; 26 hours covers that, at the cost of an occasional extra run.
-      - name: Run when dispatched or when main changed in the last 26 hours
-        id: check
-        env:
-          EVENT: ${{ github.event_name }}
-        run: |
-          committed=$(git log -1 --format=%ct HEAD)
-          if [ "$EVENT" != schedule ] || [ "$committed" -gt $(( $(date +%s) - 26 * 3600 )) ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "No commit on main since $(date -r "$committed")."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          fi
-
   verify:
     name: Verify (${{ matrix.target }})
-    needs: changes
-    if: needs.changes.outputs.run == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -83,8 +56,6 @@ jobs:
 
   desktop:
     name: Startup and Desktop flows (${{ matrix.target }})
-    needs: changes
-    if: needs.changes.outputs.run == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -138,8 +109,6 @@ jobs:
 
   web:
     name: Web flows (darwin-arm64)
-    needs: changes
-    if: needs.changes.outputs.run == 'true'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -168,8 +137,6 @@ jobs:
 
   package:
     name: Package and startup (${{ matrix.target }})
-    needs: changes
-    if: needs.changes.outputs.run == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -221,17 +188,19 @@ jobs:
 
   report:
     name: Report
-    needs: [changes, verify, desktop, web, package]
-    # A cancelled run says nothing about the product, so it opens no issue; nothing cancels a scheduled
-    # run (cancel-in-progress is false), so no nightly failure goes unreported.
-    if: ${{ !cancelled() && needs.changes.outputs.run == 'true' && (github.event_name == 'schedule' || inputs.report) }}
-    runs-on: macos-15
+    needs: [verify, desktop, web, package]
+    # A cancelled run says nothing about the product, so it opens no issue.
+    if: ${{ !cancelled() && inputs.report }}
+    runs-on: ubuntu-latest
     permissions:
       actions: read
       contents: read
       issues: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: nightly-*-${{ github.run_id }}-${{ github.run_attempt }}

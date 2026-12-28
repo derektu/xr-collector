@@ -1,4 +1,4 @@
-// Guards the developer: a Markdown-only pull request runs the Mac gate for nothing, or a code change or Markdown
+// Guards the developer: a Markdown-only pull request runs the verify gate for nothing, or a code change or Markdown
 // that tests read counts as Markdown only and merges without the gate.
 import { describe, expect, it } from 'vitest';
 import { isCodeChange } from '../../../scripts/ci/code-change.mjs';

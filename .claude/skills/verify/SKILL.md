@@ -1,6 +1,6 @@
 ---
 name: verify
-description: 以使用者的方式操作 XR Collector（local-first 的 YouTube 字幕／RSS／網頁／本機檔案收集桌面 App）並留下證據。Web 模式（Mac）用 headless Playwright 操作隔離的 runtime 與合成資料，需要 Electron 或平台能力時用 Playwright _electron 背景模式（Mac 與 Windows），也能啟動 npm run package:mac 的 .app 與 npm run package:win 的 .exe。驗證票的 scenario、確認畫面或 API 行為、驗證打包版、Windows 驗收、截圖交付、重現使用者回報的問題時使用。
+description: 以使用者的方式操作 XR Collector（local-first 的 YouTube 字幕／RSS／網頁／本機檔案收集桌面 App）並留下證據。Web 模式（Mac 與 Windows）用 headless Playwright 操作隔離的 runtime 與合成資料，需要 Electron 或平台能力時用 Playwright _electron 背景模式（Mac 與 Windows），也能啟動 npm run package:mac 的 .app 與 npm run package:win 的 .exe。驗證票的 scenario、確認畫面或 API 行為、驗證打包版、Windows 驗收、截圖交付、重現使用者回報的問題時使用。
 ---
 # verify：操作 XR Collector 並留證據
 
@@ -25,7 +25,7 @@ description: 以使用者的方式操作 XR Collector（local-first 的 YouTube 
 
 ## Launch
 
-Web 模式只在 Mac 執行；Windows 用原生 Desktop（見 [reference/desktop.md](reference/desktop.md)）。
+Web 模式在 Mac 與 Windows 執行；需要 Electron 或平台能力時用原生 Desktop（見 [reference/desktop.md](reference/desktop.md)）。
 
 前置（每個 checkout 一次，每個 worktree 都要各做一次，`node_modules` 與 `resources/bin` 不共用）：`npm ci`；`npm run download:runtime`（真實資料與 Electron 用的 yt-dlp 資料夾版與 Deno；Windows 是 `npm run download:runtime:win`，安裝到 `resources/bin/win`；下載與建置結果放在機器共用的 runtime cache，第二個 worktree 只需從 cache 安裝）；`npx playwright install chromium`（Web 模式）。缺少的前置條件由啟動錯誤寫出修正方式。
 
