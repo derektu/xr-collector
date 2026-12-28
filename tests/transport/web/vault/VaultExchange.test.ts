@@ -1,7 +1,5 @@
-// Broken, vault transfer and location dialogs leak changeHub listeners on unmount, fire duplicate requests after desktop file choices under StrictMode, or carry stale TrashRetention state across vault switches.
+// Broken, vault transfer and location dialogs leak changeHub listeners on unmount, fire duplicate requests after desktop file choices under StrictMode, hide partial-import backup paths, or carry stale TrashRetention state across vault switches.
 import { act, createElement, StrictMode } from 'react';
-import { createRoot } from 'react-dom/client';
-import { parseHTML } from 'linkedom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ImportPreview, TransferStatus } from '../../../../src/shared/vault/vault-types.js';
 import { ApiError } from '../../../../src/transport/web/api/api-error.js';
@@ -10,29 +8,15 @@ import { changeHub } from '../../../../src/transport/web/infra/use-changes.js';
 import { ExchangeActions, followTransfer } from '../../../../src/transport/web/vault/VaultExchange.js';
 import { VaultLocationSection } from '../../../../src/transport/web/vault/VaultLocation.js';
 import { TrashRetention } from '../../../../src/transport/web/vault/TrashRetention.js';
+import { setupWebDom, type WebDomHandle } from '../../../support/web-dom.js';
 import { flushMicrotasks } from '../../../support/wait.js';
 
-let activeCleanup: (() => void) | null = null;
+let dom: WebDomHandle | null = null;
 afterEach(() => {
-  activeCleanup?.();
-  activeCleanup = null;
+  dom?.unmount();
+  dom = null;
   vi.restoreAllMocks();
 });
-
-function setupDom(desktop?: Record<string, unknown>): HTMLDivElement {
-  const dom = parseHTML('<!doctype html><html><body><div id="root"></div></body></html>');
-  Object.defineProperty(dom.HTMLElement.prototype, 'showModal', { value: vi.fn(), configurable: true });
-  const win = desktop ? Object.assign(dom.window, { xrCollectorDesktop: desktop }) : dom.window;
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  vi.stubGlobal('window', win);
-  vi.stubGlobal('document', dom.document);
-  vi.stubGlobal('HTMLElement', dom.HTMLElement);
-  vi.stubGlobal('Element', dom.Element);
-  vi.stubGlobal('Node', dom.Node);
-  vi.stubGlobal('Event', dom.Event);
-  vi.stubGlobal('MouseEvent', dom.MouseEvent);
-  return dom.document.getElementById('root') as HTMLDivElement;
-}
 
 function trackHubListeners(): { active: () => number } {
   let count = 0;
@@ -98,7 +82,8 @@ describe('VaultExchange', () => {
   });
 
   it('aborts transfer polling and releases all changeHub listeners when ImportDialog unmounts during apply', async () => {
-    const container = setupDom();
+    dom = setupWebDom();
+    const { container } = dom;
 
     const hub = trackHubListeners();
     vi.spyOn(api, 'exportSuggestion').mockResolvedValue({ folder: '/exports', path: '/exports/backup.zip' });
@@ -110,15 +95,7 @@ describe('VaultExchange', () => {
       return Promise.resolve(runningStatus);
     });
 
-    const root = createRoot(container);
-    activeCleanup = () => {
-      act(() => { root.unmount(); });
-    };
-
-    await act(async () => {
-      root.render(createElement(ExchangeActions, { onNotice: vi.fn() }));
-      await flushMicrotasks();
-    });
+    await dom.render(createElement(ExchangeActions, { onNotice: vi.fn() }));
 
     await act(async () => {
       (container.querySelector('[data-testid="vault-import"]') as HTMLButtonElement).click();
@@ -141,8 +118,8 @@ describe('VaultExchange', () => {
     expect(followSignal?.aborted).toBe(false);
 
     await act(async () => {
-      root.unmount();
-      activeCleanup = null;
+      dom!.unmount();
+      dom = null;
       await flushMicrotasks();
     });
 
@@ -151,10 +128,11 @@ describe('VaultExchange', () => {
   });
 
   it('sends exportVault once after desktop file choice under StrictMode and retries with overwrite after confirmation', async () => {
-    const container = setupDom({
+    dom = setupWebDom({
       platform: 'darwin',
       chooseExportFile: vi.fn().mockResolvedValue({ path: '/exports/out.zip', overwriteConfirmed: false }),
     });
+    const { container } = dom;
 
     vi.spyOn(api, 'vaultTransferStatus').mockResolvedValue(idleStatus);
     const exportCalls: Array<{ path: string; overwrite: boolean }> = [];
@@ -171,15 +149,7 @@ describe('VaultExchange', () => {
       };
     });
 
-    const root = createRoot(container);
-    activeCleanup = () => {
-      act(() => { root.unmount(); });
-    };
-
-    await act(async () => {
-      root.render(createElement(StrictMode, null, createElement(ExchangeActions, { onNotice: vi.fn() })));
-      await flushMicrotasks();
-    });
+    await dom.render(createElement(StrictMode, null, createElement(ExchangeActions, { onNotice: vi.fn() })));
 
     await act(async () => {
       (container.querySelector('[data-testid="vault-export"]') as HTMLButtonElement).click();
@@ -202,23 +172,16 @@ describe('VaultExchange', () => {
   });
 
   it('sends previewImport once after desktop file choice under StrictMode', async () => {
-    const container = setupDom({
+    dom = setupWebDom({
       platform: 'darwin',
       chooseImportFile: vi.fn().mockResolvedValue('/exports/backup.zip'),
     });
+    const { container } = dom;
 
     vi.spyOn(api, 'vaultTransferStatus').mockResolvedValue(idleStatus);
     const previewSpy = vi.spyOn(api, 'previewImport').mockResolvedValue(previewFixture);
 
-    const root = createRoot(container);
-    activeCleanup = () => {
-      act(() => { root.unmount(); });
-    };
-
-    await act(async () => {
-      root.render(createElement(StrictMode, null, createElement(ExchangeActions, { onNotice: vi.fn() })));
-      await flushMicrotasks();
-    });
+    await dom.render(createElement(StrictMode, null, createElement(ExchangeActions, { onNotice: vi.fn() })));
 
     await act(async () => {
       (container.querySelector('[data-testid="vault-import"]') as HTMLButtonElement).click();
@@ -231,10 +194,11 @@ describe('VaultExchange', () => {
   });
 
   it('sends inspectVault and openOtherVault once after desktop folder choice under StrictMode', async () => {
-    const container = setupDom({
+    dom = setupWebDom({
       platform: 'darwin',
       chooseVault: vi.fn().mockResolvedValue('/vault-b'),
     });
+    const { container } = dom;
 
     vi.spyOn(api, 'getVaultSetup').mockResolvedValue({
       state: 'ready',
@@ -261,19 +225,11 @@ describe('VaultExchange', () => {
       return completedSwitch;
     });
 
-    const root = createRoot(container);
-    activeCleanup = () => {
-      act(() => { root.unmount(); });
-    };
-
-    await act(async () => {
-      root.render(createElement(StrictMode, null, createElement(VaultLocationSection, {
-        vaultPath: '/vault',
-        counts: { documents: 1, sources: 0 },
-        onNotice: vi.fn(),
-      })));
-      await flushMicrotasks();
-    });
+    await dom.render(createElement(StrictMode, null, createElement(VaultLocationSection, {
+      vaultPath: '/vault',
+      counts: { documents: 1, sources: 0 },
+      onNotice: vi.fn(),
+    })));
 
     await act(async () => {
       (container.querySelector('[data-testid="vault-open-other"]') as HTMLButtonElement).click();
@@ -288,28 +244,18 @@ describe('VaultExchange', () => {
   });
 
   it('clears stale retention value and error while reading a newly selected vault', async () => {
-    const container = setupDom();
+    dom = setupWebDom();
+    const { container } = dom;
     let resolveNext!: (days: 7 | 30 | 90) => void;
     const readSpy = vi.spyOn(api, 'trashRetention')
       .mockRejectedValueOnce(new Error('old vault error'))
       .mockImplementationOnce(() => new Promise((resolve) => { resolveNext = resolve; }));
 
-    const root = createRoot(container);
-    activeCleanup = () => {
-      act(() => { root.unmount(); });
-    };
-
-    await act(async () => {
-      root.render(createElement(TrashRetention, { vaultPath: '/vault-a' }));
-      await flushMicrotasks();
-    });
+    await dom.render(createElement(TrashRetention, { vaultPath: '/vault-a' }));
 
     expect(container.querySelector('[role="alert"]')?.textContent).toBe('old vault error');
 
-    await act(async () => {
-      root.render(createElement(TrashRetention, { vaultPath: '/vault-b' }));
-      await flushMicrotasks();
-    });
+    await dom.render(createElement(TrashRetention, { vaultPath: '/vault-b' }));
 
     expect(readSpy).toHaveBeenCalledTimes(2);
     expect(container.querySelector('[role="alert"]')).toBeNull();
@@ -324,5 +270,110 @@ describe('VaultExchange', () => {
 
     expect(select.disabled).toBe(false);
     expect(select.value).toBe('90');
+  });
+
+  it('shows partial-import alert and backup path, reveals backup on desktop, and closes without a completed notice', async () => {
+    const revealTransferFile = vi.fn()
+      .mockRejectedValueOnce(new Error('Finder unavailable'))
+      .mockResolvedValueOnce(undefined);
+    dom = setupWebDom({
+      platform: 'darwin',
+      chooseImportFile: vi.fn().mockResolvedValue('/exports/backup.zip'),
+      revealTransferFile,
+    });
+    const { container } = dom;
+    const onNotice = vi.fn();
+
+    const partialStatus: TransferStatus = {
+      state: 'error',
+      operation: 'import',
+      message: 'write failed',
+      errorCode: 'import_failed',
+      partialImport: { importMode: 'merge', backupPath: '/backups/pre-import.zip' },
+      vaultPath: '/vault',
+      relocationUnavailable: null,
+    };
+
+    vi.spyOn(api, 'previewImport').mockResolvedValue(previewFixture);
+    vi.spyOn(api, 'applyImport').mockResolvedValue(runningStatus);
+    vi.spyOn(api, 'vaultTransferStatus').mockResolvedValue(partialStatus);
+
+    await dom.render(createElement(ExchangeActions, { onNotice }));
+
+    await act(async () => {
+      (container.querySelector('[data-testid="vault-import"]') as HTMLButtonElement).click();
+      await flushMicrotasks();
+    });
+
+    await act(async () => {
+      (container.querySelector('[data-testid="import-confirm"]') as HTMLButtonElement).click();
+      await flushMicrotasks();
+    });
+
+    const partial = container.querySelector('[data-testid="import-partial"]');
+    expect(partial).not.toBeNull();
+    expect(partial?.querySelector('[role="alert"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="import-backup-path"]')?.textContent).toBe('/backups/pre-import.zip');
+
+    const revealBtn = container.querySelector('[data-testid="import-backup-reveal"]') as HTMLButtonElement;
+    expect(revealBtn).not.toBeNull();
+    await act(async () => {
+      revealBtn.click();
+      await flushMicrotasks();
+    });
+    expect(container.querySelectorAll('[role="alert"]').length).toBe(2);
+
+    await act(async () => {
+      revealBtn.click();
+      await flushMicrotasks();
+    });
+    expect(revealTransferFile).toHaveBeenCalledTimes(2);
+    expect(container.querySelectorAll('[role="alert"]').length).toBe(1);
+
+    await act(async () => {
+      (container.querySelector('[data-testid="transfer-close"]') as HTMLButtonElement).click();
+      await flushMicrotasks();
+    });
+
+    expect(container.querySelector('[data-testid="import-dialog"]')).toBeNull();
+    expect(onNotice).not.toHaveBeenCalled();
+  });
+
+  it('returns to the import path input with an unchanged error when apply fails before changing the vault', async () => {
+    dom = setupWebDom();
+    const { container } = dom;
+    const unchangedStatus: TransferStatus = {
+      state: 'error',
+      operation: 'import',
+      message: 'archive missing',
+      errorCode: 'import_failed',
+      partialImport: null,
+      vaultPath: '/vault',
+      relocationUnavailable: null,
+    };
+
+    vi.spyOn(api, 'exportSuggestion').mockResolvedValue({ folder: '/exports', path: '/exports/backup.zip' });
+    vi.spyOn(api, 'previewImport').mockResolvedValue(previewFixture);
+    vi.spyOn(api, 'applyImport').mockResolvedValue(runningStatus);
+    vi.spyOn(api, 'vaultTransferStatus').mockResolvedValue(unchangedStatus);
+
+    await dom.render(createElement(ExchangeActions, { onNotice: vi.fn() }));
+
+    await act(async () => {
+      (container.querySelector('[data-testid="vault-import"]') as HTMLButtonElement).click();
+      await flushMicrotasks();
+    });
+    await act(async () => {
+      (container.querySelector('[data-testid="import-compare"]') as HTMLButtonElement).click();
+      await flushMicrotasks();
+    });
+    await act(async () => {
+      (container.querySelector('[data-testid="import-confirm"]') as HTMLButtonElement).click();
+      await flushMicrotasks();
+    });
+
+    expect(container.querySelector('[data-testid="import-partial"]')).toBeNull();
+    expect((container.querySelector('[data-testid="import-path"]') as HTMLInputElement).value).toBe('/exports/');
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('archive missing');
   });
 });

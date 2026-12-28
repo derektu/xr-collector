@@ -15,10 +15,10 @@
 | 開始使用 | [onboarding.md](onboarding.md) | Web；原生選擇器需 Electron | `onboarding` |
 | Vault 建立、開啟、匯出與匯入 | [vault-transfer.md](vault-transfer.md) | Web；原生對話框需 Electron | `vault-transfer`、`vault-actions`、`onboarding`、`live-updates` |
 | 選單列／系統匣 | [tray.md](tray.md) | 原生 Desktop（視窗隱藏；部分 scenario 需顯示視窗） | `tray`、`notification-clicks` |
-| 訂閱自動暫停通知 | [notifications.md](notifications.md) | Web＋原生 Desktop | `login-startup`、`notification-clicks` |
-| 建置資訊 | [build-info.md](build-info.md) | Web；安裝身分需 packaged Desktop | `build-info` |
+| 訂閱自動暫停通知 | [notifications.md](notifications.md) | Web＋原生 Desktop | `agent-connection`、`notification-clicks` |
+| 建置資訊 | [build-info.md](build-info.md) | Web；安裝身分需 packaged Desktop | `agent-connection` |
 | App 更新 | [app-update.md](app-update.md) | Web 共用狀態；原生 A→B 需兩平台 packaged Desktop | `app-update` |
-| 登入電腦時自動啟動 | [login-startup.md](login-startup.md) | Web 負向；打包安裝版 VM | `login-startup` |
+| 登入電腦時自動啟動 | [login-startup.md](login-startup.md) | Web 負向；打包安裝版 VM | `agent-connection` |
 | AI 助理連線 | [agent-connection.md](agent-connection.md) | Web；固定埠原生啟動另驗 | `agent-connection` |
 | 瀏覽器擴充功能 | [browser-extension.md](browser-extension.md) | Web＋Playwright Chromium 載入 Extension；真實 Chrome／Edge 實機另驗 | `extension-connection`、`extension-send-page` |
 | 外觀主題 | [appearance.md](appearance.md) | Web；Desktop 偏好檔需 Electron | 沒有 |

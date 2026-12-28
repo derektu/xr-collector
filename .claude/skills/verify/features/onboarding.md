@@ -25,9 +25,8 @@
 
 ## Regression flows
 
-- `onboarding`：`onboarding-home`、`onboarding-create`、`onboarding-open`、`onboarding-missing`、`onboarding-from-export`（Web 模式，以輸入路徑代替原生選擇器）
+- `onboarding`：`onboarding-home`、`onboarding-create`、`onboarding-open`、`onboarding-missing`、`onboarding-from-export`、`onboarding-agent-setup`（Web 模式，以輸入路徑代替原生選擇器）
 
 ## Backlog
 
-- `onboarding-agent-setup`：外部經 UI 或授權 Agent 呼叫設定 API 後自動進入 App，以及遇已就緒狀態直接進入。
 - `onboarding-native-pickers`：Desktop `vault: 'none'` 驗證三個原生選擇器參數與外觀截圖。

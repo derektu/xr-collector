@@ -59,11 +59,84 @@ describe('parallel flow runs', () => {
   const native = (name: string): Flow => ({ name, desktop: true });
   const names = (flows: Flow[]) => flows.map((flow) => flow.name);
 
-  it('runs a Desktop flow alone and keeps the flows after it waiting', () => {
+  it('schedules all Web flows up to the job limit ahead of Desktop flows, then runs each Desktop flow alone', () => {
     expect(names(startable([web('a'), web('b'), web('c'), web('d')], [], 3))).toEqual(['a', 'b', 'c']);
-    expect(names(startable([native('n'), web('b')], [web('a')], 3))).toEqual([]);
-    expect(names(startable([native('n'), web('b')], [], 3))).toEqual(['n']);
-    expect(names(startable([web('b')], [native('n')], 3))).toEqual([]);
+    expect(names(startable([native('n'), web('b'), web('c')], [web('a')], 3))).toEqual(['b', 'c']);
+    expect(names(startable([native('n'), web('b')], [], 3))).toEqual(['b']);
+    expect(names(startable([native('n1'), native('n2')], [web('a')], 3))).toEqual([]);
+    expect(names(startable([native('n1'), native('n2')], [], 3))).toEqual(['n1']);
+    expect(names(startable([native('n2'), web('b')], [native('n1')], 3))).toEqual([]);
+  });
+
+  it('runs all Web flows in parallel before Desktop flows while preserving input order and Desktop exclusivity', async () => {
+    const flows = [native('n1'), web('a'), web('b'), native('n2'), web('c')];
+    const active = new Set<string>();
+    const startOrder: string[] = [];
+    let webPeak = 0;
+    let desktopOverlap = false;
+    const holds = new Map<string, () => void>();
+    const started = new Map<string, () => void>();
+    const whenStarted = (name: string) => new Promise<void>((resolve) => {
+      if (holds.has(name)) resolve();
+      else started.set(name, resolve);
+    });
+    const drainMicrotasks = async () => {
+      for (let turn = 0; turn < 4; turn += 1) await Promise.resolve();
+    };
+    const pool = runPool(flows, 3, async (flow: Flow) => {
+      if (flow.desktop && active.size > 0) desktopOverlap = true;
+      if (!flow.desktop && [...active].some((name) => name.startsWith('n'))) desktopOverlap = true;
+      active.add(flow.name);
+      startOrder.push(flow.name);
+      if (!flow.desktop) webPeak = Math.max(webPeak, active.size);
+      await new Promise<void>((resolve) => {
+        holds.set(flow.name, resolve);
+        started.get(flow.name)?.();
+      });
+      active.delete(flow.name);
+      return { name: flow.name, passed: true };
+    });
+
+    try {
+      for (const name of ['a', 'b', 'c']) await whenStarted(name);
+      expect(startOrder).toEqual(['a', 'b', 'c']);
+      expect(webPeak).toBe(3);
+      expect(holds.has('n1')).toBe(false);
+      expect(holds.has('n2')).toBe(false);
+
+      holds.get('a')!();
+      await drainMicrotasks();
+      expect(holds.has('n1')).toBe(false);
+      expect(desktopOverlap).toBe(false);
+
+      holds.get('b')!();
+      await drainMicrotasks();
+      expect(holds.has('n1')).toBe(false);
+      expect(desktopOverlap).toBe(false);
+
+      holds.get('c')!();
+      await whenStarted('n1');
+      await drainMicrotasks();
+      expect(holds.has('n2')).toBe(false);
+      expect(desktopOverlap).toBe(false);
+
+      holds.get('n1')!();
+      await whenStarted('n2');
+      holds.get('n2')!();
+
+      const outcomes = await pool;
+      expect(desktopOverlap).toBe(false);
+      expect(startOrder).toEqual(['a', 'b', 'c', 'n1', 'n2']);
+      expect(outcomes).toEqual([
+        { name: 'n1', passed: true },
+        { name: 'a', passed: true },
+        { name: 'b', passed: true },
+        { name: 'n2', passed: true },
+        { name: 'c', passed: true },
+      ]);
+    } finally {
+      for (const release of holds.values()) release();
+    }
   });
 
   it('never runs more than the job limit and finishes every flow when one fails or throws', async () => {
