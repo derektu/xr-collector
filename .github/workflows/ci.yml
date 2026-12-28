@@ -1,7 +1,7 @@
 name: CI
 
 # The pull request gate: unit and integration tests, typecheck and build on Linux, plus the verify
-# skill's own tests when the change touches its scripts. Every pull request to main runs the
+# skill's own tests when the change touches its scripts, flows, or tests. Every pull request to main runs the
 # workflow; scripts/ci/code-change.mjs skips Verify (Linux) only when every changed file is a
 # docs/**/*.md file that no test references. Windows, macOS, the E2E flows and the startup check
 # run in nightly.yml or scripts/ci/run-local-nightly.mjs.
@@ -58,10 +58,10 @@ jobs:
         run: npm ci
       - name: Test, typecheck, and build
         run: npm run verify
-      - name: Test the verify skill when its scripts or tests changed
+      - name: Test the verify skill when its scripts, flows or tests changed
         run: |
-          if git diff --quiet HEAD^1 HEAD -- .claude/skills/verify/scripts .claude/skills/verify/tests; then
-            echo "The verify skill's scripts and tests are unchanged."
+          if git diff --quiet HEAD^1 HEAD -- .claude/skills/verify/scripts .claude/skills/verify/flows .claude/skills/verify/tests; then
+            echo "The verify skill's scripts, flows and tests are unchanged."
           else
             npm run test:verify-skill
           fi

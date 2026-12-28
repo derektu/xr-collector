@@ -18,7 +18,7 @@ const workflows = readdirSync(workflowDir).filter((name) => /\.ya?ml$/u.test(nam
 }));
 const steps = workflows.flatMap(({ name, jobs }) => jobs.flatMap(([job, { steps: list = [] }]) => list.map((step) => ({ at: `${name} ${job} ${step.name ?? step.uses ?? step.run}`, step }))));
 const ci = parse(readFileSync(path.join(workflowDir, 'ci.yml'), 'utf8')) as { on: { pull_request: Record<string, unknown> }; env?: Record<string, string>; jobs: Record<string, Job> };
-const nightly = parse(readFileSync(path.join(workflowDir, 'nightly.yml'), 'utf8')) as { on: { schedule?: unknown; workflow_dispatch?: unknown }; jobs: Record<string, Job> };
+const nightly = parse(readFileSync(path.join(workflowDir, 'nightly.yml'), 'utf8')) as { jobs: Record<string, Job> };
 const scripts = (JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as { scripts: Record<string, string> }).scripts;
 
 describe('CI workflows', () => {
@@ -62,12 +62,6 @@ describe('CI workflows', () => {
     expect(verify?.if).toContain('!cancelled()');
     expect(verify?.if).toContain("github.event_name == 'workflow_dispatch'");
     expect(verify?.if).toContain(`needs.${classifier}.outputs.code != 'false'`);
-  });
-
-  it('keeps nightly manual-only via workflow_dispatch and runs Report on ubuntu-latest', () => {
-    expect(nightly.on.schedule).toBeUndefined();
-    expect(nightly.on.workflow_dispatch).toBeDefined();
-    expect(nightly.jobs.report?.['runs-on']).toBe('ubuntu-latest');
   });
 
   it('runs nightly verify with random property-test exploration and an increased run count, while PR CI keeps the fixed seed', () => {

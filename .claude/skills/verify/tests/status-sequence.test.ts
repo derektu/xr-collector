@@ -1,8 +1,8 @@
 // Guards the developer, not the user: a wrong judgment here passes or fails a recorded subscription flow for
 // the wrong reason.
 import { describe, expect, it } from 'vitest';
-import { checkRecordForJob } from '../../.claude/skills/verify/flows/subscription-failures.mjs';
-import { distinct, jobSectionChecks, subscriptionPhase, subscriptionSequenceChecks } from '../../.claude/skills/verify/flows/lib/status-sequence.mjs';
+import { checkRecordForJob } from '../flows/subscription-failures.mjs';
+import { distinct, jobSectionChecks, subscriptionPhase, subscriptionSequenceChecks } from '../flows/lib/status-sequence.mjs';
 
 type Check = { id: string; ok: boolean; actual: unknown };
 const failed = (checks: Check[]) => checks.filter((check) => !check.ok).map((check) => check.id);
