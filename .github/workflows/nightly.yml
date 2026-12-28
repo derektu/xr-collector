@@ -3,7 +3,7 @@ name: Nightly
 # Full dual-platform verification on demand via workflow_dispatch: the full tests with randomized
 # property exploration, the startup check of the development and the packaged app, every Web flow
 # (Mac) and every Desktop flow that runs with its window hidden. Scheduled weekday verification runs
-# on Windows via scripts/ci/run-local-nightly.ps1. Dispatched runs report only when `report` is
+# on Windows via scripts/ci/run-local-nightly.mjs. Dispatched runs report only when `report` is
 # enabled: a failure opens the nightly issue (or comments on the open one) and puts a new issue on
 # the project board; a passing run comments on the open nightly issue.
 on:

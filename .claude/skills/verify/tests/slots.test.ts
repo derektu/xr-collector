@@ -5,8 +5,22 @@
 // gets back the slot its worktree had last time while it is free.
 import { readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanUp, deadPid, isolateHome, temp } from './support.js';
+
+const renameHook = vi.hoisted(() => ({
+  fn: null as ((from: string, to: string, options?: { moveAside?: boolean }) => Promise<void>) | null,
+}));
+
+vi.mock('../scripts/lib/platform.mjs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../scripts/lib/platform.mjs')>();
+  return {
+    ...actual,
+    renameRetry: (from: string, to: string, options?: { moveAside?: boolean }) => (
+      renameHook.fn ? renameHook.fn(from, to, options) : actual.renameRetry(from, to, options)
+    ),
+  };
+});
 
 const home = isolateHome();
 const { DEV_POOL, VERIFY_POOL } = await import('../scripts/lib/slots.mjs');
@@ -15,6 +29,7 @@ type Slot = Record<string, number>;
 const portsOf = (pool: { slots: Slot[] }) => pool.slots.flatMap(({ slot, ...ports }) => Object.values(ports));
 
 afterEach(() => {
+  renameHook.fn = null;
   rmSync(VERIFY_POOL.dir, { recursive: true, force: true });
   rmSync(DEV_POOL.dir, { recursive: true, force: true });
   cleanUp();
@@ -59,5 +74,25 @@ describe('port slots', () => {
 
     for (const { slot } of DEV_POOL.slots) await DEV_POOL.hold(slot, `/elsewhere/${slot}`, process.pid);
     await expect(DEV_POOL.claim(worktree)).rejects.toThrow(/Timed out after 0 ms waiting for a free dev slot \(all 6 are busy\)/u);
+  });
+
+  it('keeps the slot lock continuously present during hold on Windows so a concurrent tryLock cannot steal the slot', async () => {
+    const runA = temp('run-a');
+    const runB = temp('run-b');
+    expect(await VERIFY_POOL.tryLock(0, runA)).toBe(true);
+
+    let thiefGotSlot = false;
+    let passedMoveAside: boolean | undefined;
+    renameHook.fn = async (_from, _to, options) => {
+      passedMoveAside = options?.moveAside;
+      if (await VERIFY_POOL.tryLock(0, runB)) thiefGotSlot = true;
+      throw new Error('Timed out after 3000 ms waiting for rename (last error: EPERM: operation not permitted)');
+    };
+
+    await VERIFY_POOL.hold(0, runA, process.pid + 1);
+
+    expect(passedMoveAside).toBe(false);
+    expect(thiefGotSlot).toBe(false);
+    expect(VERIFY_POOL.holder(0)).toEqual({ pid: process.pid + 1, owner: runA });
   });
 });

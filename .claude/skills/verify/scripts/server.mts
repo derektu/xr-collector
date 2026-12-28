@@ -38,13 +38,15 @@
 //
 // Environment: XR_VERIFY_CHECKOUT, XR_VERIFY_RUN, XR_VERIFY_DATA, XR_VERIFY_VAULT_MODE (selected | fixed | none),
 // XR_VERIFY_UI_PORT, XR_VERIFY_AGENT_PORT, XR_VERIFY_FEEDS_PORT.
-import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { simulateLatency } from './lib/simulated-latency.mjs';
 import { createSourcePlugins, sourceRegistry } from '../../../../src/app/plugins/index.js';
 import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
+import { writeJsonFile } from '../../../../src/shared/lib/json-file.js';
+import { SerialQueue } from '../../../../src/shared/lib/serial.js';
 import { publishedSince } from '../../../../src/shared/documents/published.js';
 import { startCollectorServer } from '../../../../src/transport/server/collector-server.js';
 import { bundledResources } from '../../../../src/app/runtime/bundled-resources.js';
@@ -85,21 +87,17 @@ const scheduleTriggerPath = path.join(run, 'schedule-trigger');
 const shutdownRequestPath = path.join(run, 'shutdown-request');
 const heldPath = path.join(run, 'held.json');
 const catalog = () => JSON.parse(readFileSync(catalogPath, 'utf8'));
-/** Writes through a temporary file and a rename, so a flow reading the file never sees part of it. */
-const writeAtomic = (file: string, value: unknown) => {
-  const temporary = `${file}.${randomUUID()}.tmp`;
-  writeFileSync(temporary, JSON.stringify(value, null, 2));
-  renameSync(temporary, file);
-};
 
 // What waits on a hold now, by key (see the top of this file).
 const held = new Map<string, number>();
+const heldWrites = new SerialQueue();
 const countHeld = (key: string, change: number) => {
   const count = (held.get(key) ?? 0) + change;
   if (count > 0) held.set(key, count); else held.delete(key);
-  writeAtomic(heldPath, Object.fromEntries(held));
+  const snapshot = Object.fromEntries(held);
+  return heldWrites.run(() => writeJsonFile(heldPath, snapshot));
 };
-writeAtomic(heldPath, {});
+await writeJsonFile(heldPath, {});
 /**
  * Resolves once `holding()` turns false, or at once when it already is; `gone()` ends the wait for a
  * request whose connection closed meanwhile. The polling timer does not keep the process alive, so
@@ -107,7 +105,7 @@ writeAtomic(heldPath, {});
  */
 async function hold(key: string, holding: () => boolean, gone: () => boolean = () => false): Promise<void> {
   if (!holding()) return;
-  countHeld(key, 1);
+  await countHeld(key, 1);
   try {
     await new Promise<void>((resolve) => {
       const stop = backgroundTimers.every(50, () => {
@@ -117,7 +115,7 @@ async function hold(key: string, holding: () => boolean, gone: () => boolean = (
       });
     });
   } finally {
-    countHeld(key, -1);
+    await countHeld(key, -1);
   }
 }
 const offline = () => catalog().network === 'offline';
@@ -214,7 +212,7 @@ const loginStartup = {
     if (fixture.mode === 'unavailable') throw new CollectorError('login_startup_unavailable', loginStartupStatus().message);
     if (fixture.mode === 'requires_approval') throw new CollectorError('login_startup_requires_approval', loginStartupStatus().message);
     if (fixture.mode === 'failure') throw new CollectorError('login_startup_failed', '合成作業系統拒絕更新登入自啟。');
-    writeAtomic(loginStartupFixturePath, { mode: 'normal', enabled });
+    await writeJsonFile(loginStartupFixturePath, { mode: 'normal', enabled });
     return loginStartupStatus();
   },
 };
@@ -322,7 +320,7 @@ async function syntheticSources() {
         cutOff();
         const current = catalog();
         if (current.youtube?.rateLimitNext) {
-          writeAtomic(catalogPath, { ...current, youtube: { ...current.youtube, rateLimitNext: false } });
+          await writeJsonFile(catalogPath, { ...current, youtube: { ...current.youtube, rateLimitNext: false } });
           throw new CollectorError('rate_limited', 'YouTube 暫時限制連線。（合成冷卻）');
         }
         const owner = youtube().channels.find((channel: { videos: Array<{ id: string }> }) => channel.videos.some((candidate) => candidate.id === video.videoId));

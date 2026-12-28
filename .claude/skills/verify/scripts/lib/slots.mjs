@@ -12,6 +12,8 @@ import path from 'node:path';
 import { alive, renameRetry } from './platform.mjs';
 import { waitFor } from './wait.mjs';
 
+const RM_LOCK_RETRY = { force: true, maxRetries: 20, retryDelay: 100 };
+
 /** Whether nothing listens on `port` at 127.0.0.1. */
 export function portFree(port) {
   return new Promise((resolve) => {
@@ -50,13 +52,24 @@ export function slotPool({ name, dir, slots, waitMs, busyHint }) {
           return true;
         } catch (error) {
           if (error.code !== 'EEXIST') throw error;
-          const holder = readLock(lockPath(slot));
+          let holder = readLock(lockPath(slot));
+          if (holder && holder.pid === undefined) {
+            holder = await waitFor(
+              () => {
+                const reread = readLock(lockPath(slot));
+                return reread === null || reread.pid !== undefined ? reread : null;
+              },
+              `readable lock for slot ${slot}`,
+              { timeout: 200, interval: 25 },
+            ).catch(() => readLock(lockPath(slot)));
+          }
+          if (holder === null) continue;
           if (holder && alive(holder.pid)) return false;
           // The dead holder's lock moves aside before the slot is taken. When another claim took the
           // slot between the read and the move, the moved lock is that claim's and goes back.
           const aside = `${lockPath(slot)}.${randomUUID()}.stale`;
           try {
-            await renameRetry(lockPath(slot), aside);
+            await renameRetry(lockPath(slot), aside, { moveAside: false });
           } catch (moveError) {
             if (moveError.code === 'ENOENT') continue;
             throw moveError;
@@ -64,26 +77,36 @@ export function slotPool({ name, dir, slots, waitMs, busyHint }) {
           const moved = readLock(aside);
           if (moved?.pid !== holder?.pid || moved?.owner !== holder?.owner) {
             try { linkSync(aside, lockPath(slot)); } catch { /* a third claim holds the slot now */ }
-            rmSync(aside, { force: true });
+            rmSync(aside, RM_LOCK_RETRY);
             return false;
           }
-          rmSync(aside, { force: true });
+          rmSync(aside, RM_LOCK_RETRY);
         }
       }
       return false;
     } finally {
-      rmSync(temporary, { force: true });
+      rmSync(temporary, RM_LOCK_RETRY);
     }
   }
 
   /** Records `pid` as the holder of the slot `owner` holds. */
   async function hold(slot, owner, pid) {
-    const temporary = `${lockPath(slot)}.${randomUUID()}.tmp`;
-    writeFileSync(temporary, JSON.stringify({ pid, owner }), { flag: 'wx' });
+    const payload = JSON.stringify({ pid, owner });
+    const target = lockPath(slot);
+    const temporary = `${target}.${randomUUID()}.tmp`;
+    writeFileSync(temporary, payload, { flag: 'wx' });
     try {
-      await renameRetry(temporary, lockPath(slot));
+      await renameRetry(temporary, target, { moveAside: false });
     } catch (error) {
-      rmSync(temporary, { force: true });
+      rmSync(temporary, RM_LOCK_RETRY);
+      const isEperm = error?.code === 'EPERM' || /\bEPERM\b/u.test(String(error?.message));
+      if (isEperm && readLock(target)?.owner === owner) {
+        // External: On Windows, MoveFileExW fails with EPERM whenever another process holds the
+        // lock file open even with FILE_SHARE_DELETE, whereas writing in place succeeds when the
+        // other handle allows shared writes and never removes the lock path from the directory.
+        writeFileSync(target, payload);
+        return;
+      }
       throw error;
     }
   }
@@ -93,7 +116,7 @@ export function slotPool({ name, dir, slots, waitMs, busyHint }) {
 
   /** Releases the slot if its lock names `owner`. */
   function release(slot, owner) {
-    if (readLock(lockPath(slot))?.owner === owner) rmSync(lockPath(slot), { force: true });
+    if (readLock(lockPath(slot))?.owner === owner) rmSync(lockPath(slot), RM_LOCK_RETRY);
   }
 
   /**

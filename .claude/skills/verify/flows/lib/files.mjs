@@ -2,13 +2,18 @@
 // any time, so a flow writes through a temporary file and a rename: the app reads the old file or
 // the new one, never part of one.
 import { randomUUID } from 'node:crypto';
-import { readFile, rename, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
+import { renameRetry } from '../../scripts/lib/platform.mjs';
 
-/** Replaces `file` with `text` in one rename. */
+/** Replaces `file` with `text` through a temporary file and Windows-safe rename. */
 export async function writeText(file, text) {
   const temporary = `${file}.${randomUUID()}.tmp`;
   await writeFile(temporary, text);
-  await rename(temporary, file);
+  try {
+    await renameRetry(temporary, file);
+  } finally {
+    await rm(temporary, { force: true }).catch(() => undefined);
+  }
 }
 
 /** Replaces `file` with `value` as formatted JSON, in one rename. */

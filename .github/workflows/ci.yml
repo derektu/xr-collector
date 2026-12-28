@@ -4,7 +4,7 @@ name: CI
 # skill's own tests when the change touches its scripts. Every pull request to main runs the
 # workflow; scripts/ci/code-change.mjs decides whether the change needs the verify job, which a
 # change to Markdown that no test reads skips. Windows, macOS, the E2E flows and the startup check
-# run in nightly.yml or scripts/ci/run-local-nightly.ps1.
+# run in nightly.yml or scripts/ci/run-local-nightly.mjs.
 on:
   pull_request:
     branches: [main]
