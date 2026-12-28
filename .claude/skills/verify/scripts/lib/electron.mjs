@@ -315,7 +315,7 @@ export async function launchElectron({
       await terminateRun(record);
       if (existsSync(log)) await copyFile(log, path.join(evidence, `${path.basename(runDir)}-server.log`));
       VERIFY_POOL.release(ports.slot, runDir);
-      if (!keep) await rm(runDir, { recursive: true, force: true });
+      if (!keep) await rm(runDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
       if (failure) throw failure;
       return { leftovers };
     },

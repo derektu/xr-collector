@@ -64,6 +64,22 @@ export function failureHint(text, detail) {
   return `[${detail.id}] ${text}\n      預期：${show(detail.expected)}\n      實際：${show(detail.actual)}`;
 }
 
+const TRANSIENT_SCREENSHOT_ERROR = /Unable to capture screenshot/iu;
+const SCREENSHOT_ATTEMPTS = 3;
+
+async function captureScreenshot(from, target) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await from.screenshot({ path: target });
+      return;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (attempt >= SCREENSHOT_ATTEMPTS || !TRANSIENT_SCREENSHOT_ERROR.test(message)) throw error;
+      await painted(from).catch(() => undefined);
+    }
+  }
+}
+
 /**
  * Records scenarios for one flow. `scenario(id, title, body)` runs `body({ expect, shot, themed, note })`:
  * `expect(ok, text, detail?)` records a check (see checkEntry), `shot(name, page?)` saves `<id>-<name>.png` (of another
@@ -81,7 +97,7 @@ export function recorder(instance, page, { file = 'results.json' } = {}) {
   const current = () => (typeof page === 'function' ? page() : page);
   const save = async (name, from = current()) => {
     const target = path.join(instance.evidence, `${name}.png`);
-    await from.screenshot({ path: target });
+    await captureScreenshot(from, target);
     shots.push(path.basename(target));
     return target;
   };

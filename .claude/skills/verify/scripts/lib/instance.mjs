@@ -65,7 +65,7 @@ export async function createRun(issue, { label, suffix = '' } = {}) {
   try {
     return { runDir, ports: await VERIFY_POOL.claim(runDir) };
   } catch (error) {
-    await rm(runDir, { recursive: true, force: true });
+    await rm(runDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
     throw error;
   }
 }

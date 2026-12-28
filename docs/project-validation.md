@@ -101,13 +101,13 @@ node .claude/skills/verify/scripts/verify.mjs flows run --jobs 3 --issue <issue>
 
 開發中的快速回合依功能地圖挑相關的流程跑。只改 Markdown 的修改不跑這兩部分。
 
-**nightly 與發布前**：平日排程的 Windows nightly 由本機 Windows 主機執行 `scripts/ci/run-local-nightly.ps1`；GitHub 上的 `.github/workflows/nightly.yml` 採手動觸發（`workflow_dispatch`），可在任何分支與發布候選的 commit 執行雙平台完整驗證，勾選 `report` 時把結果寫進 issue。
+**nightly 與發布前**：平日排程的 Windows nightly 由本機 Windows 主機執行 `scripts/ci/run-local-nightly.mjs`；GitHub 上的 `.github/workflows/nightly.yml` 採手動觸發（`workflow_dispatch`），可在任何分支與發布候選的 commit 執行雙平台完整驗證，勾選 `report` 時把結果寫進 issue。
 
-本機排程 Windows nightly（`scripts/ci/run-local-nightly.ps1`）執行於專用的乾淨 checkout（工作樹有未提交變更時拒絕執行，並以 `.local/nightly.lock` 防止同一目錄重疊執行）。腳本單向同步至 `origin/main`（同一個 commit 已成功回報過時略過，傳 `-Force` 可強制重跑），同步後核對 Node 主版本與 `.nvmrc` 一致，依序執行 `Sync repository`、`Install dependencies and runtimes`、`Verify (win32-x64)`（`PBT_RANDOM=1`、`PBT_RUNS=500`）、`Verify skill tests`、`Startup (dev)`、`Web flows`（`--web --jobs 3`）、`Desktop flows`（`--desktop`）與 `Package and startup`（`npm run package:win`＋打包版 `startup`）。執行紀錄與階段摘要存於 `.local/nightly-logs/<時間戳>.log` 與 `.local/nightly-logs/<時間戳>/jobs.json`，流程證據留存於 `.local/nightly-logs/<時間戳>/evidence/`，已驗證 commit 記於 `.local/nightly-state.json`，超過 14 天的舊紀錄與證據會自動清理；結束後依工作目錄路徑邊界清理殘留子程序，並經 `scripts/ci/nightly-report.mjs`（`JOBS_FILE` 模式）回報結果。本機模式貼上公開 GitHub issue 的內容僅包含階段名稱、結果、耗時、失敗流程名與檢查項 ID 及相對路徑，原始錯誤訊息留在本機 log。
+本機排程 Windows nightly（`scripts/ci/run-local-nightly.mjs`）執行於專用的乾淨 checkout（工作樹有未提交變更時拒絕執行，並以 `.local/nightly.lock` 防止同一目錄重疊執行）。未傳 `--work-dir` 時由腳本自身路徑自動推導工作目錄；腳本單向同步至 `origin/main`（同一個 commit 已成功回報過時略過，傳 `--force` 可強制重跑），同步後核對 Node 主版本與 `.nvmrc` 一致，依序執行 `Sync repository`、`Install dependencies and runtimes`、`Verify (win32-x64)`（`PBT_RANDOM=1`、`PBT_RUNS=500`）、`Verify skill tests`、`Startup (dev)`、`Web flows`（`--web --jobs 3`）、`Desktop flows`（`--desktop`）與 `Package and startup`（`npm run package:win`＋打包版 `startup`）。執行紀錄與階段摘要存於 `.local/nightly-logs/<時間戳>.log` 與 `.local/nightly-logs/<時間戳>/jobs.json`，流程證據留存於 `.local/nightly-logs/<時間戳>/evidence/`，已驗證 commit 記於 `.local/nightly-state.json`，超過 14 天的舊紀錄與證據會自動清理；結束後依工作目錄路徑邊界清理殘留子程序，並經 `scripts/ci/nightly-report.mjs`（`JOBS_FILE` 模式）回報結果。本機模式貼上公開 GitHub issue 的內容僅包含階段名稱、結果、耗時、失敗流程名與檢查項 ID 及相對路徑，原始錯誤訊息留在本機 log。
 
 本機排程主機設定方式：
 - **一次性前置**：建立專用的乾淨 checkout；安裝與 `.nvmrc` 同主版本的 Windows x64 Node；以具備 `repo` 與 `project` 權限的帳號執行 `gh auth login -h github.com --scopes repo,project --insecure-storage`（讓非互動排程器可讀取 `gh` 認證）；安裝專案鎖定的 Playwright Chromium（`node node_modules/playwright/cli.js install chromium`）。
-- **Windows 工作排程器**：設定週一至週五 08:00 執行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File <WorkDir>\scripts\ci\run-local-nightly.ps1`（以已登入 `gh` 的本機帳號執行，排程設定選「若工作已在執行，不要啟動新的執行個體」）。若環境需要內部 npm 鏡像站或指定快取目錄，由排程參數 `-NpmRegistry <url>` 與 `-NpmCache <dir>` 注入，不寫入 repo 檔案；手動排查時可加 `-Force` 強制重跑、`-SkipReport` 略過開票與狀態推進，或 `-Branch <分支>` 驗證特定分支。
+- **Windows 工作排程器**：設定週一至週五 08:00 執行 `node.exe <WorkDir>\scripts\ci\run-local-nightly.mjs`（以已登入 `gh` 的本機帳號執行，排程設定選「若工作已在執行，不要啟動新的執行個體」）。若環境需要內部 npm 鏡像站或指定快取目錄，由排程參數 `--npm-registry <url>` 與 `--npm-cache <dir>` 注入，不寫入 repo 檔案；手動排查時可加 `--force` 強制重跑、`--skip-report` 略過開票與狀態推進，或 `--branch <分支>` 驗證特定分支。
 
 GitHub Actions 手動觸發的 `.github/workflows/nightly.yml` 涵蓋雙平台：
 
