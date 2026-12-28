@@ -22,9 +22,6 @@ export function setupWebDom(desktop?: Record<string, unknown>): WebDomHandle {
   const dom = parseHTML('<!doctype html><html><body><div id="root"></div></body></html>');
   Object.defineProperty(dom.HTMLElement.prototype, 'showModal', { value: vi.fn(), configurable: true });
   Object.defineProperty(dom.HTMLElement.prototype, 'close', { value: vi.fn(), configurable: true });
-  // External: Node.js 22 lazily materializes globalThis.MessageEvent on first access using
-  // whatever constructor is currently assigned to globalThis.Event.
-  void globalThis.MessageEvent;
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('window', dom.window);
   vi.stubGlobal('xrCollectorDesktop', desktop);

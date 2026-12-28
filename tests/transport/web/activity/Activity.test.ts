@@ -10,7 +10,7 @@ import { api } from '../../../../src/transport/web/api/api-client.js';
 import { Icon, type BuiltinIconName } from '../../../../src/transport/web/shell/icons.js';
 import { SourceDeclarationsProvider } from '../../../../src/transport/web/sources/source-declarations.js';
 import { PRODUCT_DECLARATIONS } from '../../../support/product-sources.js';
-import { flushMicrotasks } from '../../../support/wait.js';
+import { setupWebDom } from '../../../support/web-dom.js';
 
 let activeCleanup: (() => void) | null = null;
 afterEach(() => {
@@ -19,25 +19,10 @@ afterEach(() => {
 });
 
 async function mountActivity(props: Parameters<typeof Activity>[0]): Promise<HTMLDivElement> {
-  const dom = parseHTML('<!doctype html><html><body><div id="root"></div></body></html>');
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  vi.stubGlobal('window', dom.window);
-  vi.stubGlobal('document', dom.document);
-  vi.stubGlobal('HTMLElement', dom.HTMLElement);
-  vi.stubGlobal('Element', dom.Element);
-  vi.stubGlobal('Node', dom.Node);
-  vi.stubGlobal('Event', dom.Event);
-  vi.stubGlobal('MouseEvent', dom.MouseEvent);
-  const container = dom.document.getElementById('root') as HTMLDivElement;
-  const root = createRoot(container);
-  await act(async () => {
-    root.render(createElement(SourceDeclarationsProvider, { value: PRODUCT_DECLARATIONS, children: createElement(Activity, props) }));
-    await flushMicrotasks();
-  });
-  activeCleanup = () => {
-    act(() => { root.unmount(); });
-  };
-  return container;
+  const dom = setupWebDom();
+  await dom.render(createElement(SourceDeclarationsProvider, { value: PRODUCT_DECLARATIONS, children: createElement(Activity, props) }));
+  activeCleanup = () => dom.unmount();
+  return dom.container;
 }
 
 function iconMarkup(name: BuiltinIconName): string {
