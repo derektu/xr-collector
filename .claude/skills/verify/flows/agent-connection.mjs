@@ -1,11 +1,29 @@
-// Compact Agent setup, explicit connection export and restart-bound port configuration.
+// Broken, users or Agents cannot connect to the local Agent listener, export the active Skill and
+// connection details, or rotate keys and configure restart-bound ports; bug reports name the wrong
+// build because Settings disagrees with /api/device/build-info; a development executable could
+// register itself as an OS login item or show a login-startup state the platform never accepted;
+// or Settings could mistakenly expose a notifications section. Pure single-component error alerts
+// (build-info 503 retry, key-reset 500 modal retry) live in component tests under
+// tests/transport/web/settings/.
 import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import yauzl from 'yauzl';
+import { writeJson } from './lib/files.mjs';
 import { recordRequests } from './lib/requests.mjs';
 
 export const name = 'agent-connection';
-export const title = 'AI 助理連線、Skill 與連線設定';
-export const covers = ['agent-connection-summary', 'agent-connection-help', 'agent-connection-export', 'agent-connection-settings'];
+export const title = '裝置設定：AI 助理連線與設定、建置資訊、登入自啟與設定頁不顯示通知區';
+export const covers = [
+  'agent-connection-summary',
+  'agent-connection-help',
+  'agent-connection-export',
+  'agent-connection-settings',
+  'build-info-settings',
+  'build-info-api',
+  'login-startup-setting',
+  'login-startup-unavailable',
+  'notification-settings',
+];
 export const vault = 'none';
 
 export async function run({ instance, page, record, waitFor }) {
@@ -41,6 +59,65 @@ export async function run({ instance, page, record, waitFor }) {
     const closed = await page.getByRole('tooltip').count();
     expect(closed === 0, 'Escape 收起說明', { id: 'a44.help-escape', expected: 0, actual: closed });
     await shot('settings-agent-compact');
+  });
+
+  await record.scenario('BINFO-W1', '設定頁的版本與種類就是裝置 API 回報的受測 build', async ({ expect, themed }) => {
+    const card = page.getByTestId('build-info');
+    const info = (await instance.api('/api/device/build-info')).buildInfo;
+    const pkg = JSON.parse(await readFile(path.join(instance.checkout, 'package.json'), 'utf8'));
+    const identity = { version: info.version, commit: info.commit, kind: info.kind };
+    const wanted = { version: pkg.version, commit: instance.commit, kind: 'development' };
+    expect(JSON.stringify(identity) === JSON.stringify(wanted), '裝置 API 回報受測 checkout 的版本與 commit',
+      { id: 'settings.source-identity', expected: wanted, actual: identity });
+    await waitFor(async () => await card.getByTestId('build-info-kind').count() === 1, 'build info card loaded').catch(() => undefined);
+    const shown = {
+      version: (await card.getByTestId('build-info-version').innerText().catch(() => null))?.trim() ?? null,
+      kind: await card.getByTestId('build-info-kind').getAttribute('data-kind').catch(() => null),
+    };
+    expect(shown.version === info.version && shown.kind === info.kind, '設定頁卡片的版本與種類與裝置 API 相同',
+      { id: 'settings.card', expected: { version: info.version, kind: info.kind }, actual: shown });
+    await card.scrollIntoViewIfNeeded();
+    await themed('build-info');
+  });
+
+  const fixturePath = path.join(instance.runDir, 'login-startup-fixture.json');
+  const loginSection = () => page.getByTestId('settings-login-startup');
+  const switchInput = () => page.getByTestId('login-startup-switch').locator('input');
+  const shownLoginStartup = async () => ({
+    state: await loginSection().getAttribute('data-state'),
+    supported: await loginSection().getAttribute('data-supported'),
+    checked: await switchInput().isChecked(),
+    disabled: await switchInput().isDisabled(),
+  });
+  const settledLoginStartup = (state, label) => waitFor(
+    async () => { const now = await shownLoginStartup(); return now.state === state && !now.disabled ? now : null; },
+    label,
+  ).catch(() => shownLoginStartup());
+
+  await record.scenario('LS-W1', 'Web／開發版的登入自啟開關停用，設定頁沒有通知區塊', async ({ expect, shot }) => {
+    await loginSection().waitFor();
+    await waitFor(async () => await loginSection().getAttribute('data-state') === 'unavailable', 'unavailable state read').catch(() => undefined);
+    const actual = await shownLoginStartup();
+    expect(actual.state === 'unavailable' && actual.supported === 'false' && actual.disabled, '開發版讀到不支援，開關停用',
+      { id: 'w1.ui-disabled', expected: { state: 'unavailable', supported: 'false', disabled: true }, actual });
+    const notifications = await page.getByTestId('settings-notifications').count();
+    expect(notifications === 0, '設定頁沒有通知區塊', { id: 'w1.no-notifications', expected: 0, actual: notifications });
+    await shot('login-startup-unavailable');
+  });
+
+  await record.scenario('LS-W1-F1', '受控平台 fixture：實際切換成功並採用 OS read-back', async ({ expect, note, shot }) => {
+    await writeJson(fixturePath, { mode: 'normal', enabled: false });
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    const ready = await settledLoginStartup('disabled', 'fixture read back off');
+    expect(ready.state === 'disabled' && !ready.checked && !ready.disabled, 'fixture 可操作且 read-back 為關閉',
+      { id: 'w1.fixture-ready', expected: { state: 'disabled', checked: false, disabled: false }, actual: ready });
+    await page.getByTestId('login-startup-switch').click();
+    const on = await settledLoginStartup('enabled', 'switch on after read-back');
+    const stored = JSON.parse(await readFile(fixturePath, 'utf8'));
+    expect(on.state === 'enabled' && on.checked && stored.enabled === true, '點開後開關與平台 read-back 都是開啟',
+      { id: 'w1.enable-success', expected: { state: 'enabled', checked: true, fixture: true }, actual: { ...on, fixture: stored.enabled } });
+    note('fixture', '此段只驗 UI 與平台 adapter 的串接，不證明真實 OS 已註冊。');
+    await shot('login-startup-enabled-fixture');
   });
 
   await record.scenario('A44-W2', '下載與複製只輸出 active 連線', async ({ expect }) => {
@@ -116,21 +193,7 @@ export async function run({ instance, page, record, waitFor }) {
     const afterCancel = (await instance.api('/api/device/agent/connection')).connection;
     expect(resetRequests.length === 0 && afterCancel.token === old.token, '取消確認不送出重設，金鑰不變',
       { id: 'a44.reset-cancel', expected: { sent: [], unchanged: true }, actual: { sent: resetRequests, unchanged: afterCancel.token === old.token } });
-    const resetEndpoint = '**/api/device/agent/key/reset';
-    const failReset = async (route) => route.fulfill({
-      status: 500,
-      contentType: 'application/json',
-      body: JSON.stringify({ error: { code: 'persistence_failed', message: '測試重設失敗' } }),
-    });
-    await page.route(resetEndpoint, failReset);
     await dialog.getByRole('button', { name: '重設連線金鑰' }).click();
-    await confirmation.getByRole('button', { name: '確認重設' }).click();
-    const resetAlert = dialog.getByRole('alert');
-    await resetAlert.waitFor();
-    expect(await resetAlert.isVisible() && (await resetAlert.innerText()).includes('測試重設失敗'), '重設失敗顯示在 modal 內', {
-      id: 'a44.reset-error-visible', actual: { text: await resetAlert.innerText(), dialogVisible: await dialog.isVisible() },
-    });
-    await page.unroute(resetEndpoint, failReset);
     await confirmation.getByRole('button', { name: '確認重設' }).click();
     const current = await waitFor(async () => {
       const connection = (await instance.api('/api/device/agent/connection')).connection;

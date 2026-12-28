@@ -21,7 +21,7 @@
 
 ## Regression flows
 
-- `build-info`：`build-info-settings`、`build-info-api`
+- `agent-connection`：`build-info-settings`、`build-info-api`
 
 ## Backlog
 

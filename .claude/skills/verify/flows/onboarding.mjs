@@ -1,16 +1,19 @@
 // Onboarding from no Vault to a Vault in use, through each of its three entries: create a new Vault
 // with a name and location, open an existing one (after the previously used one went missing), and
-// create one from an export file; and creating another Vault from Settings, then switching back. The screens join the setup API, the name check and the restart
-// with a missing Vault, which only the page shows together; the API rules themselves are covered by
-// the runtime and new-vault tests. Web mode types paths where the desktop app opens native pickers.
+// create one from an export file; creating another Vault from Settings and switching back; and
+// transitioning into the App live without a reload when an external authorized Agent calls
+// POST /api/vault/setup while the user stays on the Onboarding home screen. The screens join the
+// setup API, change stream, name check and restart with a missing Vault, which only the page shows
+// together; the API rules themselves are covered by the runtime and new-vault tests. Web mode types
+// paths where the desktop app opens native pickers.
 import { mkdir, readdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { collect, idle, subscribe } from '../scripts/lib/index.mjs';
 
 export const name = 'onboarding';
-export const title = '開始使用：建立、開啟既有與從匯出檔建立知識庫；設定頁建立新的知識庫';
+export const title = '開始使用：建立、開啟既有、從匯出檔建立、Agent 設定自動進入與設定頁建立新知識庫';
 export const vault = 'none';
-export const covers = ['onboarding-home', 'onboarding-create', 'onboarding-open', 'onboarding-missing', 'onboarding-from-export', 'vault-create'];
+export const covers = ['onboarding-home', 'onboarding-create', 'onboarding-open', 'onboarding-missing', 'onboarding-from-export', 'onboarding-agent-setup', 'vault-create'];
 
 export async function run({ instance, page, record, waitFor }) {
   const button = (id) => page.getByTestId(id);
@@ -206,5 +209,40 @@ export async function run({ instance, page, record, waitFor }) {
     await waitFor(async () => (await instance.api('/api/search/status')).status.state === 'ready', 'search ready');
     const found = await instance.api(`/api/search?q=${encodeURIComponent('合成')}`);
     expect(found.total > 0, '搜尋找得到匯入的文件', { id: 'ob.export.search', expected: '> 0', actual: found.total });
+  });
+
+  await record.scenario('OB-W6', '停留於開始使用首頁時，外部授權 Agent 建立知識庫無須重整即進入 App', async ({ expect, shot }) => {
+    await rm(path.join(instance.runDir, 'profile', 'vault-selection.json'), { force: true });
+    await restartAtRoot();
+    await home();
+    await page.evaluate(() => { window.__xrOnboardingSession = 'before-agent-setup'; });
+
+    const { connection } = await instance.api('/api/device/agent/connection');
+    const agentVault = path.join(documents, 'Agent Vault');
+    const setupRes = await fetch(`${connection.url}/api/vault/setup`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${connection.token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ action: 'create', location: documents, name: 'Agent Vault' }),
+    });
+    const setupBody = await setupRes.json().catch(() => null);
+    expect(setupRes.status === 200 && setupBody?.vault?.state === 'ready' && setupBody?.vault?.vaultPath === agentVault,
+      '授權 Agent 呼叫 POST /api/vault/setup 建立知識庫成功',
+      { id: 'ob.agent.setup', expected: { status: 200, state: 'ready', vaultPath: agentVault }, actual: { status: setupRes.status, state: setupBody?.vault?.state, vaultPath: setupBody?.vault?.vaultPath } });
+
+    const entered = await waitFor(
+      async () => ((await button('nav-settings').count()) === 1 && (await button('onboarding-home').count()) === 0 ? true : null),
+      'entered App after Agent setup',
+      { timeout: 10_000 },
+    ).catch(() => false);
+    const stayedInPage = await page.evaluate(() => window.__xrOnboardingSession === 'before-agent-setup');
+    const onboardingGone = (await button('onboarding-home').count()) === 0;
+    const activeVault = await vaultPath();
+    expect(entered === true && stayedInPage && onboardingGone && activeVault === agentVault,
+      '開始使用畫面未手動重整即自動進入 App 並使用 Agent 建立的知識庫',
+      { id: 'ob.agent.entered', expected: { entered: true, stayedInPage: true, onboardingGone: true, vaultPath: agentVault }, actual: { entered, stayedInPage, onboardingGone, vaultPath: activeVault } });
+    await shot('agent-setup-entered');
   });
 }

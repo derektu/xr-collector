@@ -23,7 +23,7 @@
 
 ## Regression flows
 
-- `login-startup`：`login-startup-setting`、`login-startup-unavailable`（Web 負向與 run-local fixture，不代表真實作業系統註冊）
+- `agent-connection`：`login-startup-setting`、`login-startup-unavailable`（Web 負向與 run-local fixture，不代表真實作業系統註冊）
 
 ## Backlog
 

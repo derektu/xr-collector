@@ -1,3 +1,8 @@
+// Broken, users cannot switch a pasted video URL from subscribe to single-item collection, recover
+// or dismiss failed jobs on the Jobs page, discover an RSS feed from a webpage and keep its saved
+// settings across reloads, stay on a valid page after deleting the last row or see a purged RSS
+// document without a broken recollect button, keep their active source filter when search is
+// unavailable, or find a collected web article stored under its canonical URL.
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { articles, channel, idle } from '../scripts/lib/index.mjs';

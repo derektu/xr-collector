@@ -23,7 +23,7 @@
 
 ## Regression flows
 
-- `login-startup`：`notification-settings`
+- `agent-connection`：`notification-settings`
 - `notification-clicks`：`notification-events`、`notification-actionable`、`notification-click`（Desktop 隱藏視窗；NCLICK-D1 的聚焦與最小化還原須使用 --visible）
 
 ## Backlog

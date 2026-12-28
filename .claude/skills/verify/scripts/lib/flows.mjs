@@ -59,22 +59,17 @@ export function selectFlows(flows, { names = [], layer = 'all', feature, visible
 }
 
 /**
- * The waiting flows to start next, in their listed order: at most `jobs` run at once, and a Desktop
- * flow runs alone, because it shows its window and uses the machine's one tray and login items. A
- * Desktop flow waits for every running flow to end, and the flows after it wait for it.
+ * The waiting flows to start next: all non-Desktop (Web) flows run first in their listed order up
+ * to `jobs` at once; once no Web flow is waiting or running, Desktop flows run alone one by one,
+ * because a Desktop flow shows its window and uses the machine's one tray and login items.
  */
 export function startable(waiting, running, jobs) {
-  const started = [];
-  for (const flow of waiting) {
-    const busy = [...running, ...started];
-    if (busy.length >= jobs || busy.some((other) => other.desktop)) break;
-    if (flow.desktop) {
-      if (busy.length === 0) started.push(flow);
-      break;
-    }
-    started.push(flow);
-  }
-  return started;
+  if (running.some((other) => other.desktop)) return [];
+  const web = waiting.filter((flow) => !flow.desktop);
+  if (web.length > 0) return web.slice(0, Math.max(0, jobs - running.length));
+  if (running.length > 0) return [];
+  const nextDesktop = waiting.find((flow) => flow.desktop);
+  return nextDesktop ? [nextDesktop] : [];
 }
 
 /**
