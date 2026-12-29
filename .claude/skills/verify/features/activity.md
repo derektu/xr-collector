@@ -22,9 +22,8 @@
 
 ## Regression flows
 
-- `check-history-summary`：`activity-summary`、`activity-detail`、`activity-raw`
+- `jobs-and-activity`：`activity-summary`、`activity-detail`、`activity-raw`
 
 ## Backlog
 
-- `activity-detail`：來源與時間有實際資料時的篩選往返，以及逐次展開收合。
-- `activity-summary`：已載入更早頁面時刷新保留舊列，以及群組超過保留期的畫面。
+沒有待補項目。

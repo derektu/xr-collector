@@ -26,10 +26,7 @@
 ## Regression flows
 
 - `core-journey`：`collect-add`、`collect-done`、`collect-read`
-- `workspace-content`：`collect-add`、`collect-mismatch`、`collect-done`、`collect-fail`
-- `live-updates`：`collect-add`
 
 ## Backlog
 
-- `collect-add`：單篇加入選草稿、同頁沿用上次選擇與重整回正式，以及空知識庫入口完整送出與貼頻道網址切回訂閱。
 - `collect-read`：Desktop 經系統瀏覽器開啟原始影片網址。

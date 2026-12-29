@@ -28,11 +28,9 @@
 
 ## Regression flows
 
-- `app-update`：`update-discovery`、`update-download`、`update-install`、`update-agent`、`update-no-vault`、`update-navigation`（Web 合成 feed，非原生安裝）
+- `agent-connection`：`update-navigation`（Web 側欄與原生導覽訊號，非原生安裝）
 
 ## Backlog
 
-- `update-navigation`：錯誤狀態時側欄不顯示更新入口。
 - `update-auto-check`：打包版啟動 30 秒後與 24 小時自動檢查。
-- `update-download`：已有可安裝版本時改下載更新版本再取消，確認舊版本已清除。
 - `update-install`：macOS ARM64（Developer ID 公證包）與 Windows x64 打包版真實 A→B 替換安裝。

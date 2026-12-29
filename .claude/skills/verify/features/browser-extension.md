@@ -28,8 +28,7 @@
 
 ## Regression flows
 
-- `extension-connection`：`extension-install`、`extension-popup-setup`、`extension-key-reset`、`extension-ui-entry`
-- `extension-send-page`：`extension-vault-check`、`extension-send-page`、`extension-open-document`、`extension-unsupported-page`
+- `browser-extension`：`extension-install`、`extension-popup-setup`、`extension-key-reset`、`extension-ui-entry`、`extension-vault-check`、`extension-send-page`、`extension-open-document`、`extension-unsupported-page`
 
 ## Backlog
 

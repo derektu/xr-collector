@@ -1,4 +1,4 @@
-// Broken, AgentConnection hides key-reset errors inside the modal, drops confirmation before retry, or leaves export actions enabled when the listener is unavailable.
+// Broken, AgentConnection hides key-reset errors inside the modal, drops confirmation before retry, resets the key on cancel, or leaves export actions enabled when the listener is unavailable.
 import { act, createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentConnectionStatus } from '../../../../src/shared/api/device-types.js';
@@ -12,6 +12,7 @@ let dom: WebDomHandle | null = null;
 afterEach(() => {
   dom?.unmount();
   dom = null;
+  vi.restoreAllMocks();
 });
 
 const availableStatus: AgentConnectionStatus = {
@@ -97,5 +98,38 @@ describe('AgentConnection', () => {
     });
     const dialog = dom.container.querySelector('dialog.agent-dialog') as HTMLDialogElement;
     expect((dialog.querySelector('button.danger-button') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('keeps the existing key without calling resetAgentKey when the confirmation dialog is cancelled', async () => {
+    vi.spyOn(api, 'getAgentConnectionStatus').mockResolvedValue(availableStatus);
+    const resetSpy = vi.spyOn(api, 'resetAgentKey');
+    dom = setupWebDom();
+
+    await dom.render(createElement(AgentConnection));
+
+    const settingsBtn = actionButtons(dom.container)[2]!;
+    await act(async () => {
+      settingsBtn.click();
+      await flushMicrotasks();
+    });
+    const dialog = dom.container.querySelector('dialog.agent-dialog') as HTMLDialogElement;
+
+    await act(async () => {
+      (dialog.querySelector('button.danger-button') as HTMLButtonElement).click();
+      await flushMicrotasks();
+    });
+    const confirmBox = dialog.querySelector('[role="alertdialog"]');
+    expect(confirmBox).not.toBeNull();
+
+    const cancelBtn = Array.from(confirmBox!.querySelectorAll('button')).find((button) => !button.classList.contains('danger-button')) as HTMLButtonElement;
+    await act(async () => {
+      cancelBtn.click();
+      await flushMicrotasks();
+    });
+
+    expect(resetSpy).not.toHaveBeenCalled();
+    expect(dialog.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(dialog.querySelector('[data-testid="agent-dialog-message"]')).toBeNull();
+    expect(dialog.querySelector('button.danger-button')).not.toBeNull();
   });
 });

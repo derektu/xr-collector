@@ -23,11 +23,8 @@
 
 ## Regression flows
 
-- `workspace-content`：`web-add`
+- `sources-and-remove`：`web-add`
 
 ## Backlog
 
-- `web-feed-offer`：畫面切換為訂閱 RSS 的流程。
-- `web-feed-url`：畫面顯示停用狀態與切換訂閱。
-- `web-fail`：辨識階段停用與工作頁失敗列原因呈現。
-- `web-read`：閱讀頁正文與原始網頁連結。
+沒有待補項目。

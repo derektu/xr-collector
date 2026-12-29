@@ -32,12 +32,8 @@
 
 - `vault-actions`：`vault-actions`、`vault-native-dialogs`（Desktop 隱藏視窗，對話框與 shell 使用替身）
 - `vault-transfer`：`vault-info`、`vault-actions`、`vault-export`、`vault-import-merge`、`vault-import-replace`、`vault-import-nothing`、`vault-open-other`
-- `onboarding`：`vault-create`
 - `live-updates`：`vault-info`
 
 ## Backlog
 
-- `vault-fixed`：固定位置模式畫面停用與錯誤提示流程。
-- `vault-import-partial`：部分套用失敗對話框與備份路徑呈現。
-- `vault-import-merge`：同 ID 合併後的確切內文，以及合併造成進垃圾桶與從垃圾桶還原的雙向畫面流程。
 - `vault-native-dialogs`：原生對話框取消無副作用與實際完成結果。

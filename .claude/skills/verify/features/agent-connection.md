@@ -26,6 +26,4 @@
 
 ## Backlog
 
-- `agent-connection-help`：開始使用畫面面板內三個按鈕的實際操作，以及設定頁卡片順序與 hover／焦點觸發。
-- `agent-connection-summary`：listener 不可用時的顯示與停用狀態。
 - `agent-connection-settings`：修改固定埠後重啟驗證生效結果。

@@ -245,6 +245,24 @@ describe('extension popup theme and connection flow', () => {
       expect(h.state()).toBe('unsupported');
     }
   });
+
+  it('shows not_running when the app is unreachable on startup and recovers on retry', async () => {
+    let unreachable = true;
+    const h = createHarness({
+      stored: { connection: CONNECTION_JSON },
+      send: async (url) => {
+        if (unreachable) throw new TypeError('Failed to fetch');
+        if (String(url).endsWith('/api/extension/check')) return jsonResponse({ appVersion: '0.1.0', vaultReady: true });
+        return jsonResponse({ error: { code: 'not_found', message: 'not found' } }, 404);
+      },
+    });
+    await h.mount();
+    expect(h.state()).toBe('not_running');
+
+    unreachable = false;
+    h.click('[data-action="retry"]');
+    await h.waitForState('ready');
+  });
 });
 
 describe('extension popup submission and open-in-app states', () => {

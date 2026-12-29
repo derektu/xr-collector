@@ -25,15 +25,9 @@
 
 ## Regression flows
 
-- `subscribe-a-b`：`jobs-sections`、`jobs-empty`、`jobs-badge`
-- `youtube-cooldown`：`jobs-row-text`
-- `workspace-content`：`jobs-retry`、`jobs-dismiss`、`jobs-badge`
-- `rss-rate-limit`：`jobs-sections`
+- `jobs-and-activity`：`jobs-sections`、`jobs-empty`、`jobs-badge`、`jobs-retry`、`jobs-dismiss`
 - `live-updates`：`jobs-empty`
 
 ## Backlog
 
-- `jobs-badge`：進行中時的非零徽章與點擊進入工作頁。
-- `jobs-sections`：可控的排隊中轉進行中、各區數量與順序，以及同一訂閱只佔一列。
-- `jobs-retry`：重試後該列從畫面失敗區移除。
-- `jobs-dismiss`：離線時移除失敗工作。
+沒有待補項目。
