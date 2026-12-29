@@ -254,4 +254,23 @@ describe('subscription check status computed by the service (N75-T5)', () => {
       .toEqual({ state: 'retrying', at: later, cause: { reason: 'rate_limited' } });
     expect(workStatus(PRODUCT_SOURCES, { ...requeued, state: 'running', kind: 'youtube.channel-add', phase: 'resolve' })).toEqual({ state: 'checking' });
   });
+
+  it('keeps the previous error across a later interrupted job and clears lastError while paused', async () => {
+    const w = await world();
+    const id = w.source.addChannel('alpha');
+    await w.subscribe('alpha');
+
+    w.source.discoveryFailure = new CollectorError('network_error', '無法連線到 YouTube。');
+    await w.jobs.whenSettled((await w.channels.startRun({ trigger: 'manual', subscriptionIds: [id] }))[0]!.job.id);
+
+    const release = await w.jobs.hold();
+    const [interrupted] = await w.channels.startRun({ trigger: 'manual', subscriptionIds: [id] });
+    await w.jobs.close('服務停止時工作尚未完成。', 'shutdown');
+    release();
+    expect(w.jobs.get(interrupted!.job.id)).toMatchObject({ state: 'interrupted', error: { code: 'interrupted' } });
+    expect((await w.channels.listSubscriptions())[0]).toMatchObject({ status: 'error', lastError: { code: 'network_error' } });
+
+    await w.channels.setEnabled(id, false);
+    expect((await w.channels.listSubscriptions())[0]).toMatchObject({ status: 'paused', lastError: null });
+  });
 });

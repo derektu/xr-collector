@@ -420,6 +420,25 @@ describe('failed checks in a row', () => {
 });
 
 describe('checking listed subscriptions', () => {
+  it('starts manual checks across types and rejects unknown types with subscription_not_found', async () => {
+    const w = await world();
+    w.sources.fake.addFeed('f', w.clock.now, [1]);
+    w.sources.fake2.addFeed('g', w.clock.now, [1]);
+    await w.subscribe('fake', 'f');
+    await w.subscribe('fake2', 'g');
+
+    await expect(w.services.startChecks([{ type: 'rss', id: 'missing' }]))
+      .rejects.toMatchObject({ code: 'subscription_not_found' });
+
+    w.advance(MINUTE);
+    const submissions = await w.services.startChecks([{ type: 'fake', id: 'f' }, { type: 'fake2', id: 'g' }]);
+    expect(submissions).toMatchObject([
+      { job: { source: { type: 'fake', id: 'f' }, scope: { trigger: 'manual' } } },
+      { job: { source: { type: 'fake2', id: 'g' }, scope: { trigger: 'manual' } } },
+    ]);
+    await Promise.all(submissions.map(({ job }) => w.jobs.whenSettled(job.id)));
+  });
+
   it('refuses a request across types with a paused subscription before any job starts', async () => {
     const w = await world();
     w.sources.fake.addFeed('f', w.clock.now, [1]);

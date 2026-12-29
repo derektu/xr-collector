@@ -1,7 +1,7 @@
 // Broken, the subscription list shows the wrong state, such as queued for a check already running or
 // scheduled for one already due.
 import { describe, expect, it } from 'vitest';
-import { checkStatus, type StatusContext } from '../../../src/domain/subscriptions/subscription-list.js';
+import { checkStatus, subscriptionBase, subscriptionList, type StatusContext } from '../../../src/domain/subscriptions/subscription-list.js';
 import type { CheckActivity } from '../../../src/domain/subscriptions/checks/subscription-work.js';
 import type { SubscriptionCheckStatus, SubscriptionRecord } from '../../../src/shared/subscriptions/subscription-types.js';
 
@@ -39,5 +39,42 @@ describe('checkStatus', () => {
     ['a due check after failures as queued', { ...enabled, nextCheckAt: now.toISOString(), checkFailures: failures }, null, context, { state: 'queued' }],
   ])('shows %s', (_case, record, check, statusContext, status) => {
     expect(checkStatus(record, check, statusContext)).toEqual(status);
+  });
+});
+
+describe('public subscription projection', () => {
+  it('strips internal outOfRange and failures from subscriptionBase and subscriptionList', () => {
+    const record: SubscriptionRecord = {
+      id: 'UC-a',
+      title: '頻道 A',
+      url: 'https://www.youtube.com/channel/UC-a/videos',
+      enabled: true,
+      addedAt: now.toISOString(),
+      updatedAt: now.toISOString(),
+      settings: { intervalMinutes: 60, backfillDays: 30, backfillMaxItems: 10, documentStatus: 'published' },
+      nextCheckAt: later,
+      lastDispatchedAt: null,
+      lastCheckedAt: null,
+      checkFailures: null,
+      autoPausedAt: null,
+      outOfRange: [{ key: 'old-1', before: now.toISOString() }],
+      failures: [{ key: 'fail-1', title: '失敗', url: null, failedAt: now.toISOString(), errorCode: 'no_subtitles', attempts: 1, skipped: false }],
+    };
+
+    const base = subscriptionBase(record);
+    expect(base).not.toHaveProperty('outOfRange');
+    expect(base).not.toHaveProperty('failures');
+
+    const [listed] = subscriptionList({
+      type: 'youtube',
+      records: [record],
+      publishers: [],
+      work: new Map(),
+      autoCheck: true,
+      now,
+      loginRequired: () => false,
+    });
+    expect(listed).not.toHaveProperty('outOfRange');
+    expect(listed).not.toHaveProperty('failures');
   });
 });

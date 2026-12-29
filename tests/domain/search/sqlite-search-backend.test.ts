@@ -384,4 +384,67 @@ describe('search on the App database', () => {
       expect(result.hits[0]!.snippet).toContain('<mark>zeppelin</mark>');
     });
   });
+
+  it('filters search by status with source and publisher filters, keeps statusCounts invariant, and persists across rebuild and restart', async () => {
+    const databasePath = await tempDatabase();
+    let docs: SavedDocument[] = [
+      { ...transcript('ch1aaaaaaa1', 'ch1aaaaaaa1 談半導體產業，orchard observatory。', 'UC-one'), status: 'published' },
+      { ...transcript('ch1aaaaaaa2', 'ch1aaaaaaa2 談半導體產業，orchard observatory。', 'UC-one'), status: 'draft' },
+      { ...transcript('ch1aaaaaaa3', 'ch1aaaaaaa3 談半導體產業，orchard observatory。', 'UC-one'), status: 'published' },
+      { ...transcript('ch2aaaaaaa1', 'ch2aaaaaaa1 談半導體產業，orchard observatory。', 'UC-two'), status: 'draft' },
+      { ...transcript('ch2aaaaaaa2', 'ch2aaaaaaa2 談半導體產業，orchard observatory。', 'UC-two'), status: 'published' },
+      { ...transcript('handwritten', '手寫的正文，半導體與 orchard。', 'UC-hand'), status: 'draft' },
+    ];
+    const ids = (hits: Array<{ id: string }>) => hits.map(({ id }) => id).sort();
+    const checkStatus = async (
+      search: ManagedTranscriptSearch,
+      base: { query: string; sourceType?: string; publisherId?: string },
+    ) => {
+      const any = await search.search(base);
+      const draft = await search.search({ ...base, status: 'draft' });
+      const published = await search.search({ ...base, status: 'published' });
+      for (const result of [any, draft, published]) expect(result.statusCounts, base.query).toEqual(any.statusCounts);
+      expect(any.statusCounts.draft + any.statusCounts.published, base.query).toBe(any.total);
+      expect([draft.total, published.total], base.query).toEqual([any.statusCounts.draft, any.statusCounts.published]);
+      expect(draft.hits.every((hit) => hit.status === 'draft') && published.hits.every((hit) => hit.status === 'published')).toBe(true);
+      return { draft: ids(draft.hits), published: ids(published.hits) };
+    };
+
+    const initialAll = {
+      draft: ['youtube:ch1aaaaaaa2', 'youtube:ch2aaaaaaa1', 'youtube:handwritten'],
+      published: ['youtube:ch1aaaaaaa1', 'youtube:ch1aaaaaaa3', 'youtube:ch2aaaaaaa2'],
+    };
+    const initialOne = {
+      draft: ['youtube:ch1aaaaaaa2'],
+      published: ['youtube:ch1aaaaaaa1', 'youtube:ch1aaaaaaa3'],
+    };
+    const afterPublish = {
+      draft: ['youtube:ch2aaaaaaa1', 'youtube:handwritten'],
+      published: ['youtube:ch1aaaaaaa1', 'youtube:ch1aaaaaaa2', 'youtube:ch1aaaaaaa3', 'youtube:ch2aaaaaaa2'],
+    };
+
+    await withSearch(databasePath, () => docs, async (search) => {
+      expect(await checkStatus(search, { query: '半導體' })).toEqual(initialAll);
+      expect(await checkStatus(search, { query: 'orchard' })).toEqual(initialAll);
+      expect(await checkStatus(search, { query: '半導', sourceType: 'youtube', publisherId: 'UC-one' })).toEqual(initialOne);
+      expect(await checkStatus(search, { query: 'orchard', sourceType: 'youtube', publisherId: 'UC-one' })).toEqual(initialOne);
+
+      const promoted = { ...docs[1]!, status: 'published' as const };
+      docs = docs.map((doc) => (doc.id === promoted.id ? promoted : doc));
+      await search.index(promoted);
+
+      expect(await checkStatus(search, { query: '半導體' })).toEqual(afterPublish);
+      expect(await checkStatus(search, { query: 'orchard' })).toEqual(afterPublish);
+
+      await search.rebuild();
+      expect(await checkStatus(search, { query: '半導體' })).toEqual(afterPublish);
+    });
+
+    await withSearch(databasePath, () => docs, async (search, _backend, rebuilds) => {
+      expect(rebuilds).toBe(0);
+      const draftsAfterRestart = await search.search({ query: 'orchard', status: 'draft' });
+      expect(ids(draftsAfterRestart.hits)).toEqual(afterPublish.draft);
+      expect(draftsAfterRestart.statusCounts).toEqual({ draft: 2, published: 4 });
+    });
+  });
 });

@@ -1,7 +1,7 @@
 // Broken, the jobs board exposes unrelated status or error fields across running, queued and failed entries, or lists incomplete failed records.
 import { describe, expect, it } from 'vitest';
-import { failedJobs, jobOverview } from '../../../src/domain/jobs/job-board.js';
-import type { JobView } from '../../../src/shared/jobs/job-types.js';
+import { failedJobs, jobOverview, jobPage } from '../../../src/domain/jobs/job-board.js';
+import type { CollectionJob, JobView } from '../../../src/shared/jobs/job-types.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';
 
 const NOW = new Date('2026-10-20T08:00:00.000Z');
@@ -243,5 +243,24 @@ describe('jobOverview', () => {
       },
     }]);
     expect(overview.queued.map((entry) => entry.jobId)).toEqual(['fresh-queued']);
+  });
+});
+
+describe('jobPage', () => {
+  it('excludes finished jobs and child jobs when state is active, while state=all keeps finished top-level jobs', () => {
+    const stored: CollectionJob[] = [
+      { ...job({ id: 'queued-1', state: 'queued' }), checkpoint: null },
+      { ...job({ id: 'running-1', state: 'running' }), checkpoint: null },
+      { ...job({ id: 'child-1', state: 'running', parentId: 'running-1' }), checkpoint: null },
+      { ...job({ id: 'completed-1', state: 'completed', finishedAt: '2026-10-20T07:10:00.000Z' }), checkpoint: null },
+      { ...job({ id: 'failed-1', state: 'failed', finishedAt: '2026-10-20T07:11:00.000Z' }), checkpoint: null },
+      { ...job({ id: 'interrupted-1', state: 'interrupted', finishedAt: '2026-10-20T07:12:00.000Z' }), checkpoint: null },
+    ];
+
+    const active = jobPage(stored, { state: 'active' }, (entry) => entry);
+    expect(active.jobs.map((entry) => entry.id)).toEqual(['queued-1', 'running-1']);
+
+    const all = jobPage(stored, { state: 'all' }, (entry) => entry);
+    expect(all.jobs.map((entry) => entry.id)).toEqual(['queued-1', 'running-1', 'completed-1', 'failed-1', 'interrupted-1']);
   });
 });

@@ -46,8 +46,10 @@ describe('MarkdownVault', () => {
     );
 
     expect(markdown).toContain('id: youtube:dQw4w9WgXcQ');
+    expect(markdown).toMatch(/\ntags: \[\]\nstatus: published\ncollector:\n/u);
     expect(markdown.match(/https:\/\/www\.youtube\.com\/watch\?v=dQw4w9WgXcQ/g)).toHaveLength(1);
     expect(markdown).not.toContain('&t=');
+    expect(saved.status).toBe('published');
     expect(saved.bodyMarkdown).toBe('第一段字幕 第二段字幕');
   });
 
@@ -58,6 +60,34 @@ describe('MarkdownVault', () => {
 
     expect(second.title).toBe(first.title);
     expect(await everyDocument(vault)).toHaveLength(1);
+  });
+
+  it('treats a document file without status frontmatter as published', () => {
+    const withoutStatus = [
+      '---',
+      'type: Transcript',
+      'title: "手寫 文件"',
+      'resource: https://www.youtube.com/watch?v=handwritten',
+      'tags: []',
+      'collector:',
+      '  id: youtube:handwritten',
+      '  source: youtube',
+      '  source_id: handwritten',
+      '  publisher: 手寫頻道',
+      '  publisher_id: UC-hand',
+      '  collected_at: 2026-09-01T00:00:00.000Z',
+      '  content_extent: full',
+      '  subtitle: { language_code: zh-Hant, kind: manual }',
+      '  source_tags: []',
+      '---',
+      '',
+      '手寫的正文。',
+    ].join('\n');
+
+    expect(parseDocument(PRODUCT_SOURCES, withoutStatus)).toMatchObject({
+      id: 'youtube:handwritten',
+      status: 'published',
+    });
   });
 
   it('rejects malformed frontmatter missing required fields or holding wrong types', () => {

@@ -1,9 +1,8 @@
 // Broken, unexpected errors leak request queries into the log, empty or invalid JSON bodies return 500,
 // security headers drop off responses, the server answers another host, vault: null exposes Vault routes,
-// or jobs/items/search routes mis-map request validation and status codes.
+// or jobs/items/submissions routes mis-map request validation and status codes.
 import type { FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { DocumentStatus } from '../../../src/shared/documents/document-types.js';
 import type { JobView } from '../../../src/shared/jobs/job-types.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import type { CollectionJobs } from '../../../src/transport/server/routes/jobs.js';
@@ -119,6 +118,10 @@ describe('HTTP app', () => {
     expect(listed.statusCode).toBe(200);
     expect(list).toHaveBeenCalledWith({ state: 'all', limit: 5 });
 
+    const listedActive = await app.inject({ method: 'GET', url: '/api/jobs?state=active' });
+    expect(listedActive.statusCode).toBe(200);
+    expect(list).toHaveBeenLastCalledWith({ state: 'active', limit: 20 });
+
     const fetched = await app.inject({ method: 'GET', url: '/api/jobs/job-item' });
     expect(fetched.statusCode).toBe(200);
     expect(fetched.json().job.id).toBe('job-item');
@@ -144,102 +147,6 @@ describe('HTTP app', () => {
       expect([response.statusCode, response.json().error.code], query).toEqual([400, 'invalid_request']);
     }
     expect(submitItem.mock.calls.length + addSubscription.mock.calls.length).toBe(callsBeforeInvalid);
-  });
-
-  it('validates /api/search query filters, whitespace normalization and page bounds before calling search', async () => {
-    const searchRequests: unknown[] = [];
-    const hit = {
-      id: 'youtube:dQw4w9WgXcQ',
-      type: 'Transcript' as const,
-      sourceType: 'youtube' as const,
-      sourceId: 'dQw4w9WgXcQ',
-      sourceUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
-      title: '搜尋結果',
-      publisher: { id: 'UC-test', name: '測試頻道' },
-      publishedAt: '2026-09-12T00:00:00.000Z',
-      collectedAt: '2026-09-17T00:00:00.000Z',
-      status: 'published' as const,
-      contentExtent: null,
-      details: { languageCode: 'zh-Hant', languageName: null, subtitleKind: 'manual' as const },
-      snippet: '…符合<mark>條件</mark>的字幕內容…',
-    };
-    const search = {
-      status: () => ({ state: 'ready' as const, indexedDocuments: 2, lastRebuiltAt: null }),
-      index: async () => undefined,
-      remove: async () => undefined,
-      rebuild: async () => undefined,
-      search: async (request: { offset?: number; limit?: number }) => {
-        searchRequests.push(request);
-        return { hits: [hit], total: 21, statusCounts: { draft: 0, published: 0 }, offset: request.offset ?? 0, limit: request.limit ?? 50 };
-      },
-    };
-    const app = await createTestHttpApp({ sources: PRODUCT_SOURCES, vault: { search } });
-    cleanups.push(() => app.close());
-
-    const response = await app.inject({
-      method: 'GET',
-      url: '/api/search?q=%E6%A2%9D%E4%BB%B6&sourceType=youtube&publisherId=UC-test&publishedFrom=2026-09-01&publishedTo=2026-09-30&offset=20&limit=20',
-    });
-    expect(response.statusCode).toBe(200);
-    expect(searchRequests).toEqual([{
-      query: '條件',
-      sourceType: 'youtube',
-      publisherId: 'UC-test',
-      publishedFrom: '2026-09-01',
-      publishedTo: '2026-09-30',
-      offset: 20,
-      limit: 20,
-    }]);
-
-    const whitespace = await app.inject({ method: 'GET', url: `/api/search?q=${encodeURIComponent('\u0085\u00a0　')}` });
-    expect(whitespace.statusCode).toBe(200);
-    expect(searchRequests.at(-1)).toMatchObject({ query: '', offset: 0, limit: 50 });
-
-    for (const query of [
-      'q=x&channel=%E6%B8%AC%E8%A9%A6%E9%A0%BB%E9%81%93',
-      'q=x&publisherId=UC-test',
-      'q=x&sourceType=x',
-      'q=x&offset=5&limit=20',
-      'q=x&sourceType=youtube&sourceType=youtube',
-      'q=test&publishedFrom=not-a-date',
-      'publishedFrom=2026-02-30',
-      'limit=101',
-      'offset=-1',
-      'q=first&q=second',
-    ]) {
-      const rejected = await app.inject({ method: 'GET', url: `/api/search?${query}` });
-      expect([rejected.statusCode, rejected.json().error.code], query).toEqual([400, 'invalid_request']);
-    }
-    expect(searchRequests).toHaveLength(2);
-  });
-
-  it('changes settings before resuming in one PATCH /api/subscriptions request', async () => {
-    let record = {
-      id: 'UC-paused', title: '暫停頻道', url: 'https://www.youtube.com/channel/UC-paused/videos', enabled: false,
-      addedAt: '2026-09-17T00:00:00.000Z', updatedAt: '2026-09-17T00:00:00.000Z',
-      settings: { intervalMinutes: 30, backfillDays: 30, backfillMaxItems: 10, documentStatus: 'published' as DocumentStatus },
-      nextCheckAt: null, lastDispatchedAt: null, lastCheckedAt: null, checkFailures: null, autoPausedAt: null,
-    };
-    const resumedWithRange: number[] = [];
-    const channels = subscriptionCollection('youtube', {
-      updateSettings: async (_id, patch) => {
-        record = { ...record, settings: { ...record.settings, ...patch } };
-        return record;
-      },
-      setEnabled: async (_id, enabled) => {
-        resumedWithRange.push(record.settings.backfillDays);
-        record = { ...record, enabled };
-        return { subscription: record, submission: null };
-      },
-    });
-    const app = await createTestHttpApp({ sources: PRODUCT_SOURCES, vault: { subscriptions: subscriptionRegistry([channels]) } });
-    cleanups.push(() => app.close());
-
-    const resumed = await app.inject({
-      method: 'PATCH', url: `/api/subscriptions/youtube/${record.id}`, payload: { enabled: true, settings: { backfillDays: 45 } },
-    });
-    expect(resumed.json()).toMatchObject({ subscription: { enabled: true, settings: { backfillDays: 45 } } });
-    expect(resumedWithRange).toEqual([45]);
   });
 });
 

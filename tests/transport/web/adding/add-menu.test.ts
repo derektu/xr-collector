@@ -110,7 +110,12 @@ describe('add dialog mismatch (N75-T3)', () => {
   const video = singleRecognition();
 
   it('offers the other dialog when the address is of the other kind', () => {
+    const rssFeed = subscriptionRecognition({
+      sourceType: 'rss', kind: 'feed', kindLabel: 'RSS',
+      url: 'https://news.example/feed.xml', target: { id: 'feed-1', title: '新聞', url: 'https://news.example/feed.xml' },
+    });
     expect(addMismatch(PRODUCT_DECLARATIONS, 'url', channel)).toEqual({ message: '這是 YouTube 頻道，要改為訂閱嗎？', action: '改為訂閱', switchTo: 'youtube-channel' });
+    expect(addMismatch(PRODUCT_DECLARATIONS, 'url', rssFeed)).toMatchObject({ switchTo: 'rss-feed' });
     expect(addMismatch(PRODUCT_DECLARATIONS, 'youtube-channel', video)).toEqual({ message: '這是單支影片，要改為加入一次嗎？', action: '改為加入一次', switchTo: 'url' });
   });
 
