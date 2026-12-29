@@ -11,7 +11,7 @@ import type { DocumentStatus, DocumentSummary, SavedDocument } from '../../../sr
 import type { CollectionJob } from '../../../src/shared/jobs/job-types.js';
 import type { JobManager, JobLimits, RetryPolicy } from '../../../src/domain/jobs/job-manager.js';
 import { createdSubscription, createJobManager } from '../../support/job-manager.js';
-import { resumeInterrupted } from '../../../src/domain/jobs/job-recovery.js';
+import { MAX_UNCLEAN_STOPS, resumeInterrupted, type RecoverySettlement } from '../../../src/domain/jobs/job-recovery.js';
 import type { JobStore } from '../../../src/domain/jobs/job-store.js';
 import { openJobRecords, type JobRecords } from '../../../src/app/runtime/job-records.js';
 import { CollectionPause } from '../../../src/shared/jobs/collection-pause.js';
@@ -816,5 +816,69 @@ describe('the order interrupted jobs are restored in', () => {
       restore: (job) => { restored.push(job.id); },
     });
     expect(restored).toEqual(['third', 'second', 'first']);
+  });
+
+  it.each<{
+    name: string;
+    jobs: CollectionJob[];
+    canRun?: (job: CollectionJob) => boolean;
+    skipReasons?: Readonly<Record<string, 'subscription_paused' | 'subscription_removed'>>;
+    expectedSettled: Array<[string, RecoverySettlement]>;
+    expectedRestored: string[];
+    expectedWarnCount: number;
+  }>([
+    {
+      name: 'settles out-of-order parent and child with their own skip reasons only once each',
+      jobs: [
+        { ...interrupted('child', videoId(1), 0), parentId: 'parent' },
+        interrupted('parent', videoId(2), 1),
+      ],
+      skipReasons: { parent: 'subscription_removed', child: 'subscription_paused' },
+      expectedSettled: [
+        ['child', { kind: 'skipped', reason: 'subscription_paused' }],
+        ['parent', { kind: 'skipped', reason: 'subscription_removed' }],
+      ],
+      expectedRestored: [],
+      expectedWarnCount: 0,
+    },
+    {
+      name: 'deduplicates warnings for multiple interrupted jobs of the same unknown kind',
+      jobs: [
+        { ...interrupted('u1', videoId(1), 0), kind: 'legacy.item' },
+        { ...interrupted('u2', videoId(2), 1), kind: 'legacy.item' },
+        { ...interrupted('u3', videoId(3), 2), kind: 'removed.item' },
+        interrupted('ok', videoId(4), 3),
+      ],
+      canRun: (job) => job.kind === 'youtube.video',
+      expectedSettled: [],
+      expectedRestored: ['ok'],
+      expectedWarnCount: 2,
+    },
+    {
+      name: 'prefers skipping over failing with interrupted_repeatedly when a skipped job also hit MAX_UNCLEAN_STOPS',
+      jobs: [{
+        ...interrupted('both', videoId(1), 0),
+        recovery: { resumedCount: MAX_UNCLEAN_STOPS, uncleanStops: MAX_UNCLEAN_STOPS, lastInterruptedAt: T0.toISOString(), lastResumedAt: null, lastStop: 'crash' },
+      }],
+      skipReasons: { both: 'subscription_paused' },
+      expectedSettled: [['both', { kind: 'skipped', reason: 'subscription_paused' }]],
+      expectedRestored: [],
+      expectedWarnCount: 0,
+    },
+  ])('$name', async ({ jobs, canRun, skipReasons, expectedSettled, expectedRestored, expectedWarnCount }) => {
+    const log = recordingLog();
+    const settled: Array<[string, RecoverySettlement]> = [];
+    const restored: string[] = [];
+    await resumeInterrupted({
+      log,
+      stored: () => jobs,
+      canRun: canRun ?? (() => true),
+      skipOnResume: async (job) => skipReasons?.[job.id] ?? null,
+      settle: (job, outcome) => { settled.push([job.id, outcome]); },
+      restore: (job) => { restored.push(job.id); },
+    });
+    expect(settled).toEqual(expectedSettled);
+    expect(restored).toEqual(expectedRestored);
+    expect(log.records.filter((entry) => entry.level === 'warn')).toHaveLength(expectedWarnCount);
   });
 });

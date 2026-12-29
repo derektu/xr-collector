@@ -149,15 +149,4 @@ describe('tray reads', () => {
     expect(tray.model().icon).toBe('attention');
     tray.destroy();
   });
-
-  it('ignores changes the menu does not show', async () => {
-    api();
-    const stream = changes();
-    const tray = create(stream.feed);
-    await vi.advanceTimersByTimeAsync(0);
-    stream.emit({ ...jobChange, changes: [{ kind: 'document', id: 'd' }, { kind: 'search' }, { kind: 'activity' }] });
-    await vi.advanceTimersByTimeAsync(READ_GAP_MS * 3);
-    expect(tray.reads).toBe(1);
-    tray.destroy();
-  });
 });

@@ -25,3 +25,10 @@ it.each([
   expect(await readdir(root)).toEqual([]);
   expect(existsSync(path.join(root, 'settings'))).toBe(false);
 });
+
+it('returns false from place when the staged source file does not exist', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'xr-vault-files-missing-'));
+  roots.push(root);
+  const files = new VaultFileWriter(root, PRODUCT_SOURCES);
+  expect(await files.place('settings/schedule.json', path.join(root, 'missing.json'))).toBe(false);
+});
