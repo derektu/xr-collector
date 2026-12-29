@@ -22,14 +22,13 @@
 
 - 需原生 Desktop（`launchElectron`），自動開啟驗證通道（`XR_COLLECTOR_VALIDATION_CONTROL=1`）；Electron 使用真實 plugin，合成工作可於本機 HTTP feed 提供。
 - 隱藏視窗模式下以 `windowState().shown` 判斷顯示／隱藏；驗證實際視窗顯示、聚焦與最小化還原須用 `--visible`（會跳出視窗）。
-- `trayMenu(app)` 會先重讀 API，無法證明選單自動更新；驗證選單主動跟隨外部變動與閒置不讀須用 `trayShown(app)`。
+- `trayMenu(app)` 會先重讀 API，無法證明選單自動更新；驗證選單主動跟隨外部變動須用 `trayShown(app)`。
 - 作業系統原生選單截不到，內容以 `trayMenu` 斷言、外觀由登入桌面目視；Windows SSH session 0 無系統匣，關窗提示實際顯示須用安裝版於登入桌面目視。
 
 ## Regression flows
 
-- `tray`：`tray-menu`、`tray-hide`、`tray-actions`、`tray-open`、`tray-hint`、`tray-second-launch`、`tray-quit`（Desktop 隱藏視窗；TRAY-D2／D5／D6／D7 畫面視窗行為另以 --visible 驗證）
-- `notification-clicks`：`tray-menu`、`tray-open`（Desktop 隱藏視窗；聚焦與最小化還原須使用 --visible）
+- `tray`：`tray-menu`、`tray-hide`、`tray-actions`、`tray-open`、`tray-hint`、`tray-second-launch`、`tray-quit`（Desktop 隱藏視窗；TRAY-D2／D5／D7／NCLICK-D1 的視窗顯示、聚焦與最小化還原另以 --visible 驗證）
 
 ## Backlog
 
-- `tray-open`：視窗聚焦升格為硬斷言，以及 macOS 點擊 Dock 喚起視窗流程。
+- `tray-open`：macOS 點擊 Dock 圖示喚起視窗流程。
