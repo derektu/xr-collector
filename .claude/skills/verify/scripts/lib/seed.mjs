@@ -4,8 +4,7 @@
 import { waitFor } from './wait.mjs';
 
 async function perform(instance, url, actionId) {
-  const intent = actionId === 'collect' ? 'collect' : 'subscribe';
-  const { recognition } = await instance.api('/api/url-recognitions', { method: 'POST', body: JSON.stringify({ url, intent }) });
+  const { recognition } = await instance.api('/api/url-recognitions', { method: 'POST', body: JSON.stringify({ url, intent: actionId }) });
   const action = recognition.actions?.find((candidate) => candidate.id === actionId);
   if (!action) throw new Error(`${url} offers no "${actionId}" action (status ${recognition.status}, actions ${JSON.stringify(recognition.actions?.map((a) => a.id))})`);
   return instance.api(action.request.path, { method: action.request.method, body: JSON.stringify(action.request.body) });

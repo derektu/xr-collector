@@ -41,7 +41,7 @@ lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](buildin
 | 測試斷言不用 `Date.now()`、`performance.now()` 的差值；改注入計時器、期限或時鐘並斷言行為或狀態。範圍是 `tests/` 與 `.claude/skills/verify/tests/` | review |
 | `scripts/` 經 `scripts/lib/wait.mjs` 的 `waitFor`、`deadline`、`raceWithTimeout` 等待；verify skill 的腳本經 `.claude/skills/verify/scripts/lib/wait.mjs`，證明一段時間內某件事沒有發生的觀察窗用其中具名的 `observeFor(ms)`。兩份 `wait.mjs` 各自獨立，不互相 import | lint |
 
-`eslint.config.ts` 為下列路徑保留直接計時的例外：`src/shared/lib/time.ts`、`src/transport/web/infra/`、`src/transport/extension/deadline.ts`（Extension 不能 import `time.ts`）、`tests/support/held-captures.ts`（`HeldCaptures` 的等待上限）、`scripts/lib/wait.mjs`、verify 的 `scripts/lib/wait.mjs`，以及 verify 的 `scripts/lib/simulated-latency.mjs`（合成服務模擬回應耗時）。`tests/support/wait.ts` 例外於測試的 tick 與等待限制（提供 `flushMicrotasks` 與 `eventually`）。兩份 `wait.mjs` 都不對外提供 sleep。
+`eslint.config.ts` 為下列路徑保留直接計時的例外：`src/shared/lib/time.ts`、`src/transport/web/infra/`、`src/transport/extension/deadline.ts`（Extension 不能 import `time.ts`）、`tests/support/held-captures.ts`（`HeldCaptures` 的等待上限）、`scripts/lib/wait.mjs` 與 verify 的 `scripts/lib/wait.mjs`。`tests/support/wait.ts` 例外於測試的 tick 與等待限制（提供 `flushMicrotasks` 與 `eventually`）。兩份 `wait.mjs` 都不對外提供 sleep。
 
 用延遲閃過的時序問題是 bug：查出根因再修，不用延遲、重跑或拉長上限讓它消失。共享的狀態只有一個擁有者；時序問題要修成能保證正確，不靠計數或等待。
 

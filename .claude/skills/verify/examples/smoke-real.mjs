@@ -11,11 +11,16 @@ const { values: o } = parseArgs({ options: {
 } });
 const instance = await launchWeb({ issue: o.issue, label: o.label, data: 'real' });
 console.log(`run ${instance.runDir} at ${instance.url}`);
-const { page, consoleErrors, close } = await openPage(instance, { route: '/documents' });
-const record = recorder(instance, page, { file: 'smoke-results.json' });
 const documents = async () => (await instance.api('/api/documents?limit=100')).documents;
 
+let opened;
+let record;
+let error;
 try {
+  opened = await openPage(instance, { route: '/documents' });
+  const { page } = opened;
+  record = recorder(instance, page, { file: 'smoke-results.json' });
+
   await record.scenario('SMOKE-VIDEO', '真實 YouTube 影片：加入、閱讀', async ({ expect, shot, note }) => {
     await page.getByTestId('add-document').click();
     await page.getByTestId('add-item-url').click();
@@ -49,10 +54,24 @@ try {
     expect(true, `收進 ${articles.length} 篇文章`);
     await shot('sources');
   });
+} catch (caught) {
+  error = caught;
 } finally {
-  const passed = await record.finish({ consoleErrors, sources: { video: o.video, feed: o.feed }, state: await apiState(instance) });
-  await close();
-  if (!o.keep) await instance.stop();
+  const state = await apiState(instance).catch((caught) => ({ unavailable: caught.message }));
+  const closeError = opened ? await opened.close().then(() => null, (caught) => caught) : null;
+  const stopError = !o.keep ? await instance.stop().then(() => null, (caught) => caught) : null;
+  const cleanupErrors = [closeError, stopError].filter(Boolean).map((caught) => caught.message);
+  const passed = record
+    ? await record.finish({
+      consoleErrors: opened?.consoleErrors ?? [],
+      pageErrors: opened?.pageErrors ?? [],
+      sources: { video: o.video, feed: o.feed },
+      state,
+      ...(error ? { error: error.message } : {}),
+      ...(cleanupErrors.length ? { cleanupError: cleanupErrors.join('; ') } : {}),
+    })
+    : false;
+  if (error && !record) console.error(error.message);
   console.log(`${passed ? 'PASSED' : 'FAILED'}; evidence in ${instance.evidence}`);
   process.exitCode = passed ? 0 : 1;
 }

@@ -1,2 +1,4 @@
 resources/search/*.txt text eol=lf
 resources/search/*.json text eol=lf
+.claude/skills/verify/fixtures/startup-extract.pdf binary
+.claude/skills/verify/fixtures/startup-extract.docx binary

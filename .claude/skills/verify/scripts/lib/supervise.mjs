@@ -3,7 +3,6 @@ import path from 'node:path';
 import { runWithinLimit, StoppedRun } from '../../../../../scripts/lib/time-limited-process.mjs';
 import { FLOWS_RUN_LIMIT } from '../../../../../scripts/lib/time-limits.mjs';
 import { readRecord, runProcesses, runsLaunchedBy, stopRun } from './instance.mjs';
-import { runsRoot } from './paths.mjs';
 
 const SUPERVISED = 'XR_VERIFY_FLOWS_SUPERVISED';
 
@@ -12,21 +11,21 @@ export const supervised = () => process.env[SUPERVISED] === '1';
 
 /**
  * Runs `node <args>` (a flows run) as a child and resolves with its exit code; its output goes to
- * this process's own. When the child runs past `limit` or this process gets SIGINT, SIGTERM or
- * SIGHUP, the child's group is ended and every run the child launched under `runs` since
- * the supervisor started is stopped (stopRun); the interruption reason and the flows that were
- * still running are printed, and it resolves with the interruption's exit code.
+ * this process's own. When the child runs past FLOWS_RUN_LIMIT or this process gets SIGINT, SIGTERM
+ * or SIGHUP, the child's group is ended and every run the child launched since the supervisor
+ * started is stopped (stopRun); the interruption reason and the flows that were still running are
+ * printed, and it resolves with the interruption's exit code.
  */
-export async function superviseFlows(args, { limit = FLOWS_RUN_LIMIT, runs = runsRoot(), deadline } = {}) {
+export async function superviseFlows(args) {
   const since = Date.now();
   try {
     return await runWithinLimit('flows run', process.execPath, args, {
-      limit, ...(deadline ? { deadline } : {}), environment: { ...process.env, [SUPERVISED]: '1' },
+      limit: FLOWS_RUN_LIMIT, environment: { ...process.env, [SUPERVISED]: '1' },
     });
   } catch (error) {
     if (!(error instanceof StoppedRun)) throw error;
     console.error(error.message);
-    const launched = runsLaunchedBy(error.pid, runs).filter((runDir) => startedAt(runDir) >= since);
+    const launched = runsLaunchedBy(error.pid).filter((runDir) => startedAt(runDir) >= since);
     for (const line of await Promise.all(launched.map(stopLeftRun))) console.error(line);
     return error.exitCode;
   }

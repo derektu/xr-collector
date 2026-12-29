@@ -59,7 +59,7 @@ export function dropUnusedEvidence({ evidence }) {
 }
 
 /** A label becomes part of one folder name: letters, digits, dot, dash and underscore, other than `.` and `..`. */
-export function checkLabel(label) {
+function checkLabel(label) {
   if (label === undefined) return;
   const name = String(label);
   if (!/^[\w.-]+$/.test(name) || name === '.' || name === '..') throw new Error(`Label ${label} must be one folder name: letters, digits, ., - or _`);

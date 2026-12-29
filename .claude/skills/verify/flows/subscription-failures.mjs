@@ -18,7 +18,7 @@ export const covers = ['sub-status', 'sub-failure'];
 const DAY = 24 * 60 * 60_000;
 const CHECK_TIMEOUT = 5 * 60_000;
 
-export const checkRecordForJob = (collection, jobId) => collection.find((entry) => entry.kind === 'check' && entry.jobId === jobId);
+const checkRecordForJob = (collection, jobId) => collection.find((entry) => entry.kind === 'check' && entry.jobId === jobId);
 
 export async function run({ instance, page, openPage, record, waitFor }) {
   const catalog = await instance.catalog();

@@ -36,7 +36,7 @@ import { writeFailureResult } from './failure.mjs';
 import { abandonRun, createRun, terminateRun, writeJsonAtomic } from './instance.mjs';
 import { VERIFY_POOL } from './slots.mjs';
 import { endWindowsTree, processTable, WINDOWS } from './platform.mjs';
-import { desktopTarget, requireTarget } from './target.mjs';
+import { desktopTarget, requireTarget, runtimeBin } from './target.mjs';
 import { raceWithTimeout, waitFor } from './wait.mjs';
 
 /** Node's output once the app has quit and only an attached inspector keeps the process alive. */
@@ -79,55 +79,38 @@ export async function leftBehind(runDir) {
 }
 
 /**
- * Quits the app through Playwright's close(), which runs the app's own shutdown with its window
- * still open. On Windows, once the app reports that only the inspector keeps it alive, its process
- * tree is ended (see the top of this file). An app that neither quits nor reaches that point within
- * QUIT_TIMEOUT is an error marked `quitFailure`.
+ * Waits for the app to settle (`done`) or, on Windows, for Node to print that only Playwright's
+ * inspector keeps the process alive, then ends the Windows process tree within the remaining
+ * timeout bound. Throws on timeout, optionally tagged with `quitFailure`.
  */
-async function quit({ app, child, debuggerWait }) {
-  // An app that already quit on its own (the tray menu's 結束) has nothing left to close; Playwright
-  // has released its handle by then, so the process is the one kept from the launch.
+async function waitForExit({ child, debuggerWait }, done, { timeout = QUIT_TIMEOUT, label, quitFailure = false } = {}) {
   if (child.exitCode !== null || child.signalCode !== null) return;
-  const closing = app.close();
+  const deadline = Date.now() + timeout;
+  const settled = done.then(() => 'done');
+  const timeoutError = () => Object.assign(
+    new Error(`The app did not ${label} within ${timeout / 1000} seconds`),
+    quitFailure ? { quitFailure: true } : {},
+  );
   const outcome = await raceWithTimeout([
-    closing.then(() => 'closed'), ...(WINDOWS ? [debuggerWait.then(() => 'debugger')] : []),
-  ], QUIT_TIMEOUT, 'timeout');
-  if (outcome === 'timeout') throw Object.assign(new Error(`The app did not quit within ${QUIT_TIMEOUT / 1000} seconds`), { quitFailure: true });
+    settled, ...(WINDOWS ? [debuggerWait.then(() => 'debugger')] : []),
+  ], timeout, 'timeout');
+  if (outcome === 'timeout') throw timeoutError();
   if (outcome === 'debugger') {
-    endWindowsTree(app.process().pid);
-    await closing.catch(() => undefined);
+    endWindowsTree(child.pid);
+    const remaining = Math.max(5_000, deadline - Date.now());
+    const afterKill = await raceWithTimeout([settled.catch(() => 'done')], remaining, 'timeout');
+    if (afterKill === 'timeout') throw timeoutError();
   }
 }
 
-/** How a Desktop run's page and main process are reached; recorded in results.json as target.connection. */
-const CONNECTION = 'playwright-electron';
+const quit = (current) => (current.child.exitCode !== null || current.child.signalCode !== null
+  ? Promise.resolve()
+  : waitForExit(current, current.app.close(), { label: 'quit', quitFailure: true }));
 
 /** Records the PID of the app now running, which stop ends when a crashed flow leaves the app behind. */
 async function recordApp(record, current) {
   record.appPid = current.app.process().pid;
   await writeJsonAtomic(path.join(record.runDir, 'run.json'), record);
-}
-
-/**
- * Builds the isolated environment passed to Electron. The caller's XR_COLLECTOR_* variables are
- * stripped first via cleanEnv(). XR_COLLECTOR_VALIDATION_CONTROL is set only when
- * `validationControl` is true (default), letting startup checks verify the channel stays off
- * without the flag.
- */
-export function electronLaunchEnv({
-  baseEnv = cleanEnv(), profile, agentPort, documents, size = '1280x900', hidden = true, validationControl = true,
-}) {
-  return {
-    ...baseEnv,
-    XR_COLLECTOR_PROFILE: profile,
-    XR_COLLECTOR_AGENT_PORT: String(agentPort),
-    // Exports and backups keep the product's folder names, inside the run.
-    XR_COLLECTOR_EXPORT_DIR: path.join(documents, 'XR Collector 匯出'),
-    XR_COLLECTOR_BACKUP_DIR: path.join(documents, 'XR Collector 備份'),
-    XR_COLLECTOR_VALIDATION_WINDOW_SIZE: size,
-    ...(validationControl ? { XR_COLLECTOR_VALIDATION_CONTROL: '1' } : {}),
-    ...(hidden ? { XR_COLLECTOR_VALIDATION_HIDDEN: '1' } : {}),
-  };
 }
 
 /**
@@ -157,21 +140,16 @@ export async function launchElectron({
       layer: '原生 Desktop（Playwright _electron）', target,
     } });
   let target;
+  let run;
   try {
     target = desktopTarget({ checkout, app: appPath });
     requireTarget(target);
     if (vault === 'selected' && !existsSync(path.join(checkout, 'dist', 'node', 'domain', 'vault', 'vault-selection.js'))) {
       throw new Error(`vault: 'selected' writes the Vault with ${checkout}/dist/node; run npm run build there, or use vault: 'none' and choose the Vault through Onboarding`);
     }
-  } catch (error) {
-    await startupFailure(error);
-    throw error;
-  }
-  let run;
-  try {
     run = await createRun(issue, { label, suffix: '-electron' });
   } catch (error) {
-    await startupFailure(error, { kind: target.kind, app: target.app, executable: target.executable });
+    await startupFailure(error, target ? { kind: target.kind, app: target.app, executable: target.executable } : undefined);
     throw error;
   }
   const { runDir, ports } = run;
@@ -181,15 +159,23 @@ export async function launchElectron({
   await mkdir(profile, { recursive: true });
   await mkdir(documents, { recursive: true });
 
-  // The shell's own XR_COLLECTOR_* settings (a fixed Vault, ports) would break isolation.
-  const env = electronLaunchEnv({ profile, agentPort: ports.agent, documents, size, hidden, validationControl });
+  const env = {
+    ...cleanEnv(),
+    XR_COLLECTOR_PROFILE: profile,
+    XR_COLLECTOR_AGENT_PORT: String(ports.agent),
+    XR_COLLECTOR_EXPORT_DIR: path.join(documents, 'XR Collector 匯出'),
+    XR_COLLECTOR_BACKUP_DIR: path.join(documents, 'XR Collector 備份'),
+    XR_COLLECTOR_VALIDATION_WINDOW_SIZE: size,
+    ...(validationControl ? { XR_COLLECTOR_VALIDATION_CONTROL: '1' } : {}),
+    ...(hidden ? { XR_COLLECTOR_VALIDATION_HIDDEN: '1' } : {}),
+  };
   // run.json names this flow process as the holder, so stop leaves a live run alone, and the app's
   // PID, whose command line carries the run marker, so stop can end an app a crashed flow left behind.
   const record = {
     kind: 'electron', issue: String(issue), ...(label ? { label: String(label) } : {}), runDir, evidence, checkout, ...commitOf(checkout),
     profile, vault: vault === 'selected' ? vaultPath : null, documents, ports,
     pid: process.pid, appPid: null, data: prepareVault ? 'fixture' : 'real', layer: '原生 Desktop（Playwright _electron）',
-    target: { kind: target.kind, app: target.app, executable: target.executable, version: null, platform: process.platform, arch: null, connection: CONNECTION },
+    target: { kind: target.kind, app: target.app, executable: target.executable, version: null, platform: process.platform, arch: null, connection: 'playwright-electron' },
     startedAt: new Date().toISOString(),
   };
   await writeJsonAtomic(path.join(runDir, 'run.json'), record);
@@ -234,6 +220,9 @@ export async function launchElectron({
     current = await start();
     // The program reports its own version and architecture, the same way for both kinds of target.
     Object.assign(record.target, await current.app.evaluate(({ app }) => ({ version: app.getVersion(), arch: process.arch })));
+    if (record.target.arch !== process.arch) {
+      throw new Error(`The app ran as ${record.target.arch} and Node is ${process.arch}; package the app for ${process.arch}`);
+    }
     await recordApp(record, current);
   } catch (error) {
     try { if (current) await quit(current); } catch { /* already closed */ }
@@ -246,6 +235,8 @@ export async function launchElectron({
   const handle = {
     ...record,
     ...errors,
+    resources: target.resources,
+    runtimes: target.resources ? path.join(target.resources, 'bin') : runtimeBin(checkout),
     get app() { return current.app; },
     get window() { return current.window; },
     /** The app's own UI origin, which serves the same API the page uses. */
@@ -281,22 +272,15 @@ export async function launchElectron({
      * stay alive only for Playwright's inspector (see the top of this file); its process tree is
      * then ended, as quit() does.
      */
-    async exited(timeout = QUIT_TIMEOUT) {
-      const { child, debuggerWait } = current;
-      if (child.exitCode !== null || child.signalCode !== null) return;
-      const exit = new Promise((resolve) => child.once('exit', resolve));
-      const outcome = await raceWithTimeout([exit.then(() => 'exited'), debuggerWait.then(() => 'debugger')], timeout, 'timeout');
-      if (outcome === 'timeout') throw new Error(`The app did not exit within ${timeout / 1000} seconds`);
-      if (outcome === 'debugger') {
-        if (WINDOWS) endWindowsTree(child.pid);
-        await exit;
-      }
+    exited(timeout = QUIT_TIMEOUT) {
+      const { child } = current;
+      if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+      return waitForExit(current, new Promise((resolve) => child.once('exit', resolve)), { timeout, label: 'exit' });
     },
     /** Quits through the app's own shutdown path and starts again with the same profile. */
     async relaunch() {
       await quit(current); await terminateRun(record); current = await start();
       await recordApp(record, current);
-      return current;
     },
     /**
      * Quits, ends whatever the app left running, copies the

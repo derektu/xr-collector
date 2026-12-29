@@ -42,8 +42,8 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import path from 'node:path';
-import { simulateLatency } from './lib/simulated-latency.mjs';
 import { createSourcePlugins, sourceRegistry } from '../../../../src/app/plugins/index.js';
+import { loginStartupStatus, unavailableLoginStartup } from '../../../../src/shared/api/login-startup.js';
 import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
 import { writeJsonFile } from '../../../../src/shared/lib/json-file.js';
 import { SerialQueue } from '../../../../src/shared/lib/serial.js';
@@ -129,13 +129,11 @@ const program = resources.program;
 
 // Opt-in fixture for the recorded update flow. The feeds port serves an electron-builder style
 // latest-mac.yml and its payload, and the real UpdateService drives a fixture updater that reads
-// them the way electron-updater does: a missing feed reads as ERR_UPDATER_CHANNEL_FILE_NOT_FOUND and
-// a payload whose sha512 differs from the feed fails the download. Installing only records the
-// request; the next start reads the running version from updates.currentVersion. Other
-// verification runs do not receive an update service.
+// them the way electron-updater does: a payload whose sha512 differs from the feed fails the
+// download. Installing only records the request; the next start reads the running version from
+// updates.currentVersion. Other verification runs do not receive an update service.
 //   updates.version         the version the feed offers (0.1.1 by default)
 //   updates.currentVersion  the version this server runs as (0.1.0 by default), read at start
-//   updates.feedStatus      the HTTP status of latest-mac.yml (200 by default)
 //   updates.payloadMode     'corrupt' serves a payload whose sha512 differs from the feed
 const updateEnabled = () => data === 'synthetic' && catalog().updates?.enabled === true;
 const sha512 = (value: Buffer) => createHash('sha512').update(value).digest('base64');
@@ -144,27 +142,19 @@ const fixtureBuildInfo = Object.freeze({ schemaVersion: 1, kind: 'development', 
   commit: '1'.repeat(40), buildId: `verify-update-${currentVersion}`, target: 'darwin-arm64', sourceDirty: false });
 const updateFixture = (version = String(catalog().updates?.version ?? '0.1.1')) => {
   const prefix = Buffer.from(`XR-COLLECTOR-VERIFY-UPDATE-${version}\n`);
-  const payload = Buffer.concat([prefix, Buffer.alloc(100_000 - prefix.byteLength, version.endsWith('.2') ? 0x37 : 0x36)]);
+  const payload = Buffer.concat([prefix, Buffer.alloc(100_000 - prefix.byteLength, 0x36)]);
   const payloadName = `XR-Collector-${version}-mac-arm64.zip`;
   const feedBody = Buffer.from(stringifyYaml({ version, files: [{ url: payloadName, sha512: sha512(payload), size: payload.byteLength }],
     path: payloadName, sha512: sha512(payload), releaseDate: '2026-10-27T00:00:00.000Z' }));
   return { version, payload, payloadName, feedBody };
 };
-const newer = (left: string, right: string) => {
-  const [a, b] = [left, right].map((value) => value.split('.').map(Number));
-  for (let index = 0; index < 3; index += 1) if (a![index] !== b![index]) return a![index]! > b![index]!;
-  return false;
-};
 const fixtureUpdater = (feedBase: string) => ({
   available: true,
   check: async () => {
     const response = await fetch(`${feedBase}latest-mac.yml`);
-    if (response.status === 404) {
-      throw Object.assign(new Error('Cannot find channel "latest-mac.yml" update info: HttpError: 404'), { code: 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND' });
-    }
     if (!response.ok) throw new Error(`HttpError: ${response.status}`);
     const feed = parseYaml(await response.text());
-    return newer(feed.version, currentVersion) ? { version: feed.version } : null;
+    return feed.version !== currentVersion ? { version: feed.version } : null;
   },
   download: async (progress: (transferred: number, total: number) => void, signal: AbortSignal) => {
     const feed = parseYaml(await (await fetch(`${feedBase}latest-mac.yml`, { signal })).text());
@@ -184,36 +174,22 @@ const fixtureUpdater = (feedBase: string) => ({
 });
 
 type LoginStartupFixture = {
-  mode: 'unavailable' | 'normal' | 'failure' | 'requires_approval';
+  mode: 'unavailable' | 'normal';
   enabled: boolean;
 };
-if (!existsSync(loginStartupFixturePath)) writeFileSync(loginStartupFixturePath, JSON.stringify({ mode: 'unavailable', enabled: false }, null, 2));
-const readLoginStartup = (): LoginStartupFixture => JSON.parse(readFileSync(loginStartupFixturePath, 'utf8'));
-const loginStartupStatus = (fixture = readLoginStartup()) => {
-  if (fixture.mode === 'unavailable') return {
-    supported: false, enabled: false, state: 'unavailable' as const,
-    message: '登入自啟只可在已安裝的 macOS 或 Windows App 中設定。',
-  };
-  if (fixture.mode === 'requires_approval') return {
-    supported: true, enabled: false, state: 'requires_approval' as const,
-    message: '請到「系統設定 → 一般 → 登入項目與延伸功能」允許 XR Collector。',
-  };
-  return {
-    supported: true, enabled: fixture.enabled, state: fixture.enabled ? 'enabled' as const : 'disabled' as const,
-    message: fixture.enabled ? '已在登入電腦時自動啟動。' : '登入自啟已關閉。',
-  };
-};
-// Verification-only platform fixture. The product receives only the normal LoginStartupAccess seam;
-// flows mutate this run-local file to model OS read-back, never through a product API.
+const readLoginStartup = (): LoginStartupFixture =>
+  (existsSync(loginStartupFixturePath) ? JSON.parse(readFileSync(loginStartupFixturePath, 'utf8')) : { mode: 'unavailable', enabled: false });
 const loginStartup = {
-  status: async () => loginStartupStatus(),
-  update: async (enabled: boolean) => {
+  status: async () => {
     const fixture = readLoginStartup();
-    if (fixture.mode === 'unavailable') throw new CollectorError('login_startup_unavailable', loginStartupStatus().message);
-    if (fixture.mode === 'requires_approval') throw new CollectorError('login_startup_requires_approval', loginStartupStatus().message);
-    if (fixture.mode === 'failure') throw new CollectorError('login_startup_failed', '合成作業系統拒絕更新登入自啟。');
+    return fixture.mode === 'normal'
+      ? loginStartupStatus(fixture.enabled ? 'enabled' : 'disabled')
+      : unavailableLoginStartup.status();
+  },
+  update: async (enabled: boolean) => {
+    if (readLoginStartup().mode !== 'normal') return unavailableLoginStartup.update(enabled);
     await writeJsonFile(loginStartupFixturePath, { mode: 'normal', enabled });
-    return loginStartupStatus();
+    return loginStartupStatus(enabled ? 'enabled' : 'disabled');
   },
 };
 
@@ -224,8 +200,8 @@ function syntheticFeedServer() {
     if (pathname === '/connectivity') { response.writeHead(204).end(); return; }
     const fixture = updateEnabled() ? updateFixture() : null;
     if (fixture && pathname === '/updates/latest-mac.yml') {
-      const status = Number(catalog().updates.feedStatus ?? 200);
-      response.writeHead(status, { 'content-type': 'text/yaml', 'content-length': status === 200 ? fixture.feedBody.byteLength : 0 }).end(status === 200 ? fixture.feedBody : undefined); return;
+      response.writeHead(200, { 'content-type': 'text/yaml', 'content-length': fixture.feedBody.byteLength }).end(fixture.feedBody);
+      return;
     }
     if (fixture && pathname === `/updates/${fixture.payloadName}`) {
       const settings = catalog().updates;
@@ -264,6 +240,8 @@ function syntheticFeedServer() {
     articles.map((article) => ({ ...article, publishedAt: article.publishedAt ? new Date(article.publishedAt) : null }));
   return new Promise<typeof server>((resolve) => server.listen(port('FEEDS'), '127.0.0.1', () => resolve(server)));
 }
+
+const simulateLatency = (ms: number) => new Promise<void>((resolve) => { backgroundTimers.after(ms, resolve); });
 
 async function syntheticSources() {
   const fast = { log, statePath: null, waitRangeMs: { min: 100, max: 250 } } satisfies PacingGateOptions;

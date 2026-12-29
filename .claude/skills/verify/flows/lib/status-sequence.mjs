@@ -19,14 +19,15 @@ export const subscriptionStatuses = () => Object.fromEntries([...document.queryS
     return [row.dataset.testid, phase === 'downloading' ? `downloading ${done}/${total}` : failures !== undefined ? `${phase} ${failures}` : phase];
   }));
 
-/** A sampled status as { phase, done?, total?, failures? }. */
-export function subscriptionPhase(value) {
+/** A sampled status as { phase, done?, total? }. */
+function subscriptionPhase(value) {
   const [phase, detail] = (value ?? '').split(' ');
-  if (phase === 'downloading') {
-    const [done, total] = (detail ?? '').split('/').map(Number);
-    return { phase, done, total };
-  }
-  return detail === undefined ? { phase } : { phase, failures: Number(detail) };
+  if (phase !== 'downloading') return { phase };
+  const parts = (detail ?? '').split('/');
+  const [done, total] = parts.length === 2 && parts.every((part) => /^\d+$/u.test(part))
+    ? parts.map(Number)
+    : [Number.NaN, Number.NaN];
+  return { phase, done, total };
 }
 
 /** Consecutive pairs `a → b` of `values` where `bad(a, b)` holds, written as text. */
@@ -42,11 +43,13 @@ export function subscriptionSequenceChecks(name, values, { total }) {
   const phases = values.map(subscriptionPhase);
   const rank = (value) => PHASES.indexOf(subscriptionPhase(value).phase);
   const downloading = values.filter((value, index) => phases[index].phase === 'downloading');
-  const startedAt = phases.findIndex((phase) => phase.phase !== 'queued');
-  const requeued = startedAt < 0 ? [] : segments(values.slice(startedAt), (a, b) => subscriptionPhase(a).phase !== 'queued' && subscriptionPhase(b).phase === 'queued');
+  const requeued = segments(values, (a, b) => subscriptionPhase(a).phase !== 'queued' && subscriptionPhase(b).phase === 'queued');
   const backwards = segments(values, (a, b) => rank(a) >= 0 && rank(b) >= 0 && rank(b) < rank(a));
   const progressProblems = [
-    ...downloading.filter((value) => { const { done, total: n } = subscriptionPhase(value); return n !== total || done >= n; }),
+    ...downloading.filter((value) => {
+      const { done, total: n } = subscriptionPhase(value);
+      return !(Number.isInteger(done) && done >= 0 && done < n && n === total);
+    }),
     ...segments(downloading, (a, b) => subscriptionPhase(b).done < subscriptionPhase(a).done),
   ];
   const last = values.at(-1) ?? null;

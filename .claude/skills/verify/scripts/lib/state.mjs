@@ -58,14 +58,13 @@ async function allDocuments(read) {
 /**
  * Reads the state of the run in `run` (its directory, or an instance): { runDir, takenAt, running,
  * api, vault, profile, index }. See the skill's "State" section for each source's shape.
- * `processes` are the run's live processes (runProcesses) when the caller already has them.
  */
-export async function readState(run, { processes } = {}) {
+export async function readState(run) {
   const runDir = path.resolve(typeof run === 'string' ? run : run.runDir);
   const record = readRecord(runDir);
   if (!record) throw new Error(`No run.json in ${runDir}`);
   if (record.unreadable) throw new Error(`${runDir}/run.json cannot be read`);
-  processes ??= runProcesses(record);
+  const processes = runProcesses(record);
   const profile = record.profile ?? path.join(runDir, 'profile');
   const vault = vaultPath(runDir, profile);
   return {
@@ -113,7 +112,7 @@ function vaultPath(runDir, profile) {
  * cannot be listed (removed or renamed meanwhile) with its `error` under `<folder>/`; the rest is
  * still read. Top-level entries whose name matches `skip` are left out.
  */
-export function readFolder(root, { skip = null, redact = null } = {}) {
+function readFolder(root, { skip = null, redact = null } = {}) {
   if (!existsSync(root)) return { path: root, unavailable: `${root} does not exist` };
   const documents = [];
   const files = {};

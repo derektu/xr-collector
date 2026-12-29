@@ -1,7 +1,7 @@
-// What the verify skill asks the operating system: the process table, a process's command line, who
-// listens on a port, how to end a process tree, and the machine's own architecture. macOS answers
-// through ps, lsof and sysctl; Windows has none of them, so it answers through PowerShell (CIM and
-// Get-NetTCPConnection), taskkill and the registry. Callers see the same shapes on both.
+// What the verify skill asks the operating system: the process table, a process's command line,
+// how to end a process tree, and the machine's own architecture. macOS answers through ps and
+// sysctl; Windows answers through PowerShell (CIM), taskkill and the registry. Callers see the
+// same shapes on both.
 import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
@@ -20,10 +20,6 @@ export const alive = (pid) => {
 /** A program file name on this platform: `deno` on macOS, `deno.exe` on Windows. */
 export const exe = (name) => (WINDOWS ? `${name}.exe` : name);
 
-/** A program's name without the Windows `.exe`, for comparing programs across platforms. */
-export const programName = (file) => path.basename(file ?? '').replace(/\.exe$/iu, '');
-
-/** Paths compare case-insensitively on Windows, as its file system does. */
 /** Whether any live (non-zombie) process of the group remains; EPERM is a member owned by another user. */
 export const groupAlive = (pgid) => {
   try { process.kill(-pgid, 0); } catch (error) { return error.code === 'EPERM'; }
@@ -45,9 +41,6 @@ const fold = (value) => (WINDOWS ? String(value).toLowerCase() : String(value));
 /** Whether two paths name the same file, by the platform's rules for case. */
 export const samePath = (a, b) => Boolean(a) && Boolean(b) && fold(path.resolve(a)) === fold(path.resolve(b));
 
-/** Whether `file` lies inside `folder`. */
-export const inside = (file, folder) => Boolean(file) && fold(path.resolve(file)).startsWith(fold(path.resolve(folder) + path.sep));
-
 const BUFFER = 64 * 1024 * 1024;
 
 /** Runs a PowerShell script and returns its standard output as UTF-8. */
@@ -56,30 +49,22 @@ function powershell(script) {
     { encoding: 'utf8', maxBuffer: BUFFER, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], env: windowsPowerShellEnvironment() });
 }
 
-// One CIM query lists every process with its parent, executable and command line.
-const WINDOWS_PROCESSES = "Get-CimInstance Win32_Process | ForEach-Object { [pscustomobject]@{ pid = $_.ProcessId; ppid = $_.ParentProcessId; executable = $_.ExecutablePath; command = $_.CommandLine } } | ConvertTo-Json -Compress";
+const WINDOWS_PROCESSES = "Get-CimInstance Win32_Process | ForEach-Object { [pscustomobject]@{ pid = $_.ProcessId; command = $_.CommandLine } } | ConvertTo-Json -Compress";
 
 const windowsRows = (stdout) => {
   const parsed = JSON.parse(stdout.trim() || '[]');
   return (Array.isArray(parsed) ? parsed : [parsed]).map((row) => ({
-    pid: row.pid, ppid: row.ppid, pgid: null, executable: row.executable ?? null, command: row.command ?? '',
+    pid: row.pid, command: row.command ?? '',
   }));
 };
 
-const psRows = (stdout) => stdout.split('\n').map((line) => /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/u.exec(line)).filter(Boolean);
+const psRows = (stdout) => stdout.split('\n').map((line) => /^\s*(\d+)\s+(.*)$/u.exec(line)).filter(Boolean);
 
-/**
- * Every process on the machine: { pid, ppid, pgid, executable, command }. macOS lists the
- * executable (`ps` comm) in a second pass, so a process that starts or ends between the two has
- * none; Windows has no process groups, so `pgid` is null there.
- */
+/** Every process on the machine: { pid, command }. */
 export function processTable() {
   if (WINDOWS) return windowsRows(powershell(WINDOWS_PROCESSES));
-  const list = (columns) => psRows(execFileSync('ps', ['-A', '-o', columns], { encoding: 'utf8', maxBuffer: BUFFER }));
-  const executables = new Map(list('pid=,ppid=,pgid=,comm=').map((match) => [Number(match[1]), match[4]]));
-  return list('pid=,ppid=,pgid=,command=').map((match) => ({
-    pid: Number(match[1]), ppid: Number(match[2]), pgid: Number(match[3]), executable: executables.get(Number(match[1])) ?? null, command: match[4],
-  }));
+  const stdout = execFileSync('ps', ['-A', '-o', 'pid=,command='], { encoding: 'utf8', maxBuffer: BUFFER });
+  return psRows(stdout).map((match) => ({ pid: Number(match[1]), command: match[2] }));
 }
 
 /** The command line of one process; empty when it is not running. */
@@ -89,18 +74,6 @@ export function commandOf(pid) {
     return execFileSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8' }).trim();
   } catch {
     return '';
-  }
-}
-
-/** PIDs listening on a TCP port, sorted; empty when nothing listens. */
-export function listeners(port) {
-  try {
-    const stdout = WINDOWS
-      ? powershell(`Get-NetTCPConnection -State Listen -LocalPort ${Number(port)} -ErrorAction SilentlyContinue | ForEach-Object { $_.OwningProcess }`)
-      : execFileSync('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-t'], { encoding: 'utf8' });
-    return [...new Set(stdout.split(/\s+/u).filter(Boolean).map(Number))].sort((a, b) => a - b);
-  } catch {
-    return [];
   }
 }
 
@@ -124,7 +97,7 @@ let host;
  * The machine's own architecture, which differs from Node's when Node runs under emulation: x64
  * Node on Windows ARM64, or under Rosetta on an Apple silicon Mac. Read once per process.
  */
-export function hostArch() {
+function hostArch() {
   host ??= readHostArch();
   return host;
 }
