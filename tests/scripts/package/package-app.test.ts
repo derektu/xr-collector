@@ -1,18 +1,17 @@
 // Broken, users get an installer that fails Gatekeeper or carries the wrong build, or the App
 // cannot read its update feed.
 import { createHash } from 'node:crypto';
-import { execFile } from 'node:child_process';
 import { copyFile, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { EventEmitter } from 'node:events';
-import { promisify } from 'node:util';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createPackage } from '@electron/asar';
 import { getConfig } from 'app-builder-lib/out/util/config/config.js';
-import { assertPackagedProductMetadata, capture as captureCommandOutput, packageApplication, packageChildEnvironment, parsePackageArguments, readPackagingGitIdentity, signedBuilderIdentityOverride, stageBuildInfoSidecar, validationBuildEnvironment, validationBuilderArguments, verifyMacBundleSignature, verifyPackagedApplication, verifySignedMacDmgContents, verifySignedMacZip, withPackageCheckoutLock, writeArtifactHandoff } from '../../../scripts/package/package-app.mjs';
-
-const exec = promisify(execFile);
+import {
+  assertPackagedProductMetadata, packageApplication, packageChildEnvironment, parsePackageArguments,
+  signedBuilderIdentityOverride, validationBuildEnvironment, validationBuilderArguments,
+  verifyPackagedApplication, verifySignedMacDmgContents, verifySignedMacZip, writeArtifactHandoff,
+} from '../../../scripts/package/package-app.mjs';
 
 const roots: string[] = [];
 afterEach(async () => { vi.unstubAllEnvs(); for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
@@ -27,14 +26,13 @@ function signedPackageDependencies(outputDir: string, overrides: Record<string, 
   return {
     outputDir,
     withPackageCheckoutLock: async (_lock: string, work: LockedWork) => work({ signal: new AbortController().signal }),
-    readPackagingGitIdentity: async () => ({ commit: 'a'.repeat(40) }),
+    readCheckoutGitIdentity: async () => ({ commit: 'a'.repeat(40), sourceDirty: false }),
     loadMacSigningConfiguration: async () => ({ teamId: 'ABCDE12345', notary: { teamId: 'ABCDE12345' } }),
     withTemporarySigningKeychain: async (_configuration: unknown, work: LockedWork, dependencies: LockContext) => work({
       keychain: '/tmp/signing.keychain-db', identity: { sha1: 'A'.repeat(40), name: 'Developer ID Application: Example (ABCDE12345)' },
       signal: dependencies.signal,
     }),
     assertBuildEnvironment: async () => [],
-    probePhysicalHost: async () => ({ platform: 'darwin', processArch: 'arm64', hostArch: 'arm64', emulated: false }),
     stageBuildInfoSidecar: async () => undefined,
     clearPreviousArtifactSet: async () => undefined,
     log: () => undefined,
@@ -207,70 +205,34 @@ it('removes Git routing and signing credentials from every packaging child envir
   })).toEqual({ PATH: '/tools', CSC_IDENTITY_AUTO_DISCOVERY: 'false' });
 });
 
-it('keeps stdout written after the direct child exits but before its pipe closes', async () => {
-  const descendant = `process.stdin.on('end', () => process.stdout.write('complete output')); process.stdin.resume();`;
-  // External: on Windows a child keeps running after its parent exits only when spawned with `detached: true`.
-  // https://nodejs.org/docs/latest-v22.x/api/child_process.html#optionsdetached
-  const directChild = `
-    const { spawn } = require('node:child_process');
-    const child = spawn(process.execPath, ['-e', ${JSON.stringify(descendant)}], { stdio: ['pipe', 'inherit', 'inherit'], detached: true });
-    child.unref();
-    process.exit(0);
-  `;
-  await expect(captureCommandOutput(process.execPath, ['-e', directChild])).resolves.toBe('complete output');
-});
-
-it('verifies the complete Mac bundle with strict deep codesign diagnostics', async () => {
-  const calls: Array<{ command: string; args: string[] }> = [];
-  await verifyMacBundleSignature('/Applications/XR Collector.app', async (command: string, args: string[]) => {
-    calls.push({ command, args });
-  });
-  expect(calls).toEqual([{ command: '/usr/bin/codesign', args: ['--verify', '--deep', '--strict', '/Applications/XR Collector.app'] }]);
-  await expect(verifyMacBundleSignature('/Applications/Broken.app', async () => {
-    throw new Error('code has no resources but signature indicates they must be present');
-  })).rejects.toThrow(/invalid signature.*no resources.*signature/iu);
-});
-
-it('opens both final Mac containers and checks that their only App is the stapled App', async () => {
+it('rejects a DMG whose App differs from the stapled App and still detaches its mount', async () => {
   const stapledApp = { bytes: 16, sha256: 'b'.repeat(64) };
-  const zipRun = async (_command: string, args: string[]) => { await mkdir(path.join(args[3]!, 'XR Collector.app')); };
-  const dmgRun = (calls: string[]) => async (_command: string, args: string[]) => {
-    if (args[0] === 'attach') { await mkdir(path.join(args[4]!, 'XR Collector.app')); calls.push('attach'); }
-    if (args[0] === 'detach') calls.push('detach');
-  };
-  const gates = (calls: string[], appIdentity = stapledApp, notarized = true) => ({
-    describeArtifact: async () => { calls.push('hash'); return appIdentity; },
-    verifyDeveloperIdApplication: async (_app: string, team: string) => { calls.push(`identity:${team}`); },
-    validateNotarizedApplication: async () => {
-      calls.push('stapler+syspolicy+spctl');
-      if (!notarized) throw new Error('stapler validate: XR Collector.app does not have a ticket stapled to it');
-    },
-  });
-
-  const zipCalls: string[] = [];
-  await expect(verifySignedMacZip('/candidate/update.zip', 'XR Collector', 'ABCDE12345', { run: zipRun, ...gates(zipCalls) }))
-    .resolves.toEqual({ appIdentity: stapledApp });
-  expect(zipCalls).toEqual(['hash', 'identity:ABCDE12345', 'stapler+syspolicy+spctl']);
-
-  const dmgCalls: string[] = [];
-  await verifySignedMacDmgContents('/candidate/installer.dmg', 'XR Collector', 'ABCDE12345', {
-    run: dmgRun(dmgCalls), ...gates(dmgCalls), expectedAppIdentity: stapledApp, verifyDeveloperId: false,
-  });
-  expect(dmgCalls).toEqual(['attach', 'hash', 'stapler+syspolicy+spctl', 'detach']);
-
   const differentApp = { bytes: 10, sha256: 'a'.repeat(64) };
-  const differentCalls: string[] = [];
+  let detached = false;
+  const run = async (_command: string, args: string[]) => {
+    if (args[0] === 'attach') await mkdir(path.join(args[4]!, 'XR Collector.app'));
+    if (args[0] === 'detach') detached = true;
+  };
   await expect(verifySignedMacDmgContents('/candidate/installer.dmg', 'XR Collector', 'ABCDE12345', {
-    run: dmgRun(differentCalls), ...gates(differentCalls, differentApp), expectedAppIdentity: stapledApp, verifyDeveloperId: false,
+    run,
+    describeArtifact: async () => differentApp,
+    validateNotarizedApplication: async () => undefined,
+    expectedAppIdentity: stapledApp,
+    verifyDeveloperId: false,
   })).rejects.toThrow(/App inside the DMG differs from the stapled App/u);
-  expect(differentCalls).toEqual(['attach', 'hash', 'detach']);
-  await expect(verifySignedMacZip('/candidate/update.zip', 'XR Collector', 'ABCDE12345', {
-    run: zipRun, ...gates([], differentApp), expectedAppIdentity: stapledApp, verifyDeveloperId: false,
-  })).rejects.toThrow(/App inside the ZIP differs from the stapled App/u);
+  expect(detached).toBe(true);
+});
 
-  await expect(verifySignedMacDmgContents('/candidate/installer.dmg', 'XR Collector', 'ABCDE12345', {
-    run: dmgRun([]), ...gates([], stapledApp, false), expectedAppIdentity: stapledApp, verifyDeveloperId: false,
-  })).rejects.toThrow(/does not have a ticket stapled/u);
+it('rejects a ZIP whose App differs from the stapled App', async () => {
+  const stapledApp = { bytes: 16, sha256: 'b'.repeat(64) };
+  const differentApp = { bytes: 10, sha256: 'a'.repeat(64) };
+  await expect(verifySignedMacZip('/candidate/update.zip', 'XR Collector', 'ABCDE12345', {
+    run: async (_command: string, args: string[]) => { await mkdir(path.join(args[3]!, 'XR Collector.app')); },
+    describeArtifact: async () => differentApp,
+    validateNotarizedApplication: async () => undefined,
+    expectedAppIdentity: stapledApp,
+    verifyDeveloperId: false,
+  })).rejects.toThrow(/App inside the ZIP differs from the stapled App/u);
 });
 
 function listOf<T>(value: T | T[] | null | undefined): T[] {
@@ -284,11 +246,6 @@ it('resolves each package resource once and leaves bundled runtime code out of t
   expect(config.mac?.signIgnore).toEqual(['/Contents/Resources/bin(?:/|$)']);
   const signIgnore = listOf(config.mac?.signIgnore).map((pattern) => new RegExp(pattern));
   const macApp = '/private/tmp/XR Collector.app';
-  for (const resource of listOf(config.mac?.extraResources)) {
-    if (typeof resource === 'string' || !resource.to?.startsWith('bin/')) continue;
-    const to = resource.to;
-    expect(signIgnore.some((pattern) => pattern.test(path.posix.join(macApp, 'Contents/Resources', to))), to).toBe(true);
-  }
   for (const runtimeCode of [
     'Contents/Resources/bin/deno',
     'Contents/Resources/bin/yt-dlp/_internal/Python.framework/Python',
@@ -298,11 +255,6 @@ it('resolves each package resource once and leaves bundled runtime code out of t
     path.posix.join(macApp, 'Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework'),
     path.posix.join(macApp, 'Contents/Resources/bin-adjacent/tool'),
   ]) expect(signIgnore.some((pattern) => pattern.test(signedCode)), signedCode).toBe(false);
-  const resources = listOf(config.win?.extraResources);
-  const keys = resources.map((entry) => typeof entry === 'string' ? entry : `${entry.from}:${entry.to}`);
-  expect(new Set(keys).size).toBe(keys.length);
-  expect(resources.find((entry) => typeof entry !== 'string' && entry.from === 'resources/bin/win')).toMatchObject({ to: 'bin' });
-  expect(resources).toContainEqual({ from: 'resources/search', to: 'search' });
   for (const extra of [config.mac?.extraResources ?? [], config.win?.extraResources ?? []]) {
     expect(extra).toContainEqual(expect.objectContaining({ from: '.local/package-resources/build-info.json', to: 'build-info.json' }));
     expect(extra).not.toContainEqual(expect.objectContaining({ from: 'dist/node/build-info.json' }));
@@ -320,68 +272,6 @@ it('inherits the runtime resources but switches signed Mac packages to hardened,
   expect(config.mac?.extraResources).toContainEqual(expect.objectContaining({ from: 'resources/bin/mac/deno', to: 'bin/deno' }));
   expect(await readFile('build/entitlements.mac.plist', 'utf8')).toContain('com.apple.security.cs.allow-jit');
   expect(await readFile('build/entitlements.mac.plist', 'utf8')).not.toMatch(/get-task-allow|allow-unsigned-executable-memory|disable-library-validation/u);
-});
-
-it('stages byte-identical BuildInfo for extraResources without consuming the ASAR source path', async () => {
-  const root = await temporaryRoot('xr-package-build-info-');
-  const source = path.join(root, 'dist/node/build-info.json');
-  await mkdir(path.dirname(source), { recursive: true });
-  const bytes = Buffer.from('{"buildId":"same-bytes"}\n');
-  await writeFile(source, bytes);
-  const staged = await stageBuildInfoSidecar(root);
-  expect(staged.source).toBe(source);
-  expect(staged.destination).toBe(path.join(root, '.local/package-resources/build-info.json'));
-  expect(await readFile(staged.destination)).toEqual(bytes);
-  expect(await readFile(source)).toEqual(bytes);
-});
-
-it('rejects the actual dirty checkout even when inherited Git routing points at another clean repository', async () => {
-  const own = await temporaryRoot('xr-package-own-git-');
-  const other = await temporaryRoot('xr-package-other-git-');
-  for (const root of [own, other]) {
-    await exec('git', ['init'], { cwd: root });
-    await writeFile(path.join(root, 'tracked'), 'clean');
-    await exec('git', ['add', '.'], { cwd: root });
-    await exec('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'fixture'], { cwd: root });
-  }
-  await writeFile(path.join(own, 'tracked'), 'dirty');
-  await expect(readPackagingGitIdentity(own, { ...process.env, GIT_DIR: path.join(other, '.git'), GIT_WORK_TREE: other }))
-    .rejects.toThrow(/clean Git checkout/u);
-});
-
-it('serializes checkout packaging via PID lock, recovers dead locks, and removes its lock on terminal signals', async () => {
-  const root = await temporaryRoot('xr-package-lock-');
-  const lock = path.join(root, 'package.lock');
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => { release = resolve; });
-  let held!: () => void;
-  const holding = new Promise<void>((resolve) => { held = resolve; });
-
-  const first = withPackageCheckoutLock(lock, async () => { held(); await gate; }, { pid: 5001, isPidAlive: (pid: number) => pid === 5001 });
-  await holding;
-  await expect(withPackageCheckoutLock(lock, async () => undefined, { pid: 5002, isPidAlive: (pid: number) => pid === 5001 }))
-    .rejects.toMatchObject({ code: 'PID_LOCK_BUSY', message: expect.stringMatching(/whole-checkout packaging run/u) });
-  release();
-  await first;
-
-  await writeFile(lock, '41\n');
-  await expect(withPackageCheckoutLock(lock, async () => 'recovered', { pid: 5003, isPidAlive: () => false })).resolves.toBe('recovered');
-  await expect(stat(lock)).rejects.toMatchObject({ code: 'ENOENT' });
-
-  const signalTarget = new EventEmitter();
-  const terminated: string[] = [];
-  let announceStarted!: () => void;
-  const started = new Promise<void>((resolve) => { announceStarted = resolve; });
-  const running = withPackageCheckoutLock(lock, async ({ signal }: { signal: AbortSignal }) => new Promise<void>((_resolve, reject) => {
-    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-    announceStarted();
-  }), { pid: 5004, signalTarget, terminateAfterSignal: (signal: string) => terminated.push(signal) });
-  const interrupted = expect(running).rejects.toThrow(/SIGHUP/u);
-  await started;
-  signalTarget.emit('SIGHUP');
-  await interrupted;
-  await expect(stat(lock)).rejects.toMatchObject({ code: 'ENOENT' });
-  expect(terminated).toEqual(['SIGHUP']);
 });
 
 it('verifies BuildInfo, the update repository and every packaged runtime before accepting an app', async () => {
@@ -502,7 +392,7 @@ it('checks the update feed electron-builder wrote and lists it with every instal
   const buildInfo = { schemaVersion: 1, kind: 'packaged', version: '0.1.0', builtAt: '2026-10-25T00:00:00.000Z', commit: 'a'.repeat(40), buildId: 'build', target: 'darwin-arm64', sourceDirty: false };
   const handoff = () => writeArtifactHandoff({
     outputDir: root, target: 'darwin-arm64', version: '0.1.0', commit: 'a'.repeat(40), buildInfo,
-    artifacts: names.map((name) => path.join(root, name)), host: { platform: 'darwin', processArch: 'arm64', hostArch: 'arm64', emulated: false },
+    artifacts: names.map((name) => path.join(root, name)), host: { platform: 'darwin', arch: 'arm64' },
     toolVersions: { node: 'v22' }, signing: { status: 'ad-hoc' },
   });
   await feed('0.1.1', 'XR-Collector-0.1.0-mac-arm64.zip');

@@ -10,15 +10,14 @@ const { serializeToYaml } = require('builder-util');
 export default async function signMacRuntimesAfterPack(context) {
   const keychain = (await context.packager.codeSigningInfo.value).keychainFile;
   const identitySha1 = process.env.XR_MAC_SIGNING_IDENTITY_SHA1;
-  const expectedTeamId = process.env.XR_MAC_SIGNING_TEAM_ID;
   const sourceRoot = process.env.XR_MAC_SIGNING_SOURCE_ROOT;
-  if (!keychain || keychain !== process.env.CSC_KEYCHAIN || !identitySha1 || !expectedTeamId || !sourceRoot) {
-    throw new Error('Developer ID afterPack hook is missing its isolated keychain, identity, Team, or source root.');
+  if (!keychain || keychain !== process.env.CSC_KEYCHAIN || !identitySha1 || !sourceRoot) {
+    throw new Error('Developer ID afterPack hook is missing its isolated keychain, identity, or source root.');
   }
   const appPath = path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`);
   // External: electron-builder writes app-update.yml on macOS only when a dmg or zip target is built, so a
   // `--dir` pack has none: https://github.com/electron-userland/electron-builder/blob/electron-builder%4026.15.3/packages/app-builder-lib/src/publish/PublishManager.ts
   const publishConfig = await getAppUpdatePublishConfiguration(context.packager, null, context.arch, true);
   if (publishConfig) await writeFile(path.join(appPath, 'Contents/Resources/app-update.yml'), serializeToYaml(publishConfig));
-  return signStagedMacRuntimes({ appPath, sourceBin: path.join(sourceRoot, 'resources/bin/mac'), identitySha1, expectedTeamId, keychain });
+  return signStagedMacRuntimes({ appPath, sourceBin: path.join(sourceRoot, 'resources/bin/mac'), identitySha1, keychain });
 }

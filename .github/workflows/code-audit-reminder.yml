@@ -36,9 +36,5 @@ jobs:
       - name: Open code-audit issue
         env:
           GH_TOKEN: ${{ github.token }}
-          INITIAL_AUDIT_COMMIT: '07e8be2ab6bbeb4930c90117a2af6e2e25aa5f7c'
-          INITIAL_AUDIT_DATE: '2026-12-21'
-          MIN_SRC_COMMITS: '15'
-          MAX_DAYS_BETWEEN_AUDITS: '30'
           FORCE_OPEN: ${{ inputs.force }}
         run: node scripts/ci/code-audit-reminder.mjs

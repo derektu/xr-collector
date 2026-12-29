@@ -1,17 +1,11 @@
 #!/usr/bin/env node
-import { execFile } from 'node:child_process';
-import { access, mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { access } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
-import { checkDeveloperIdIdentity, loadMacSigningConfiguration } from './mac-signing.mjs';
+import { loadMacSigningConfiguration } from './mac-signing.mjs';
 import { checkNodeMajorVersion, npmExecPath } from '../lib/node-runtime.mjs';
-import { probePhysicalHost } from '../lib/physical-host.mjs';
-import { prepareRuntimeCommand } from '../runtime/runtime-cache.mjs';
-import { prepareRuntimeDependencies } from '../runtime/runtime-dependencies.mjs';
+import { runCaptured } from '../lib/run-captured.mjs';
 
-const exec = promisify(execFile);
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const HOST_TARGETS = { darwin: 'darwin-arm64', win32: 'win32-x64' };
 
@@ -19,19 +13,12 @@ const ok = (label, detail) => ({ status: 'ok', label, detail });
 const missing = (label, detail, fix) => ({ status: 'missing', label, detail, fix });
 const note = (label, detail, fix) => ({ status: 'note', label, detail, fix });
 
-/**
- * Every condition a build machine needs to prepare runtimes for and package one native target.
- * `missing` items stop preparation and packaging before any work starts; `note` items are
- * information. The runtime cache and Mac signing items describe state rather than tools, so only
- * the `doctor:build` report includes them.
- */
 const CHECKS = [
   { applies: () => true, check: checkHost },
   { applies: () => true, check: checkNode },
   { applies: () => true, check: checkNpm },
   { applies: () => true, check: checkGit },
   { applies: () => true, check: checkInstalledDependencies },
-  { applies: ({ report }) => report, check: checkRuntimeCache },
   { applies: ({ report, target }) => report && target === 'darwin-arm64', check: checkMacSigning },
 ];
 
@@ -44,11 +31,11 @@ export function hostBuildTarget(platform = process.platform) {
 export async function checkBuildEnvironment({ target, report = false }, dependencies = {}) {
   const context = {
     target, report,
-    run: dependencies.run ?? runCommand,
+    run: dependencies.run ?? runCaptured,
     root: dependencies.projectRoot ?? projectRoot,
     environment: dependencies.environment ?? process.env,
     nodeVersion: dependencies.nodeVersion ?? process.versions.node,
-    probePhysicalHost: dependencies.probePhysicalHost ?? (() => probePhysicalHost()),
+    host: dependencies.host ?? { platform: process.platform, arch: process.arch },
     dependencies,
   };
   const results = [];
@@ -75,23 +62,18 @@ export function formatResults(results) {
   ].join('\n')).join('\n');
 }
 
-async function checkHost({ target, probePhysicalHost: probe }) {
+function checkHost({ target, host }) {
   const label = 'Host';
-  let host;
-  try { host = await probe(); } catch (error) { return missing(label, error.message); }
-  const describe = `${host.platform} ${host.processArch} process on ${host.hostArch} hardware`;
+  const describe = `${host.platform} ${host.arch} Node`;
   if (target === 'darwin-arm64') {
-    if (host.platform === 'darwin' && host.hostArch === 'arm64' && host.processArch === 'arm64') return ok(label, 'macOS arm64');
+    if (host.platform === 'darwin' && host.arch === 'arm64') return ok(label, 'macOS arm64');
     return missing(label, `${describe}; darwin-arm64 packages need a native arm64 Node on an Apple Silicon Mac`, 'Install the arm64 build of Node (not under Rosetta).');
   }
-  if (host.platform !== 'win32' || host.processArch !== 'x64') {
-    return missing(label, `${describe}; win32-x64 packages need an x64 Node on Windows`, 'Install the x64 build of Node for Windows.');
-  }
-  if (host.hostArch !== 'x64') return ok(label, `Windows x64 (emulated on ${host.hostArch}; the artifact manifest records it)`);
-  return ok(label, 'Windows x64');
+  if (host.platform === 'win32' && host.arch === 'x64') return ok(label, 'Windows x64');
+  return missing(label, `${describe}; win32-x64 packages need an x64 Node on Windows`, 'Install the x64 build of Node for Windows.');
 }
 
-async function checkNode({ root, nodeVersion }) {
+function checkNode({ root, nodeVersion }) {
   const result = checkNodeMajorVersion(root, nodeVersion);
   const label = 'Node';
   if (!result.pinned) return missing(label, result.message);
@@ -101,7 +83,7 @@ async function checkNode({ root, nodeVersion }) {
   return note(label, `${result.actual}; .nvmrc pins ${result.pinned}, and the artifact manifest records the version used`, fix);
 }
 
-async function checkNpm({ environment }) {
+function checkNpm({ environment }) {
   const execPath = npmExecPath(environment);
   if (!execPath) return missing('npm', 'not run through an npm script', 'Run npm run doctor:build.');
   return ok('npm', /npm\/(\S+)/u.exec(environment.npm_config_user_agent ?? '')?.[1] ?? execPath);
@@ -123,19 +105,6 @@ async function checkInstalledDependencies({ root }) {
   return ok('npm dependencies', 'installed');
 }
 
-async function checkRuntimeCache({ target, dependencies }) {
-  const label = 'Runtime cache';
-  const pieces = 'yt-dlp and Deno';
-  // The cache-only install validates the cached entry exactly as packaging does, into a scratch directory.
-  const scratch = await mkdtemp(path.join(tmpdir(), 'xr-build-doctor-'));
-  try {
-    await quietly(() => (dependencies.prepareRuntimeDependencies ?? prepareRuntimeDependencies)({ target, cacheOnly: true, outputDir: scratch }));
-    return ok(label, `${pieces} prepared`);
-  } catch {
-    return note(label, `not prepared: ${pieces}`, prepareRuntimeCommand(target));
-  } finally { await rm(scratch, { recursive: true, force: true }); }
-}
-
 async function checkMacSigning({ root, run, dependencies }) {
   const label = 'Mac Developer ID signing';
   const signingRoot = path.join(root, 'keys', 'mac');
@@ -149,26 +118,8 @@ async function checkMacSigning({ root, run, dependencies }) {
   } catch (error) {
     return missing(label, error.message, 'Fix keys/mac/.env and its files (owner-only permissions), or remove keys/mac/.env to build ad-hoc packages only.');
   }
-  // The identity check imports the p12 into a temporary keychain outside the user search list, so
-  // it changes no keychain the user owns.
-  try {
-    await (dependencies.checkDeveloperIdIdentity ?? checkDeveloperIdIdentity)(configuration);
-  } catch (error) {
-    return missing(label, error.detail ?? error.message, error.fix ?? 'Fix the p12 in keys/mac, or remove keys/mac/.env to build ad-hoc packages only.');
-  }
   try { await run('xcrun', ['--find', 'notarytool']); } catch { return missing(label, 'notarytool is unavailable to notarize', 'xcode-select --install'); }
-  return ok(label, `valid identity for team ${configuration.teamId}`);
-}
-
-async function quietly(work) {
-  const { log } = console;
-  console.log = () => undefined;
-  try { return await work(); } finally { console.log = log; }
-}
-
-async function runCommand(command, args, options = {}) {
-  const result = await exec(command, args, { windowsHide: true, maxBuffer: 1024 * 1024, ...options });
-  return { stdout: result.stdout ?? '', stderr: result.stderr ?? '' };
+  return ok(label, `configured for team ${configuration.teamId}`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

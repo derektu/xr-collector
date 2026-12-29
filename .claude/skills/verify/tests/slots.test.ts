@@ -9,15 +9,15 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanUp, deadPid, isolateHome, temp } from './support.js';
 
 const renameHook = vi.hoisted(() => ({
-  fn: null as ((from: string, to: string, options?: { moveAside?: boolean }) => Promise<void>) | null,
+  fn: null as ((from: string, to: string) => Promise<void>) | null,
 }));
 
 vi.mock('../scripts/lib/platform.mjs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../scripts/lib/platform.mjs')>();
   return {
     ...actual,
-    renameRetry: (from: string, to: string, options?: { moveAside?: boolean }) => (
-      renameHook.fn ? renameHook.fn(from, to, options) : actual.renameRetry(from, to, options)
+    renameRetry: (from: string, to: string) => (
+      renameHook.fn ? renameHook.fn(from, to) : actual.renameRetry(from, to)
     ),
   };
 });
@@ -82,16 +82,13 @@ describe('port slots', () => {
     expect(await VERIFY_POOL.tryLock(0, runA)).toBe(true);
 
     let thiefGotSlot = false;
-    let passedMoveAside: boolean | undefined;
-    renameHook.fn = async (_from, _to, options) => {
-      passedMoveAside = options?.moveAside;
+    renameHook.fn = async () => {
       if (await VERIFY_POOL.tryLock(0, runB)) thiefGotSlot = true;
       throw new Error('Timed out after 3000 ms waiting for rename (last error: EPERM: operation not permitted)');
     };
 
     await VERIFY_POOL.hold(0, runA, process.pid + 1);
 
-    expect(passedMoveAside).toBe(false);
     expect(thiefGotSlot).toBe(false);
     expect(VERIFY_POOL.holder(0)).toEqual({ pid: process.pid + 1, owner: runA });
   });

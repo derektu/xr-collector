@@ -1,14 +1,39 @@
 #!/usr/bin/env node
-import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
+import { runCaptured } from '../lib/run-captured.mjs';
 
-const exec = promisify(execFile);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const packagedTargets = new Set(['darwin-arm64', 'win32-x64']);
+
+function samePath(left, right) {
+  return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
+}
+
+/**
+ * Reads the exact Git commit and dirty state of `projectRoot`, ignoring inherited `GIT_*` routing
+ * variables and refusing a parent repository when `projectRoot` is not itself a checkout root.
+ *
+ * @param {string} projectRoot
+ * @param {NodeJS.ProcessEnv} [sourceEnvironment]
+ * @returns {Promise<{ commit: string; sourceDirty: boolean }>}
+ */
+export async function readCheckoutGitIdentity(projectRoot, sourceEnvironment = process.env) {
+  const environment = Object.fromEntries(
+    Object.entries(sourceEnvironment).filter(([key]) => !key.toUpperCase().startsWith('GIT_')),
+  );
+  const options = { cwd: projectRoot, environment };
+  const topLevel = (await runCaptured('git', ['rev-parse', '--show-toplevel'], options)).stdout.trim();
+  if (!samePath(await realpath(topLevel), await realpath(projectRoot))) {
+    throw new Error('Git identity does not belong to this checkout.');
+  }
+  const commit = (await runCaptured('git', ['rev-parse', 'HEAD'], options)).stdout.trim();
+  if (!/^[a-f0-9]{40}$/u.test(commit)) throw new Error('Git returned no full commit identity.');
+  const status = (await runCaptured('git', ['status', '--porcelain=v1', '--untracked-files=all'], options)).stdout.trim();
+  return { commit, sourceDirty: status.length > 0 };
+}
 
 /** Captures the source that a build actually consumes, independently of its destination name. */
 export async function createBuildInfo(options, dependencies = {}) {
@@ -28,21 +53,12 @@ export async function createBuildInfo(options, dependencies = {}) {
   if (typeof version !== 'string' || !/^\d+\.\d+\.\d+(?:-[\da-z.-]+)?(?:\+[\da-z.-]+)?$/iu.test(version)) {
     throw new Error('The package version is missing or invalid.');
   }
-  // Git environment routing must not point this source check at another checkout or index.
-  const gitEnvironment = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith('GIT_')));
-  const gitOptions = { cwd: projectRoot, env: gitEnvironment };
   let commit = null;
   let sourceDirty = null;
   try {
-    // A Git-less source copy must not inherit an unrelated parent repository's identity.
-    await lstat(path.join(projectRoot, '.git'));
-    commit = (await exec('git', ['rev-parse', 'HEAD'], gitOptions)).stdout.trim();
-    if (!/^[a-f0-9]{40}$/u.test(commit)) throw new Error('Git returned no full commit identity.');
-    sourceDirty = (await exec('git', ['status', '--porcelain=v1', '--untracked-files=all'], gitOptions)).stdout.trim().length > 0;
+    ({ commit, sourceDirty } = await readCheckoutGitIdentity(projectRoot, dependencies.sourceEnvironment ?? process.env));
   } catch (error) {
     if (packaged) throw new Error('A packaged build requires an actual clean Git checkout with a full commit identity.', { cause: error });
-    commit = null;
-    sourceDirty = null;
   }
   if (packaged && sourceDirty !== false) throw new Error('A packaged build requires an actual clean Git checkout.');
   if (packaged) {

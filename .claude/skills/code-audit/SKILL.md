@@ -32,10 +32,10 @@ description: 對 XR Collector 執行定期全倉唯讀程式碼結構巡檢。�
    ```sh
    BASELINE_JSON=$(node scripts/ci/code-audit-reminder.mjs --print-baseline)
    printf '%s\n' "$BASELINE_JSON"
-   BASELINE_SHA=$(printf '%s' "$BASELINE_JSON" | node -e "const d = JSON.parse(require('node:fs').readFileSync(0,'utf8')); console.log(d.baseline?.commit ?? '');")
-   BASELINE_DATE=$(printf '%s' "$BASELINE_JSON" | node -e "const d = JSON.parse(require('node:fs').readFileSync(0,'utf8')); console.log(d.baseline?.date ?? '');")
+   BASELINE_SHA=$(printf '%s' "$BASELINE_JSON" | node -e "const d = JSON.parse(require('node:fs').readFileSync(0,'utf8')); console.log(d.commit ?? '');")
+   BASELINE_DATE=$(printf '%s' "$BASELINE_JSON" | node -e "const d = JSON.parse(require('node:fs').readFileSync(0,'utf8')); console.log(d.date ?? '');")
    ```
-   腳本從本機 git 查詢 `audit/code/<YYYY-MM-DD>` 輕量 tag（依曆法日期取最新合法的一筆），來源優先順序為：git tag（`source: "tag"`）→ 成對環境變數 `INITIAL_AUDIT_COMMIT` 與 `INITIAL_AUDIT_DATE`（`source: "env"`）→ `.github/workflows/code-audit-reminder.yml` 中的初始設定（`source: "workflow"`）。記錄輸出中的 `source` 與 `tag` 欄位，確認 `BASELINE_SHA` 為 40 碼小寫十六進位且 `BASELINE_DATE` 為合法曆法日期，並驗證前進方向（允許起迄相同，禁止終點倒退到基準之前、缺少物件或分叉）：
+   腳本從本機 git 查詢最新的 `audit/code/<YYYY-MM-DD>` 輕量 tag 並輸出 `{ tag, commit, date }`（找不到符合格式的 tag 時報錯，須先執行 `git fetch origin --tags`）。記錄輸出中的 `tag`，並驗證前進方向（允許起迄相同，禁止終點倒退到基準之前、缺少物件或分叉）：
    ```sh
    git merge-base --is-ancestor "$BASELINE_SHA" "$END_SHA"
    ```
@@ -129,7 +129,7 @@ fi
    ```
    `.local/` 不納入 git；若在嚴格唯讀任務中呼叫端指定了外部報告路徑，寫入該指定路徑。
 5. **對話分級摘要與停下等待**：
-   - 在對話中以繁體中文提出分級摘要，附起迄 SHA、基準來源（`source`）、量化數據、整體結構健康度評估，以及覆蓋範圍（清楚區分**逐行讀過／只看介面與局部／未檢視**三類區域）。
+   - 在對話中以繁體中文提出分級摘要，附起迄 SHA、基準 tag、量化數據、整體結構健康度評估，以及覆蓋範圍（清楚區分**逐行讀過／只看介面與局部／未檢視**三類區域）。
    - **停下來等使用者拍板**：本階段不修改產品程式碼，也不未經使用者同意就開立巡檢產出的清理 issue。
 
 ### 5. 巡檢結案（推進基準，零 commit）

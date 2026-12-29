@@ -12,7 +12,10 @@ import { eventually } from '../../support/wait.js';
 const roots: string[] = [];
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
 
-const gone = (pid: number) => { try { process.kill(pid, 0); return false; } catch { return true; } };
+const gone = (pid: number) => {
+  try { process.kill(pid, 0); return false; }
+  catch (error) { return (error as { code?: string }).code === 'ESRCH'; }
+};
 
 async function stepThatStartsIdleThen(then: string) {
   const root = await mkdtemp(path.join(tmpdir(), 'xr-time-limited-'));
@@ -28,7 +31,7 @@ async function stepThatStartsIdleThen(then: string) {
   return { args: ['-e', script], pids: async () => JSON.parse(await readFile(pids, 'utf8')) as number[] };
 }
 
-itOnPosix('ends a step stuck in a synchronous loop at its limit, naming the step and the processes it ended', async () => {
+itOnPosix('ends a step stuck in a synchronous loop and its descendants at its limit', async () => {
   const step = await stepThatStartsIdleThen('for (;;) {}');
   const limit = new AbortController();
   const running = runWithinLimit('spin', process.execPath, step.args, { limit: 3_000, deadline: () => limit.signal })
@@ -45,28 +48,19 @@ itOnPosix('ends a step stuck in a synchronous loop at its limit, naming the step
   }
 
   expect(stopped).toBeInstanceOf(StoppedRun);
-  expect(stopped).toMatchObject({ exitCode: 1, message: expect.stringMatching(/^spin ran past its limit of 3000 ms/u) });
-  for (const pid of pids) {
-    expect((stopped as StoppedRun).message).toContain(`\n  ${pid} `);
-    expect(gone(pid)).toBe(true);
-  }
+  expect(stopped).toMatchObject({
+    exitCode: 1,
+    pid: pids[0],
+    message: expect.stringMatching(/^spin ran past its limit of 3000 ms/u),
+  });
+  for (const pid of pids) expect(gone(pid)).toBe(true);
 });
 
-itOnPosix('ends what a step leaves running in its group, warns naming it, and keeps the step\'s own exit code', async () => {
+itOnPosix('ends leftover processes in a finished step group and keeps the step exit code', async () => {
   const step = await stepThatStartsIdleThen('process.exitCode = 4;');
-  const warnings: string[] = [];
-  const error = console.error;
-  console.error = (line: string) => { warnings.push(line); };
-  let code: number;
-  try {
-    code = await runWithinLimit('leaver', process.execPath, step.args, { limit: 30_000 });
-  } finally {
-    console.error = error;
-  }
-
+  const code = await runWithinLimit('leaver', process.execPath, step.args, { limit: 30_000 });
   const [, grandchild] = await step.pids();
   expect(code).toBe(4);
-  expect(warnings).toEqual([expect.stringContaining(`leaver exited with processes of its group still running; ended them:\n  ${grandchild} `)]);
   expect(gone(grandchild!)).toBe(true);
 });
 
