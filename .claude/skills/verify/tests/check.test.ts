@@ -93,11 +93,14 @@ describe('checkEvidence', () => {
     expect(status(report, 'B')).toEqual([{ platform: 'darwin', status: 'fail' }, { platform: 'win32', status: 'pending' }]);
   });
 
-  it('keeps a run that failed as a whole incomplete even when each of its scenarios passed', () => {
-    const { checkout, files } = evidence({ errored: (now, at) => ({ ...run('darwin', ['A'])(now, at), error: 'Error: app did not exit\n    at close' }) });
+  it.each([
+    ['top-level error', { error: 'Error: app did not exit\n    at close' }, 'Error: app did not exit'],
+    ['passed: false without error', { passed: false }, 'the run did not pass'],
+  ])('keeps a run that failed as a whole (%s) incomplete even when each of its scenarios passed', (_label, extra, reason) => {
+    const { checkout, files } = evidence({ failedRun: (now, at) => ({ ...run('darwin', ['A'])(now, at), ...extra }) });
     const report = checkEvidence(files, { checkout });
     expect(report.complete).toBe(false);
-    expect(report.failedRuns).toEqual([{ file: files[0], reason: 'Error: app did not exit' }]);
+    expect(report.failedRuns).toEqual([{ file: files[0], reason }]);
   });
 
   it('reports an expected scenario that no run recorded as pending', () => {
@@ -109,7 +112,7 @@ describe('checkEvidence', () => {
 });
 
 describe('verify.mjs check', () => {
-  it('exits 2 while a required platform is missing and 0 once it is there', async () => {
+  it('exits 2 when a required platform is missing and 0 when only covered platforms are required', async () => {
     const { checkout } = evidence({ mac: run('darwin', ['A']) });
     const check = (...args: string[]) => promisify(execFile)(process.execPath, [CLI, 'check', '--issue', '118', '--platform', 'darwin', ...args], { cwd: checkout })
       .then(() => 0, (failed) => failed.code as number);

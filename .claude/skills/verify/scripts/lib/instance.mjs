@@ -4,31 +4,20 @@
 // user's own App, terminals and other agents' runs are never touched. Web mode runs on macOS and
 // Windows; slots and stop also serve Desktop runs.
 import { execFileSync, spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
 import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { writeJsonAtomic as writeJsonAtomicFile } from '../../../../../scripts/lib/file-ops.mjs';
 import { checkoutRoot, claimEvidence, cleanEnv, dropUnusedEvidence, commitOf, hasMarker, runMarker, runsRoot, stamp } from './paths.mjs';
 import { VERIFY_POOL } from './slots.mjs';
-import { alive, commandOf, groupAlive, endWindowsTree, renameRetry, WINDOWS } from './platform.mjs';
+import { alive, commandOf, groupAlive, endWindowsTree, WINDOWS } from './platform.mjs';
 import { readState } from './state.mjs';
 import { defaultCatalog, syntheticAddresses } from './synthetic.mjs';
 import { waitFor } from './wait.mjs';
 
 /** Writes JSON through a temporary file and a rename, so readers never see a partial file. */
-export async function writeJsonAtomic(file, value) {
-  const temporary = `${file}.${randomUUID()}.tmp`;
-  // Run metadata can contain profile-local paths. The renamed destination keeps this mode on POSIX;
-  // Windows continues to rely on the containing user's ACL.
-  writeFileSync(temporary, JSON.stringify(value, null, 2), { mode: 0o600, flag: 'wx' });
-  try {
-    await renameRetry(temporary, file);
-  } catch (error) {
-    rmSync(temporary, { force: true });
-    throw error;
-  }
-}
+export const writeJsonAtomic = (file, value) => writeJsonAtomicFile(file, value, { mode: 0o600 });
 
 /** A run's run.json; null when missing, { unreadable: true } when it cannot be parsed. */
 export function readRecord(runDir) {
@@ -70,15 +59,15 @@ export async function createRun(issue, { label, suffix = '' } = {}) {
   }
 }
 
-/** The run directories under `root` that process `pid` created (createRun names them after it). */
-export function runsLaunchedBy(pid, root = runsRoot()) {
+/** The run directories under `runsRoot()` that process `pid` created (createRun names them after it). */
+export function runsLaunchedBy(pid) {
+  const root = runsRoot();
   if (!existsSync(root)) return [];
   const launched = new RegExp(`T\\d{2}-\\d{2}-\\d{2}-${pid}(?:-\\d+)?(?:-electron)?$`, 'u');
   return readdirSync(root).filter((name) => launched.test(name)).map((name) => path.join(root, name));
 }
 
-/** Resolves the checkout's Node entry points for Vite and the tsx ESM loader so launches avoid `.bin` shims and wrapper child processes. */
-export function webToolPaths(checkout) {
+function webToolPaths(checkout) {
   const root = path.resolve(checkout);
   return {
     vite: path.join(root, 'node_modules', 'vite', 'bin', 'vite.js'),
@@ -86,8 +75,7 @@ export function webToolPaths(checkout) {
   };
 }
 
-/** Run-local sentinel file that requests a graceful shutdown from server.mts on Windows. */
-export const shutdownRequestPath = (runDir) => path.join(runDir, 'shutdown-request');
+const shutdownRequestPath = (runDir) => path.join(runDir, 'shutdown-request');
 
 /**
  * Ends a launch that failed: the run's log goes to the evidence folder for diagnosis, the slot is
@@ -128,7 +116,7 @@ export async function launchWeb({ issue, label, evidence, checkout = checkoutRoo
   }
   const { runDir, ports } = run;
   await mkdir(path.join(runDir, 'profile'), { recursive: true });
-  let pid = null;
+  let record = null;
   try {
     const initial = data === 'synthetic' ? (catalog ?? defaultCatalog()) : { youtube: { channels: [] }, feeds: {} };
     await writeFile(path.join(runDir, 'catalog.json'), JSON.stringify(initial, null, 2));
@@ -138,26 +126,20 @@ export async function launchWeb({ issue, label, evidence, checkout = checkoutRoo
     execFileSync(process.execPath, [vite, 'build', '--config', 'vite.extension.config.ts',
       '--outDir', path.join(runDir, 'extension'), '--emptyOutDir', '--logLevel', 'warn'],
       { cwd: checkout, stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true });
-    const record = {
+    record = {
       kind: 'web', issue: String(issue), ...(claimed.label ? { label: claimed.label } : {}), runDir, evidence: claimed.evidence,
       checkout, ...commitOf(checkout), data, vault, ports, pid: null, url: `http://127.0.0.1:${ports.ui}`,
       feedsOrigin: `http://127.0.0.1:${ports.feeds}`, server: path.join(checkout, '.claude', 'skills', 'verify', 'scripts', 'server.mts'),
       startedAt: new Date().toISOString(),
     };
     if (data === 'synthetic') record.synthetic = syntheticAddresses(initial, record.feedsOrigin);
-    pid = await spawnServer(record);
-    record.pid = pid;
+    await spawnServer(record);
     await writeJsonAtomic(path.join(runDir, 'run.json'), record);
     await serverReady(record);
     return instance(record);
   } catch (error) {
-    if (pid) {
-      if (WINDOWS) {
-        endWindowsTree(pid);
-        await waitFor(() => !alive(pid), 'abandoned run exit', { timeout: 5_000 }).catch(() => undefined);
-      } else {
-        try { process.kill(-pid, 'SIGKILL'); } catch { /* already gone */ }
-      }
+    if (record?.pid) {
+      await terminateRun({ kind: 'web', runDir, pid: record.pid }, { kill: true }).catch(() => undefined);
     }
     abandonRun({ runDir, ports, evidence: claimed.evidence });
     throw error;
@@ -166,7 +148,7 @@ export async function launchWeb({ issue, label, evidence, checkout = checkoutRoo
 
 /**
  * Starts the run's server.mts detached (leading its own process group on POSIX), its output
- * appended to the run's server.log, and records the new PID in the slot lock. Returns the PID.
+ * appended to the run's server.log, and records the new PID on `record` and in the slot lock.
  */
 async function spawnServer(record) {
   const { checkout, runDir, ports } = record;
@@ -184,6 +166,7 @@ async function spawnServer(record) {
   });
   server.unref();
   closeSync(log);
+  record.pid = server.pid;
   await VERIFY_POOL.hold(ports.slot, runDir, server.pid);
   return server.pid;
 }
@@ -201,7 +184,7 @@ function serverReady(record) {
   }, 'UI and search ready', { timeout: 120_000, fatal: (error) => error.message.startsWith('server exited') });
 }
 
-const tail = (file, lines = 30) => existsSync(file) ? readFileSync(file, 'utf8').split('\n').slice(-lines).join('\n') : '';
+const tail = (file) => (existsSync(file) ? readFileSync(file, 'utf8').split('\n').slice(-30).join('\n') : '');
 
 /** Reads a running instance back from its run directory. */
 export function attach(runDir) {
@@ -284,30 +267,6 @@ export function runProcesses(record) {
 }
 
 /**
- * Ends a Windows run: a Web run without `kill` writes the run-local shutdown request file so
- * server.mts runs its own shutdown and exits cleanly; after `gracefulTimeoutMs` (or immediately
- * when `kill` is true or for Desktop runs) it ends the process tree via `taskkill /T /F`.
- */
-export async function terminateWindowsRun(record, {
-  kill = false,
-  gracefulTimeoutMs = 15_000,
-  killTimeoutMs = 10_000,
-  isAlive = alive,
-  endTree = endWindowsTree,
-  wait = waitFor,
-  requestShutdown = (runDir) => writeFileSync(shutdownRequestPath(runDir), `${Date.now()}\n`),
-} = {}) {
-  const pid = programPid(record);
-  if (!pid || !isAlive(pid)) return;
-  if (!kill && record.kind === 'web') {
-    requestShutdown(record.runDir);
-    if (await wait(() => !isAlive(pid), 'run exit', { timeout: gracefulTimeoutMs }).then(() => true, () => false)) return;
-  }
-  endTree(pid);
-  await wait(() => !isAlive(pid), 'run kill', { timeout: killTimeoutMs });
-}
-
-/**
  * Ends the run's program through its own shutdown, falling back to a forced kill: on POSIX via
  * SIGTERM to its process group (with SIGKILL after 30 seconds), and on Windows via the run-local
  * shutdown request file for Web runs (with `taskkill /T /F` after 15 seconds). `kill: true` skips
@@ -321,7 +280,13 @@ export async function terminateRun(record, { kill = false } = {}) {
     throw new Error(`PID ${pid} in ${record.runDir}/run.json is no longer this run's program; end the run's processes by hand`);
   }
   if (WINDOWS) {
-    await terminateWindowsRun(record, { kill });
+    if (!alive(pid)) return;
+    if (!kill && record.kind === 'web') {
+      writeFileSync(shutdownRequestPath(record.runDir), `${Date.now()}\n`);
+      if (await waitFor(() => !alive(pid), 'run exit', { timeout: 15_000 }).then(() => true, () => false)) return;
+    }
+    endWindowsTree(pid);
+    await waitFor(() => !alive(pid), 'run kill', { timeout: 10_000 });
     return;
   }
   if (!groupAlive(pid)) return;

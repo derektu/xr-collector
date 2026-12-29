@@ -4,12 +4,11 @@
 // writes it to release/win-unpacked/ before wrapping it in the installer). Both kinds report the
 // same fields on both platforms, so results compare one to one.
 import { execFileSync } from 'node:child_process';
-import { closeSync, existsSync, openSync, readdirSync, readSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { exe } from './platform.mjs';
 
-/** The folder name under resources/bin for this platform. */
-export const BIN_PLATFORM = process.platform === 'win32' ? 'win' : 'mac';
+const BIN_PLATFORM = process.platform === 'win32' ? 'win' : 'mac';
 
 /** The runtime programs of a checkout: resources/bin/<platform>, from npm run download:runtime. */
 export const runtimeBin = (checkout) => path.join(checkout, 'resources', 'bin', BIN_PLATFORM);
@@ -18,41 +17,6 @@ export const runtimeBin = (checkout) => path.join(checkout, 'resources', 'bin', 
 const runtimePrograms = (bin) => ({
   ytdlp: path.join(bin, 'yt-dlp', exe('yt-dlp')), deno: path.join(bin, exe('deno')),
 });
-
-/** Node's process.arch for each architecture lipo reports. */
-const LIPO_ARCH = { arm64: 'arm64', x86_64: 'x64' };
-/** Node's process.arch for each machine type in a Windows PE header. */
-const PE_MACHINE = { 0x8664: 'x64', 0xaa64: 'arm64', 0x14c: 'ia32' };
-
-/** Reads `length` bytes of a file at `position`. */
-function readAt(file, position, length) {
-  const handle = openSync(file, 'r');
-  try {
-    const buffer = Buffer.alloc(length);
-    readSync(handle, buffer, 0, length, position);
-    return buffer;
-  } finally {
-    closeSync(handle);
-  }
-}
-
-/**
- * The architectures an executable is built for, as Node names them: from lipo for a macOS binary,
- * from the PE header's machine type for a Windows `.exe`. Empty when it cannot be read.
- */
-function executableArchs(executable) {
-  try {
-    if (process.platform === 'win32') {
-      const header = readAt(executable, readAt(executable, 0x3c, 4).readUInt32LE(0), 6);
-      if (header.toString('latin1', 0, 4) !== 'PE\0\0') return [];
-      const arch = PE_MACHINE[header.readUInt16LE(4)];
-      return arch ? [arch] : [];
-    }
-    return execFileSync('lipo', ['-archs', executable], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim().split(/\s+/u).map((arch) => LIPO_ARCH[arch] ?? arch);
-  } catch {
-    return [];
-  }
-}
 
 /** The executable of a macOS app bundle, from its Info.plist; null when the bundle has none. */
 function bundleExecutable(app) {
@@ -140,7 +104,6 @@ export function desktopTarget({ checkout, app }) {
   const { executable, resources } = platform.open(app);
   const programs = runtimePrograms(path.join(resources, 'bin'));
   const isExecutable = Boolean(executable) && existsSync(executable) && (process.platform !== 'win32' || /\.exe$/iu.test(executable));
-  const archs = isExecutable ? executableArchs(executable) : [];
   return {
     kind: 'packaged', app, executable, args: [], cwd: path.dirname(app), resources,
     requires: [
@@ -149,9 +112,6 @@ export function desktopTarget({ checkout, app }) {
       need('appAsar', path.join(resources, 'app.asar'), fix),
       need('appYtdlp', programs.ytdlp, `${platform.download} before ${fix}`),
       need('appDeno', programs.deno, `${platform.download} before ${fix}`),
-      // An app of another architecture runs under emulation, if at all; it is not the build under test.
-      { check: 'appArch', ok: archs.includes(process.arch), path: executable, value: archs.join(' ') || null,
-        fix: `the app is built for ${archs.join(' ') || 'an unknown architecture'} and Node is ${process.arch}; package the app for ${process.arch}` },
     ],
   };
 }

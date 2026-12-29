@@ -15,7 +15,7 @@ import { VERIFY_POOL } from './slots.mjs';
 import { apiState } from './state.mjs';
 import { observeFor, waitFor } from './wait.mjs';
 
-export const FLOWS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'flows');
+const FLOWS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'flows');
 
 /**
  * Every recorded flow: { name, title, covers, desktop, visibleScenarios, catalog, vault, run, file },
@@ -59,44 +59,27 @@ export function selectFlows(flows, { names = [], layer = 'all', feature, visible
 }
 
 /**
- * The waiting flows to start next: all non-Desktop (Web) flows run first in their listed order up
- * to `jobs` at once; once no Web flow is waiting or running, Desktop flows run alone one by one,
- * because a Desktop flow shows its window and uses the machine's one tray and login items.
- */
-export function startable(waiting, running, jobs) {
-  if (running.some((other) => other.desktop)) return [];
-  const web = waiting.filter((flow) => !flow.desktop);
-  if (web.length > 0) return web.slice(0, Math.max(0, jobs - running.length));
-  if (running.length > 0) return [];
-  const nextDesktop = waiting.find((flow) => flow.desktop);
-  return nextDesktop ? [nextDesktop] : [];
-}
-
-/**
- * Runs every flow through `runOne`, keeping as many running as `startable` allows, and returns their
- * outcomes in the flows' order. A flow that throws becomes a failed outcome; the others carry on.
+ * Runs every non-Desktop (Web) flow first in parallel up to `jobs` at once, then each Desktop flow
+ * alone one by one, and returns outcomes in the flows' original order. A flow that throws becomes a
+ * failed outcome; the others carry on.
  */
 export async function runPool(flows, jobs, runOne) {
-  const waiting = [...flows];
-  const running = new Set();
   const outcomes = new Map();
-  await new Promise((resolve) => {
-    const fill = () => {
-      if (!waiting.length && !running.size) { resolve(); return; }
-      for (const flow of startable(waiting, [...running], jobs)) {
-        waiting.splice(waiting.indexOf(flow), 1);
-        running.add(flow);
-        Promise.resolve().then(() => runOne(flow))
-          .catch((error) => ({ name: flow.name, passed: false, error: error.message }))
-          .then((outcome) => {
-            outcomes.set(flow, outcome);
-            running.delete(flow);
-            fill();
-          });
-      }
-    };
-    fill();
-  });
+  const runSafe = async (flow) => {
+    try {
+      outcomes.set(flow, await runOne(flow));
+    } catch (error) {
+      outcomes.set(flow, { name: flow.name, passed: false, error: error.message });
+    }
+  };
+  const web = flows.filter((flow) => !flow.desktop);
+  const desktop = flows.filter((flow) => flow.desktop);
+  let next = 0;
+  const worker = async () => {
+    while (next < web.length) await runSafe(web[next++]);
+  };
+  await Promise.all(Array.from({ length: Math.min(jobs, web.length) }, worker));
+  for (const flow of desktop) await runSafe(flow);
   return flows.map((flow) => outcomes.get(flow));
 }
 

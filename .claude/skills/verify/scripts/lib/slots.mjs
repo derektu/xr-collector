@@ -52,19 +52,9 @@ export function slotPool({ name, dir, slots, waitMs, busyHint }) {
           return true;
         } catch (error) {
           if (error.code !== 'EEXIST') throw error;
-          let holder = readLock(lockPath(slot));
-          if (holder && holder.pid === undefined) {
-            holder = await waitFor(
-              () => {
-                const reread = readLock(lockPath(slot));
-                return reread === null || reread.pid !== undefined ? reread : null;
-              },
-              `readable lock for slot ${slot}`,
-              { timeout: 200, interval: 25 },
-            ).catch(() => readLock(lockPath(slot)));
-          }
+          const holder = readLock(lockPath(slot));
           if (holder === null) continue;
-          if (holder && alive(holder.pid)) return false;
+          if (!Number.isInteger(holder.pid) || holder.pid <= 0 || alive(holder.pid)) return false;
           // The dead holder's lock moves aside before the slot is taken. When another claim took the
           // slot between the read and the move, the moved lock is that claim's and goes back.
           const aside = `${lockPath(slot)}.${randomUUID()}.stale`;
@@ -75,7 +65,7 @@ export function slotPool({ name, dir, slots, waitMs, busyHint }) {
             throw moveError;
           }
           const moved = readLock(aside);
-          if (moved?.pid !== holder?.pid || moved?.owner !== holder?.owner) {
+          if (moved?.pid !== holder.pid || moved?.owner !== holder.owner) {
             try { linkSync(aside, lockPath(slot)); } catch { /* a third claim holds the slot now */ }
             rmSync(aside, RM_LOCK_RETRY);
             return false;
@@ -91,24 +81,7 @@ export function slotPool({ name, dir, slots, waitMs, busyHint }) {
 
   /** Records `pid` as the holder of the slot `owner` holds. */
   async function hold(slot, owner, pid) {
-    const payload = JSON.stringify({ pid, owner });
-    const target = lockPath(slot);
-    const temporary = `${target}.${randomUUID()}.tmp`;
-    writeFileSync(temporary, payload, { flag: 'wx' });
-    try {
-      await renameRetry(temporary, target);
-    } catch (error) {
-      rmSync(temporary, RM_LOCK_RETRY);
-      const isEperm = error?.code === 'EPERM' || /\bEPERM\b/u.test(String(error?.message));
-      if (isEperm && readLock(target)?.owner === owner) {
-        // External: On Windows, MoveFileExW fails with EPERM whenever another process holds the
-        // lock file open even with FILE_SHARE_DELETE, whereas writing in place succeeds when the
-        // other handle allows shared writes and never removes the lock path from the directory.
-        writeFileSync(target, payload);
-        return;
-      }
-      throw error;
-    }
+    writeFileSync(lockPath(slot), JSON.stringify({ pid, owner }));
   }
 
   /** The slot's lock ({ pid, owner }); null when nobody holds it, {} when it cannot be read. */

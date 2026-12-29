@@ -33,7 +33,7 @@ Electron 用產品自己的 plugin，所以 YouTube 是真的 yt-dlp；合成 Yo
 
 打包版不需要 checkout 的 build：用 `vault: 'none'` 經 Onboarding 建立 Vault，就只需要 `.app` 與這個 skill 的 `node_modules`（Playwright）。`vault: 'selected'` 仍需要 checkout 的 `dist/node`。
 
-Playwright 以 `_electron.launch` 啟動打包版，靠 Electron fuses 的 `EnableNodeCliInspectArguments` 連線；打包設定沒有關閉任何 fuse，所以驗證用的就是正式的打包產物，不為驗證另做一個放寬安全設定的版本；這個 fuse 被關閉的版本，`_electron.launch` 直接失敗。打包版的執行檔架構必須與 Node 相同（`appArch`；Mac 讀 `lipo`，Windows 讀 PE header），在模擬下執行的別的架構不會被當成受測版本。`results.json` 的 `target.connection` 記錄連線方式（`playwright-electron`）。
+Playwright 以 `_electron.launch` 啟動打包版，靠 Electron fuses 的 `EnableNodeCliInspectArguments` 連線；打包設定沒有關閉任何 fuse，所以驗證用的就是正式的打包產物，不為驗證另做一個放寬安全設定的版本；這個 fuse 被關閉的版本，`_electron.launch` 直接失敗。`launchElectron` 啟動受測程式後立即比對主程序回報的 `process.arch` 與 Node 架構，不符時拒絕啟動並留下失敗結果，在模擬下執行的別的架構不會被當成受測版本。`results.json` 的 `target.connection` 記錄連線方式（`playwright-electron`）。
 
 Windows 的 NSIS 安裝程式本身（安裝、捷徑、解除安裝）不經過 verify；verify 啟動的是安裝程式包進去的同一個 `win-unpacked` 內容。
 
@@ -78,7 +78,7 @@ rm -rf "${CLONE:?}"
 | `STARTUP-03` | `/api/health` 回 200，搜尋狀態為 `ready` | 搜尋起不來（詞庫或搜尋資料庫打不開） |
 | `STARTUP-04` | Agent API 帶金鑰回 200、不帶回 401；經 Agent 讀的 build 資訊的種類與 commit 等於受測 checkout，打包版沒有未提交內容，開發版的 `sourceDirty` 與 checkout 相同 | Agent 不驗金鑰；跑到舊的 build |
 | `STARTUP-05` | 搜尋 API 找到預放的文件 | 索引沒有建立 |
-| `STARTUP-07` | 在 `STARTUP-05` 之後、關閉與 `STARTUP-06` 之前執行：於記憶體產生最小合法 PDF、DOCX 與 CSV，透過 Agent API 帶金鑰呼叫 `POST /api/files` 上傳入庫並進入全文搜尋，三份皆可由 `/api/search` 查到文件 ID | `utilityProcess` 或 `asarUnpack` 原生模組載入失敗，導致桌面版無法擷取檔案 |
+| `STARTUP-07` | 在 `STARTUP-05` 之後、關閉與 `STARTUP-06` 之前執行：讀取 `fixtures/startup-extract.pdf`、`fixtures/startup-extract.docx` 與最小 CSV，透過 Agent API 帶金鑰呼叫 `POST /api/files` 上傳入庫並進入全文搜尋，三份皆可由 `/api/search` 查到文件 ID | `utilityProcess` 或 `asarUnpack` 原生模組載入失敗，導致桌面版無法擷取檔案 |
 | `STARTUP-06` | App 經自己的結束流程關閉（`close()` 的判定），App 結束後沒有命令列含有 run 目錄的程序（`close()` 在收掉任何程序之前讀取，連同 `STARTUP-07` 使用的檔案擷取子程序一併確認） | 關閉卡住或留下程序 |
 
 開發版的 build 資訊記錄 `npm run build` 當時的 commit，build 之後才 commit 時 `STARTUP-04` 失敗，重新 build 再跑。證據預設在新的 `.local/ticket-artifacts/<issue>/<label>-<本地時間>/`（issue 預設為 `startup`，label 預設為 `development` 或 `packaged`），`--evidence` 指定時只寫該目錄。

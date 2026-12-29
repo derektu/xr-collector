@@ -3,23 +3,17 @@
 // its other files by format, the profile's records with credentials redacted and without the
 // search database's files, the document IDs in the search database of the selected Vault, and
 // nothing written while reading. The API of a stopped run is never read, even when another server
-// answers on its port, and document pages stop when nextOffset does not move forward.
-import { execFileSync } from 'node:child_process';
+// answers on its port.
 import { createHash } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
-import { apiState, readState } from '../scripts/lib/state.mjs';
+import { readState } from '../scripts/lib/state.mjs';
 import { cleanUp, temp } from './support.js';
 
-const VERIFY = path.resolve(import.meta.dirname, '../scripts/verify.mjs');
-
 afterEach(cleanUp);
-
-/** The state of a run known to have no live process. */
-const stoppedState = (runDir: string) => readState(runDir, { processes: [] });
 
 const write = (file: string, text: string) => {
   mkdirSync(path.dirname(file), { recursive: true });
@@ -74,7 +68,7 @@ describe('readState', () => {
     const { runDir, vault, profile } = stoppedRun();
     const before = snapshot(runDir);
 
-    const state = await stoppedState(runDir);
+    const state = await readState(runDir);
 
     expect(snapshot(runDir)).toEqual(before);
     expect(state.running).toBe(false);
@@ -102,7 +96,7 @@ describe('readState', () => {
     const app = new DatabaseSync(searchDatabase(profile, vault));
     try {
       app.exec("pragma wal_autocheckpoint = 0; insert into docs (id, ord) values ('rss:c', 2)");
-      expect((await stoppedState(runDir)).index).toMatchObject({ documents: 3, ids: ['kind:one', 'rss:c', 'youtube:b'] });
+      expect((await readState(runDir)).index).toMatchObject({ documents: 3, ids: ['kind:one', 'rss:c', 'youtube:b'] });
     } finally {
       app.close();
     }
@@ -114,13 +108,13 @@ describe('readState', () => {
     write(path.join(profile, 'vault-selection.json'), JSON.stringify({ path: other }));
     const before = snapshot(runDir);
 
-    const state = await stoppedState(runDir);
+    const state = await readState(runDir);
 
     expect(state.index).toEqual({ unavailable: expect.stringContaining('search has not opened this Vault') });
     expect(snapshot(runDir)).toEqual(before);
   });
 
-  it('redacts persistent profile credentials from readState and CLI state output', async () => {
+  it('redacts persistent profile credentials from readState output', async () => {
     const { runDir, profile } = stoppedRun();
     const token = 'persistent-agent-token-must-not-leak';
     write(path.join(profile, 'agent-settings.json'), JSON.stringify({
@@ -129,17 +123,13 @@ describe('readState', () => {
       port: { mode: 'fixed', port: 65431 },
     }));
 
-    const state = await stoppedState(runDir);
+    const state = await readState(runDir);
     expect(state.profile.files['agent-settings.json']).toEqual({
       schemaVersion: 1,
       token: { redacted: true, sha256: expect.stringMatching(/^[0-9a-f]{64}$/u) },
       port: { mode: 'fixed', port: 65431 },
     });
     expect(JSON.stringify(state)).not.toContain(token);
-
-    const cli = execFileSync(process.execPath, [VERIFY, 'state', '--run', runDir], { encoding: 'utf8' });
-    expect(cli).not.toContain(token);
-    expect(JSON.parse(cli).profile.files['agent-settings.json']).toEqual(state.profile.files['agent-settings.json']);
   });
 
   it('reports a stopped run\'s API as unavailable, even when another server answers on its port', async () => {
@@ -159,31 +149,5 @@ describe('readState', () => {
     } finally {
       await new Promise((resolve) => other.close(resolve));
     }
-  });
-
-});
-
-describe('apiState documents', () => {
-  /** An API whose document pages answer with `nextOffset` from `next(offset)`; it fails after 10 requests. */
-  const api = (next: (offset: number) => unknown) => {
-    let requests = 0;
-    return {
-      async api(pathname: string) {
-        requests += 1;
-        if (requests > 10) throw new Error('more than 10 requests');
-        if (!pathname.startsWith('/api/documents')) return {};
-        const offset = Number(new URL(pathname, 'http://x').searchParams.get('offset'));
-        return { documents: [{ id: `doc-${offset}` }], total: 3, ...(next(offset) === undefined ? {} : { nextOffset: next(offset) }) };
-      },
-    };
-  };
-
-  it('reads every page, and stops with an error when nextOffset is missing or does not move forward', async () => {
-    const { documents } = await apiState(api((offset) => (offset < 2 ? offset + 1 : null)));
-    expect(documents).toEqual({ documents: [{ id: 'doc-0' }, { id: 'doc-1' }, { id: 'doc-2' }], total: 3, pages: 3 });
-    const missing = (await apiState(api(() => undefined))).documents;
-    const repeated = (await apiState(api((offset) => offset))).documents;
-    expect(missing).toMatchObject({ pages: 1, error: expect.stringContaining('nextOffset did not advance') });
-    expect(repeated).toMatchObject({ pages: 1, error: expect.stringContaining('nextOffset did not advance') });
   });
 });

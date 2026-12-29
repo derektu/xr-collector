@@ -21,35 +21,16 @@ import { REAL } from './lib/synthetic.mjs';
 
 const USAGE = `verify.mjs <command>
   launch   --issue <N> [--label <name>] [--evidence <dir>] [--data synthetic|real] [--vault selected|fixed|none] [--checkout <dir>]
-           builds the checkout's Web UI into a new run and starts it; evidence goes to a new folder
-           .local/ticket-artifacts/<N>/[<label>-]<local time>/ of the worktree the command runs in, which the
-           output's evidence names; --evidence <dir> writes it there instead (a missing or empty folder);
-           --checkout picks the version under test
-  state    --run <dir>                         the run's data: api, vault, profile and index side by side; read-only
+  state    --run <dir>                         read-only api, vault, profile and index state
   seed     --run <dir> [--collect <url>]... [--subscribe <url>]... [--wait]
   snapshot --run <dir> --name <name> [--route /documents] [--theme dark|light]
-  stop     --run <dir> [--keep]                stop one instance; --keep leaves profile and Vault for inspection
+  stop     --run <dir> [--keep]                stop one instance; --keep preserves profile and Vault
   flows list [--feature <file>]
-           the recorded regression flows and the feature-map sub-features each covers
   flows run [<flow>...] --issue <N> [--label <name>] [--checkout <dir>] [--web|--desktop] [--visible] [--feature <file>] [--jobs <N>]
-           runs the named recorded flows (all without names), each on its own instance; --web is every
-           flow that is not Desktop; Desktop flows keep their window hidden,
-           and --visible runs the Desktop flows whose visibleScenarios need a window on screen, with
-           the window shown, so those checks run too; --feature keeps the flows covering a
-           sub-feature of that feature file (subscriptions or subscriptions.md); --jobs runs up to N at
-           once (default 1, at most one per verify slot; a Desktop flow always runs alone); the flows and
-           this library come from the checkout the command runs in, --checkout picks the checkout under
-           test; evidence goes to a new folder .local/ticket-artifacts/<N>/<label>-<local time>/<flow>/
-           (label defaults to flows); exit code 1 when any flow fails; the whole run has a time limit
-           (scripts/lib/time-limits.mjs of the checkout the command runs in), past which it ends the
-           flows still running with the instances they launched and exits with code 1
+           runs named flows (or all); --visible shows the window for Desktop flows with visibleScenarios; exit 1 on failure
   check    [--issue <N>] [--platform darwin|win32]... [--scenario <ID>]... [<results.json or folder>...]
-           whether the evidence proves the code as it is now: results.json files (those of issue N's
-           evidence, and of the folders given) count while their checkout still has the recorded commit
-           and uncommitted changes, or, from another machine, when they tested this commit from a clean
-           checkout; complete when every scenario passed on every given platform (any one platform
-           without --platform); --scenario names a scenario the flow must record; exit code 2 when not
-           complete`;
+           checks whether evidence proves the current checkout; exit 2 when incomplete
+See .claude/skills/verify/SKILL.md for details.`;
 
 const { values: o, positionals } = parseArgs({ allowPositionals: true, options: {
   issue: { type: 'string' }, label: { type: 'string' }, evidence: { type: 'string' }, data: { type: 'string', default: 'synthetic' }, vault: { type: 'string', default: 'selected' },

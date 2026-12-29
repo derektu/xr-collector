@@ -53,37 +53,7 @@ node .claude/skills/verify/scripts/verify.mjs launch --issue 91 --evidence /tmp/
 
 ## 流程腳本（主要方式）
 
-票的流程放在票的 worktree 的 `.local/ticket-artifacts/<issue>/scripts/flow.mjs`，從 [examples/collect-video.mjs](examples/collect-video.mjs) 複製起手：
-
-```js
-import { execFileSync } from 'node:child_process';
-import path from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { parseArgs } from 'node:util';
-
-const { values: o } = parseArgs({ options: { checkout: { type: 'string' }, label: { type: 'string' } } });
-// 從受測 checkout 自己的 skill import，版本才會和它的 src/ 一致；--checkout 換成基準時一起換（見 reference/flows.md 的「基準」）。
-const checkout = path.resolve(o.checkout ?? execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim());
-const { launchWeb, openPage, recorder, apiState, subscribe, idle } = await import(
-  pathToFileURL(path.join(checkout, '.claude/skills/verify/scripts/lib/index.mjs')).href);
-
-const instance = await launchWeb({ issue: 91, label: o.label, checkout });   // 或 attach(runDir) 接手 CLI 啟動的 instance
-const { page, consoleErrors, close } = await openPage(instance, { route: '/' });
-const record = recorder(instance, page);
-try {
-  await subscribe(instance, 'https://www.youtube.com/@verify-a');   // 前置狀態，非證明
-  await idle(instance);
-  await record.scenario('N91-W1', '標題', async ({ expect, shot, themed, note }) => {
-    await page.getByTestId('nav-jobs').click();
-    expect(await page.getByTestId('jobs-empty').count() === 1, '沒有進行中的工作');
-    await shot('empty');                                   // N91-W1-empty.png
-  });
-} finally {
-  await record.finish({ consoleErrors, state: await apiState(instance) });
-  await close();
-  await instance.stop();                                   // 開發中想留著看就跳過，之後用 CLI stop
-}
-```
+票的流程放在票的 worktree 的 `.local/ticket-artifacts/<issue>/scripts/flow.mjs`，直接從可執行範本 [examples/collect-video.mjs](examples/collect-video.mjs) 複製起手，保留它的動態 import（依 `--checkout` 載入受測 checkout 自己的 skill，見 [reference/flows.md](reference/flows.md) 的「基準」）、`launchWeb`／`attach`、`openPage` 與 `finally` 收尾順序（先讀 `apiState`、各自接錯 `close` 與 `stop`，最後 `record.finish` 傳入 `consoleErrors`、`pageErrors`、`error`、`cleanupError` 與 `state`），只替換裡面的 scenario。
 
 在票的 worktree 執行：`node .local/ticket-artifacts/91/scripts/flow.mjs`。`launchWeb` 預設驗證工作目錄所在的 checkout，證據寫進同一個 worktree；`playwright` 從 import 的 skill 所在 checkout 的 `node_modules` 解析。
 

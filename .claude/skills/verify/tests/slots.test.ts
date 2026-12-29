@@ -1,40 +1,24 @@
 // Guards the developer, not the user.
 // The port slots: verify runs take ten slots of three ports inside the registry's 7250–7289, dev
 // instances six slots of two of their own, and no port belongs to both. A claim takes a slot whose
-// lock names a PID that no longer runs and passes over a slot whose holder still runs; a dev start
-// gets back the slot its worktree had last time while it is free.
-import { readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+// lock names a PID that no longer runs, passes over live or unreadable locks, and honors `prefer`.
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanUp, deadPid, isolateHome, temp } from './support.js';
-
-const renameHook = vi.hoisted(() => ({
-  fn: null as ((from: string, to: string) => Promise<void>) | null,
-}));
-
-vi.mock('../scripts/lib/platform.mjs', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../scripts/lib/platform.mjs')>();
-  return {
-    ...actual,
-    renameRetry: (from: string, to: string) => (
-      renameHook.fn ? renameHook.fn(from, to) : actual.renameRetry(from, to)
-    ),
-  };
-});
-
-const home = isolateHome();
-const { DEV_POOL, VERIFY_POOL } = await import('../scripts/lib/slots.mjs');
+import { afterEach, describe, expect, it } from 'vitest';
+import { DEV_POOL, slotPool, VERIFY_POOL } from '../scripts/lib/slots.mjs';
+import { cleanUp, deadPid, temp } from './support.js';
 
 type Slot = Record<string, number>;
 const portsOf = (pool: { slots: Slot[] }) => pool.slots.flatMap(({ slot, ...ports }) => Object.values(ports));
-
-afterEach(() => {
-  renameHook.fn = null;
-  rmSync(VERIFY_POOL.dir, { recursive: true, force: true });
-  rmSync(DEV_POOL.dir, { recursive: true, force: true });
-  cleanUp();
+const twoSlotPool = () => slotPool({
+  name: 'test',
+  dir: temp('slots'),
+  slots: [{ slot: 0 }, { slot: 1 }],
+  waitMs: 0,
+  busyHint: 'stop the leftover run',
 });
-afterAll(() => rmSync(home, { recursive: true, force: true }));
+
+afterEach(cleanUp);
 
 describe('port slots', () => {
   it('give verify 7250–7289 and dev its own ports, never sharing one', () => {
@@ -42,54 +26,44 @@ describe('port slots', () => {
     expect(verify).toHaveLength(30);
     expect(Math.min(...verify)).toBe(7250);
     expect(Math.max(...verify)).toBe(7289);
-    const all = [...verify, ...portsOf(DEV_POOL)];
+    const dev = portsOf(DEV_POOL);
+    expect(dev).toHaveLength(12);
+    const all = [...verify, ...dev];
     expect(new Set(all).size).toBe(all.length);
   });
 
-  it('take over a lock whose PID no longer runs and pass over one whose holder runs', async () => {
-    mkdirSync(VERIFY_POOL.dir, { recursive: true });
-    const lock = (slot: number) => path.join(VERIFY_POOL.dir, `${slot}.json`);
-    // Slot 0's holder is this test's own process; slot 1's has exited.
+  it('takes over dead locks, skips live or unreadable locks, updates hold in place and enforces release ownership', async () => {
+    const pool = twoSlotPool();
+    const lock = (slot: number) => path.join(pool.dir, `${slot}.json`);
     writeFileSync(lock(0), JSON.stringify({ pid: process.pid, owner: '/elsewhere/live' }));
     writeFileSync(lock(1), JSON.stringify({ pid: await deadPid(), owner: '/elsewhere/gone' }));
     const runDir = temp('run');
 
-    expect(await VERIFY_POOL.tryLock(0, runDir)).toBe(false);
-    expect(await VERIFY_POOL.tryLock(1, runDir)).toBe(true);
-    expect(await VERIFY_POOL.tryLock(1, '/elsewhere/second')).toBe(false);
-    expect(VERIFY_POOL.holder(1)).toEqual({ pid: process.pid, owner: runDir });
-    expect(VERIFY_POOL.holder(0).owner).toBe('/elsewhere/live');
-    VERIFY_POOL.release(1, runDir);
-    VERIFY_POOL.release(0, runDir);
+    expect(await pool.tryLock(0, runDir)).toBe(false);
+    expect(await pool.tryLock(1, runDir)).toBe(true);
+    expect(await pool.tryLock(1, '/elsewhere/second')).toBe(false);
+    expect(pool.holder(1)).toEqual({ pid: process.pid, owner: runDir });
+
+    await pool.hold(1, runDir, process.pid + 1);
+    expect(pool.holder(1)).toEqual({ pid: process.pid + 1, owner: runDir });
+
+    pool.release(1, runDir);
+    pool.release(0, runDir);
     expect(() => readFileSync(lock(1))).toThrow();
-    expect(VERIFY_POOL.holder(0).owner).toBe('/elsewhere/live');
+    expect(pool.holder(0).owner).toBe('/elsewhere/live');
+
+    writeFileSync(lock(1), '');
+    expect(await pool.tryLock(1, runDir)).toBe(false);
   });
 
-  it('give a dev start the slot its worktree had last time, and refuse at once when every slot is busy', async () => {
+  it('honors prefer and rejects immediately when every slot is busy', async () => {
+    const pool = twoSlotPool();
     const worktree = temp('worktree');
-    const last = DEV_POOL.slots.at(-1).slot;
-    const again = await DEV_POOL.claim(worktree, { prefer: last });
-    expect(again.slot).toBe(last);
-    DEV_POOL.release(last, worktree);
+    const preferred = await pool.claim(worktree, { prefer: 1 });
+    expect(preferred.slot).toBe(1);
+    pool.release(1, worktree);
 
-    for (const { slot } of DEV_POOL.slots) await DEV_POOL.hold(slot, `/elsewhere/${slot}`, process.pid);
-    await expect(DEV_POOL.claim(worktree)).rejects.toThrow(/Timed out after 0 ms waiting for a free dev slot \(all 6 are busy\)/u);
-  });
-
-  it('keeps the slot lock continuously present during hold on Windows so a concurrent tryLock cannot steal the slot', async () => {
-    const runA = temp('run-a');
-    const runB = temp('run-b');
-    expect(await VERIFY_POOL.tryLock(0, runA)).toBe(true);
-
-    let thiefGotSlot = false;
-    renameHook.fn = async () => {
-      if (await VERIFY_POOL.tryLock(0, runB)) thiefGotSlot = true;
-      throw new Error('Timed out after 3000 ms waiting for rename (last error: EPERM: operation not permitted)');
-    };
-
-    await VERIFY_POOL.hold(0, runA, process.pid + 1);
-
-    expect(thiefGotSlot).toBe(false);
-    expect(VERIFY_POOL.holder(0)).toEqual({ pid: process.pid + 1, owner: runA });
+    for (const { slot } of pool.slots) await pool.hold(slot, `/elsewhere/${slot}`, process.pid);
+    await expect(pool.claim(worktree)).rejects.toThrow(/Timed out after 0 ms waiting for a free test slot \(all 2 are busy\)/u);
   });
 });

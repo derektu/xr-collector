@@ -31,7 +31,7 @@ const TYPE_AWARE_RULES = {
 } as const;
 
 const TIMER_FILES = ['src/**', 'tests/**', 'scripts/**', '.claude/skills/verify/**'];
-const TIMER_EXCEPTIONS = ['src/shared/lib/time.ts', 'src/transport/web/infra/**', 'src/transport/extension/deadline.ts', 'tests/support/held-captures.ts', 'scripts/lib/wait.mjs', '.claude/skills/verify/scripts/lib/wait.mjs', '.claude/skills/verify/scripts/lib/simulated-latency.mjs'];
+const TIMER_EXCEPTIONS = ['src/shared/lib/time.ts', 'src/transport/web/infra/**', 'src/transport/extension/deadline.ts', 'tests/support/held-captures.ts', 'scripts/lib/wait.mjs', '.claude/skills/verify/scripts/lib/wait.mjs'];
 const TEST_TIME_FILES = ['tests/**', '.claude/skills/verify/tests/**'];
 const UI_INFRA_FILES = ['src/transport/web/infra/**'];
 const LOG_MODULE_FILES = ['src/domain/log/**'];
