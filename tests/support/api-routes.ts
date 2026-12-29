@@ -1,7 +1,6 @@
 // The API routes an HTTP app registers, and test helpers that assemble a valid HTTP app with defaults.
 import type { FastifyInstance } from 'fastify';
 import { ChangeFeed } from '../../src/app/runtime/change-feed.js';
-import type { JobRecords } from '../../src/app/runtime/job-records.js';
 import { UnavailableTranscriptSearch } from '../../src/domain/search/managed-transcript-search.js';
 import type { ActivityAccess, ActivityLogHealth } from '../../src/shared/activity/activity-types.js';
 import type { SourceRegistry } from '../../src/shared/sources/source-registry.js';
@@ -85,17 +84,6 @@ const ONLINE_CONNECTIVITY: ConnectivityAccess = {
   confirm: async () => 'online',
 };
 
-/** Adapts a test's `JobRecords` into the `ActivityAccess` interface scoped to `vaultPath`. */
-export function activityOf(records: Pick<JobRecords, 'views'>, vaultPath: string): ActivityAccess {
-  const scope = { vaultPath };
-  return {
-    query: (query) => records.views.query(query, scope),
-    summary: (query) => records.views.summary(query, scope),
-    group: (groupId, limit, cursor, severity) => records.views.group(groupId, scope, limit, cursor, severity),
-    health: () => records.views.health(),
-  };
-}
-
 function defaultActivity(): ActivityAccess {
   return {
     query: async () => ({ view: 'raw', events: [], nextCursor: null, retentionDays: 30, log: EMPTY_ACTIVITY_HEALTH }),
@@ -174,8 +162,7 @@ export interface TestAgentServerOverrides {
   listener?: AgentListenerOptions;
 }
 
-/** Builds a complete `HttpAppOptions` for tests, filling unmentioned required services with safe defaults. */
-export function testHttpAppOptions(overrides: TestHttpAppOverrides = {}): HttpAppOptions {
+function testHttpAppOptions(overrides: TestHttpAppOverrides = {}): HttpAppOptions {
   return {
     sources: overrides.sources ?? PRODUCT_SOURCES,
     vault: overrides.vault === null ? null : defaultVaultServices(overrides.vault),

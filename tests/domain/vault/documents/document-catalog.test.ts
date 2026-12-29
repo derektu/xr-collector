@@ -244,3 +244,76 @@ describe('the document catalog with malformed SQLite rows', () => {
     expect(() => catalog.publisherDocuments('youtube', 'UC-a')).toThrow(/Invalid document metadata/u);
   });
 });
+
+describe('the document catalog ordering, filters and excerpts', () => {
+  it('orders pages newest first with ties broken by ID, strips markdown in excerpts, and keeps unknown frontmatter untouched on read', async () => {
+    const root = await temporary();
+    const clock = { now: new Date('2026-10-01T00:00:00.000Z') };
+    const { vault } = await vaultWithCatalog(root, clock);
+    const documents = new DocumentService(vault, undefined, { log: recordingLog() });
+
+    const ids = Array.from({ length: 12 }, (_, index) => `page${String(index).padStart(7, '0')}`);
+    for (let index = 0; index < ids.length; index += 1) {
+      clock.now = new Date(Date.UTC(2026, 9, 1, 0, Math.floor(index / 2)));
+      const videoId = ids[index]!;
+      await vault.add(transcriptDocument(video(videoId, {
+        channelId: 'UC-a',
+        bodyMarkdown: `## 段落標題\n\n這是 **${videoId}** 的[字幕](https://example.com)正文。`,
+      })));
+    }
+    const targetFile = documentFile(root, 'page0000011');
+    const withUnknown = (await readFile(targetFile, 'utf8')).replace('tags: []\n', 'tags: []\ncollector_extension:\n  note: kept\n');
+    await writeFile(targetFile, withUnknown);
+    await vault.rescan();
+
+    const pages = await Promise.all([0, 5, 10].map((offset) => documents.listDocuments({}, { offset, limit: 5 })));
+    expect(pages.map((page) => [page.offset, page.limit, page.total, page.documents.length, page.nextOffset]))
+      .toEqual([[0, 5, 12, 5, 5], [5, 5, 12, 5, 10], [10, 5, 12, 2, null]]);
+    const expected = [...ids].sort((left, right) => Math.floor(ids.indexOf(right) / 2) - Math.floor(ids.indexOf(left) / 2) || left.localeCompare(right));
+    expect(pages.flatMap((page) => page.documents.map((doc) => doc.id))).toEqual(expected.map((id) => `youtube:${id}`));
+    expect(pages[0]!.documents[0]).toMatchObject({
+      id: 'youtube:page0000010',
+      excerpt: '段落標題 這是 page0000010 的字幕正文。',
+    });
+
+    const loaded = await documents.read('youtube:page0000011');
+    expect(loaded.bodyMarkdown).toContain('## 段落標題');
+    expect(loaded).not.toHaveProperty('excerpt');
+    expect(await readFile(targetFile, 'utf8')).toContain('collector_extension');
+  });
+
+  it('filters by sourceType, publisherId, publisherId=none and status with source-scoped statusCounts', async () => {
+    const root = await temporary();
+    const clock = { now: new Date('2026-10-01T00:00:00.000Z') };
+    const { vault } = await vaultWithCatalog(root, clock);
+    const documents = new DocumentService(vault, undefined, { log: recordingLog() });
+
+    await vault.add(transcriptDocument(video('samename001', { channelId: 'UC-a', channelTitle: '同名頻道' })), { status: 'published' });
+    clock.now = new Date('2026-10-02T00:00:00.000Z');
+    await vault.add(transcriptDocument(video('samename002', { channelId: 'UC-a', channelTitle: '同名頻道' })), { status: 'draft' });
+    clock.now = new Date('2026-10-03T00:00:00.000Z');
+    await vault.add(transcriptDocument(video('samename003', { channelId: 'UC-b', channelTitle: '同名頻道' })), { status: 'published' });
+    clock.now = new Date('2026-10-04T00:00:00.000Z');
+    await vault.add(transcriptDocument(video('nopubid0001', { channelId: null, channelTitle: '未記錄 ID 的頻道' })), { status: 'draft' });
+
+    const pageA = await documents.listDocuments({ sourceType: 'youtube', publisherId: 'UC-a' }, { offset: 0, limit: 20 });
+    expect(pageA.documents.map((doc) => doc.id)).toEqual(['youtube:samename002', 'youtube:samename001']);
+    expect(pageA.statusCounts).toEqual({ draft: 1, published: 1 });
+
+    const pageAPublished = await documents.listDocuments({ sourceType: 'youtube', publisherId: 'UC-a', status: 'published' }, { offset: 0, limit: 20 });
+    expect(pageAPublished.documents.map((doc) => doc.id)).toEqual(['youtube:samename001']);
+    expect(pageAPublished).toMatchObject({ total: 1, statusCounts: { draft: 1, published: 1 } });
+
+    const pageB = await documents.listDocuments({ sourceType: 'youtube', publisherId: 'UC-b' }, { offset: 0, limit: 20 });
+    expect(pageB.documents.map((doc) => doc.id)).toEqual(['youtube:samename003']);
+
+    const pageNone = await documents.listDocuments({ sourceType: 'youtube', publisherId: 'none' }, { offset: 0, limit: 20 });
+    expect(pageNone.documents.map((doc) => [doc.id, doc.publisher])).toEqual([
+      ['youtube:nopubid0001', { id: null, name: '未記錄 ID 的頻道' }],
+    ]);
+
+    const allDrafts = await documents.listDocuments({ status: 'draft' }, { offset: 0, limit: 20 });
+    expect(allDrafts.documents.map((doc) => doc.id)).toEqual(['youtube:nopubid0001', 'youtube:samename002']);
+    expect(allDrafts).toMatchObject({ total: 2, statusCounts: { draft: 2, published: 2 } });
+  });
+});

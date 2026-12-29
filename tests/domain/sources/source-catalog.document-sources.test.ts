@@ -32,33 +32,38 @@ describe('documentSources', () => {
     })]);
   });
 
-  it('marks subscribed, removed, unsubscribed and unknown publishers, placing unknown publishers last', () => {
+  it('marks subscribed, removed, unsubscribed and unknown publishers, orders same-named publishers by ID, and places unknown publishers last', () => {
     const sources = documentSources(
       PRODUCT_SOURCES,
       [
         { sourceType: 'youtube', publisher: { id: null, name: '' }, count: 1, latestCollectedAt: '2026-10-01T00:00:00.000Z' },
         { sourceType: 'youtube', publisher: { id: 'UC-removed', name: '舊移除頻道' }, count: 2, latestCollectedAt: '2026-10-02T00:00:00.000Z' },
-        { sourceType: 'youtube', publisher: { id: 'UC-sub', name: '文件名稱' }, count: 3, latestCollectedAt: '2026-10-03T00:00:00.000Z' },
+        { sourceType: 'youtube', publisher: { id: 'UC-sub-b', name: '文件名稱 B' }, count: 1, latestCollectedAt: '2026-10-03T00:00:00.000Z' },
+        { sourceType: 'youtube', publisher: { id: 'UC-sub-a', name: '文件名稱 A' }, count: 3, latestCollectedAt: '2026-10-03T00:00:00.000Z' },
         { sourceType: 'note', publisher: null, count: 4, latestCollectedAt: '2026-10-04T00:00:00.000Z' },
       ],
       {
         youtube: {
-          subscriptions: [{ id: 'UC-sub', title: '訂閱標題' }],
+          subscriptions: [
+            { id: 'UC-sub-b', title: '同名頻道' },
+            { id: 'UC-sub-a', title: '同名頻道' },
+          ],
           removals: [{ id: 'UC-removed', title: '已移除標題' }],
         },
       },
     );
 
     expect(sources).toEqual({
-      total: 10,
+      total: 11,
       groups: [
         {
           sourceType: 'youtube',
           label: 'YouTube',
-          count: 6,
+          count: 7,
           publishers: [
             { id: 'UC-removed', name: '已移除標題', count: 2, subscribed: false, removed: true },
-            { id: 'UC-sub', name: '訂閱標題', count: 3, subscribed: true, removed: false },
+            { id: 'UC-sub-a', name: '同名頻道', count: 3, subscribed: true, removed: false },
+            { id: 'UC-sub-b', name: '同名頻道', count: 1, subscribed: true, removed: false },
             { id: null, name: '未知頻道', count: 1, subscribed: null, removed: false },
           ],
         },

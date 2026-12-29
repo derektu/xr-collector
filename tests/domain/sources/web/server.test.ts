@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FetchedText } from '../../../../src/domain/content/index.js';
 import { fetchPage, webDefinition, webPlugin } from '../../../../src/domain/sources/web/server.js';
-import { paragraphsAbout, SyntheticFeeds, webArticle } from '../../../support/synthetic-feeds.js';
+import { navigationPage, paragraphsAbout, rss2, SyntheticFeeds, webArticle } from '../../../support/synthetic-feeds.js';
 
 const key = (url: string) => webDefinition.urlCollection.parseItem(url).key;
 
@@ -81,6 +81,55 @@ describe('classifying web page failures', () => {
     await expect(plugin.urlCollection.captureItem(ref, {})).rejects.toMatchObject({ code: 'network_error' });
     expect(webDefinition.urlCollection.classifyFailure({ code: 'network_error' })).toBe('retry_now');
     expect(webDefinition.failureLabels).toHaveProperty('network_error');
+  });
+
+  it.each([
+    ['/missing', null, 'page_not_found'],
+    ['/private', { status: 403, body: '<html><body>請登入</body></html>', contentType: 'text/html' }, 'page_refused'],
+    ['/report.pdf', { body: '%PDF-1.4 合成', contentType: 'application/pdf' }, 'not_web_page'],
+    ['/menu', { body: navigationPage('分類'), contentType: 'text/html' }, 'no_content'],
+  ] as const)('classifies %s as %s with a failure label', async (pathname, route, expectedCode) => {
+    if (route) feeds.set(pathname, route);
+    const plugin = webPlugin((url, context) => fetchPage(url, context.signal));
+    const ref = webDefinition.urlCollection.parseItem(feeds.url(pathname));
+    await expect(plugin.urlCollection.captureItem(ref, {})).rejects.toMatchObject({ code: expectedCode });
+    expect(webDefinition.failureLabels).toHaveProperty(expectedCode);
+  });
+
+  it('extracts title, publisher, publishedAt and body from an article page and treats an RSS feed URL as a subscription in previewItem', async () => {
+    const publishedAt = new Date('2026-11-20T08:00:00.000Z');
+    const story = paragraphsAbout('颱風', 4);
+    feeds.set('/news/1', {
+      body: webArticle({
+        title: '【合成】颱風過境',
+        siteName: '合成新聞',
+        publishedAt,
+        canonical: '/news/1',
+        paragraphs: story,
+      }),
+      contentType: 'text/html; charset=utf-8',
+    });
+    feeds.set('/feed.xml', {
+      body: rss2('【合成】合成新聞', [{ title: '文章一', guid: 'r1', link: '/news/1', publishedAt, summary: '摘要' }]),
+      contentType: 'application/rss+xml; charset=utf-8',
+    });
+    const plugin = webPlugin((url, context) => fetchPage(url, context.signal));
+
+    const articleRef = webDefinition.urlCollection.parseItem(feeds.url('/news/1'));
+    const captured = await plugin.urlCollection.captureItem(articleRef, {});
+    expect(captured).toMatchObject({
+      key: articleRef.key,
+      sourceUrl: feeds.url('/news/1'),
+      title: '【合成】颱風過境',
+      publisher: { id: '127.0.0.1', name: '合成新聞' },
+      publishedAt: publishedAt.toISOString(),
+      contentExtent: 'full',
+      details: null,
+    });
+    expect(captured.bodyMarkdown.split('\n\n')).toEqual(expect.arrayContaining(story));
+
+    const feedRef = webDefinition.urlCollection.parseItem(feeds.url('/feed.xml'));
+    expect(await plugin.urlCollection.previewItem!(feedRef, {})).toEqual({ kind: 'subscription' });
   });
 });
 

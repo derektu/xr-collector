@@ -10,7 +10,10 @@ import { startCollectorServer, type CollectorServer, type CollectorServerOptions
 import { UnavailableTranscriptSearch } from '../../../src/domain/search/managed-transcript-search.js';
 import { createFakePlugin, FAKE, FakeSource } from '../../support/fake-source-plugin.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';
+import { paragraphsAbout, rss2, SyntheticFeeds, webArticle } from '../../support/synthetic-feeds.js';
 import { eventually } from '../../support/wait.js';
+import { fetchFeed, rssPlugin } from '../../../src/domain/sources/rss/server.js';
+import { fetchPage, webPlugin } from '../../../src/domain/sources/web/server.js';
 import { productPlugins, youtubePlugins } from '../../support/youtube-sources.js';
 import { recordingLog } from '../../support/log.js';
 import { UNUSED_EXTENSION } from '../../support/extension.js';
@@ -83,5 +86,38 @@ describe('a runtime and its source types', () => {
     expect((await get(product, '/api/documents?sourceType=fake')).status).toBe(400);
     expect((await get(fake, '/api/documents?sourceType=youtube')).status).toBe(400);
     expect((await (await get(product, '/api/documents')).json()).documents).toEqual([]);
+  });
+
+  it('wires real web and rss plugins through runtime recognition and itemPreviewer on shared routes', async () => {
+    const feeds = await SyntheticFeeds.start();
+    cleanups.push(() => feeds.close());
+    feeds.set('/feed.xml', { body: rss2('【合成】部落格', [{ title: '文章一', guid: '1', link: '/post', publishedAt: new Date('2026-11-01T00:00:00Z'), summary: '摘要' }]) });
+    feeds.set('/post', {
+      body: webArticle({ title: '【合成】文章', canonical: '/post', feeds: [{ href: '/feed.xml' }], paragraphs: paragraphsAbout('測試', 4) }),
+      contentType: 'text/html; charset=utf-8',
+    });
+    const plugins = productPlugins().map((plugin) => (
+      plugin.id === 'web' ? webPlugin((url, context) => fetchPage(url, context.signal))
+        : plugin.id === 'rss' ? rssPlugin((url, context) => fetchFeed(url, context.signal))
+          : plugin
+    ));
+    const runtime = await start(PRODUCT_SOURCES, plugins);
+    const recognize = async (url: string, intent: 'collect' | 'subscribe') => {
+      const response = await fetch(`${runtime.listeners.ui.url}/api/url-recognitions`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url, intent }),
+      });
+      expect(response.status).toBe(200);
+      return ((await response.json()) as { recognition: unknown }).recognition;
+    };
+
+    expect(await recognize(feeds.url('/post'), 'collect')).toMatchObject({
+      status: 'ready', sourceType: 'web', kind: 'page',
+      target: { title: '【合成】文章', url: feeds.url('/post') },
+      alternative: { intent: 'subscribe', sourceType: 'rss', kind: 'feed' },
+    });
+    expect(await recognize(feeds.url('/post'), 'subscribe')).toMatchObject({
+      status: 'ready', sourceType: 'rss', kind: 'feed',
+      target: { title: '【合成】部落格', url: feeds.url('/feed.xml') },
+    });
   });
 });
