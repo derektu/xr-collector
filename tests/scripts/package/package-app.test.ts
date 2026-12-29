@@ -157,17 +157,17 @@ it('requires an explicit isolated identity for validation version overrides', ()
   vi.stubEnv('XR_COLLECTOR_VALIDATION_BUILD', undefined);
   expect(() => parsePackageArguments(args)).toThrow(/XR_COLLECTOR_VALIDATION_BUILD/u);
   vi.stubEnv('XR_COLLECTOR_VALIDATION_BUILD', '1');
-  expect(parsePackageArguments(args)).toMatchObject({ validationVersion: '0.1.1', validationAppId: 'com.xrcollector.verify36', validationUpdateRepository: 'derektu/xr-collector' });
-  expect(parsePackageArguments([...args, '--validation-update-repository', 'derektu/xr-collector-test'])).toMatchObject({ validationUpdateRepository: 'derektu/xr-collector-test' });
-  expect(() => parsePackageArguments([...args, '--validation-update-repository', 'https://github.com/derektu/xr-collector-test'])).toThrow(/repository/u);
-  expect(() => parsePackageArguments(['--target', 'darwin-arm64', '--validation-update-repository', 'derektu/xr-collector-test'])).toThrow(/all validation options/u);
+  expect(parsePackageArguments(args)).toMatchObject({ validationVersion: '0.1.1', validationAppId: 'com.xrcollector.verify36', validationUpdateRepository: 'derektu/xr-collector-releases' });
+  expect(parsePackageArguments([...args, '--validation-update-repository', 'derektu/xr-collector-rehearsal'])).toMatchObject({ validationUpdateRepository: 'derektu/xr-collector-rehearsal' });
+  expect(() => parsePackageArguments([...args, '--validation-update-repository', 'https://github.com/derektu/xr-collector-rehearsal'])).toThrow(/repository/u);
+  expect(() => parsePackageArguments(['--target', 'darwin-arm64', '--validation-update-repository', 'derektu/xr-collector-rehearsal'])).toThrow(/all validation options/u);
 });
 
 it('gives a validation package its own version (browser extension included), appId, product name and update repository', () => {
   vi.stubEnv('XR_COLLECTOR_VALIDATION_BUILD', '1');
   const options = parsePackageArguments(['--target', 'darwin-arm64',
     '--validation-version', '0.1.1', '--validation-app-id', 'com.xrcollector.verify.public',
-    '--validation-product-name', 'XR Update Verify Public', '--validation-update-repository', 'derektu/xr-collector-test']);
+    '--validation-product-name', 'XR Update Verify Public', '--validation-update-repository', 'derektu/xr-collector-rehearsal']);
   expect(validationBuilderArguments(options)).toEqual([
     '--config.extraMetadata.version=0.1.1',
     '--config.extraMetadata.productName=XR Update Verify Public',
@@ -175,7 +175,7 @@ it('gives a validation package its own version (browser extension included), app
     '--config.appId=com.xrcollector.verify.public',
     '--config.productName=XR Update Verify Public',
     '--config.publish.owner=derektu',
-    '--config.publish.repo=xr-collector-test',
+    '--config.publish.repo=xr-collector-rehearsal',
   ]);
   expect(validationBuilderArguments({})).toEqual([]);
   expect(validationBuildEnvironment(options)).toEqual({ XR_COLLECTOR_EXTENSION_VERSION: '0.1.1' });
@@ -193,9 +193,9 @@ it.each([
   else expect(check).toThrow();
 });
 
-it('points the production updater at the GitHub releases of derektu/xr-collector', async () => {
+it('points the production updater at the GitHub releases of derektu/xr-collector-releases', async () => {
   const config = await getConfig(process.cwd(), path.resolve('electron-builder.yml'), null);
-  expect(config.publish).toEqual({ provider: 'github', owner: 'derektu', repo: 'xr-collector' });
+  expect(config.publish).toEqual({ provider: 'github', owner: 'derektu', repo: 'xr-collector-releases' });
 });
 
 it('removes Git routing and signing credentials from every packaging child environment', () => {
@@ -301,7 +301,7 @@ it('verifies BuildInfo, the update repository and every packaged runtime before 
   await writeFile(path.join(resources, 'bin/yt-dlp/yt-dlp'), 'yt');
   await writeFile(path.join(resources, 'bin/deno'), 'deno');
   const updateConfig = (repo: string) => writeFile(path.join(resources, 'app-update.yml'), `owner: derektu\nrepo: ${repo}\nprovider: github\nupdaterCacheDirName: xr-collector-updater\n`);
-  await updateConfig('xr-collector');
+  await updateConfig('xr-collector-releases');
   const fileEntry = async (file: string, relative: string) => ({ path: relative, bytes: (await readFile(file)).byteLength, sha256: createHash('sha256').update(await readFile(file)).digest('hex') });
   const dependencyPins = JSON.parse(await readFile(path.resolve('scripts/runtime/runtime-dependency-pins.json'), 'utf8'));
   const dependency = (pin: { version: string; url: string; sha256: string }) => ({ version: pin.version, url: pin.url, archiveSha256: pin.sha256 });
@@ -357,13 +357,13 @@ it('verifies BuildInfo, the update repository and every packaged runtime before 
     await writeFile(path.join(resources, 'search', name), content);
   }
 
-  await updateConfig('xr-collector-test');
-  await expect(verify()).rejects.toThrow(/app-update\.yml does not name the GitHub repository derektu\/xr-collector/u);
+  await updateConfig('xr-collector-rehearsal');
+  await expect(verify()).rejects.toThrow(/app-update\.yml does not name the GitHub repository derektu\/xr-collector-releases/u);
   const validationApp = path.join(outputDir, `mac-arm64/${validationProductName}.app`);
   await rename(path.join(outputDir, 'mac-arm64/XR Collector.app'), validationApp);
   await copyFile(validationAsar, path.join(validationApp, 'Contents/Resources/app.asar'));
   await expect(verifyPackagedApplication({ outputDir, commit, version: '0.1.0', target: 'darwin-arm64',
-    productName: validationProductName, appId: validationAppId, updateRepository: 'derektu/xr-collector-test' },
+    productName: validationProductName, appId: validationAppId, updateRepository: 'derektu/xr-collector-rehearsal' },
   { trustedLexiconManifest: lexiconManifest, sourceSearchDirectory, sourceSkillPath: sourceSkill, verifyMacBundle: async () => undefined }))
     .resolves.toMatchObject({ packageMetadata: { productName: validationProductName, xrCollectorAppId: validationAppId } });
 });
@@ -403,6 +403,6 @@ it('checks the update feed electron-builder wrote and lists it with every instal
   const result = await handoff();
   expect(path.basename(result.artifactManifest)).toBe('XR-Collector-0.1.0-darwin-arm64-artifacts.json');
   const manifest = JSON.parse(await readFile(result.artifactManifest, 'utf8'));
-  expect(manifest.packageIdentity).toEqual({ productName: 'XR Collector', appId: 'com.moneydj.xrcollector', updateRepository: 'derektu/xr-collector' });
+  expect(manifest.packageIdentity).toEqual({ productName: 'XR Collector', appId: 'com.moneydj.xrcollector', updateRepository: 'derektu/xr-collector-releases' });
   expect(manifest.artifacts.map((entry: { path: string }) => entry.path)).toEqual(names);
 });
