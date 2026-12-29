@@ -11,7 +11,7 @@ XR Collector 怎麼證明一張票做對了：驗收計畫、指令、驗證層�
 **驗證資產維運**：功能地圖不抄寫畫面文案、`data-testid`、流程操作步驟或單元測試檔名，避免隨實作腐壞。維運採三層隨票運作，不另外安排事後大掃除：
 1. **隨票更新**：新增或改變使用者入口、子功能、驗證陷阱，或收錄／調整回歸流程時，在同一張票同步更新對應功能檔與總表。改到沒有已收錄流程的功能（例如外觀主題）或流程未涵蓋的子功能時，驗收計畫須明確寫出採用下層測試、一次性驗證或實機目視，不能因流程清單為空而略過驗證。
 2. **靜態把關**：`tests/tooling/verify-flows.test.ts` 於每個 PR 檢查 Web／Desktop 選流程切分無遺漏且不重疊、流程 `covers` 與各功能檔 `Sub-features` 及 `Regression flows` 雙向一致，以及總表檔案名稱與連結正確無重複。五段格式與 `Backlog` 內容由 review 把關。
-3. **活體把關**：merge 門檻全跑本機回歸流程，平日 Windows 本機排程與手動雙平台 nightly 執行測試與打包啟動，任一流程失效立即攔截或自動開 nightly issue。
+3. **活體把關**：merge 門檻全跑本機回歸流程，平日 Windows 本機排程 nightly 執行測試與打包啟動，任一流程失效立即攔截或自動開 nightly issue。
 
 每個測試檔與流程開頭寫出它防什麼：壞掉時使用者、Agent 或開發者會遇到什麼。只防開發者的標明 “Guards the developer, not the user”。
 
@@ -103,28 +103,15 @@ node .claude/skills/verify/scripts/verify.mjs flows run --jobs 3 --issue <issue>
 
 開發中的快速回合依功能地圖挑相關的流程跑。只改 Markdown 的修改不跑這兩部分。
 
-**nightly 與發布前**：平日排程的 Windows nightly 由本機 Windows 主機執行 `scripts/ci/run-local-nightly.mjs`；GitHub 上的 `.github/workflows/nightly.yml` 採手動觸發（`workflow_dispatch`），可在任何分支與發布候選的 commit 執行雙平台完整驗證，勾選 `report` 時把結果寫進 issue。
+**nightly 與發布前**：平日排程的 Windows nightly 由本機 Windows 主機執行 `scripts/ci/run-local-nightly.mjs`，Mac 的完整驗證與打包由本機開發機執行。
 
-本機排程 Windows nightly（`scripts/ci/run-local-nightly.mjs`）執行於專用的乾淨 checkout（工作樹有未提交變更時拒絕執行，並以 `.local/nightly.lock` 防止同一目錄重疊執行）。未傳 `--work-dir` 時由腳本自身路徑自動推導工作目錄；腳本單向同步至 `origin/main`（同一個 commit 已成功回報過時略過，傳 `--force` 可強制重跑），同步後經 `scripts/lib/node-runtime.mjs` 核對 Node 主版本與 `.nvmrc` 一致，依 `scripts/ci/nightly-stages.mjs` 定義的階段表依序執行 `Sync repository`、`Install dependencies and runtimes`、`Verify (win32-x64)`（`PBT_RANDOM=1`、`PBT_RUNS=500`）、`Verify skill tests`、`Startup (dev)`、`Web flows`（`--web --jobs 3`）、`Desktop flows`（`--desktop`）與 `Package and startup`（`npm run package:win`＋打包版 `startup`）。執行紀錄與階段摘要存於 `.local/nightly-logs/<時間戳>.log` 與 `.local/nightly-logs/<時間戳>/jobs.json`，流程證據留存於 `.local/nightly-logs/<時間戳>/evidence/`，已驗證 commit 記於 `.local/nightly-state.json`，超過 14 天的舊紀錄與證據會自動清理；結果經 `scripts/ci/nightly-report.mjs`（`JOBS_FILE` 模式）回報。
+本機排程 Windows nightly（`scripts/ci/run-local-nightly.mjs`）執行於專用的乾淨 checkout（工作樹有未提交變更時拒絕執行，並以 `.local/nightly.lock` 防止同一目錄重疊執行）。未傳 `--work-dir` 時由腳本自身路徑自動推導工作目錄；腳本單向同步至 `origin/main`（同一個 commit 已成功回報過時略過，傳 `--force` 可強制重跑），同步後經 `scripts/lib/node-runtime.mjs` 核對 Node 主版本與 `.nvmrc` 一致，依 `scripts/ci/nightly-stages.mjs` 定義的階段表依序執行 `Sync repository`、`Install dependencies and runtimes`、`Verify (win32-x64)`（`PBT_RANDOM=1`、`PBT_RUNS=500`）、`Verify skill tests`、`Startup (dev)`、`Web flows`（`--web --jobs 3`）、`Desktop flows`（`--desktop`）與 `Package and startup`（`npm run package:win`＋打包版 `startup`）。執行紀錄與階段摘要存於 `.local/nightly-logs/<時間戳>.log` 與 `.local/nightly-logs/<時間戳>/jobs.json`，流程證據留存於 `.local/nightly-logs/<時間戳>/evidence/`，已驗證 commit 記於 `.local/nightly-state.json`，超過 14 天的舊紀錄與證據會自動清理；結果經 `scripts/ci/nightly-report.mjs` 回報。
 
 本機排程主機設定方式：
 - **一次性前置**：建立專用的乾淨 checkout；安裝與 `.nvmrc` 同主版本的 Windows x64 Node；以具備 `repo` 權限的帳號執行 `gh auth login -h github.com --scopes repo --insecure-storage`（讓非互動排程器可讀取 `gh` 認證）；安裝專案鎖定的 Playwright Chromium（`node node_modules/playwright/cli.js install chromium`）。
 - **Windows 工作排程器**：設定週一至週五 08:00 執行 `node.exe <WorkDir>\scripts\ci\run-local-nightly.mjs`（以已登入 `gh` 的本機帳號執行，排程設定選「若工作已在執行，不要啟動新的執行個體」）。若環境需要內部 npm 鏡像站或指定快取目錄，由排程參數 `--npm-registry <url>` 與 `--npm-cache <dir>` 注入，不寫入 repo 檔案；手動排查時可加 `--force` 強制重跑、`--skip-report` 略過開票與狀態推進，或 `--branch <分支>` 驗證特定分支。
 
-GitHub Actions 手動觸發的 `.github/workflows/nightly.yml` 涵蓋雙平台：
-
-| Job | 內容 |
-| --- | --- |
-| Verify | Mac 與 Windows：`npm run verify`（`PBT_RANDOM=1`、`PBT_RUNS=500`）與 `npm run test:verify-skill` |
-| Startup and Desktop flows | Mac 與 Windows：開發版的 startup 檢查與 `flows run --desktop` |
-| Web flows | Mac：`flows run --web --jobs 3` |
-| Package and startup | Mac 與 Windows：未簽章測試包，再以 `startup --app` 檢查打包版 |
-
-GitHub Actions 上需要 yt-dlp 與 Deno 的 job（Desktop 流程與打包）經由 `.github/actions/pinned-runtimes` 準備 runtime。它先從 Actions cache 還原 runtime cache，cache key 包含平台、準備指令，以及 runtime pins 檔與 runtime cache 相關腳本的 hash。命中時不連 GitHub Releases；沒命中時照常下載，準備完成後立即存回 cache，後面的測試失敗也不影響這一份 cache。
-
-GitHub Windows runner 在 job 開始時把 workspace 與 TEMP 加進 Defender 排除；開發者與排程主機不改 Defender。GitHub Actions 每次 run 的 `results.json`、截圖與 server log 上傳成 artifact，保存 14 天。
-
-失敗時，`scripts/ci/nightly-report.mjs` 在帶 `nightly` label 的 open issue 留言，沒有 open issue 就開一張。貼上公開 GitHub issue 的內容統一採保守格式，只包含失敗的階段／job、結果、耗時、失敗流程名、檢查項 ID 與相對路徑或 run 連結，原始錯誤訊息留在本機 log 或 Actions artifacts。nightly issue 排在所有新功能之前；修正照一般的票交付，PR 寫 `Closes #<nightly issue>`，merge 後透過本機排程重跑或手動觸發 `nightly.yml` 並勾選 `report` 確認通過。
+失敗時，`scripts/ci/nightly-report.mjs` 在帶 `nightly` label 的 open issue 留言，沒有 open issue 就開一張。貼上公開 GitHub issue 的內容採保守格式，只包含失敗的階段、結果、耗時、失敗流程名、檢查項 ID 與相對路徑，原始錯誤訊息留在本機 log 與證據目錄。nightly issue 排在所有新功能之前；修正照一般的票交付，PR 寫 `Closes #<nightly issue>`，merge 後透過本機排程重跑確認通過。
 
 ## 打包與簽章
 
