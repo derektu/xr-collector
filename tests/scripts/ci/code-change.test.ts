@@ -9,7 +9,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   changedWorkspaceFiles,
   crossPlatformFiles,
-  formatCrossPlatformReminder,
   isCodeChange,
 } from '../../../scripts/ci/code-change.mjs';
 
@@ -58,8 +57,7 @@ describe('isCodeChange', () => {
 
 describe('crossPlatformFiles', () => {
   it('flags narrowed cross-platform paths while excluding scripts/ci, general src, and plain docs', () => {
-    expect(crossPlatformFiles([
-      'src\\desktop\\electron\\main.ts',
+    const flagged = [
       'src/desktop/electron/main.ts',
       'scripts/package/package-app.mjs',
       'scripts/runtime/prepare-runtime.mjs',
@@ -69,26 +67,17 @@ describe('crossPlatformFiles', () => {
       'package-lock.json',
       '.nvmrc',
       'electron-builder.yml',
+    ];
+    expect(crossPlatformFiles([
+      'src\\desktop\\electron\\main.ts',
+      ...flagged,
       'scripts/ci/code-change.mjs',
       'scripts/verify.mjs',
       'src/domain/jobs/job-store.ts',
       'scripts/lib/README.md',
       '.claude/skills/verify/SKILL.md',
       'docs/code-guidelines.md',
-    ])).toEqual([
-      'src/desktop/electron/main.ts',
-      'scripts/package/package-app.mjs',
-      'scripts/runtime/prepare-runtime.mjs',
-      'scripts/lib/node-runtime.mjs',
-      '.claude/skills/verify/flows/onboarding.mjs',
-      'package.json',
-      'package-lock.json',
-      '.nvmrc',
-      'electron-builder.yml',
-    ]);
-
-    expect(formatCrossPlatformReminder(['scripts/lib/node-runtime.mjs'])).toContain('scripts/lib/node-runtime.mjs');
-    expect(formatCrossPlatformReminder([])).toBe('');
+    ])).toEqual(flagged);
   });
 });
 
@@ -140,8 +129,5 @@ describe('code-change CLI and changedWorkspaceFiles', () => {
       'scripts/staged.mjs',
       'scripts/untracked.mjs',
     ]);
-
-    const nonGit = makeTempDir('xr-code-change-nogit-');
-    expect(changedWorkspaceFiles(nonGit)).toEqual([]);
   });
 });

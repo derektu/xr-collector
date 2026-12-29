@@ -73,11 +73,11 @@ export async function prepareRuntimeDependencies(options, dependencies = {}) {
       const ytArchiveExecutable = path.join(ytStage, target.ytDlp.archiveExecutable);
       const ytInstalledName = path.basename(target.ytDlp.installedExecutable);
       if (path.basename(target.ytDlp.archiveExecutable) !== ytInstalledName) {
-        await renameRetry(ytArchiveExecutable, path.join(ytStage, ytInstalledName), { moveAside: false });
+        await renameRetry(ytArchiveExecutable, path.join(ytStage, ytInstalledName));
       }
       const denoSource = path.join(denoStage, target.deno.archiveExecutable);
       const denoStaged = path.join(stage, path.basename(target.deno.installedExecutable));
-      await renameRetry(denoSource, denoStaged, { moveAside: false });
+      await renameRetry(denoSource, denoStaged);
       await chmod(path.join(ytStage, ytInstalledName), 0o755);
       await chmod(denoStaged, 0o755);
       const stagedTarget = {
@@ -148,7 +148,7 @@ async function verifiedArchive(name, pin, cacheRoot, request) {
     await pipeline(Readable.fromWeb(response.body), createWriteStream(staging, { flags: 'wx' }));
     const actual = await fileSha256(staging);
     if (actual !== pin.sha256) throw new Error(`Runtime dependency checksum mismatch for ${pin.url}: expected ${pin.sha256}, got ${actual}.`);
-    try { await renameRetry(staging, destination, { moveAside: false }); }
+    try { await renameRetry(staging, destination); }
     catch (error) {
       // External: On Windows, MoveFileExW fails with EPERM when another process holds the destination open.
       if (!await exists(destination) || await fileSha256(destination) !== pin.sha256) throw error;
@@ -231,15 +231,15 @@ async function replaceOutputs(outputDir, replacements) {
     for (const replacement of replacements) {
       if (await exists(replacement.destination)) {
         const backup = path.join(outputDir, `.runtime-backup-${suffix}-${path.basename(replacement.destination)}`);
-        await renameRetry(replacement.destination, backup, { moveAside: false });
+        await renameRetry(replacement.destination, backup);
         backups.push({ backup, destination: replacement.destination });
       }
-      await renameRetry(replacement.source, replacement.destination, { moveAside: false });
+      await renameRetry(replacement.source, replacement.destination);
       installed.push(replacement.destination);
     }
   } catch (error) {
     for (const destination of installed.reverse()) await rm(destination, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-    for (const backup of backups.reverse()) await renameRetry(backup.backup, backup.destination, { moveAside: false });
+    for (const backup of backups.reverse()) await renameRetry(backup.backup, backup.destination);
     throw error;
   }
   await Promise.allSettled(backups.map(({ backup }) => rm(backup, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })));

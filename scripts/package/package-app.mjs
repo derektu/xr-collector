@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { extractFile } from '@electron/asar';
 import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,14 +9,15 @@ import { parse as parseYaml } from 'yaml';
 import { assertBuildEnvironment } from './build-doctor.mjs';
 import { fileSha256 } from '../lib/file-ops.mjs';
 import { npmExecPath } from '../lib/node-runtime.mjs';
-import { probePhysicalHost } from '../lib/physical-host.mjs';
 import { withPidLock } from '../lib/pid-lock.mjs';
+import { runCaptured } from '../lib/run-captured.mjs';
 import { verifyRuntimeDependencyInstallation } from '../runtime/runtime-dependencies.mjs';
 import {
   DEVELOPER_ID_POLICY, describeArtifact, loadMacSigningConfiguration, notarizeAndStaple,
-  runCaptured, signedBuilderEnvironment, validateNotarizedApplication, verifyDeveloperIdApplication, verifyDeveloperIdDiskImage,
+  signedBuilderEnvironment, validateNotarizedApplication, verifyDeveloperIdApplication, verifyDeveloperIdDiskImage,
   withTemporarySigningKeychain,
 } from './mac-signing.mjs';
+import { readCheckoutGitIdentity } from './write-build-info.mjs';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const productionUpdateRepository = 'derektu/xr-collector';
@@ -67,13 +68,15 @@ async function runStep(label, work, log) {
 export async function packageApplication(options, dependencies = {}) {
   const run = dependencies.run ?? runCommand;
   const log = dependencies.log ?? console.log;
-  const probeHost = dependencies.probePhysicalHost ?? (() => probePhysicalHost({ run: runForOutput }));
   const ownCheckout = dependencies.withPackageCheckoutLock ?? withPackageCheckoutLock;
   const outputDir = dependencies.outputDir ?? path.join(projectRoot, 'release');
   return ownCheckout(path.join(projectRoot, '.local/package-app.lock'), async ({ signal }) => {
     const lifecycleRun = (command, args, runOptions = {}) => run(command, args, { ...runOptions, signal });
-    const verifyRun = (command, args) => (dependencies.runCaptured ?? runCaptured)(command, args, { signal });
-    const { commit } = await (dependencies.readPackagingGitIdentity ?? readPackagingGitIdentity)(projectRoot);
+    const capturedRun = dependencies.runCaptured ?? runCaptured;
+    const verifyRun = (command, args) => capturedRun(command, args, { cwd: projectRoot, environment: packageChildEnvironment(), signal });
+    const gitIdentity = await (dependencies.readCheckoutGitIdentity ?? readCheckoutGitIdentity)(projectRoot, packageChildEnvironment());
+    if (gitIdentity.sourceDirty) throw new Error('Packaging requires a clean Git checkout; no runtime or build step was started.');
+    const { commit } = gitIdentity;
     const signingConfiguration = options.macSigningMode
       ? await (dependencies.loadMacSigningConfiguration ?? loadMacSigningConfiguration)({ environmentFile: options.macSigningEnv, pathRoot: options.macSigningRoot })
       : null;
@@ -82,8 +85,6 @@ export async function packageApplication(options, dependencies = {}) {
       const version = options.validationVersion ?? packageJson.version;
       const npmCli = npmCliPath();
       const electronBuilderCli = path.join(projectRoot, 'node_modules/electron-builder/cli.js');
-      await stat(npmCli);
-      await stat(electronBuilderCli);
       await (dependencies.assertBuildEnvironment ?? assertBuildEnvironment)({ target: options.target });
       const targetArg = options.target === 'darwin-arm64' ? 'mac' : 'win';
       await runStep('install runtimes from cache', () => lifecycleRun(process.execPath, [
@@ -153,12 +154,12 @@ export async function packageApplication(options, dependencies = {}) {
       const verified = await runStep('verify packaged App', () => verifyPackagedApplication({ outputDir, ...expected,
         signingPolicy: signingReceipt?.policy, verifiedAppIdentity }, { run: verifyRun }), log);
       const artifacts = await findReleaseArtifacts(outputDir, expected, signingReceipt?.policy);
-      const host = await probeHost();
+      const host = { platform: process.platform, arch: process.arch };
       const toolVersions = {
         node: process.version,
-        npm: (await capture(process.execPath, [npmCli, '--version'])).trim(),
+        npm: (await verifyRun(process.execPath, [npmCli, '--version'])).stdout.trim(),
         electron: packageJson.devDependencies.electron,
-        electronBuilder: (await capture(process.execPath, [electronBuilderCli, '--version'])).trim(),
+        electronBuilder: (await verifyRun(process.execPath, [electronBuilderCli, '--version'])).stdout.trim(),
       };
       return writeArtifactHandoff({ outputDir, ...expected, buildInfo: verified.buildInfo, artifacts, host,
         toolVersions, runtimeIdentity: {
@@ -180,7 +181,6 @@ function signedBuilderEnvironmentForPackage(configuration, context) {
   return signedBuilderEnvironment(packageChildEnvironment(), {
     keychain: context.keychain,
     identity: context.identity,
-    teamId: configuration.teamId,
     sourceRoot: projectRoot,
   });
 }
@@ -190,18 +190,12 @@ export function signedBuilderIdentityOverride(identity) {
   return `--config.mac.identity=${identity.sha1}`;
 }
 
-/**
- * Stages an exact sidecar copy outside electron-builder's ASAR file set. Using the ASAR source
- * itself as `extraResources.from` makes electron-builder exclude that source from app.asar.
- */
-export async function stageBuildInfoSidecar(root = projectRoot) {
+async function stageBuildInfoSidecar(root = projectRoot) {
   const source = path.join(root, 'dist/node/build-info.json');
   const destination = path.join(root, '.local/package-resources/build-info.json');
   const bytes = await readFile(source);
   await mkdir(path.dirname(destination), { recursive: true });
   await writeFile(destination, bytes);
-  if (!Buffer.from(await readFile(destination)).equals(bytes)) throw new Error('Staged BuildInfo sidecar differs from the ASAR source.');
-  return { source, destination, bytes };
 }
 
 /**
@@ -222,17 +216,6 @@ export function validationBuilderArguments(options) {
 /** Environment for `npm run build` that gives a validation package's browser extension the validation version. */
 export function validationBuildEnvironment(options) {
   return options.validationVersion ? { XR_COLLECTOR_EXTENSION_VERSION: options.validationVersion } : {};
-}
-
-export async function readPackagingGitIdentity(root, sourceEnvironment = process.env) {
-  const environment = packageChildEnvironment(sourceEnvironment);
-  const topLevel = (await capture('git', ['rev-parse', '--show-toplevel'], { cwd: root, environment })).trim();
-  if (!samePath(await realpath(topLevel), await realpath(root))) throw new Error('Packaging Git identity does not belong to this checkout.');
-  const status = (await capture('git', ['status', '--porcelain=v1', '--untracked-files=all'], { cwd: root, environment })).trim();
-  if (status) throw new Error('Packaging requires a clean Git checkout; no runtime or build step was started.');
-  const commit = (await capture('git', ['rev-parse', 'HEAD'], { cwd: root, environment })).trim();
-  if (!/^[0-9a-f]{40}$/u.test(commit)) throw new Error('Packaging requires a full Git commit identity.');
-  return { commit };
 }
 
 /**
@@ -295,7 +278,7 @@ export async function verifyPackagedApplication({ outputDir, commit, version, ta
   return { resources, buildInfo, packageMetadata, dependencyManifest, lexiconManifest };
 }
 
-export async function verifyMacBundleSignature(appPath, run = runVerificationCommand) {
+async function verifyMacBundleSignature(appPath, run = defaultVerifyRun) {
   try {
     await run('/usr/bin/codesign', ['--verify', '--deep', '--strict', appPath]);
   } catch (error) {
@@ -305,7 +288,7 @@ export async function verifyMacBundleSignature(appPath, run = runVerificationCom
 
 export async function verifySignedMacZip(zipPath, productName, expectedTeamId, dependencies = {}) {
   const temporary = await (dependencies.mkdtemp ?? mkdtemp)(path.join(tmpdir(), 'xr-signed-zip-'));
-  const run = dependencies.run ?? runVerificationCommand;
+  const run = dependencies.run ?? defaultVerifyRun;
   try {
     await run('/usr/bin/ditto', ['-x', '-k', zipPath, temporary]);
     const appPath = await requireOnlyExpectedApplication(temporary, productName);
@@ -316,7 +299,7 @@ export async function verifySignedMacZip(zipPath, productName, expectedTeamId, d
 export async function verifySignedMacDmgContents(dmgPath, productName, expectedTeamId, dependencies = {}) {
   const temporary = await (dependencies.mkdtemp ?? mkdtemp)(path.join(tmpdir(), 'xr-signed-dmg-'));
   const mount = path.join(temporary, 'mount');
-  const run = dependencies.run ?? runVerificationCommand;
+  const run = dependencies.run ?? defaultVerifyRun;
   let mounted = false;
   let primaryError;
   try {
@@ -330,13 +313,13 @@ export async function verifySignedMacDmgContents(dmgPath, productName, expectedT
     let detachError;
     if (mounted) {
       try { await run('/usr/bin/hdiutil', ['detach', mount]); mounted = false; }
-      catch (error) {
+      catch {
         try { await run('/usr/bin/hdiutil', ['detach', '-force', mount]); mounted = false; }
-        catch (forceError) { detachError = new AggregateError([error, forceError], `Unable to detach the owned read-only DMG mount ${mount}.`); }
+        catch (forceError) { detachError = forceError; }
       }
     }
     if (!mounted) await (dependencies.rm ?? rm)(temporary, { recursive: true, force: true });
-    if (detachError) throw primaryError ? new AggregateError([primaryError, detachError], 'DMG verification and mount cleanup both failed.') : detachError;
+    if (detachError && !primaryError) throw detachError;
   }
 }
 
@@ -454,31 +437,20 @@ function npmCliPath() {
   return value;
 }
 
-export function withPackageCheckoutLock(lock, work, dependencies = {}) {
+function withPackageCheckoutLock(lock, work) {
   return withPidLock(lock, async () => {
     const controller = new AbortController();
-    let interruptedSignal = null;
-    const unregister = registerAbortSignals(controller, (signal) => { interruptedSignal ??= signal; }, dependencies);
+    const handlers = new Map(['SIGINT', 'SIGTERM', 'SIGHUP'].map((signal) => [signal, () => {
+      controller.abort(new Error(`Packaging interrupted by ${signal}.`));
+    }]));
+    for (const [signal, handler] of handlers) process.once(signal, handler);
     try { return await work({ signal: controller.signal }); }
-    finally {
-      unregister();
-      if (interruptedSignal) (dependencies.terminateAfterSignal ?? ((name) => { process.exitCode = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 }[name]; }))(interruptedSignal);
-    }
-  }, {
-    label: 'whole-checkout packaging run',
-    ...(dependencies.pid !== undefined ? { pid: dependencies.pid } : {}),
-    ...(dependencies.isPidAlive ? { isPidAlive: dependencies.isPidAlive } : {}),
-  });
+    finally { for (const [signal, handler] of handlers) process.removeListener(signal, handler); }
+  }, { label: 'whole-checkout packaging run' });
 }
 
-function registerAbortSignals(controller, onSignal, dependencies) {
-  const target = dependencies.signalTarget ?? process;
-  const handlers = new Map(['SIGINT', 'SIGTERM', 'SIGHUP'].map((signal) => [signal, () => {
-    onSignal(signal);
-    controller.abort(new Error(`Packaging interrupted by ${signal}.`));
-  }]));
-  for (const [signal, handler] of handlers) target.once(signal, handler);
-  return () => { for (const [signal, handler] of handlers) target.removeListener(signal, handler); };
+function defaultVerifyRun(command, args) {
+  return runCaptured(command, args, { cwd: projectRoot, environment: packageChildEnvironment() });
 }
 
 function runCommand(command, args, options = {}) {
@@ -504,42 +476,6 @@ function runCommand(command, args, options = {}) {
   });
 }
 
-export function capture(command, args, options = {}) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
-      cwd: options.cwd ?? projectRoot,
-      stdio: ['ignore', 'pipe', 'inherit'],
-      env: options.environment ?? packageChildEnvironment(),
-    });
-    let output = '';
-    let settled = false;
-    child.stdout.on('data', (chunk) => { output += chunk.toString(); });
-    child.once('error', (error) => { if (!settled) { settled = true; reject(error); } });
-    child.once('close', (code, signal) => {
-      if (settled) return;
-      settled = true;
-      if (code === 0) resolve(output);
-      else reject(new Error(`${command} exited with ${code === null ? `signal ${signal ?? 'unknown'}` : `status ${code}`}`));
-    });
-  });
-}
-
-async function runForOutput(command, args) {
-  return { stdout: await capture(command, args), stderr: '' };
-}
-
-function runVerificationCommand(command, args) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { cwd: projectRoot, stdio: ['ignore', 'pipe', 'pipe'], env: packageChildEnvironment() });
-    let stdout = ''; let stderr = '';
-    child.stdout.on('data', (chunk) => { stdout += chunk.toString(); });
-    child.stderr.on('data', (chunk) => { stderr += chunk.toString(); });
-    child.once('error', reject);
-    child.once('exit', (code) => code === 0 ? resolve({ stdout, stderr })
-      : reject(new Error(`${path.basename(command)} exited with status ${code}: ${(stderr || stdout).trim() || 'no diagnostic output'}`)));
-  });
-}
-
 export function packageChildEnvironment(source = process.env) {
   const result = {};
   const exactCredentials = new Set([
@@ -555,10 +491,6 @@ export function packageChildEnvironment(source = process.env) {
   }
   result.CSC_IDENTITY_AUTO_DISCOVERY = 'false';
   return result;
-}
-
-function samePath(left, right) {
-  return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
 }
 
 async function describeFile(filePath) { const info = await stat(filePath); return { bytes: info.size, sha256: await fileSha256(filePath) }; }

@@ -21,7 +21,7 @@ XR Collector 怎麼證明一張票做對了：驗收計畫、指令、驗證層�
 
 `npm run verify`：lint、單元、HTTP 與檔案系統整合測試（含真實搜尋索引的案例）、typecheck、build。改到 verify skill 的 `scripts/`、`flows/` 或 `tests/` 時另跑 `npm run test:verify-skill`。執行時不接 `| tee`，或先 `set -o pipefail`，保留 exit code。
 
-**時間上限**：`npm run verify`（`scripts/verify.mjs`）的每個步驟，以及 verify skill 的 `flows run` 整體，各有時間上限，步驟順序與數字都在 `scripts/lib/time-limits.mjs`。上限依 Mac 上的實際耗時留足餘裕，只有卡住的執行會碰到。每個步驟與 `flows run` 都在自己的程序群組裡執行；超過上限，或外層程序收到 SIGINT、SIGTERM、SIGHUP 時，印出步驟名稱與仍在執行的程序，結束整個群組，以失敗結束（超時為 1，訊號為 128 加訊號編號）。`flows run` 另外停掉該次啟動的每個 run（server 與 Electron 各自帶頭一個群組），並印出還在跑的流程。在 Mac 上，步驟正常結束時群組裡若還有程序，一併結束並印出警告，步驟的 exit code 不變。Windows 沒有程序群組，以 `taskkill /T` 結束程序樹，訊息只列出根程序，也不檢查結束後留下的程序。
+**時間上限**：`npm run verify`（`scripts/verify.mjs`）的每個步驟，以及 verify skill 的 `flows run` 整體，各有時間上限，步驟順序與數字都在 `scripts/lib/time-limits.mjs`。上限依 Mac 上的實際耗時留足餘裕，只有卡住的執行會碰到。每個步驟與 `flows run` 都在自己的程序群組裡執行；超過上限，或外層程序收到 SIGINT、SIGTERM、SIGHUP 時，印出步驟名稱與原因，結束整個群組，以失敗結束（超時為 1，訊號為 128 加訊號編號）。`flows run` 另外停掉該次啟動的每個 run（server 與 Electron 各自帶頭一個群組），並印出還在跑的流程。在 Mac 上，步驟正常結束時會一併靜默清理群組內殘留的程序，步驟的 exit code 不變。Windows 沒有程序群組，逾時或中斷時以 `taskkill /T` 結束程序樹。
 
 已知限制：
 - 自行脫離群組的程序（例如測試以 detached 啟動的子程序）不在收拾範圍內，要由啟動它的程式自己結束。
@@ -105,7 +105,7 @@ node .claude/skills/verify/scripts/verify.mjs flows run --jobs 3 --issue <issue>
 
 **nightly 與發布前**：平日排程的 Windows nightly 由本機 Windows 主機執行 `scripts/ci/run-local-nightly.mjs`；GitHub 上的 `.github/workflows/nightly.yml` 採手動觸發（`workflow_dispatch`），可在任何分支與發布候選的 commit 執行雙平台完整驗證，勾選 `report` 時把結果寫進 issue。
 
-本機排程 Windows nightly（`scripts/ci/run-local-nightly.mjs`）執行於專用的乾淨 checkout（工作樹有未提交變更時拒絕執行，並以 `.local/nightly.lock` 防止同一目錄重疊執行）。未傳 `--work-dir` 時由腳本自身路徑自動推導工作目錄；腳本單向同步至 `origin/main`（同一個 commit 已成功回報過時略過，傳 `--force` 可強制重跑），同步後經 `scripts/lib/node-runtime.mjs` 核對 Node 主版本與 `.nvmrc` 一致，依 `scripts/ci/nightly-stages.mjs` 定義的階段表依序執行 `Sync repository`、`Install dependencies and runtimes`、`Verify (win32-x64)`（`PBT_RANDOM=1`、`PBT_RUNS=500`）、`Verify skill tests`、`Startup (dev)`、`Web flows`（`--web --jobs 3`）、`Desktop flows`（`--desktop`）與 `Package and startup`（`npm run package:win`＋打包版 `startup`）。執行紀錄與階段摘要存於 `.local/nightly-logs/<時間戳>.log` 與 `.local/nightly-logs/<時間戳>/jobs.json`，流程證據留存於 `.local/nightly-logs/<時間戳>/evidence/`，已驗證 commit 記於 `.local/nightly-state.json`，超過 14 天的舊紀錄與證據會自動清理；結束後依工作目錄路徑邊界清理殘留子程序，並經 `scripts/ci/nightly-report.mjs`（`JOBS_FILE` 模式）回報結果。
+本機排程 Windows nightly（`scripts/ci/run-local-nightly.mjs`）執行於專用的乾淨 checkout（工作樹有未提交變更時拒絕執行，並以 `.local/nightly.lock` 防止同一目錄重疊執行）。未傳 `--work-dir` 時由腳本自身路徑自動推導工作目錄；腳本單向同步至 `origin/main`（同一個 commit 已成功回報過時略過，傳 `--force` 可強制重跑），同步後經 `scripts/lib/node-runtime.mjs` 核對 Node 主版本與 `.nvmrc` 一致，依 `scripts/ci/nightly-stages.mjs` 定義的階段表依序執行 `Sync repository`、`Install dependencies and runtimes`、`Verify (win32-x64)`（`PBT_RANDOM=1`、`PBT_RUNS=500`）、`Verify skill tests`、`Startup (dev)`、`Web flows`（`--web --jobs 3`）、`Desktop flows`（`--desktop`）與 `Package and startup`（`npm run package:win`＋打包版 `startup`）。執行紀錄與階段摘要存於 `.local/nightly-logs/<時間戳>.log` 與 `.local/nightly-logs/<時間戳>/jobs.json`，流程證據留存於 `.local/nightly-logs/<時間戳>/evidence/`，已驗證 commit 記於 `.local/nightly-state.json`，超過 14 天的舊紀錄與證據會自動清理；結果經 `scripts/ci/nightly-report.mjs`（`JOBS_FILE` 模式）回報。
 
 本機排程主機設定方式：
 - **一次性前置**：建立專用的乾淨 checkout；安裝與 `.nvmrc` 同主版本的 Windows x64 Node；以具備 `repo` 權限的帳號執行 `gh auth login -h github.com --scopes repo --insecure-storage`（讓非互動排程器可讀取 `gh` 認證）；安裝專案鎖定的 Playwright Chromium（`node node_modules/playwright/cli.js install chromium`）。

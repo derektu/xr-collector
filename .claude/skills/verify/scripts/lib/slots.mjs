@@ -69,7 +69,7 @@ export function slotPool({ name, dir, slots, waitMs, busyHint }) {
           // slot between the read and the move, the moved lock is that claim's and goes back.
           const aside = `${lockPath(slot)}.${randomUUID()}.stale`;
           try {
-            await renameRetry(lockPath(slot), aside, { moveAside: false });
+            await renameRetry(lockPath(slot), aside);
           } catch (moveError) {
             if (moveError.code === 'ENOENT') continue;
             throw moveError;
@@ -96,7 +96,7 @@ export function slotPool({ name, dir, slots, waitMs, busyHint }) {
     const temporary = `${target}.${randomUUID()}.tmp`;
     writeFileSync(temporary, payload, { flag: 'wx' });
     try {
-      await renameRetry(temporary, target, { moveAside: false });
+      await renameRetry(temporary, target);
     } catch (error) {
       rmSync(temporary, RM_LOCK_RETRY);
       const isEperm = error?.code === 'EPERM' || /\bEPERM\b/u.test(String(error?.message));

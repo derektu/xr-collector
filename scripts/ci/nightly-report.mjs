@@ -6,31 +6,8 @@ import { gh, requireEnv } from './gh.mjs';
 
 const LABEL = 'nightly';
 
-/**
- * @typedef {{
- *   name: string,
- *   conclusion: string,
- *   url?: string,
- *   durationSeconds?: number,
- * }} FailedJob
- *
- * @typedef {{
- *   file: string,
- *   flow?: string,
- *   unreadable?: boolean,
- *   checkIds: string[],
- * }} FailedResult
- */
-
-/**
- * Reads failed jobs from a local nightly stage summary JSON file (`{ jobs: [...] }` or `[...]`).
- * @param {string} file
- * @returns {FailedJob[]}
- */
-export function failedJobsFromFile(file) {
-  const raw = readFileSync(file, 'utf8').replace(/^\uFEFF/u, '');
-  const parsed = JSON.parse(raw);
-  const jobs = Array.isArray(parsed) ? parsed : parsed?.jobs;
+function failedJobsFromFile(file) {
+  const jobs = JSON.parse(readFileSync(file, 'utf8'))?.jobs;
   if (!Array.isArray(jobs) || jobs.length === 0) {
     throw new Error(`JOBS_FILE ${file} contains no jobs`);
   }
@@ -45,27 +22,14 @@ export function failedJobsFromFile(file) {
     }));
 }
 
-/**
- * Reads failed jobs from a GitHub Actions workflow run through `gh api`.
- * @param {string} repo
- * @param {string} runId
- * @param {(args: string[]) => string} [runGh]
- * @returns {FailedJob[]}
- */
-export function failedJobsFromActions(repo, runId, runGh = gh) {
+function failedJobsFromActions(repo, runId, runGh) {
   const jobs = JSON.parse(runGh(['api', `repos/${repo}/actions/runs/${runId}/jobs?per_page=100`])).jobs;
   return jobs
     .filter((job) => job.status === 'completed' && !['success', 'skipped'].includes(job.conclusion))
     .map((job) => ({ name: job.name, conclusion: job.conclusion, url: job.html_url }));
 }
 
-/**
- * Recursively reads failed verify `results.json` files beneath `dir`, retaining only structured
- * flow and check IDs so raw error text is never copied to public GitHub issues.
- * @param {string} dir
- * @returns {FailedResult[]}
- */
-export function failedResults(dir) {
+function failedResults(dir) {
   if (!existsSync(dir)) return [];
   return readdirSync(dir, { recursive: true }).map(String).filter((file) => path.basename(file) === 'results.json').sort()
     .flatMap((file) => {
@@ -90,28 +54,12 @@ function formatJobLine(job) {
   return `- ${job.name}：${job.conclusion}${duration}`;
 }
 
-/**
- * Formats the conservative issue or comment body for a failed nightly run.
- * @param {{
- *   mode: 'actions' | 'local',
- *   refName: string,
- *   sha: string,
- *   runUrl?: string,
- *   hostLabel?: string,
- *   logPath?: string,
- *   evidenceDir?: string,
- *   jobs: FailedJob[],
- *   results: FailedResult[],
- * }} params
- * @returns {string}
- */
-export function formatFailureBody({ mode, refName, sha, runUrl, hostLabel, logPath, evidenceDir, jobs, results }) {
+function formatFailureBody({ mode, refName, sha, runUrl, hostLabel, logPath, evidenceDir, jobs, results }) {
   const shortSha = sha.slice(0, 7);
   const headline = mode === 'local'
     ? `Nightly（${hostLabel ?? 'local'}）在 \`${refName}\`（${shortSha}）失敗`
     : `Nightly 在 \`${refName}\`（${shortSha}）失敗：${runUrl}`;
-  const lines = [headline, '', '**失敗的 job**', ''];
-  lines.push(...(jobs.length ? jobs.map(formatJobLine) : ['- （沒有讀到失敗的 job）']));
+  const lines = [headline, '', '**失敗的 job**', '', ...jobs.map(formatJobLine)];
   if (results.length) {
     lines.push('', '**失敗的流程**', '');
     for (const result of results) {
@@ -120,33 +68,14 @@ export function formatFailureBody({ mode, refName, sha, runUrl, hostLabel, logPa
       for (const checkId of (result.checkIds ?? []).slice(0, 10)) lines.push(`  - ${checkId}`);
     }
   }
-  if (mode === 'local') {
-    const label = hostLabel ?? 'local';
-    if (logPath && evidenceDir) {
-      lines.push('', `完整紀錄在 \`${label}\` 的 \`${logPath}\`，流程證據在 \`${evidenceDir}\`。修正 nightly 失敗優先於新功能。`);
-    } else if (logPath) {
-      lines.push('', `完整紀錄與失敗證據在 \`${label}\` 的 \`${logPath}\`。修正 nightly 失敗優先於新功能。`);
-    } else {
-      lines.push('', `完整紀錄與失敗證據保存在本機排程主機（\`${label}\`）。修正 nightly 失敗優先於新功能。`);
-    }
-  } else {
-    lines.push('', '每支流程的 results.json 與失敗證據在這次 run 的 artifacts。修正 nightly 失敗優先於新功能。');
-  }
+  const location = mode === 'local'
+    ? `完整紀錄在 \`${hostLabel ?? 'local'}\`${logPath ? ` 的 \`${logPath}\`` : ''}${evidenceDir ? `，流程證據在 \`${evidenceDir}\`` : ''}。`
+    : '每支流程的 results.json 與失敗證據在這次 run 的 artifacts。';
+  lines.push('', `${location}修正 nightly 失敗優先於新功能。`);
   return lines.join('\n');
 }
 
-/**
- * Formats the recovery comment body for a passing nightly run.
- * @param {{
- *   mode: 'actions' | 'local',
- *   refName: string,
- *   sha: string,
- *   runUrl?: string,
- *   hostLabel?: string,
- * }} params
- * @returns {string}
- */
-export function formatPassBody({ mode, refName, sha, runUrl, hostLabel }) {
+function formatPassBody({ mode, refName, sha, runUrl, hostLabel }) {
   const shortSha = sha.slice(0, 7);
   return mode === 'local'
     ? `Nightly（${hostLabel ?? 'local'}）在 \`${refName}\`（${shortSha}）通過`
@@ -159,16 +88,12 @@ export function formatPassBody({ mode, refName, sha, runUrl, hostLabel }) {
  * @param {{
  *   env?: Record<string, string | undefined>,
  *   runGh?: (args: string[]) => string,
- *   now?: () => Date,
- *   log?: (line: string) => void,
  * }} [options]
  * @returns {{ outcome: 'passed' | 'failed', issueNumber: number | null, action: 'none' | 'commented_pass' | 'commented_failure' | 'opened' }}
  */
 export function runNightlyReport(options = {}) {
   const env = options.env ?? process.env;
   const runGh = options.runGh ?? gh;
-  const now = options.now ?? (() => new Date());
-  const log = options.log ?? ((line) => console.log(line));
 
   const repo = requireEnv('GITHUB_REPOSITORY', env);
   const refName = requireEnv('REF_NAME', env);
@@ -180,21 +105,21 @@ export function runNightlyReport(options = {}) {
     : failedJobsFromActions(repo, requireEnv('RUN_ID', env), runGh);
   const runUrl = mode === 'actions' ? requireEnv('RUN_URL', env) : undefined;
   const hostLabel = mode === 'local' ? (env.HOST_LABEL || 'local') : undefined;
-  const results = mode === 'local'
-    ? (env.RESULTS_DIR ? failedResults(env.RESULTS_DIR) : [])
-    : failedResults(requireEnv('RESULTS_DIR', env));
 
   const open = JSON.parse(runGh(['issue', 'list', '--repo', repo, '--label', LABEL, '--state', 'open', '--json', 'number,url', '--limit', '1']))[0];
   if (!jobs.length) {
     if (open) {
       runGh(['issue', 'comment', String(open.number), '--repo', repo, '--body', formatPassBody({ mode, refName, sha, runUrl, hostLabel })]);
-      log(`Passed; commented on #${open.number}.`);
+      console.log(`Passed; commented on #${open.number}.`);
       return { outcome: 'passed', issueNumber: open.number, action: 'commented_pass' };
     }
-    log('Passed; no open nightly issue.');
+    console.log('Passed; no open nightly issue.');
     return { outcome: 'passed', issueNumber: null, action: 'none' };
   }
 
+  const results = mode === 'local'
+    ? (env.RESULTS_DIR ? failedResults(env.RESULTS_DIR) : [])
+    : failedResults(requireEnv('RESULTS_DIR', env));
   const body = formatFailureBody({
     mode,
     refName,
@@ -209,14 +134,14 @@ export function runNightlyReport(options = {}) {
 
   if (open) {
     runGh(['issue', 'comment', String(open.number), '--repo', repo, '--body', body]);
-    log(`Failed; commented on #${open.number} (${open.url}).`);
+    console.log(`Failed; commented on #${open.number} (${open.url}).`);
     return { outcome: 'failed', issueNumber: open.number, action: 'commented_failure' };
   }
 
   runGh(['label', 'create', LABEL, '--repo', repo, '--color', 'B60205', '--description', 'Nightly build failures', '--force']);
-  const url = runGh(['issue', 'create', '--repo', repo, '--title', `Nightly 失敗：${now().toISOString().slice(0, 10)}`, '--label', LABEL, '--body', body]).trim();
+  const url = runGh(['issue', 'create', '--repo', repo, '--title', `Nightly 失敗：${new Date().toISOString().slice(0, 10)}`, '--label', LABEL, '--body', body]).trim();
   const number = Number(url.split('/').pop());
-  log(`Failed; opened ${url}.`);
+  console.log(`Failed; opened ${url}.`);
   return { outcome: 'failed', issueNumber: number, action: 'opened' };
 }
 

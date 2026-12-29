@@ -17,8 +17,7 @@ export const LOCAL_PREP_STAGE_NAMES = Object.freeze({
  * @typedef {{
  *   id: string,
  *   name: string,
- *   requiresBuild: boolean,
- *   providesBuild?: boolean,
+ *   requiresBuild?: boolean,
  *   cleanReleaseDir?: boolean,
  *   evidenceCopy?: { labelPrefix: string, destination: string },
  *   steps: NightlyStageStep[],
@@ -27,24 +26,21 @@ export const LOCAL_PREP_STAGE_NAMES = Object.freeze({
 
 /**
  * Builds the ordered Windows local nightly verification stage descriptors.
- * @param {{ stamp: string, runEvidenceDir: string, webJobs?: number }} context
+ * @param {{ stamp: string, runEvidenceDir: string }} context
  * @returns {NightlyStage[]}
  */
-export function createLocalNightlyStages({ stamp, runEvidenceDir, webJobs = DEFAULT_WEB_FLOW_JOBS }) {
+export function createLocalNightlyStages({ stamp, runEvidenceDir }) {
   const webLabel = `${stamp}-web`;
   const desktopLabel = `${stamp}-desktop`;
   return [
     {
       id: 'verify',
       name: 'Verify (win32-x64)',
-      requiresBuild: false,
-      providesBuild: true,
       steps: [{ kind: 'npm', args: ['run', 'verify'], env: NIGHTLY_VERIFY_ENV }],
     },
     {
       id: 'verify-skill',
       name: 'Verify skill tests (win32-x64)',
-      requiresBuild: false,
       steps: [{ kind: 'npm', args: ['run', 'test:verify-skill'] }],
     },
     {
@@ -61,14 +57,13 @@ export function createLocalNightlyStages({ stamp, runEvidenceDir, webJobs = DEFA
     {
       id: 'web-flows',
       name: 'Web flows (win32-x64)',
-      requiresBuild: false,
       evidenceCopy: { labelPrefix: webLabel, destination: path.join(runEvidenceDir, 'web') },
       steps: [
         {
           kind: 'node',
           args: [
             '.claude/skills/verify/scripts/verify.mjs', 'flows', 'run',
-            '--web', '--jobs', String(webJobs), '--issue', 'nightly', '--label', webLabel,
+            '--web', '--jobs', String(DEFAULT_WEB_FLOW_JOBS), '--issue', 'nightly', '--label', webLabel,
           ],
         },
       ],
@@ -91,7 +86,6 @@ export function createLocalNightlyStages({ stamp, runEvidenceDir, webJobs = DEFA
     {
       id: 'package-startup',
       name: 'Package and startup (win32-x64)',
-      requiresBuild: false,
       cleanReleaseDir: true,
       steps: [
         { kind: 'npm', args: ['run', 'package:win'] },

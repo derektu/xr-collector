@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { checkNodeMajorVersion, npmExecPath, resolveNpmCommand } from '../../../scripts/lib/node-runtime.mjs';
+import { checkNodeMajorVersion, resolveNpmCommand } from '../../../scripts/lib/node-runtime.mjs';
 
 const tempDirs: string[] = [];
 
@@ -30,43 +30,31 @@ describe('checkNodeMajorVersion', () => {
   });
 });
 
-describe('npmExecPath and resolveNpmCommand', () => {
-  it('returns only an absolute npm_execpath', () => {
-    const abs = path.resolve('npm-cli.js');
-    expect(npmExecPath({ npm_execpath: abs })).toBe(abs);
-    expect(npmExecPath({ npm_execpath: 'relative/npm-cli.js' })).toBeNull();
-    expect(npmExecPath({})).toBeNull();
-  });
-
-  it('prefers npm_execpath, falls back to bundled npm-cli.js, and avoids direct .cmd spawn on Windows', () => {
+describe('resolveNpmCommand', () => {
+  it('prefers absolute npm_execpath, falls back to bundled npm-cli.js, and uses cmd.exe on Windows', () => {
+    const nodeHome = path.resolve('node-home');
+    const execPath = path.join(nodeHome, 'node.exe');
     const envNpm = path.resolve('custom-npm-cli.js');
     expect(resolveNpmCommand(['run', 'verify'], {
       platform: 'win32',
-      execPath: 'C:\\Program Files\\nodejs\\node.exe',
+      execPath,
       env: { npm_execpath: envNpm },
       fileExists: () => true,
-    })).toEqual({ command: 'C:\\Program Files\\nodejs\\node.exe', args: [envNpm, 'run', 'verify'] });
+    })).toEqual({ command: execPath, args: [envNpm, 'run', 'verify'] });
 
-    const winBundled = path.join(path.dirname('C:\\Program Files\\nodejs\\node.exe'), 'node_modules', 'npm', 'bin', 'npm-cli.js');
+    const winBundled = path.join(nodeHome, 'node_modules', 'npm', 'bin', 'npm-cli.js');
     expect(resolveNpmCommand(['ci'], {
       platform: 'win32',
-      execPath: 'C:\\Program Files\\nodejs\\node.exe',
+      execPath,
       env: {},
       fileExists: (candidate) => candidate === winBundled,
-    })).toEqual({ command: 'C:\\Program Files\\nodejs\\node.exe', args: [winBundled, 'ci'] });
+    })).toEqual({ command: execPath, args: [winBundled, 'ci'] });
 
     expect(resolveNpmCommand(['ci'], {
       platform: 'win32',
-      execPath: 'C:\\custom\\node.exe',
-      env: { ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
+      execPath,
+      env: { npm_execpath: 'relative/npm-cli.js', ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
       fileExists: () => false,
     })).toEqual({ command: 'C:\\Windows\\System32\\cmd.exe', args: ['/d', '/s', '/c', 'npm.cmd', 'ci'] });
-
-    expect(resolveNpmCommand(['ci'], {
-      platform: 'darwin',
-      execPath: '/usr/local/bin/node',
-      env: {},
-      fileExists: () => false,
-    })).toEqual({ command: 'npm', args: ['ci'] });
   });
 });

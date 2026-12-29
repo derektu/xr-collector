@@ -16,7 +16,7 @@ XR Collector 是 Node.js／TypeScript 專案：Fastify 提供 API 與 Web UI，E
 
 Windows 不需要 Visual Studio 或其他 C++ 工具。
 
-Mac 的 Node 是原生 arm64（不經 Rosetta），Windows 的 Node 是 x64。`node -p process.arch` 應印出 `arm64`（Mac）或 `x64`（Windows）。Windows 可以是 x64 硬體，也可以是 ARM64 硬體上以 x64 模擬執行的 Node，兩者建置的安裝包都可以發布；artifact manifest 記錄建置機的 host 與 process 架構。
+Mac 的 Node 是原生 arm64（不經 Rosetta），Windows 的 Node 是 x64。`node -p process.arch` 應印出 `arm64`（Mac）或 `x64`（Windows）。Windows 可以是 x64 硬體，也可以是 ARM64 硬體上以 x64 模擬執行的 Node，兩者建置的安裝包都可以發布；artifact manifest 記錄建置機的平台與 Node 架構。
 
 **nvm-windows 與 PowerShell**：PowerShell 預設的執行原則不允許 `npm.ps1`，打 `npm` 會失敗。使用 cmd，或在 PowerShell 打 `npm.cmd`。
 
@@ -40,13 +40,12 @@ Windows 的最後一行是 `npm run prepare:runtime -- win`。
 
 | 項目 | Mac | Windows |
 | --- | --- | --- |
-| Host | Apple Silicon 上的 arm64 Node | x64 Node；ARM64 硬體上的 x64 模擬是 `ok` 並註明 emulated |
+| Host | Apple Silicon 上的 arm64 Node | x64 Node |
 | Node／npm／Git | Node 主版本符合 `.nvmrc`（patch 不同標為 `note`），Git 可用 | 同左 |
 | npm 套件 | 已執行 `npm ci` | 同左 |
-| Runtime cache | 只報告狀態：未準備時列出 `prepare:runtime` 指令 | 同左 |
-| Developer ID 簽章 | 有 `keys/mac/.env` 時檢查設定與檔案權限，並把 p12 匯入用完即刪的暫時 keychain，確認該 Team 恰有一個有效的 Developer ID Application 身分，以及公證用的 `xcrun notarytool` 可用；不改動使用者的 keychain 與搜尋清單。沒有 `.env` 時只能建 ad-hoc 包 | 不適用 |
+| Developer ID 簽章 | 有 `keys/mac/.env` 時檢查設定、檔案權限（只允許擁有者讀取）與公證用的 `xcrun notarytool` 是否可用；不改動使用者的 keychain 與搜尋清單。沒有 `.env` 時只能建 ad-hoc 包 | 不適用 |
 
-`prepare:runtime` 與 `package:*` 開工前執行同一套檢查（不含 runtime cache 與簽章狀態），缺少時立即停止並列出修正方式。
+`prepare:runtime` 與 `package:*` 開工前執行同一套檢查（不含簽章狀態），缺少時立即停止並列出修正方式。
 
 ### `npm run prepare:runtime`
 
@@ -122,7 +121,7 @@ GitHub Actions（`.github/workflows/`）與本機排程的工作：
 | Verify (Linux) | 同上；只改未受測試引用的 `docs/**/*.md` 時略過，規則見 [專案驗證設定](project-validation.md#自動檢查) | Ubuntu | `npm ci`、`npm run verify`（改動 verify skill 的腳本、流程或測試時加跑 `npm run test:verify-skill`） |
 | Nightly（GitHub） | 手動觸發（`workflow_dispatch`，可在任何分支與發布候選執行） | macOS 15 與 Windows Server 2022（Report 在 Ubuntu） | 兩平台的完整驗證與打包，各 job 見 [專案驗證設定的門檻](project-validation.md#門檻) |
 | Nightly（本機 Windows 排程） | 本機排程執行 `scripts/ci/run-local-nightly.mjs` | Windows x64 | 平日 Windows 全套驗證與回報，步驟與主機設定見 [專案驗證設定的門檻](project-validation.md#門檻) |
-| Code audit reminder | 每週一 09:00（台北）檢查 `main`；也可手動觸發並以 `force` 強制建票 | Ubuntu | 依最新 `audit/code/<YYYY-MM-DD>` git tag（無 tag 時退回初始設定）計算 `src/` 變動與間隔，達門檻時開立 `code-audit` issue |
+| Code audit reminder | 每週一 09:00（台北）檢查 `main`；也可手動觸發並以 `force` 強制建票 | Ubuntu | 依最新 `audit/code/<YYYY-MM-DD>` git tag 計算 `src/` 變動與間隔，達門檻時開立 `code-audit` issue |
 
 CI 不建置正式安裝包。各層驗證在哪裡執行見 [專案驗證設定](project-validation.md#門檻)。
 
@@ -155,20 +154,20 @@ ad-hoc、未簽章包與 Developer ID 各自的使用時機見 [專案驗證設�
 npm run package:mac -- --mac-signing-mode developer-id-notarized --mac-signing-env /absolute/signing/root/.env --mac-signing-root /absolute/signing/root
 ```
 
-env 只接受 `CSC_LINK`、`CSC_KEY_PASSWORD`、`APPLE_API_KEY`、`APPLE_API_KEY_ID`、`APPLE_API_ISSUER`、`APPLE_TEAM_ID`；兩個檔案路徑都相對 signing root，env、p12、p8 必須只允許 owner 讀取。流程以專用 temporary keychain 找到該 p12 唯一且 Team 相符的 identity。因 macOS `codesign --keychain` 仍要求 identity 所在 keychain 可被搜尋，流程在保留既有順序下把自己建立的 keychain 暫時 append 到目前 user search list；正常清理由 `delete-keychain` 移除自己的 keychain，若該命令失敗，fallback 只從當下清單刪除自己的 entry，保留其他 session 同時加入的項目，並讓整次建置以包含主錯與清理錯的診斷失敗，不用舊 snapshot 覆蓋新變更。builder child 不取得 App Store Connect key。Mac Developer ID 產物依下列順序建置與檢查，每份產物只做一次完整檢查：
+env 只接受 `CSC_LINK`、`CSC_KEY_PASSWORD`、`APPLE_API_KEY`、`APPLE_API_KEY_ID`、`APPLE_API_ISSUER`、`APPLE_TEAM_ID`；兩個檔案路徑都相對 signing root，env、p12、p8 必須只允許 owner 讀取。簽章流程在單一全機 PID 鎖內執行，以專用 temporary keychain 找到該 p12 唯一且 Team 相符的 identity。因 macOS `codesign --keychain` 仍要求 identity 所在 keychain 可被搜尋，流程在保留既有順序下把自己建立的 keychain 暫時 append 到目前 user search list；正常清理由 `delete-keychain` 移除自己的 keychain，若該命令失敗，fallback 只從當下清單刪除自己的 entry，保留其他 session 同時加入的項目，並讓整次建置以包含主錯與清理錯的診斷失敗，不用舊 snapshot 覆蓋新變更。若簽章途中程序被強制終止（如 `SIGKILL`），可以 `security list-keychains -d user` 確認清單並以 `security delete-keychain <路徑>` 手動清除殘留的暫時 keychain。builder child 不取得 App Store Connect key。Mac Developer ID 產物依下列順序建置與檢查，每份產物只做一次完整檢查：
 
 1. electron-builder `--dir` 產 App；afterPack 簽署 staged runtime，再以 Developer ID 簽署 App。
-2. 公證前對 App 跑完整 Developer ID gate：Team、hardened runtime、entitlements、sealed resources 與每個已簽署的 runtime 檔案。
-3. App 只送公證一次：以 `ditto` 壓成暫存 ZIP 上傳後立即刪除暫存檔，`notarytool submit` 取得 submission ID 後寫入收據（`.local/notary/<版本>/app-submission.json`，記錄 submission ID、類型與成品雜湊）再等待結果並取回 log；若相同成品雜湊已有收據，重跑時直接續等同一 submission。`Accepted`、零 issues 才 `stapler staple`、`stapler validate` 並刪除收據。
+2. 公證前對 App 跑完整 Developer ID gate：Team、hardened runtime、主 App entitlements、sealed resources 與每個已簽署的 runtime 檔案。
+3. App 只送公證一次：以 `ditto` 壓成暫存 ZIP 上傳後立即刪除暫存檔，等待 `notarytool wait` 並取回 log；`Accepted`、零 issues 才 `stapler staple` 與 `stapler validate`。
 4. 對已 staple 的 App 跑完整 Developer ID gate、`syspolicy_check distribution` 與 `spctl --assess --type execute`；驗證通過的 App 雜湊記為 `stapled`，供後續封裝比對。
 5. electron-builder 以 `--prepackaged` 由已 staple 的 App 一次產出 DMG 與 ZIP。
-6. DMG 只送公證一次：直接上傳 DMG 本身，與 App 共用同一套 submission 保存、續查與驗證規則；`Accepted`、零 issues 才 `stapler staple`、`stapler validate` 並刪除收據。
+6. DMG 只送公證一次：直接上傳 DMG 本身，等待結果並驗證 log 中的 SHA-256 與成品一致、`Accepted` 且零 issues 後 `stapler staple` 與 `stapler validate`。
 7. DMG gate：`codesign --verify --strict` 與 Team，並以 `spctl --assess --type open --context context:primary-signature -vv` 評估；該命令 exit code 非零，或 `source=` 不是 `Notarized Developer ID`，即失敗。`source=` 行印在 log。
 8. 唯讀掛載 DMG，其中唯一的 App bytes 必須等於 `stapled`，並對它跑 `stapler validate`、`syspolicy_check distribution` 與 `spctl --assess --type execute` 各一次。
 9. 以 `ditto` 解開 ZIP，其中唯一的 App 做與第 8 步相同的比對與檢查。
 10. 讀回 `release/mac-arm64` 的 App：bytes 必須等於 `stapled`，再核對 BuildInfo、runtime 與 resources；步驟 2、4 已驗過相同 bytes，不重跑 Developer ID gate。
 
-Developer ID 會改變部分 runtime bytes。簽署 hook 只處理 staging copy，raw source pin 不變；runtime Mach-O 葉節點檔案最多 8 個同時簽署，Python.framework 等 bundle 在其內容全部簽完後才簽，維持由內而外；簽署前會把 SHA-256 pin 驗證過的 yt-dlp／Deno archives 另行解壓到隔離目錄，以該獨立重建結果比對 raw source 與 staging tree，不能用可和檔案一起改寫的 manifest 自證。簽署後逐一以 `codesign` 核對每個 runtime Mach-O 檔案與 Python.framework 的 Developer ID 簽章與 Team；App 的 Developer ID gate 再核對一次。Deno 保留固定 upstream 簽章。
+Developer ID 會改變部分 runtime bytes。簽署 hook 只處理 staging copy，raw source pin 不變；簽署前以 `runtime-dependencies.json` 清單核對 raw source 與 staging tree 的完整檔案雜湊，修復嵌入的 Python.framework 符號連結，再以最多 8 個並行 `codesign` 簽署 runtime Mach-O 葉節點檔案，完成後再簽署 Python.framework 維持由內而外。App 的 Developer ID gate 逐一以 `codesign` 核對每個 runtime Mach-O 檔案與 Python.framework 的 Developer ID 簽章與 Team。Deno 保留固定 upstream 簽章。
 
 ## 發布
 
@@ -275,6 +274,6 @@ Mac 正式版以 Developer ID 簽章並送 Apple 公證，建置機需要這三�
 curl -fsSLo ~/Downloads/DeveloperIDG2CA.cer https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer && security import ~/Downloads/DeveloperIDG2CA.cer -k ~/Library/Keychains/login.keychain-db
 ```
 
-交接給新的 Mac 建置者時，由持有 Apple Developer 帳號的人提供 p12 與其密碼、p8 與它的 Key ID 和 Issuer ID，以及 Team ID；這些檔案與密碼以不經過 Git、聊天紀錄的方式傳遞。放好後執行 `npm run doctor:build`，`Mac Developer ID signing` 一項為 `ok` 並顯示 Team 時即可建置；缺中繼憑證、密碼錯或 Team 不符時，這一項為 `missing` 並附修正指令。沒有這些檔案時，`package:mac` 只能產生 ad-hoc 簽章的包，適合開發與驗收，不適合發布。Windows 版不簽章，不需要憑證。
+交接給新的 Mac 建置者時，由持有 Apple Developer 帳號的人提供 p12 與其密碼、p8 與它的 Key ID 和 Issuer ID，以及 Team ID；這些檔案與密碼以不經過 Git、聊天紀錄的方式傳遞。放好後執行 `npm run doctor:build`，`Mac Developer ID signing` 一項為 `ok` 並顯示 Team 時即確認設定完整；設定缺漏、檔案權限過寬或缺少 `notarytool` 時，這一項為 `missing` 並附修正指令。p12 的簽章身分、密碼與中繼憑證信任鏈會在執行 Developer ID 模式的 `package:mac` 啟動簽章時驗證。沒有這些檔案時，`package:mac` 只能產生 ad-hoc 簽章的包，適合開發與驗收，不適合發布。Windows 版不簽章，不需要憑證。
 
 完整的發布前檢查與出錯時的處理見 [Release 發布手冊](release-runbook.md)。

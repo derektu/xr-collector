@@ -157,7 +157,7 @@ export async function run({ instance, page, record, waitFor }) {
   });
 
   await record.scenario('OB-W4', '原知識庫改名後重開：提示原路徑，開啟一般資料夾顯示錯誤，開啟新名稱後正常使用', async ({ expect, shot }) => {
-    await renameRetry(first, moved, { moveAside: false });
+    await renameRetry(first, moved);
     await restartAtRoot();
     await home();
     const warning = await button('onboarding-original-failure').getAttribute('data-path', { timeout: 5_000 }).catch(() => null);

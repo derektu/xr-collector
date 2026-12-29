@@ -13,7 +13,6 @@ export const ISOLATED_TESTS = [
   'tests/domain/updates/build-info.test.ts',
   'tests/domain/vault/exchange/vault-import.test.ts',
   'tests/domain/vault/vault-files.retry.test.ts',
-  'tests/scripts/lib/file-ops.test.ts',
   'tests/shared/lib/json-file.retry.test.ts',
 ] as const;
 

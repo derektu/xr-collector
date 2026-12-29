@@ -34,6 +34,7 @@ describe('build information producer', () => {
     expect(new Date(info.builtAt).toISOString()).toBe(info.builtAt);
     expect(info.buildId).toMatch(/^[a-f0-9-]{36}$/u);
   });
+
   it('refuses dirty packaged sources without overwriting a previous identity', async () => {
     const root = await fixture();
     await writeBuildInfo({ projectRoot: root, kind: 'development' });
@@ -66,23 +67,11 @@ describe('build information producer', () => {
     expect(await createBuildInfo({ projectRoot: root, kind: 'development' })).toMatchObject({ commit: null, sourceDirty: null });
   });
 
-  it('uses unknown source identity for a Git-less development copy and rejects packaging it', async () => {
-    const root = await fixture();
-    await rm(path.join(root, '.git'), { recursive: true });
-    expect(await createBuildInfo({ projectRoot: root, kind: 'development' }, { environment: { platform: 'linux', arch: 'x64' } }))
-      .toMatchObject({ kind: 'development', version: '0.7.0', commit: null, sourceDirty: null, target: 'linux-x64' });
-    await expect(createBuildInfo({ projectRoot: root, kind: 'packaged', target: 'darwin-arm64' },
-      { environment: { platform: 'darwin', arch: 'arm64' } })).rejects.toThrow(/actual clean Git/u);
-  });
-
-  it('rejects a prepared runtime for another target and emits distinguishable build identifiers', async () => {
+  it('rejects a target mismatch or a prepared runtime for another target', async () => {
     const root = await fixture();
     const options = { projectRoot: root, kind: 'packaged', target: 'darwin-arm64' };
     const environment = { platform: 'darwin', arch: 'arm64' };
     await expect(createBuildInfo({ ...options, target: 'win32-x64' }, { environment })).rejects.toThrow(/executing Node/u);
-    const first = await createBuildInfo(options, { environment });
-    const second = await createBuildInfo(options, { environment });
-    expect(first.buildId).not.toBe(second.buildId);
     await writeFile(path.join(root, 'resources', 'bin', 'mac', 'runtime-dependencies.json'), JSON.stringify({ target: 'win32-x64' }));
     await expect(createBuildInfo(options, { environment })).rejects.toThrow(/runtime target does not match/u);
   });

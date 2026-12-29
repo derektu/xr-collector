@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { failedJobsFromFile, failedResults, runNightlyReport } from '../../../scripts/ci/nightly-report.mjs';
+import { runNightlyReport } from '../../../scripts/ci/nightly-report.mjs';
 
 const tempDirs: string[] = [];
 
@@ -72,39 +72,6 @@ function writeFlowResults(resultsDir: string): void {
   writeFileSync(path.join(corruptDir, 'results.json'), '{not-valid-json');
 }
 
-describe('failedResults and failedJobsFromFile', () => {
-  it('collects failing check IDs and unreadable results.json while omitting raw error text', () => {
-    const dir = makeTempDir('xr-nightly-results-');
-    writeFlowResults(dir);
-
-    expect(failedResults(dir)).toEqual([
-      { file: 'desktop/tray/results.json', unreadable: true, checkIds: [] },
-      { file: 'web/onboarding/results.json', flow: 'onboarding', checkIds: ['OB-1 ob.fail'] },
-    ]);
-    expect(failedResults(path.join(dir, 'does-not-exist'))).toEqual([]);
-  });
-
-  it('filters out success and skipped stages, strips raw log text, and rejects empty files', () => {
-    const dir = makeTempDir('xr-nightly-jobs-');
-    const jobsFile = path.join(dir, 'jobs.json');
-    writeFileSync(jobsFile, `\uFEFF${JSON.stringify({
-      jobs: [
-        { name: 'Verify (win32-x64)', conclusion: 'success', durationSeconds: 95 },
-        { name: 'Desktop flows (win32-x64)', conclusion: 'skipped' },
-        { name: 'Web flows (win32-x64)', conclusion: 'failure', durationSeconds: 184.6, log: 'secret stack' },
-      ],
-    })}`);
-
-    expect(failedJobsFromFile(jobsFile)).toEqual([
-      { name: 'Web flows (win32-x64)', conclusion: 'failure', durationSeconds: 184.6 },
-    ]);
-
-    const emptyFile = path.join(dir, 'empty.json');
-    writeFileSync(emptyFile, JSON.stringify({ jobs: [] }));
-    expect(() => failedJobsFromFile(emptyFile)).toThrow(/contains no jobs/u);
-  });
-});
-
 describe('runNightlyReport', () => {
   const actionsEnv = (resultsDir: string) => ({
     GITHUB_REPOSITORY: 'derektu/xr-collector',
@@ -115,56 +82,7 @@ describe('runNightlyReport', () => {
     RESULTS_DIR: resultsDir,
   });
 
-  it('opens a conservative issue in Actions mode without leaking raw error text, comments on open issues, and reports recovery', () => {
-    const resultsDir = makeTempDir('xr-nightly-actions-');
-    writeFlowResults(resultsDir);
-
-    const opened = createFakeGh({
-      openIssues: [],
-      actionsJobs: [
-        { name: 'Verify (win32-x64)', status: 'completed', conclusion: 'success', html_url: 'https://example.test/1' },
-        { name: 'Web flows (darwin-arm64)', status: 'completed', conclusion: 'failure', html_url: 'https://example.test/2' },
-      ],
-      createdUrl: 'https://github.com/derektu/xr-collector/issues/710',
-    });
-    expect(runNightlyReport({
-      env: actionsEnv(resultsDir),
-      runGh: opened.runGh,
-      now: () => new Date('2026-12-28T02:00:00.000Z'),
-      log: () => undefined,
-    })).toEqual({ outcome: 'failed', issueNumber: 710, action: 'opened' });
-
-    const createCall = opened.calls.find((call) => call[0] === 'issue' && call[1] === 'create');
-    const body = createCall![createCall!.indexOf('--body') + 1]!;
-    expect(body).toContain('Web flows (darwin-arm64)');
-    expect(body).toContain('https://example.test/2');
-    expect(body).toContain('OB-1 ob.fail');
-    expect(body).not.toContain('private-user');
-    expect(body).not.toContain('secret.txt');
-
-    const commented = createFakeGh({
-      openIssues: [{ number: 512, url: 'https://github.com/derektu/xr-collector/issues/512' }],
-      actionsJobs: [{ name: 'Verify (win32-x64)', status: 'completed', conclusion: 'failure', html_url: 'https://example.test/3' }],
-    });
-    expect(runNightlyReport({ env: actionsEnv(resultsDir), runGh: commented.runGh, log: () => undefined }))
-      .toEqual({ outcome: 'failed', issueNumber: 512, action: 'commented_failure' });
-
-    const passWithOpen = createFakeGh({
-      openIssues: [{ number: 512, url: 'https://github.com/derektu/xr-collector/issues/512' }],
-      actionsJobs: [{ name: 'Verify (win32-x64)', status: 'completed', conclusion: 'success', html_url: 'https://example.test/1' }],
-    });
-    expect(runNightlyReport({ env: actionsEnv(resultsDir), runGh: passWithOpen.runGh, log: () => undefined }))
-      .toEqual({ outcome: 'passed', issueNumber: 512, action: 'commented_pass' });
-
-    const passNoOpen = createFakeGh({
-      openIssues: [],
-      actionsJobs: [{ name: 'Verify (win32-x64)', status: 'completed', conclusion: 'success', html_url: 'https://example.test/1' }],
-    });
-    expect(runNightlyReport({ env: actionsEnv(resultsDir), runGh: passNoOpen.runGh, log: () => undefined }))
-      .toEqual({ outcome: 'passed', issueNumber: null, action: 'none' });
-  });
-
-  it('opens and updates local JOBS_FILE reports with relative log/evidence paths and no raw host errors', () => {
+  it('opens a local JOBS_FILE failure issue with relative paths, unreadable JSON marker, and no raw host errors', () => {
     const dir = makeTempDir('xr-nightly-local-');
     const resultsDir = path.join(dir, 'evidence');
     const jobsFile = path.join(dir, 'jobs.json');
@@ -172,6 +90,7 @@ describe('runNightlyReport', () => {
     writeFileSync(jobsFile, JSON.stringify({
       jobs: [
         { name: 'Verify (win32-x64)', conclusion: 'success', durationSeconds: 120 },
+        { name: 'Desktop flows (win32-x64)', conclusion: 'skipped', durationSeconds: 0 },
         { name: 'Web flows (win32-x64)', conclusion: 'failure', durationSeconds: 245.4, log: 'http://10.0.0.5:4873/private' },
       ],
     }));
@@ -189,19 +108,60 @@ describe('runNightlyReport', () => {
         EVIDENCE_DIR: '.local/nightly-logs/20261228-030000/evidence',
       },
       runGh: fake.runGh,
-      now: () => new Date('2026-12-28T03:00:00.000Z'),
-      log: () => undefined,
     });
 
     expect(outcome).toEqual({ outcome: 'failed', issueNumber: 720, action: 'opened' });
     const createCall = fake.calls.find((call) => call[0] === 'issue' && call[1] === 'create');
     const body = createCall![createCall!.indexOf('--body') + 1]!;
-    expect(body).toContain('win32-x64 (local)');
     expect(body).toContain('Web flows (win32-x64)');
     expect(body).toContain('OB-1 ob.fail');
+    expect(body).toContain('results.json 無法解析');
     expect(body).toContain('.local/nightly-logs/20261228-030000.log');
     expect(body).toContain('.local/nightly-logs/20261228-030000/evidence');
+    expect(body).not.toContain('Verify (win32-x64)');
+    expect(body).not.toContain('Desktop flows (win32-x64)');
+    expect(body).not.toContain('ob.ok');
     expect(body).not.toContain('private-user');
+    expect(body).not.toContain('secret.txt');
     expect(body).not.toContain('10.0.0.5');
+  });
+
+  it('comments on an existing open issue in Actions mode without opening a duplicate or leaking raw error text', () => {
+    const resultsDir = makeTempDir('xr-nightly-actions-');
+    writeFlowResults(resultsDir);
+    const fake = createFakeGh({
+      openIssues: [{ number: 512, url: 'https://github.com/derektu/xr-collector/issues/512' }],
+      actionsJobs: [
+        { name: 'Verify (win32-x64)', status: 'completed', conclusion: 'success', html_url: 'https://example.test/1' },
+        { name: 'Web flows (darwin-arm64)', status: 'completed', conclusion: 'failure', html_url: 'https://example.test/2' },
+      ],
+    });
+
+    expect(runNightlyReport({ env: actionsEnv(resultsDir), runGh: fake.runGh }))
+      .toEqual({ outcome: 'failed', issueNumber: 512, action: 'commented_failure' });
+    expect(fake.calls.some((call) => call[0] === 'issue' && call[1] === 'create')).toBe(false);
+    const commentCall = fake.calls.find((call) => call[0] === 'issue' && call[1] === 'comment');
+    const body = commentCall![commentCall!.indexOf('--body') + 1]!;
+    expect(body).toContain('https://example.test/2');
+    expect(body).toContain('OB-1 ob.fail');
+    expect(body).not.toContain('private-user');
+    expect(body).not.toContain('secret.txt');
+  });
+
+  it('comments recovery when passing with an open issue and stays silent when none is open', () => {
+    const resultsDir = makeTempDir('xr-nightly-pass-');
+    const passingJobs = [{ name: 'Verify (win32-x64)', status: 'completed', conclusion: 'success', html_url: 'https://example.test/1' }];
+
+    const withOpen = createFakeGh({
+      openIssues: [{ number: 512, url: 'https://github.com/derektu/xr-collector/issues/512' }],
+      actionsJobs: passingJobs,
+    });
+    expect(runNightlyReport({ env: actionsEnv(resultsDir), runGh: withOpen.runGh }))
+      .toEqual({ outcome: 'passed', issueNumber: 512, action: 'commented_pass' });
+
+    const withoutOpen = createFakeGh({ openIssues: [], actionsJobs: passingJobs });
+    expect(runNightlyReport({ env: actionsEnv(resultsDir), runGh: withoutOpen.runGh }))
+      .toEqual({ outcome: 'passed', issueNumber: null, action: 'none' });
+    expect(withoutOpen.calls.some((call) => call[0] === 'issue' && (call[1] === 'comment' || call[1] === 'create'))).toBe(false);
   });
 });

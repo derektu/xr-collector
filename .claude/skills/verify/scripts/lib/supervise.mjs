@@ -14,8 +14,8 @@ export const supervised = () => process.env[SUPERVISED] === '1';
  * Runs `node <args>` (a flows run) as a child and resolves with its exit code; its output goes to
  * this process's own. When the child runs past `limit` or this process gets SIGINT, SIGTERM or
  * SIGHUP, the child's group is ended and every run the child launched under `runs` since
- * the supervisor started is stopped (stopRun); the flows that were still running and the processes
- * ended are printed, and it resolves with the interruption's exit code.
+ * the supervisor started is stopped (stopRun); the interruption reason and the flows that were
+ * still running are printed, and it resolves with the interruption's exit code.
  */
 export async function superviseFlows(args, { limit = FLOWS_RUN_LIMIT, runs = runsRoot(), deadline } = {}) {
   const since = Date.now();
