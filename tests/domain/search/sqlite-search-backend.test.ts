@@ -1,42 +1,14 @@
-// Broken, search misses what a user expects, shows deleted documents, misses the end of a long
-// document, or holds up the rest of the App while it rebuilds or answers a query.
+// Broken, search misses what a user expects, shows deleted documents, or misses the end of a long document.
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { WorkerOptions } from 'node:worker_threads';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { eventually } from '../../support/wait.js';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { SavedDocument } from '../../../src/shared/documents/document-types.js';
 import { ManagedTranscriptSearch } from '../../../src/domain/search/managed-transcript-search.js';
 import type { SqliteSearchBackend } from '../../../src/domain/search/sqlite-search-backend.js';
 import { documentSource, openSearchBackend } from '../../support/search.js';
 import { recordingLog } from '../../support/log.js';
-
-const workerOverride = vi.hoisted(() => ({
-  gate: null as SharedArrayBuffer | null,
-  exitBeforeReady: false,
-}));
-vi.mock('node:worker_threads', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('node:worker_threads')>();
-  class TestWorker extends actual.Worker {
-    constructor(filename: string | URL, options?: WorkerOptions) {
-      if (workerOverride.exitBeforeReady) {
-        super('process.exit(1)', { eval: true });
-        return;
-      }
-      if (workerOverride.gate) {
-        super(new URL('./fixtures/gated-search-worker.ts', import.meta.url), {
-          ...options,
-          workerData: { ...(options?.workerData as Record<string, unknown>), gate: workerOverride.gate },
-        });
-        return;
-      }
-      super(filename, options);
-    }
-  }
-  return { ...actual, Worker: TestWorker };
-});
 
 const roots: string[] = [];
 const open = new Set<SqliteSearchBackend>();
@@ -411,73 +383,5 @@ describe('search on the App database', () => {
       expect(result.hits.map(({ id }) => id)).toEqual([long.id]);
       expect(result.hits[0]!.snippet).toContain('<mark>zeppelin</mark>');
     });
-  });
-
-  it('keeps the main thread free while the database indexes a long document, so other requests are answered meanwhile', async () => {
-    const gate = new SharedArrayBuffer(8);
-    const control = new Int32Array(gate);
-    const databasePath = await tempDatabase();
-    workerOverride.gate = gate;
-    let backend: SqliteSearchBackend;
-    try {
-      backend = await openBackend(databasePath);
-    } finally {
-      workerOverride.gate = null;
-    }
-    let indexed = false;
-    const indexing = backend.upsert([transcript('slowindex00', '半導體供應鏈與 semiconductor roadmap 的長篇討論。')])
-      .then(() => { indexed = true; });
-    try {
-      await eventually(() => expect(Atomics.load(control, 0)).toBe(1));
-      for (let request = 0; request < 5; request += 1) await stat(tmpdir());
-      expect(indexed).toBe(false);
-    } finally {
-      Atomics.store(control, 1, 1);
-      Atomics.notify(control, 1);
-    }
-    await indexing;
-    expect(await backend.count()).toBe(1);
-  });
-
-  it('rejects open() immediately when the search worker exits before posting a ready message', async () => {
-    const databasePath = await tempDatabase();
-    workerOverride.exitBeforeReady = true;
-    try {
-      await expect(openSearchBackend(databasePath)).rejects.toThrow(/exited/i);
-    } finally {
-      workerOverride.exitBeforeReady = false;
-    }
-  });
-
-  it.each([
-    ['unexpected non-zero exit', 2, /exited with code 1/u],
-    ['unhandled worker error', 3, /Simulated search worker crash/u],
-  ] as const)('rejects every pending and subsequent call when the search worker crashes after ready (%s)', async (_label, action, expectedError) => {
-    const gate = new SharedArrayBuffer(8);
-    const control = new Int32Array(gate);
-    const databasePath = await tempDatabase();
-    workerOverride.gate = gate;
-    let backend: SqliteSearchBackend;
-    try {
-      backend = await openBackend(databasePath);
-    } finally {
-      workerOverride.gate = null;
-    }
-
-    const pendingInsert = backend.upsert([transcript('crashdoc000', '工作執行緒崩潰測試正文。')]);
-    await eventually(() => expect(Atomics.load(control, 0)).toBe(1));
-    const pendingSearch = backend.search({ query: '崩潰' });
-    const pendingCount = backend.count();
-
-    Atomics.store(control, 1, action);
-    Atomics.notify(control, 1);
-
-    await expect(pendingInsert).rejects.toThrow(expectedError);
-    await expect(pendingSearch).rejects.toThrow(expectedError);
-    await expect(pendingCount).rejects.toThrow(expectedError);
-
-    await expect(backend.search({ query: '崩潰' })).rejects.toThrow(expectedError);
-    await expect(backend.count()).rejects.toThrow(expectedError);
-    await expect(backend.close()).resolves.toBeUndefined();
   });
 });

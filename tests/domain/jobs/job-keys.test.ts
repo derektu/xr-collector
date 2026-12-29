@@ -37,6 +37,16 @@ describe('one job in progress per key', () => {
     keys.release('a');
     expect(keys.holder('k2')).toBeUndefined();
   });
+
+  it('keeps one-to-one ownership when a job switches onto another job\'s key and the displaced job leaves', () => {
+    const keys = new JobKeys();
+    keys.take('a', 'k1');
+    keys.take('b', 'k2');
+    keys.take('a', 'k2');
+    keys.release('b');
+    expect(keys.holder('k1')).toBeUndefined();
+    expect(keys.holder('k2')).toBe('a');
+  });
 });
 
 describe('pausing or removing a subscription makes its check in progress yield the key', () => {

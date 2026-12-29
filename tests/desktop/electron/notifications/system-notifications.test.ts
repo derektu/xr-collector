@@ -37,19 +37,16 @@ describe('system notification delivery (#136)', () => {
 });
 
 describe('text in system notifications', () => {
-  const credentialLike = 'Set-Cookie: SameSite ?key=value';
-
-  it('hands the failure the OS reports to the person as the OS wrote it', () => {
+  it('passes the OS failure reason, subscription title, and error message through verbatim', async () => {
+    const credentialLike = 'Set-Cookie: SameSite ?key=value';
     const notification = Object.assign(new EventEmitter(), { show: vi.fn() });
     const failed = vi.fn();
     attemptDelivery(notification, vi.fn(), failed);
     notification.emit('failed', {}, credentialLike);
     expect(failed).toHaveBeenCalledWith(`系統通知發送失敗：${credentialLike}`);
-  });
 
-  it('hands the subscription title and failure reason to the OS as written', async () => {
     const observed: Array<{ title: string; content: string }> = [];
-    const adapter = new ElectronSystemNotifications(() => undefined, (notification) => observed.push(notification));
+    const adapter = new ElectronSystemNotifications(() => undefined, (entry) => observed.push(entry));
     const event: AutoPauseNotification = {
       id: 'n1', vaultId: 'vault-a', sourceType: 'rss', subscriptionId: 'feed', title: 'Understanding Bearer JWT', failureCount: 5,
       error: { code: 'network_error', message: credentialLike },

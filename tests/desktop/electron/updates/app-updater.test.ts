@@ -10,6 +10,7 @@ interface FakeToken {
 }
 
 interface FakeUpdater extends EventEmitter {
+  readonly kind: 'mac' | 'nsis';
   autoDownload: boolean;
   autoInstallOnAppQuit: boolean;
   readonly setFeedURL: ReturnType<typeof vi.fn>;
@@ -18,10 +19,7 @@ interface FakeUpdater extends EventEmitter {
   readonly quitAndInstall: ReturnType<typeof vi.fn>;
 }
 
-const mockState = vi.hoisted(() => ({
-  macInstances: [] as FakeUpdater[],
-  nsisInstances: [] as FakeUpdater[],
-}));
+const instances = vi.hoisted(() => [] as FakeUpdater[]);
 
 vi.mock('electron-updater', async () => {
   const { EventEmitter: BaseEmitter } = await import('node:events');
@@ -29,46 +27,37 @@ vi.mock('electron-updater', async () => {
   class FakeCancellationToken implements FakeToken {
     cancelled = false;
     cancelCalls = 0;
-
     cancel(): void {
       this.cancelled = true;
       this.cancelCalls += 1;
     }
   }
 
-  class FakeElectronUpdater extends BaseEmitter implements FakeUpdater {
-    autoDownload = true;
-    autoInstallOnAppQuit = true;
-    readonly setFeedURL = vi.fn();
-    readonly checkForUpdates = vi.fn();
-    readonly downloadUpdate = vi.fn();
-    readonly quitAndInstall = vi.fn();
-  }
-
-  class FakeMacUpdater extends FakeElectronUpdater {
-    constructor() {
-      super();
-      mockState.macInstances.push(this);
-    }
-  }
-
-  class FakeNsisUpdater extends FakeElectronUpdater {
-    constructor() {
-      super();
-      mockState.nsisInstances.push(this);
-    }
+  function makeUpdaterClass(kind: 'mac' | 'nsis') {
+    return class extends BaseEmitter implements FakeUpdater {
+      readonly kind = kind;
+      autoDownload = true;
+      autoInstallOnAppQuit = true;
+      readonly setFeedURL = vi.fn();
+      readonly checkForUpdates = vi.fn();
+      readonly downloadUpdate = vi.fn();
+      readonly quitAndInstall = vi.fn();
+      constructor() {
+        super();
+        instances.push(this);
+      }
+    };
   }
 
   return {
     CancellationToken: FakeCancellationToken,
-    MacUpdater: FakeMacUpdater,
-    NsisUpdater: FakeNsisUpdater,
+    MacUpdater: makeUpdaterClass('mac'),
+    NsisUpdater: makeUpdaterClass('nsis'),
   };
 });
 
 beforeEach(() => {
-  mockState.macInstances.length = 0;
-  mockState.nsisInstances.length = 0;
+  instances.length = 0;
 });
 
 describe('desktopUpdater', () => {
@@ -84,67 +73,34 @@ describe('desktopUpdater', () => {
     expect(await updater.check()).toBeNull();
     await expect(updater.download(vi.fn(), new AbortController().signal)).rejects.toThrow('此執行環境無法安裝更新。');
     expect(() => updater.quitAndInstall()).not.toThrow();
-    expect(mockState.macInstances).toHaveLength(0);
-    expect(mockState.nsisInstances).toHaveLength(0);
+    expect(instances).toHaveLength(0);
     expect(installFailed).not.toHaveBeenCalled();
   });
 
-  it('creates MacUpdater on darwin with auto download and auto install disabled, and omits setFeedURL when feedUrl is undefined', () => {
-    const updater = desktopUpdater({
-      packaged: true,
-      platform: 'darwin',
-      feedUrl: undefined,
-      installFailed: vi.fn(),
-    });
+  it.each([
+    { platform: 'darwin' as const, kind: 'mac' as const, feedUrl: undefined },
+    { platform: 'win32' as const, kind: 'nsis' as const, feedUrl: 'https://updates.example.com/releases/' },
+  ])('builds $kind updater on $platform with auto download/install disabled and optional generic feed URL', ({ platform, kind, feedUrl }) => {
+    const updater = desktopUpdater({ packaged: true, platform, feedUrl, installFailed: vi.fn() });
 
     expect(updater.available).toBe(true);
-    expect(mockState.macInstances).toHaveLength(1);
-    expect(mockState.nsisInstances).toHaveLength(0);
-    const native = mockState.macInstances[0]!;
+    expect(instances).toHaveLength(1);
+    const native = instances[0]!;
+    expect(native.kind).toBe(kind);
     expect(native.autoDownload).toBe(false);
     expect(native.autoInstallOnAppQuit).toBe(false);
-    expect(native.setFeedURL).not.toHaveBeenCalled();
-  });
-
-  it('creates NsisUpdater on win32 and configures the generic feed URL when provided', () => {
-    const updater = desktopUpdater({
-      packaged: true,
-      platform: 'win32',
-      feedUrl: 'https://updates.example.com/releases/',
-      installFailed: vi.fn(),
-    });
-
-    expect(updater.available).toBe(true);
-    expect(mockState.nsisInstances).toHaveLength(1);
-    expect(mockState.macInstances).toHaveLength(0);
-    const native = mockState.nsisInstances[0]!;
-    expect(native.autoDownload).toBe(false);
-    expect(native.autoInstallOnAppQuit).toBe(false);
-    expect(native.setFeedURL).toHaveBeenCalledWith({
-      provider: 'generic',
-      url: 'https://updates.example.com/releases/',
-    });
+    if (feedUrl) expect(native.setFeedURL).toHaveBeenCalledWith({ provider: 'generic', url: feedUrl });
+    else expect(native.setFeedURL).not.toHaveBeenCalled();
   });
 
   it('reports the available version on check() and returns null when no update is available', async () => {
-    const updater = desktopUpdater({
-      packaged: true,
-      platform: 'darwin',
-      feedUrl: undefined,
-      installFailed: vi.fn(),
-    });
-    const native = mockState.macInstances[0]!;
+    const updater = desktopUpdater({ packaged: true, platform: 'darwin', feedUrl: undefined, installFailed: vi.fn() });
+    const native = instances[0]!;
 
-    native.checkForUpdates.mockResolvedValueOnce({
-      isUpdateAvailable: true,
-      updateInfo: { version: '2.3.4' },
-    });
+    native.checkForUpdates.mockResolvedValueOnce({ isUpdateAvailable: true, updateInfo: { version: '2.3.4' } });
     expect(await updater.check()).toEqual({ version: '2.3.4' });
 
-    native.checkForUpdates.mockResolvedValueOnce({
-      isUpdateAvailable: false,
-      updateInfo: { version: '2.3.4' },
-    });
+    native.checkForUpdates.mockResolvedValueOnce({ isUpdateAvailable: false, updateInfo: { version: '2.3.4' } });
     expect(await updater.check()).toBeNull();
 
     native.checkForUpdates.mockResolvedValueOnce(null);
@@ -152,17 +108,12 @@ describe('desktopUpdater', () => {
   });
 
   it('forwards download-progress events, cancels via CancellationToken on AbortSignal, and cleans up listeners', async () => {
-    const updater = desktopUpdater({
-      packaged: true,
-      platform: 'darwin',
-      feedUrl: undefined,
-      installFailed: vi.fn(),
-    });
-    const native = mockState.macInstances[0]!;
+    const updater = desktopUpdater({ packaged: true, platform: 'darwin', feedUrl: undefined, installFailed: vi.fn() });
+    const native = instances[0]!;
 
-    let capturedToken: FakeToken | null = null;
+    let completedToken: FakeToken | null = null;
     native.downloadUpdate.mockImplementationOnce(async (token: FakeToken) => {
-      capturedToken = token;
+      completedToken = token;
       native.emit('download-progress', { transferred: 50, total: 200 });
       native.emit('download-progress', { transferred: 200, total: 200 });
     });
@@ -173,18 +124,14 @@ describe('desktopUpdater', () => {
 
     expect(progress.mock.calls).toEqual([[50, 200], [200, 200]]);
     expect(native.listenerCount('download-progress')).toBe(0);
-    native.emit('download-progress', { transferred: 300, total: 300 });
-    expect(progress).toHaveBeenCalledTimes(2);
     completedController.abort();
-    expect(capturedToken!.cancelCalls).toBe(0);
+    expect(completedToken!.cancelCalls).toBe(0);
 
     let abortToken: FakeToken | null = null;
     let rejectDownload!: (error: Error) => void;
     native.downloadUpdate.mockImplementationOnce((token: FakeToken) => {
       abortToken = token;
-      return new Promise((_resolve, reject) => {
-        rejectDownload = reject;
-      });
+      return new Promise((_resolve, reject) => { rejectDownload = reject; });
     });
 
     const abortController = new AbortController();
@@ -200,13 +147,8 @@ describe('desktopUpdater', () => {
 
   it('ignores error events before quitAndInstall, reports the first error after quitAndInstall, and resets installing', () => {
     const installFailed = vi.fn();
-    const updater = desktopUpdater({
-      packaged: true,
-      platform: 'win32',
-      feedUrl: undefined,
-      installFailed,
-    });
-    const native = mockState.nsisInstances[0]!;
+    const updater = desktopUpdater({ packaged: true, platform: 'win32', feedUrl: undefined, installFailed });
+    const native = instances[0]!;
 
     expect(() => native.emit('error', new Error('network check failed'))).not.toThrow();
     expect(installFailed).not.toHaveBeenCalled();
@@ -216,10 +158,8 @@ describe('desktopUpdater', () => {
 
     const firstError = new Error('installer exited 1');
     native.emit('error', firstError);
-    expect(installFailed).toHaveBeenCalledTimes(1);
-    expect(installFailed).toHaveBeenCalledWith(firstError);
-
     native.emit('error', new Error('duplicate error'));
     expect(installFailed).toHaveBeenCalledTimes(1);
+    expect(installFailed).toHaveBeenCalledWith(firstError);
   });
 });
