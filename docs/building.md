@@ -170,7 +170,7 @@ Developer ID 會改變部分 runtime bytes。簽署 hook 只處理 staging copy�
 
 ## 發布
 
-一個版本是一個 GitHub Release，tag 是 `v` 加上 `package.json` 的版本（例如 `v0.1.0`）。Mac 與 Windows 各在自己的建置機，從同一個乾淨 commit 打包，再以 `npm run release:upload` 上傳到這個 tag 的 draft Release。兩個平台可以由不同的人、在不同時間、以任意順序上傳；兩個平台都到齊後，以 `gh release edit` 公開。CI 不提供安裝包。
+一個版本是公開 Release repository `derektu/xr-collector-releases` 上的一個 GitHub Release，tag 是 `v` 加上 `package.json` 的版本（例如 `v0.1.0`）。該 repository 僅存放公開說明與 Release 資產，不含私有原始碼歷史。Mac 與 Windows 各在自己的建置機，從私有程式碼 repository（`derektu/xr-collector`）同一個乾淨 commit 打包，再以 `npm run release:upload` 上傳到這個 tag 的 draft Release。兩個平台可以由不同的人、在不同時間、以任意順序上傳；兩個平台都到齊後，以 `gh release edit` 公開，並在私有程式碼 repository 為同一個 commit 建立並推送 `v<版本>` tag。CI 不提供安裝包。
 
 每個平台上傳 artifact manifest 列出的檔案：
 
@@ -183,7 +183,7 @@ Developer ID 會改變部分 runtime bytes。簽署 hook 只處理 staging copy�
 
 ### 第一次：登入 GitHub CLI
 
-每台要上傳的機器（含 Windows VM 裡執行上傳的帳號）各登入一次，帳號要能寫入發布的 repository：
+每台要上傳的機器（含 Windows VM 裡執行上傳的帳號）各登入一次，帳號要能寫入發布的 repository（正式為 `derektu/xr-collector-releases`）：
 
 ```sh
 gh auth login
@@ -194,7 +194,7 @@ gh auth status
 
 ### 上傳一個平台
 
-1. 要發布的版本寫在 `package.json` 的 `version`，該 commit 已 push 到 GitHub。
+1. 要發布的版本寫在 `package.json` 的 `version`，該 commit 已 push 到私有程式碼 repository（`origin`），讓各平台建置機可以 checkout 同一個 commit。
 2. 在建置機 checkout 這個 commit，不留任何修改或未追蹤的檔案，然後打包並上傳：
 
    ```sh
@@ -213,14 +213,15 @@ gh auth status
    npm run release:upload -- v0.1.0
    ```
 
-`release:upload` 只上傳這台機器 `release/` 裡本平台的檔案，目標 repository 是安裝包內建的更新 repository（正式包是 `derektu/xr-collector`）。它依序確認：
+`release:upload` 只上傳這台機器 `release/` 裡本平台的檔案，目標 repository 是安裝包內建的更新 repository（正式包是 `derektu/xr-collector-releases`）。它不要求目標 repository 包含私有原始碼 commit，也不會連回私有程式碼 repository 檢查 push 狀態。它依序確認：
 
 - artifact manifest 是這個版本與平台，而且列有本平台的 feed；
 - checkout 沒有未 commit 的修改，HEAD 是 artifact manifest 記錄的建置 commit；
 - 本機若有同名 tag，它指向 HEAD；
 - 每個要上傳的檔案的大小與 SHA-256 等於 artifact manifest；
-- GitHub 上的 tag 指向 HEAD。tag 不存在時，以 HEAD 在 GitHub 建立；GitHub 沒有這個 commit 時停止，要先 push；
-- 這個 tag 只有一個 Release，而且是 draft。Release 不存在時建立 draft；已公開時停止。
+- 這個 tag 最多只有一個 Release，而且是 draft；已公開或有重複 draft 時停止；
+- draft 尚不存在時：目標 repository 的預設分支已有 commit（空倉時停止），且沒有殘留的同名遠端 tag，接著以預設分支為 `target_commitish` 建立 draft，並在 draft body 寫入來源 commit 標記 `<!-- xr-collector-source-commit: <HEAD> -->`；
+- draft 已存在時：draft body 必須含有唯一且與本機 HEAD 一致的來源 commit 標記，缺少、重複衝突或不符時停止。
 
 接著上傳 draft 裡還沒有的檔案。draft 已有同名且 SHA-256 相同的檔案時略過，所以重跑不會重複上傳；同名但內容不同時停止，並印出移除那個檔案的 `gh release delete-asset` 指令，由發布者確認後自行執行。上傳後把每個檔案從 draft 下載回來核對 SHA-256，最後列出 draft 目前收齊的平台。任一項不符都會停止並說明原因，不修改已上傳的檔案。
 
@@ -244,13 +245,20 @@ npm ci && npm run prepare:runtime -- win && npm run package:win && npm run relea
 兩個平台都上傳後，先確認 draft 收齊兩份 feed（`latest-mac.yml`、`latest.yml`）：
 
 ```sh
-gh release view v0.1.0 --repo derektu/xr-collector --json isDraft,assets --jq '.isDraft, [.assets[].name]'
+gh release view v0.1.0 --repo derektu/xr-collector-releases --json isDraft,assets --jq '.isDraft, [.assets[].name]'
 ```
 
 寫好版本說明（顯示在 GitHub 的 Release 頁面；App 只顯示版本號），再公開並設為 Latest：
 
 ```sh
-gh release edit v0.1.0 --repo derektu/xr-collector --draft=false --latest --notes-file release-notes.md
+gh release edit v0.1.0 --repo derektu/xr-collector-releases --draft=false --latest --notes-file release-notes.md
+```
+
+在私有程式碼 repository 為同一個發布 commit 建立並推送版本 tag，讓原始碼歷史與公開 Release 的版本號對應：
+
+```sh
+git tag v0.1.0 <發布的 commit>
+git push origin v0.1.0
 ```
 
 公開後，已安裝的 App 在下一次檢查更新時看到這一版。`release:upload` 不會公開 Release，也不會上傳到已公開的 Release；公開之後若要換掉某個平台的檔案，就發布下一個版本。

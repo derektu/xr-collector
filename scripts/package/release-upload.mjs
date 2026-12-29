@@ -9,6 +9,7 @@ import { updateFeedName } from './package-app.mjs';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const TARGETS = { darwin: 'darwin-arm64', win32: 'win32-x64' };
+const SOURCE_COMMIT_MARKER_PATTERN = /<!--\s*xr-collector-source-commit:\s*([0-9a-f]{40})\s*-->/giu;
 
 /** Stops the upload with a reason the person running it can act on. */
 export class UploadStopped extends Error {}
@@ -17,9 +18,11 @@ export class UploadStopped extends Error {}
  * Uploads this machine's package for one platform to the draft GitHub Release of `tag`: the files
  * the package run recorded in its artifact manifest, among them the platform's update feed
  * (`latest-mac.yml` or `latest.yml`). It checks that the checkout is the clean commit the package
- * was built from and that the tag points at it, creating the tag and the draft when they do not
- * exist yet. Files already in the draft with the same SHA-256 are skipped; a same-named file with
- * other bytes stops the upload.
+ * was built from and that any local tag points at it. When no draft exists yet, it checks that the
+ * release repository has an initialized default branch and no orphan remote tag, then creates the
+ * draft targeting that default branch with a source commit marker in its body. When a draft already
+ * exists, it verifies that the draft's source commit marker matches `HEAD`. Files already in the
+ * draft with the same SHA-256 are skipped; a same-named file with other bytes stops the upload.
  * After uploading, every file is downloaded back and hashed. Each platform runs this on its own
  * build machine, in any order, against the same tag. Publishing the draft is left to
  * `gh release edit`.
@@ -77,28 +80,43 @@ export async function uploadRelease({ tag }, dependencies = {}) {
   }
 
   log(`Uploading ${target} ${version} (${head.slice(0, 12)}) to ${repository} ${tag}.`);
-  const remoteTag = await optional(() => ghJson(['api', `repos/${repository}/git/ref/tags/${tag}`]));
-  if (remoteTag) {
-    const tagged = remoteTag.object.type === 'tag'
-      ? (await ghJson(['api', `repos/${repository}/git/tags/${remoteTag.object.sha}`])).object.sha
-      : remoteTag.object.sha;
-    if (tagged !== head) throw new UploadStopped(`${repository} tag ${tag} points at ${tagged}, not HEAD ${head}.`);
-  } else {
-    // GitHub answers 422 for a commit it does not have.
-    if (await optional(() => gh(['api', `repos/${repository}/commits/${head}`]), [404, 422]) === null) {
-      throw new UploadStopped(`${repository} does not have commit ${head}. Push it before uploading.`);
-    }
-    await gh(['api', '--method', 'POST', `repos/${repository}/git/refs`, '-f', `ref=refs/tags/${tag}`, '-f', `sha=${head}`]);
-    log(`Created tag ${tag} at ${head}.`);
-  }
-
-  const releases = (await ghJson(['api', `repos/${repository}/releases?per_page=100`])).filter((release) => release.tag_name === tag);
+  const releases = (await ghJson(['api', `repos/${repository}/releases?per_page=100`])).filter((entry) => entry.tag_name === tag);
   if (releases.length > 1) throw new UploadStopped(`${repository} has ${releases.length} releases for ${tag}; delete the extra drafts in GitHub and run again.`);
   let release = releases[0];
   if (release && !release.draft) throw new UploadStopped(`${repository} ${tag} is already published; files are uploaded only to a draft.`);
   if (!release) {
-    release = await ghJson(['api', '--method', 'POST', `repos/${repository}/releases`, '-f', `tag_name=${tag}`, '-f', `name=${tag}`, '-F', 'draft=true']);
-    log(`Created draft release ${tag}.`);
+    const repoInfo = await ghJson(['api', `repos/${repository}`]);
+    const defaultBranch = typeof repoInfo?.default_branch === 'string' ? repoInfo.default_branch.trim() : '';
+    const branch = defaultBranch
+      ? await optional(() => ghJson(['api', `repos/${repository}/branches/${encodeURIComponent(defaultBranch)}`]))
+      : null;
+    if (!defaultBranch || !branch) {
+      throw new UploadStopped(`${repository} has no commits on its default branch yet; initialize the release repository before uploading.`);
+    }
+    const remoteTag = await optional(() => ghJson(['api', `repos/${repository}/git/ref/tags/${tag}`]));
+    if (remoteTag) {
+      throw new UploadStopped(`${repository} already has tag ${tag} without a matching release; inspect or delete the orphan tag before uploading.`);
+    }
+    release = await ghJson([
+      'api', '--method', 'POST', `repos/${repository}/releases`,
+      '-f', `tag_name=${tag}`,
+      '-f', `target_commitish=${defaultBranch}`,
+      '-f', `name=${tag}`,
+      '-f', `body=${formatSourceCommitMarker(head)}`,
+      '-F', 'draft=true',
+    ]);
+    log(`Created draft release ${tag} targeting ${defaultBranch}.`);
+  } else {
+    const sourceCommit = parseDraftSourceCommit(release.body);
+    if (sourceCommit.kind === 'missing') {
+      throw new UploadStopped(`${repository} draft ${tag} has no source commit marker (${formatSourceCommitMarker('<commit>')}); inspect or delete the draft before uploading.`);
+    }
+    if (sourceCommit.kind === 'ambiguous') {
+      throw new UploadStopped(`${repository} draft ${tag} lists multiple source commits (${sourceCommit.commits.join(', ')}); inspect or delete the draft before uploading.`);
+    }
+    if (sourceCommit.commit !== head) {
+      throw new UploadStopped(`${repository} draft ${tag} was built from ${sourceCommit.commit}, not HEAD ${head}. Check out ${sourceCommit.commit} or delete the draft before uploading.`);
+    }
   }
 
   const download = (asset) => gh(['api', '-H', 'Accept: application/octet-stream', `repos/${repository}/releases/assets/${asset.id}`], { digest: true });
@@ -135,6 +153,21 @@ export async function uploadRelease({ tag }, dependencies = {}) {
 async function readJson(filePath, missingMessage) {
   try { return JSON.parse(await readFile(filePath, 'utf8')); }
   catch (error) { if (error.code === 'ENOENT') throw new UploadStopped(missingMessage); throw error; }
+}
+
+function formatSourceCommitMarker(commit) {
+  return `<!-- xr-collector-source-commit: ${commit} -->`;
+}
+
+function parseDraftSourceCommit(body) {
+  if (typeof body !== 'string') return { kind: 'missing' };
+  const commits = new Set();
+  for (const match of body.matchAll(SOURCE_COMMIT_MARKER_PATTERN)) {
+    commits.add(match[1].toLowerCase());
+  }
+  if (commits.size === 0) return { kind: 'missing' };
+  if (commits.size > 1) return { kind: 'ambiguous', commits: [...commits] };
+  return { kind: 'valid', commit: [...commits][0] };
 }
 
 /** Resolves a lookup that GitHub answers with one of `statuses`, or Git with nothing found, to null. */

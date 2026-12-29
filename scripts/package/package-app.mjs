@@ -20,7 +20,7 @@ import {
 import { readCheckoutGitIdentity } from './write-build-info.mjs';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const productionUpdateRepository = 'derektu/xr-collector';
+const productionUpdateRepository = 'derektu/xr-collector-releases';
 
 export function parsePackageArguments(argv) {
   const result = {};

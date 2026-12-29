@@ -18,7 +18,7 @@ asarUnpack:
 publish:
   provider: github
   owner: derektu
-  repo: xr-collector
+  repo: xr-collector-releases
 mac:
   artifactName: XR-Collector-${version}-mac-${arch}.${ext}
   target:

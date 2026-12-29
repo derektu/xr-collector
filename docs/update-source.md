@@ -12,7 +12,7 @@ App 更新整套交給 electron-updater：macOS 用 `MacUpdater`（由 Squirrel.
 
 每個平台的 feed 是 electron-builder 打包時產生的 `latest-mac.yml` 或 `latest.yml`，記錄版本、更新檔名、大小與 sha512。打包時 `package:*` 檢查 feed 的版本與檔名對得上這次的產物，`release:upload` 把 feed 連同安裝檔、更新檔與 blockmap 上傳到 Release。Mac 的更新檔是 ZIP（DMG 給使用者下載安裝），Windows 的更新檔與安裝檔是同一個 NSIS 安裝檔。
 
-正式來源是 GitHub Releases 的 `derektu/xr-collector`：electron-builder 依 `electron-builder.yml` 的 `publish` 把 provider 寫進 App 內的 `app-update.yml`，electron-updater 從 `github.com/<repository>/releases/latest` 找出最新的穩定 Release（不是 draft、不是 prerelease），再讀它本平台的 feed。App 只顯示新版的版本號，不顯示 Release 的版本說明。
+正式來源是公開 Release repository `derektu/xr-collector-releases` 的 GitHub Releases：electron-builder 依 `electron-builder.yml` 的 `publish` 把 provider 寫進 App 內的 `app-update.yml`，electron-updater 從 `github.com/<repository>/releases/latest` 找出最新的穩定 Release（不是 draft、不是 prerelease），再讀它本平台的 feed。安裝檔與更新清單獨立在公開 repository，使主程式碼 repository `derektu/xr-collector` 可維持私有，未登入 GitHub 的使用者與 App 仍能免認證下載安裝檔與更新。App 只顯示新版的版本號，不顯示 Release 的版本說明。
 
 讀不到本平台的 feed（HTTP 404）時，GitHub 與 generic 兩種來源的 electron-updater 都回 `ERR_UPDATER_CHANNEL_FILE_NOT_FOUND`，服務把它當成沒有新版。所以兩個平台可以分批上傳，最新的 Release 還沒有本平台的 feed 時，先上傳的平台不會讓另一個平台的 App 報錯；同樣地，generic feed 的網址打錯或檔案沒放好，也只會顯示「已是最新版」。
 
@@ -53,13 +53,13 @@ XR_COLLECTOR_VALIDATION_BUILD=1 npm run package:mac -- \
   --validation-version 0.1.1 \
   --validation-app-id com.xrcollector.verify.public \
   --validation-product-name "XR Update Verify Public" \
-  --validation-update-repository derektu/xr-collector-test
+  --validation-update-repository <owner>/<repo>
 ```
 
-版本、appId 與產品名稱三個參數必須一起提供，且只有設定 `XR_COLLECTOR_VALIDATION_BUILD=1` 才接受；appId 必須以 `com.xrcollector.verify` 開頭，產品名稱必須以 `XR Update Verify ` 開頭。repository 選用，未提供時是正式的 `derektu/xr-collector`。隨附的瀏覽器 Extension 以同一個驗收版本號建置，A→B 更新後 App 啟動時會覆蓋 profile 裡的 Extension。
+版本、appId 與產品名稱三個參數必須一起提供，且只有設定 `XR_COLLECTOR_VALIDATION_BUILD=1` 才接受；appId 必須以 `com.xrcollector.verify` 開頭，產品名稱必須以 `XR Update Verify ` 開頭。`--validation-update-repository` 選用，未提供時是正式的 `derektu/xr-collector-releases`。隨附的瀏覽器 Extension 以同一個驗收版本號建置，A→B 更新後 App 啟動時會覆蓋 profile 裡的 Extension。
 
 封裝指令把這些參數轉成 electron-builder 的設定覆寫：`appId`、`productName`、套件中繼資料的 `version` 與 `productName`、`publish` 的 owner 與 repo。所以驗收包有自己的 bundle identifier、自己的資料目錄（Electron 依產品名稱決定 userData），`app-update.yml` 指向驗收的 repository。appId 另外寫進套件中繼資料的 `xrCollectorAppId`，App 由它設定 Windows 的 AppUserModelId 與登入自啟的 Run 項目名稱；正式包沒有這個欄位，App 使用 `com.moneydj.xrcollector`。這些值都在安裝包裡，Windows shell 或 ShipIt 重開 App、沒有原本的環境變數時，仍是同一個身分。正式封裝不帶這些參數，也不能含有 `xrCollectorAppId`。electron-updater 的下載快取目錄（macOS 的 `~/Library/Caches`、Windows 的 `%LOCALAPPDATA%` 下的 `xr-collector-updater`）由 `package.json` 的 `name` 決定，驗收包與正式包共用；快取中的檔案仍要通過 feed 的 sha512 才會被使用。
 
-公開更新驗收使用 `XR Update Verify Public`／`com.xrcollector.verify.public` 這組身分，repository 為 `derektu/xr-collector-test`；驗收 App 不發到正式 repository。
+本機更新驗收以 `XR_COLLECTOR_UPDATE_BASE_URL` 指向 loopback 的 generic feed；需要實測 GitHub Releases 公開下載路徑時，另建一個僅含初始 commit 的臨時公開 repository，以 `--validation-update-repository <owner>/<repo>` 指定並搭配隔離的驗收身分，驗收完成後刪除該臨時 repository。驗收 App 不發到正式 repository，也不將私有原始碼推送至公開 repository。
 
 驗收可以使用 loopback 的 generic feed，但必須使用真實封裝產物與真實的 electron-updater 安裝路徑；Mac 必須是 Developer ID 包。ShipIt 與 NSIS（`--force-run`）啟動 B 時不帶 A 的環境變數，所以 A、B 都用產品名稱決定的預設資料目錄，不設 `XR_COLLECTOR_PROFILE`；驗收身分的產品名稱已讓這個目錄與正式資料分開。A、B 使用同一個 Vault 與 Agent port，不指向正式資料，並由同一個登入使用者安裝與更新。
