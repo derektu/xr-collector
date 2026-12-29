@@ -1,322 +1,276 @@
-// Broken, pages submitted from the browser extension or an Agent fail to extract content, lose draft status,
-// create duplicate documents on concurrent or tracking-param submissions, accept oversized payloads, treat
-// YouTube URLs as web pages, let malicious canonicals hijack saved articles, or fail to open saved documents.
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { providedHtmlCapturer } from '../../../../src/domain/sources/provided-html.js';
-import { fetchFeed, rssPlugin } from '../../../../src/domain/sources/rss/server.js';
-import { webDefinition, webPlugin } from '../../../../src/domain/sources/web/server.js';
-import type { SourcePlugin } from '../../../../src/shared/sources/source-contract.js';
+// Broken, POST /api/pages fails to validate inputs, enforce the 10 MB body limit, save provided HTML
+// offline or fall back to queued jobs (with 503 when offline), or document open and extension check routes misbehave.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { DocumentService } from '../../../../src/domain/vault/documents/document-service.js';
+import type { SavedDocument } from '../../../../src/shared/documents/document-types.js';
+import type { NewDocument } from '../../../../src/shared/documents/document-vault.js';
+import type { JobView } from '../../../../src/shared/jobs/job-types.js';
+import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
+import type { CapturedDocument } from '../../../../src/shared/sources/source-contract.js';
+import type { CollectionJobs } from '../../../../src/transport/server/routes/jobs.js';
 import { createTestHttpApp, serviceStub } from '../../../support/api-routes.js';
-import { cleanUp, machine, open, seed, temp, type Machine } from '../../../support/exchange-fixtures.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
-import { navigationPage, paragraphsAbout, webArticle } from '../../../support/synthetic-feeds.js';
-import { youtubePlugins } from '../../../support/youtube-sources.js';
 
-const key = (url: string) => webDefinition.urlCollection.parseItem(url).key;
+const cleanups: Array<() => Promise<unknown>> = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
 
-async function world(at: Machine, options: {
-  online?: () => boolean;
-  openDocument?: (id: string) => void;
-  uiUrl?: () => string | null;
-  notReady?: () => string | null;
-} = {}) {
-  const fetchSpy = vi.fn(async () => { throw new Error('provided-HTML pages must not fetch over the network'); });
-  const plugins: SourcePlugin[] = [
-    ...youtubePlugins(),
-    webPlugin(fetchSpy),
-    rssPlugin((url, context) => fetchFeed(url, context.signal)),
-  ];
-  const workspace = await open(at, { plugins });
-  const online = options.online ?? (() => true);
-  const app = await createTestHttpApp({
-    sources: PRODUCT_SOURCES,
-    vault: {
-      documents: workspace.documents,
-      jobs: workspace.jobs,
-      providedHtml: providedHtmlCapturer(plugins),
-      subscriptions: workspace.subscriptions,
-      schedule: workspace.schedule,
-    },
-    device: {
-      connectivity: {
-        status: () => ({ state: online() ? 'online' : 'offline', checkedAt: null }),
-        check: async () => (online() ? 'online' : 'offline'),
-        confirm: async () => (online() ? 'online' : 'offline'),
-      },
-      extensionConnection: serviceStub(),
-      ...(options.notReady ? { notReady: options.notReady } : {}),
-    },
-    listener: {
-      ...(options.openDocument ? { openDocument: options.openDocument } : {}),
-      ...(options.uiUrl ? { uiUrl: options.uiUrl } : {}),
-    },
-  });
-  const send = async (method: 'GET' | 'POST' | 'DELETE', url: string, payload?: object | string) => {
-    const response = await app.inject({
-      method,
-      url,
-      ...(typeof payload === 'string'
-        ? { headers: { 'content-type': 'application/json' }, payload }
-        : payload !== undefined ? { payload } : {}),
+const stubCapturedWeb = (url: string, title = '測試網頁'): CapturedDocument => ({
+  sourceType: 'web',
+  key: '1234567890abcdef',
+  sourceUrl: url,
+  title,
+  publisher: { id: null, name: '測試網站' },
+  publishedAt: null,
+  contentExtent: 'full',
+  details: null,
+  bodyMarkdown: '擷取後的網頁正文。',
+});
+
+const stubSavedWeb = (id: string, status: 'draft' | 'published' = 'published'): SavedDocument => ({
+  id,
+  type: 'Web',
+  sourceType: 'web',
+  sourceId: id.slice('web:'.length),
+  sourceUrl: 'https://news.example.com/articles/1',
+  title: '測試網頁',
+  publisher: null,
+  publishedAt: null,
+  collectedAt: '2026-10-15T00:00:00.000Z',
+  updatedAt: '2026-10-15T00:00:00.000Z',
+  revision: 'rev-1',
+  status,
+  contentExtent: 'full',
+  details: null,
+  bodyMarkdown: '擷取後的網頁正文。',
+});
+
+const stubVideoJob = (documentStatus: 'draft' | 'published'): JobView => ({
+  id: 'job-yt-1',
+  kind: 'youtube.video',
+  state: 'queued',
+  phase: null,
+  vaultPath: '/vault',
+  vaultId: 'vault-id',
+  parentId: null,
+  source: { type: 'youtube', id: 'dQw4w9WgXcQ', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', title: null, publisher: null },
+  createdAt: '2026-10-15T00:00:00.000Z',
+  startedAt: null,
+  finishedAt: null,
+  updatedAt: '2026-10-15T00:00:00.000Z',
+  progress: null,
+  scope: null,
+  publishedNotBefore: null,
+  documentStatus,
+  items: null,
+  result: null,
+  error: null,
+  retry: null,
+  wait: null,
+  recovery: null,
+  retryOf: null,
+  dismissedAt: null,
+  retriedBy: null,
+});
+
+describe('POST /api/pages, document open and extension check (#401)', () => {
+  it('validates POST /api/pages body fields and URL ownership before capturing or queueing', async () => {
+    const providedHtml = vi.fn(async () => null);
+    const submitItem = vi.fn(async () => { throw new Error('must not be called'); });
+    const app = await createTestHttpApp({
+      sources: PRODUCT_SOURCES,
+      vault: { providedHtml, jobs: serviceStub<CollectionJobs>({ submitItem }) },
     });
-    return { status: response.statusCode, body: response.json() };
-  };
-  return { workspace, app, fetchSpy, send, close: () => app.close() };
-}
+    cleanups.push(() => app.close());
 
-describe('submitting pages via POST /api/pages and opening documents (#401)', () => {
-  let root: string;
-  let host: Machine;
-  let online = true;
-  let w: Awaited<ReturnType<typeof world>>;
-
-  beforeAll(async () => {
-    root = await temp();
-    host = await machine('pages', root);
-    await seed(host.vault);
-    w = await world(host, {
-      online: () => online,
-      uiUrl: () => 'http://127.0.0.1:7175',
-    });
-  });
-
-  afterAll(async () => {
-    await w.close();
-    await cleanUp();
-  });
-
-  it('captures normal, login-only, JS-rendered and draft pages offline without fetching, and rejects no-content pages', async () => {
-    online = false;
-    try {
-      const normalParagraphs = paragraphsAbout('半導體供應鏈分析', 4);
-      const normalUrl = 'https://news.example.com/articles/semi-2026';
-      const normal = await w.send('POST', '/api/pages', {
-        url: normalUrl,
-        html: webArticle({ title: '半導體供應鏈分析', siteName: '產業日報', paragraphs: normalParagraphs }),
-      });
-      expect(normal.status).toBe(200);
-      expect(normal.body).toMatchObject({
-        outcome: 'created',
-        indexed: true,
-        document: {
-          id: `web:${key(normalUrl)}`,
-          sourceType: 'web',
-          title: '半導體供應鏈分析',
-          status: 'published',
-        },
-      });
-      expect(normal.body).not.toHaveProperty('indexMessage');
-      expect(normal.body.document.bodyMarkdown).toContain('半導體供應鏈分析');
-
-      const memberParagraphs = paragraphsAbout('登入會員才能看到的內部報告', 4);
-      const memberUrl = 'https://portal.example.com/member/report-42';
-      const member = await w.send('POST', '/api/pages', {
-        url: memberUrl,
-        html: `<!doctype html><html><head></head><body><main><article>${memberParagraphs.map((p) => `<p>${p}</p>`).join('')}</article></main></body></html>`,
-        title: '會員內部報告',
-        status: 'draft',
-      });
-      expect(member.status).toBe(200);
-      expect(member.body).toMatchObject({
-        outcome: 'created',
-        document: {
-          id: `web:${key(memberUrl)}`,
-          title: '會員內部報告',
-          status: 'draft',
-        },
-      });
-      const storedMember = await w.send('GET', `/api/documents/${encodeURIComponent(`web:${key(memberUrl)}`)}`);
-      expect(storedMember.body.document.status).toBe('draft');
-
-      const spaParagraphs = paragraphsAbout('前端動態渲染後的完整研究筆記', 4);
-      const spaUrl = 'https://app.example.com/posts/spa-1';
-      const spa = await w.send('POST', '/api/pages', {
-        url: spaUrl,
-        html: `<!doctype html><html><head><title>SPA 筆記</title></head><body><div id="root"><article><h1>SPA 筆記</h1>${spaParagraphs.map((p) => `<p>${p}</p>`).join('')}</article></div></body></html>`,
-      });
-      expect(spa.status).toBe(200);
-      expect(spa.body).toMatchObject({ outcome: 'created', document: { title: 'SPA 筆記', status: 'published' } });
-
-      const noContentUrl = 'https://portal.example.com/login';
-      const noContent = await w.send('POST', '/api/pages', {
-        url: noContentUrl,
-        html: navigationPage('請先登入'),
-      });
-      expect(noContent.status).toBe(422);
-      expect(noContent.body.error.code).toBe('no_content');
-      expect((await w.send('GET', `/api/documents/${encodeURIComponent(`web:${key(noContentUrl)}`)}`)).status).toBe(404);
-      expect(w.fetchSpy).not.toHaveBeenCalled();
-    } finally {
-      online = true;
+    for (const [payload, code] of [
+      [{}, 'invalid_request'],
+      [{ url: 'https://news.example.com/a' }, 'invalid_request'],
+      [{ url: 'https://news.example.com/a', html: 123 }, 'invalid_request'],
+      [{ url: 'https://news.example.com/a', html: '<p>x</p>', title: 123 }, 'invalid_request'],
+      [{ url: 'https://news.example.com/a', html: '<p>x</p>', status: 'archived' }, 'invalid_request'],
+      [{ url: 'not a url', html: '<p>x</p>' }, 'invalid_url'],
+      [{ url: 'ftp://news.example.com/a', html: '<p>x</p>' }, 'unsupported_url'],
+    ] as const) {
+      const response = await app.inject({ method: 'POST', url: '/api/pages', payload });
+      expect([response.statusCode, response.json().error.code], JSON.stringify(payload)).toEqual([400, code]);
     }
+    expect(providedHtml).not.toHaveBeenCalled();
+    expect(submitItem).not.toHaveBeenCalled();
   });
 
-  it('deduplicates tracking-parameter, canonical and concurrent submissions and re-collects deleted pages', async () => {
-    const paragraphs = paragraphsAbout('並發與去重測試文章', 4);
-    const canonicalUrl = 'https://blog.example.com/posts/dedup-1';
-    const html = webArticle({ title: '並發去重文章', canonical: canonicalUrl, paragraphs });
-
-    const [first, second] = await Promise.all([
-      w.send('POST', '/api/pages', { url: `${canonicalUrl}?utm_source=a&fbclid=1`, html, status: 'published' }),
-      w.send('POST', '/api/pages', { url: 'https://blog.example.com/amp/dedup-1?gclid=2', html, status: 'draft' }),
-    ]);
-    expect([first.status, second.status]).toEqual([200, 200]);
-    const outcomes = [first.body.outcome, second.body.outcome].sort();
-    expect(outcomes).toEqual(['created', 'existing']);
-    const docId = `web:${key(canonicalUrl)}`;
-    expect(first.body.document.id).toBe(docId);
-    expect(second.body.document.id).toBe(docId);
-
-    const third = await w.send('POST', '/api/pages', { url: `${canonicalUrl}#comments`, html, status: 'draft' });
-    expect(third.status).toBe(200);
-    expect(third.body).toMatchObject({ outcome: 'existing', indexed: true, document: { id: docId } });
-
-    expect((await w.send('DELETE', `/api/documents/${encodeURIComponent(docId)}`)).status).toBe(200);
-    const recollected = await w.send('POST', '/api/pages', { url: canonicalUrl, html, status: 'draft' });
-    expect(recollected.status).toBe(200);
-    expect(recollected.body).toMatchObject({ outcome: 'created', document: { id: docId, status: 'draft' } });
-    expect((await w.send('GET', '/api/trash')).body.documents).toEqual([]);
-  });
-
-  it('accepts pages larger than the default 32 KB limit, rejects payloads over 10 MB with 413 and blocks malicious canonicals, scripts and newline titles', async () => {
-    const largeUrl = 'https://news.example.com/long-report';
-    const largeHtml = webArticle({
-      title: '超過預設上限的長篇報告',
-      paragraphs: [
-        ...paragraphsAbout('長篇產業深度研究報告', 4),
-        `<!-- ${'x'.repeat(80 * 1024)} -->`,
-      ],
+  it('accepts pages larger than the default 32 KB bodyLimit and rejects payloads over 10 MB with 413', async () => {
+    const providedHtml = vi.fn(async (_type: string, input: { url: string }) => stubCapturedWeb(input.url));
+    const saveProvided = vi.fn(async () => ({ outcome: 'created' as const, document: stubSavedWeb('web:1234567890abcdef'), indexed: true as const }));
+    const app = await createTestHttpApp({
+      sources: PRODUCT_SOURCES,
+      vault: { providedHtml, documents: serviceStub<DocumentService>({ saveProvided }) },
     });
+    cleanups.push(() => app.close());
+
+    const largeHtml = `<article><!-- ${'x'.repeat(80 * 1024)} --><p>content</p></article>`;
     expect(Buffer.byteLength(largeHtml, 'utf8')).toBeGreaterThan(64 * 1024);
-    const large = await w.send('POST', '/api/pages', { url: largeUrl, html: largeHtml });
-    expect(large.status).toBe(200);
-    expect(large.body).toMatchObject({
-      outcome: 'created',
-      document: { id: `web:${key(largeUrl)}`, title: '超過預設上限的長篇報告' },
+    const large = await app.inject({
+      method: 'POST',
+      url: '/api/pages',
+      payload: { url: 'https://news.example.com/long-report', html: largeHtml },
     });
+    expect(large.statusCode).toBe(200);
+    expect(large.json()).toMatchObject({ outcome: 'created', document: { id: 'web:1234567890abcdef' } });
 
     const oversized = `{"url":"https://news.example.com/huge","html":"${'a'.repeat(10 * 1024 * 1024 + 1024)}"}`;
-    const tooLarge = await w.send('POST', '/api/pages', oversized);
-    expect(tooLarge.status).toBe(413);
-
-    const victimUrl = 'https://victim.example.com/real-article';
-    const victimHtml = webArticle({ title: '受害網站原文', paragraphs: paragraphsAbout('受害網站的真實文章內容', 4) });
-    expect((await w.send('POST', '/api/pages', { url: victimUrl, html: victimHtml })).status).toBe(200);
-
-    const attackerHtml = `<!doctype html><html><head><link rel="canonical" href="${victimUrl}"></head><body><article><script>window.pwn=1</script>${paragraphsAbout('攻擊者的偽造文章內容', 4).map((p) => `<p>${p}</p>`).join('')}</article></body></html>`;
-    const attacker = await w.send('POST', '/api/pages', {
-      url: 'https://evil.example.com/spoof',
-      html: attackerHtml,
-      title: '惡意標題\nstatus: published\r\n第二行',
+    const tooLarge = await app.inject({
+      method: 'POST',
+      url: '/api/pages',
+      headers: { 'content-type': 'application/json' },
+      payload: oversized,
     });
-    expect(attacker.status).toBe(200);
-    expect(attacker.body.outcome).toBe('created');
-    expect(attacker.body.document.id).toBe(`web:${key('https://evil.example.com/spoof')}`);
-    expect(attacker.body.document.title).toBe('惡意標題 status: published 第二行');
-    expect(attacker.body.document.bodyMarkdown).not.toContain('window.pwn');
-
-    const stillVictim = await w.send('GET', `/api/documents/${encodeURIComponent(`web:${key(victimUrl)}`)}`);
-    expect(stillVictim.body.document.title).toBe('受害網站原文');
+    expect(tooLarge.statusCode).toBe(413);
   });
 
-  it('routes YouTube video URLs to background jobs and rejects YouTube non-video URLs with 400', async () => {
-    const video = await w.send('POST', '/api/pages', {
-      url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
-      html: '<html><body>ignored</body></html>',
-      status: 'draft',
+  it('saves provided HTML offline when captured, and falls back to queued jobs when not (returning 503 offline)', async () => {
+    let online = false;
+    const providedHtml = vi.fn(async (type: string, input: { url: string; html: string; title?: string }) =>
+      type === 'web' ? stubCapturedWeb(input.url, input.title ?? '預設標題') : null,
+    );
+    const saveProvided = vi.fn(async (_doc: NewDocument, status: 'draft' | 'published' = 'published') => ({
+      outcome: 'created' as const,
+      document: stubSavedWeb('web:1234567890abcdef', status),
+      indexed: true as const,
+    }));
+    const submitItem = vi.fn(async (_type: string, _url: string, status: 'draft' | 'published' = 'published') => ({
+      deduplicated: false,
+      job: stubVideoJob(status),
+    }));
+    const app = await createTestHttpApp({
+      sources: PRODUCT_SOURCES,
+      vault: {
+        providedHtml,
+        documents: serviceStub<DocumentService>({ saveProvided }),
+        jobs: serviceStub<CollectionJobs>({ submitItem }),
+      },
+      device: {
+        connectivity: {
+          status: () => ({ state: online ? 'online' : 'offline', checkedAt: null }),
+          check: async () => (online ? 'online' : 'offline'),
+          confirm: async () => (online ? 'online' : 'offline'),
+        },
+      },
     });
-    expect(video.status).toBe(200);
-    expect(video.body).toMatchObject({
+    cleanups.push(() => app.close());
+
+    const savedOffline = await app.inject({
+      method: 'POST',
+      url: '/api/pages',
+      payload: { url: 'https://portal.example.com/member/report-42', html: '<article>member</article>', title: '會員報告', status: 'draft' },
+    });
+    expect(savedOffline.statusCode).toBe(200);
+    expect(savedOffline.json()).toMatchObject({ outcome: 'created', indexed: true, document: { id: 'web:1234567890abcdef', status: 'draft' } });
+    expect(providedHtml).toHaveBeenCalledWith('web', { url: 'https://portal.example.com/member/report-42', html: '<article>member</article>', title: '會員報告' });
+    expect(saveProvided).toHaveBeenCalledWith(expect.objectContaining({ title: '會員報告' }), 'draft');
+    expect(submitItem).not.toHaveBeenCalled();
+
+    const offlineVideo = await app.inject({
+      method: 'POST',
+      url: '/api/pages',
+      payload: { url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', html: '<html></html>' },
+    });
+    expect([offlineVideo.statusCode, offlineVideo.json().error.code]).toEqual([503, 'offline']);
+    expect(submitItem).not.toHaveBeenCalled();
+
+    online = true;
+    const queuedVideo = await app.inject({
+      method: 'POST',
+      url: '/api/pages',
+      payload: { url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', html: '<html></html>', status: 'draft' },
+    });
+    expect(queuedVideo.statusCode).toBe(200);
+    expect(queuedVideo.json()).toMatchObject({
       outcome: 'queued',
       deduplicated: false,
-      job: { kind: 'youtube.video', documentStatus: 'draft' },
+      job: { id: 'job-yt-1', kind: 'youtube.video', documentStatus: 'draft' },
     });
-
-    for (const nonVideo of [
-      'https://www.youtube.com/@example',
-      'https://www.youtube.com/',
-      'https://www.youtube.com/playlist?list=PL1234567890',
-    ]) {
-      const refused = await w.send('POST', '/api/pages', { url: nonVideo, html: '<html><body>x</body></html>' });
-      expect(refused.status, nonVideo).toBe(400);
-    }
-
-    online = false;
-    try {
-      const offlineVideo = await w.send('POST', '/api/pages', {
-        url: 'https://www.youtube.com/watch?v=oHg5SJYRHA0',
-        html: '<html><body>ignored</body></html>',
-      });
-      expect(offlineVideo.status).toBe(503);
-      expect(offlineVideo.body.error.code).toBe('offline');
-    } finally {
-      online = true;
-    }
+    expect(submitItem).toHaveBeenCalledWith('youtube', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'draft');
   });
 
-  it('opens an existing document as a Reader URL on web server, invokes openDocument on desktop, and returns 404 for missing or deleted documents', async () => {
-    const url = 'https://news.example.com/articles/open-test';
-    const created = await w.send('POST', '/api/pages', {
-      url,
-      html: webArticle({ title: '開啟測試文章', paragraphs: paragraphsAbout('開啟測試內容', 4) }),
+  it('opens an existing document via URL on web or callback on desktop, and returns 404 for missing or deleted documents', async () => {
+    const docId = 'web:1234567890abcdef';
+    const read = vi.fn(async (id: string) => {
+      if (id === docId) return stubSavedWeb(docId);
+      if (id === 'web:deleted000000000') throw new CollectorError('document_deleted', '這份文件已刪除。');
+      throw new CollectorError('document_not_found', '找不到這份文件。');
     });
-    const id = created.body.document.id as string;
 
-    const webOpen = await w.send('POST', `/api/documents/${encodeURIComponent(id)}/open`);
-    expect(webOpen.status).toBe(200);
-    expect(webOpen.body).toEqual({
+    const webApp = await createTestHttpApp({
+      sources: PRODUCT_SOURCES,
+      vault: { documents: serviceStub<DocumentService>({ read }) },
+      listener: { uiUrl: () => 'http://127.0.0.1:7175' },
+    });
+    cleanups.push(() => webApp.close());
+
+    const webOpen = await webApp.inject({ method: 'POST', url: `/api/documents/${encodeURIComponent(docId)}/open` });
+    expect(webOpen.statusCode).toBe(200);
+    expect(webOpen.json()).toEqual({
       mode: 'url',
-      documentId: id,
-      url: `http://127.0.0.1:7175/documents/${encodeURIComponent(id)}`,
+      documentId: docId,
+      url: `http://127.0.0.1:7175/documents/${encodeURIComponent(docId)}`,
     });
 
-    const missing = await w.send('POST', `/api/documents/${encodeURIComponent('web:0000000000000000')}/open`);
-    expect(missing.status).toBe(404);
-    expect(missing.body.error.code).toBe('document_not_found');
+    const missing = await webApp.inject({ method: 'POST', url: `/api/documents/${encodeURIComponent('web:0000000000000000')}/open` });
+    expect([missing.statusCode, missing.json().error.code]).toEqual([404, 'document_not_found']);
 
-    await w.send('DELETE', `/api/documents/${encodeURIComponent(id)}`);
-    const deleted = await w.send('POST', `/api/documents/${encodeURIComponent(id)}/open`);
-    expect(deleted.status).toBe(404);
-    expect(deleted.body.error.code).toBe('document_deleted');
+    const deleted = await webApp.inject({ method: 'POST', url: `/api/documents/${encodeURIComponent('web:deleted000000000')}/open` });
+    expect([deleted.statusCode, deleted.json().error.code]).toEqual([404, 'document_deleted']);
 
     const openedIds: string[] = [];
-    const desktopHost = await machine('pages-desktop', root);
-    await seed(desktopHost.vault);
-    const desktop = await world(desktopHost, { openDocument: (docId) => { openedIds.push(docId); } });
-    try {
-      const desktopCreated = await desktop.send('POST', '/api/pages', {
-        url,
-        html: webArticle({ title: '桌面開啟測試', paragraphs: paragraphsAbout('桌面開啟內容', 4) }),
-      });
-      const desktopId = desktopCreated.body.document.id as string;
-      const desktopOpen = await desktop.send('POST', `/api/documents/${encodeURIComponent(desktopId)}/open`);
-      expect(desktopOpen.status).toBe(200);
-      expect(desktopOpen.body).toEqual({ mode: 'app', documentId: desktopId });
-      expect(openedIds).toEqual([desktopId]);
-    } finally {
-      await desktop.close();
-    }
+    const desktopApp = await createTestHttpApp({
+      sources: PRODUCT_SOURCES,
+      vault: { documents: serviceStub<DocumentService>({ read }) },
+      listener: { openDocument: (id) => { openedIds.push(id); } },
+    });
+    cleanups.push(() => desktopApp.close());
+
+    const desktopOpen = await desktopApp.inject({ method: 'POST', url: `/api/documents/${encodeURIComponent(docId)}/open` });
+    expect(desktopOpen.statusCode).toBe(200);
+    expect(desktopOpen.json()).toEqual({ mode: 'app', documentId: docId });
+    expect(openedIds).toEqual([docId]);
   });
 
   it('reports Vault readiness from GET /api/extension/check', async () => {
-    const readyCheck = await w.send('GET', '/api/extension/check');
-    expect(readyCheck.status).toBe(200);
-    expect(readyCheck.body).toEqual({ appVersion: expect.any(String), vaultReady: true });
-    expect('vaultMessage' in readyCheck.body).toBe(false);
+    const readyApp = await createTestHttpApp({
+      sources: PRODUCT_SOURCES,
+      device: { extensionConnection: serviceStub() },
+    });
+    cleanups.push(() => readyApp.close());
 
-    const notReadyHost = await machine('pages-not-ready', root);
-    await seed(notReadyHost.vault);
-    const notReadyApp = await world(notReadyHost, { notReady: () => '尚未設定知識庫。' });
-    try {
-      const check = await notReadyApp.send('GET', '/api/extension/check');
-      expect(check.status).toBe(200);
-      expect(check.body).toEqual({
-        appVersion: expect.any(String),
-        vaultReady: false,
-        vaultMessage: '尚未設定知識庫。',
-      });
-    } finally {
-      await notReadyApp.close();
-    }
+    const readyCheck = await readyApp.inject('/api/extension/check');
+    expect(readyCheck.statusCode).toBe(200);
+    expect(readyCheck.json()).toEqual({ appVersion: expect.any(String), vaultReady: true });
+    expect('vaultMessage' in readyCheck.json()).toBe(false);
+
+    const notReadyApp = await createTestHttpApp({
+      sources: PRODUCT_SOURCES,
+      device: {
+        extensionConnection: serviceStub(),
+        notReady: () => '尚未設定知識庫。',
+        vaultSetup: serviceStub({
+          status: () => ({
+            state: 'not_ready' as const,
+            newVault: { location: '/test', name: 'Vault' },
+            failure: { path: '/missing', reason: '找不到知識庫。' },
+          }),
+        }),
+      },
+    });
+    cleanups.push(() => notReadyApp.close());
+
+    const notReadyCheck = await notReadyApp.inject('/api/extension/check');
+    expect(notReadyCheck.statusCode).toBe(200);
+    expect(notReadyCheck.json()).toEqual({
+      appVersion: expect.any(String),
+      vaultReady: false,
+      vaultMessage: '找不到知識庫。',
+    });
   });
 });

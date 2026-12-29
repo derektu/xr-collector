@@ -146,6 +146,38 @@ function makePasswordProtectedPdf(userPassword: string): Buffer {
   return Buffer.from(`${header}${body}${xref}\n${trailer}`, 'ascii');
 }
 
+function zipEntriesBuffer(entries: ReadonlyArray<[string, string]>): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const zip = new yazl.ZipFile();
+    for (const [name, content] of entries) zip.addBuffer(Buffer.from(content, 'utf8'), name);
+    const chunks: Buffer[] = [];
+    zip.outputStream.on('data', (chunk: Buffer) => chunks.push(chunk));
+    zip.outputStream.on('end', () => resolve(Buffer.concat(chunks)));
+    zip.outputStream.on('error', reject);
+    zip.end();
+  });
+}
+
+function makeMinimalXlsx(sheetTitle: string, cellValue: string): Promise<Buffer> {
+  return zipEntriesBuffer([
+    ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>'],
+    ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
+    ['xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${sheetTitle}" sheetId="1" r:id="rId1"/></sheets></workbook>`],
+    ['xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>'],
+    ['xl/worksheets/sheet1.xml', `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>${cellValue}</t></is></c></row></sheetData></worksheet>`],
+  ]);
+}
+
+function makeMinimalPptx(slideText: string): Promise<Buffer> {
+  return zipEntriesBuffer([
+    ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/><Override PartName="/ppt/slides/slide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/></Types>'],
+    ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/></Relationships>'],
+    ['ppt/presentation.xml', '<?xml version="1.0" encoding="UTF-8"?><p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>'],
+    ['ppt/_rels/presentation.xml.rels', '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>'],
+    ['ppt/slides/slide1.xml', `<?xml version="1.0" encoding="UTF-8"?><p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody><a:bodyPr/><a:p><a:r><a:t>${slideText}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`],
+  ]);
+}
+
 function makeMinimalDocx(paragraphText: string): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const zip = new yazl.ZipFile();
@@ -301,6 +333,26 @@ describe('file extraction conversion and format guards', () => {
 
     const encrypted = await convertDocument(encryptedPath);
     expect(encrypted).toMatchObject({ ok: false, code: 'encrypted_file' });
+  });
+
+  it('extracts .xlsx spreadsheets and .pptx presentations into Markdown', async () => {
+    const dir = await tempDir();
+    const xlsxPath = path.join(dir, 'financials.xlsx');
+    const pptxPath = path.join(dir, 'briefing.pptx');
+    await writeFile(xlsxPath, await makeMinimalXlsx('Q4營收', '晶圓代工產能滿載指標XLSX'));
+    await writeFile(pptxPath, await makeMinimalPptx('高效能伺服器法說簡報PPTX'));
+
+    const xlsx = await convertDocument(xlsxPath);
+    expect(xlsx.ok).toBe(true);
+    if (xlsx.ok) {
+      expect(xlsx.markdown).toContain('晶圓代工產能滿載指標XLSX');
+    }
+
+    const pptx = await convertDocument(pptxPath);
+    expect(pptx.ok).toBe(true);
+    if (pptx.ok) {
+      expect(pptx.markdown).toContain('高效能伺服器法說簡報PPTX');
+    }
   });
 
   it('decodes Big5 CSV into a Markdown table without PDF/Office HTML post-processing and rejects binary containers renamed to .csv', async () => {
