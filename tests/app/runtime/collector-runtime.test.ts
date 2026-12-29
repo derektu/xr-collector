@@ -7,18 +7,20 @@ import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:f
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Change } from '../../../src/shared/api/changes.js';
+import { parseCursor, type Change, type ChangeBatch } from '../../../src/shared/api/changes.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
-import type { TranscriptSearch } from '../../../src/shared/api/search-types.js';
+import type { SearchResponse, SearchStatus, TranscriptSearch } from '../../../src/shared/api/search-types.js';
+import type { BuildInfo, DeviceUpdateStatus } from '../../../src/shared/api/update-types.js';
+import type { Pacing, PacingEvent } from '../../../src/domain/pacing/pacing-gate.js';
+import type { UpdateAccess } from '../../../src/domain/updates/types.js';
 import { startCollectorServer, type CollectorServer, type CollectorServerOptions } from '../../../src/transport/server/collector-server.js';
 import { CollectorRuntime, type RuntimeServices } from '../../../src/app/runtime/collector-runtime.js';
 import { writeVaultMarker } from '../../../src/domain/vault/vault-directory.js';
 import { VaultSelection } from '../../../src/domain/vault/vault-selection.js';
-import { JsonScheduleStore } from '../../../src/domain/subscriptions/storage/schedule-store.js';
 import { manifestOf, packageBytes, zipEntries } from '../../support/package-fixtures.js';
 import { UnavailableTranscriptSearch } from '../../../src/domain/search/managed-transcript-search.js';
 import { readEventFiles } from '../../support/event-files.js';
-import type { CapturedTranscript } from '../../../src/domain/sources/youtube/adapter.js';
+import type { CapturedTranscript, DiscoveredYouTubeVideo } from '../../../src/domain/sources/youtube/adapter.js';
 import { withYouTube, type YouTubeTestSources } from '../../support/youtube-sources.js';
 import { transcriptDocument } from '../../support/youtube-documents.js';
 import { eventually } from '../../support/wait.js';
@@ -95,9 +97,15 @@ describe('CollectorRuntime', () => {
       status: async () => ({ supported: true, enabled: loginEnabled, state: loginEnabled ? 'enabled' as const : 'disabled' as const, message: 'test' }),
       update: async (enabled: boolean) => { loginEnabled = enabled; return loginStartup.status(); },
     };
+    const buildInfo: BuildInfo = {
+      schemaVersion: 1, kind: 'packaged', version: '0.7.0', builtAt: '2026-10-25T09:00:00.000Z',
+      commit: '1234567890123456789012345678901234567890', buildId: 'fixture-build',
+      target: 'darwin-arm64', sourceDirty: false,
+    };
     const runtime = await startCollectorServer({
       log: recordingLog(),
       sources: PRODUCT_SOURCES,
+      buildInfo,
       profilePath: root, workspace: null, agentSettingsFile,
       skillPath: path.resolve('skills/xr-collector-agent'), ...UNUSED_EXTENSION, uiPort: 0, loginStartup,
     });
@@ -106,6 +114,9 @@ describe('CollectorRuntime', () => {
       state: 'not_ready', vaultPath: null,
       message: expect.stringContaining('Onboarding'),
     });
+    const uiBuildInfo = await fetch(`${runtime.listeners.ui.url}/api/device/build-info`);
+    expect(uiBuildInfo.status).toBe(200);
+    expect(await uiBuildInfo.json()).toEqual({ buildInfo });
     const uiHealth = await fetch(`${runtime.listeners.ui.url}/api/health?probe=1`);
     expect(uiHealth.status).toBe(200);
     expect(await uiHealth.json()).toMatchObject({ status: 'unavailable', runtime: { state: 'not_ready', vaultPath: null } });
@@ -118,6 +129,9 @@ describe('CollectorRuntime', () => {
     const connection = await connectionOf(runtime);
     expect((await fetch(`${connection.url}/api/health`)).status).toBe(401);
     expect((await fetch(`${connection.url}/api/health`, { headers: { authorization: 'Bearer wrong' } })).status).toBe(401);
+    const agentBuildInfo = await fetch(`${connection.url}/api/device/build-info`, { headers: { authorization: `Bearer ${connection.token}` } });
+    expect(agentBuildInfo.status).toBe(200);
+    expect(await agentBuildInfo.json()).toEqual({ buildInfo });
     const agentHealth = await fetch(`${connection.url}/api/health`, { headers: { authorization: `Bearer ${connection.token}` } });
     expect(agentHealth.status).toBe(200);
     expect(await agentHealth.json()).toMatchObject({
@@ -681,11 +695,14 @@ describe('CollectorRuntime Vault setup', () => {
 
     expect((await (await agent('/api/vault/new/check', { location: setup.root, name: 'vault' })).json()).check)
       .toEqual({ path: setup.vaultPath, problem: null });
+    const changes: Change[] = [];
+    runtime.changes.subscribe((batch) => changes.push(...batch.changes));
     const created = await agent('/api/vault/setup', { action: 'create', location: setup.root, name: 'vault' });
     expect(created.status).toBe(200);
     expect(await created.json()).toEqual({
       vault: { state: 'ready', vaultPath: setup.vaultPath, newVault: { location: setup.root, name: 'XR Collector' } }, documentCount: 0,
     });
+    await eventually(() => expect(changes).toContainEqual({ kind: 'vault', scope: 'contents' }));
     expect(runtime.status()).toMatchObject({ state: 'ready', vaultPath: setup.vaultPath });
     expect((await fetch(`${runtime.listeners.ui.url}/api/documents`)).status).toBe(200);
     expect((await fetch(`${runtime.listeners.ui.url}/api/vault/setup`)).status).toBe(200);
@@ -822,10 +839,175 @@ describe('CollectorRuntime Vault setup', () => {
       withWorkspaceVault = services.vault;
       return { close: async () => undefined };
     });
-    await full.close();
+    cleanups.push(() => full.close());
     expect(withWorkspaceVault).not.toBeNull();
     expect(Object.keys(withWorkspaceVault ?? {}).sort()).toEqual([
       'activity', 'documents', 'jobs', 'pacing', 'previewItem', 'providedFile', 'providedHtml', 'schedule', 'search', 'subscriptions', 'transfer',
     ]);
+    expect(withWorkspaceVault?.providedFile).not.toBeNull();
+    const capturedWeb = await withWorkspaceVault!.providedHtml('web', {
+      url: 'https://example.com/runtime-wiring',
+      html: `<!doctype html><html><head><title>Runtime Wiring</title></head><body><article><p>${'這是一段驗證 runtime 網頁擷取接線的測試文章正文。'.repeat(10)}</p></article></body></html>`,
+    });
+    expect(capturedWeb).toMatchObject({ sourceType: 'web', title: 'Runtime Wiring' });
+    await full.close();
+  });
+
+  it('publishes a scoped ChangeFeed batch for each service mutation under strictly increasing revisions', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'xr-runtime-changes-'));
+    cleanups.push(() => rm(root, { recursive: true, force: true }));
+    const outside = await mkdtemp(path.join(tmpdir(), 'xr-runtime-changes-exports-'));
+    cleanups.push(() => rm(outside, { recursive: true, force: true }));
+    const channel = { id: 'UCchangeevents00000000000', title: 'Changes', url: 'https://www.youtube.com/channel/UCchangeevents00000000000' };
+    const listed: DiscoveredYouTubeVideo[] = [{
+      id: 'chgvideo001', title: 'Video chgvideo001', url: 'https://www.youtube.com/watch?v=chgvideo001', publishedAt: null, upcoming: false,
+    }];
+    let searchStatusChanged: () => void = () => undefined;
+    const search: TranscriptSearch = {
+      status: (): SearchStatus => ({ state: 'ready', indexedDocuments: 0, lastRebuiltAt: null }),
+      index: async () => undefined,
+      remove: async () => undefined,
+      search: async (): Promise<SearchResponse> => ({ hits: [], total: 0, statusCounts: { draft: 0, published: 0 }, offset: 0, limit: 50 }),
+      rebuild: async () => { searchStatusChanged(); },
+    };
+    const pacingListeners = new Set<(event: PacingEvent) => void>();
+    const pacing: Pacing & { emit: (event: PacingEvent) => void } = {
+      group: 'youtube',
+      status: () => ({ state: 'idle' as const, level: 0, waitRangeMs: { min: 0, max: 0 } }),
+      subscribe: (listener) => { pacingListeners.add(listener); return () => { pacingListeners.delete(listener); }; },
+      close: async () => undefined,
+      emit: (event) => { for (const listener of pacingListeners) listener(event); },
+    };
+    const updateListeners = new Set<() => void>();
+    const updateBase = {
+      currentVersion: '0.1.0', target: 'darwin-arm64', installerAvailable: true,
+      lastAttempt: null, lastCheckAttemptAt: null, checkedAt: null, message: '',
+    };
+    let updateState: DeviceUpdateStatus = { ...updateBase, phase: 'idle' };
+    const updates: UpdateAccess = {
+      status: () => updateState,
+      check: async () => { updateState = { ...updateBase, phase: 'up_to_date' }; for (const listener of updateListeners) listener(); return updateState; },
+      download: async () => updateState,
+      apply: async () => updateState,
+      cancel: async () => updateState,
+      subscribe: (listener) => { updateListeners.add(listener); return () => { updateListeners.delete(listener); }; },
+    };
+
+    let services!: RuntimeServices;
+    const runtime = await CollectorRuntime.start({
+      log: recordingLog(),
+      sources: PRODUCT_SOURCES,
+      profilePath: root,
+      explicitVaultPath: path.join(root, 'vault'),
+      workspace: withYouTube({
+        capture: {
+          capture: async (ref) => ({
+            videoId: ref.videoId, sourceUrl: ref.canonicalUrl, title: `Video ${ref.videoId}`, channelId: channel.id,
+            channelTitle: channel.title, publishedAt: null, languageCode: 'en', languageName: 'English', subtitleKind: 'manual', bodyMarkdown: 'Body.',
+          }),
+        },
+        channelSource: { resolve: async () => channel, listVideos: async (_ch, page) => listed.slice(page.offset, page.offset + page.limit) },
+        pacing: [pacing],
+        searchLexicon: 'unused', searchData: path.join(root, 'search'), catalogData: path.join(root, 'catalog'),
+        exportFolder: path.join(outside, 'exports'), backupFolder: path.join(outside, 'backups'),
+        createSearch: async (_root, statusChanged) => { searchStatusChanged = statusChanged; return { search, ready: async () => undefined, close: async () => undefined }; },
+      }),
+      updates,
+      agentSettingsFile: path.join(root, 'agent-settings.json'),
+      skillPath: path.resolve('skills/xr-collector-agent'), ...UNUSED_EXTENSION,
+    }, async (ready) => {
+      services = ready;
+      return { close: async () => undefined };
+    });
+    cleanups.push(() => runtime.close());
+
+    const batches: ChangeBatch[] = [];
+    const unsubscribe = runtime.changes.subscribe((batch) => batches.push(batch));
+    cleanups.push(async () => { unsubscribe(); });
+    const allChanges = () => batches.flatMap((batch) => batch.changes);
+    const waitForChange = (match: (change: Change) => boolean, label: string) => eventually(() => {
+      const found = allChanges().find(match);
+      if (!found) throw new Error(`no change: ${label}`);
+      return found;
+    });
+    const waitForAnother = async (action: () => unknown, match: (change: Change) => boolean, label: string) => {
+      const before = allChanges().filter(match).length;
+      await action();
+      await eventually(() => expect(allChanges().filter(match).length, label).toBeGreaterThan(before));
+    };
+
+    const startRevision = parseCursor(runtime.changes.revision)!.number;
+    const vault = services.vault!;
+
+    const submitted = await vault.jobs.submitItem('youtube', 'https://www.youtube.com/watch?v=chgsingle01');
+    const itemJob = submitted.job.id;
+    await waitForChange((change) => change.kind === 'job' && change.id === itemJob && change.state === 'completed', 'item job completed');
+    await waitForChange((change) => change.kind === 'document' && change.id === 'youtube:chgsingle01', 'document saved');
+    await waitForChange((change) => change.kind === 'activity', 'activity recorded');
+
+    const youtube = vault.subscriptions.of('youtube')!;
+    const added = await youtube.add(channel.url);
+    await waitForChange((change) => change.kind === 'subscription' && change.id === channel.id, 'subscription added');
+    const checkJob = await eventually(() => {
+      const job = vault.jobs.get(added.job.id);
+      const followUp = job.result && 'followUpJobId' in job.result ? job.result.followUpJobId : null;
+      expect(followUp).toBeTruthy();
+      return followUp!;
+    });
+    await waitForChange((change) => change.kind === 'job' && change.id === checkJob && change.state === 'completed', 'check completed');
+    const finished = vault.jobs.get(checkJob);
+    const savedSub = (await youtube.list()).find((item) => item.id === channel.id);
+    expect(savedSub?.lastCheckedAt).toBe(finished.finishedAt);
+    await waitForChange((change) => change.kind === 'document' && change.id === 'youtube:chgvideo001', 'check collected its video');
+
+    const singleDocument = (change: Change) => change.kind === 'document' && change.id === 'youtube:chgsingle01';
+    const single = await vault.documents.read('youtube:chgsingle01');
+    await waitForAnother(() => vault.documents.setStatus('youtube:chgsingle01', 'draft', single.revision), singleDocument, 'document status changed');
+    await waitForAnother(() => vault.documents.delete('youtube:chgsingle01'), singleDocument, 'document deleted');
+
+    await waitForAnother(() => vault.schedule.updateSchedule({ enabled: false }), (change) => change.kind === 'schedule', 'schedule switch saved');
+    await waitForAnother(() => vault.search.rebuild(), (change) => change.kind === 'search', 'search rebuilt');
+
+    const connectivity = (change: Change) => change.kind === 'connectivity';
+    await waitForAnother(() => runtime.pause.set('offline', true), connectivity, 'went offline');
+    await waitForAnother(() => runtime.pause.set('offline', false), connectivity, 'back online');
+
+    const cooldown = (change: Change) => change.kind === 'pacing' && change.group === 'youtube';
+    await waitForAnother(() => pacing.emit({ type: 'rate_limited', until: new Date(Date.now() + 60_000).toISOString(), level: 1 }), cooldown, 'cooldown started');
+    await waitForAnother(() => pacing.emit({ type: 'cooldown_ended' }), cooldown, 'cooldown ended');
+
+    await waitForAnother(() => updates.check(), (change) => change.kind === 'update', 'update status');
+    await waitForAnother(() => services.notifications.update(false), (change) => change.kind === 'notifications', 'notification setting');
+    await waitForAnother(() => vault.transfer.exportTo(undefined, false), (change) => change.kind === 'vault' && change.scope === 'transfer', 'vault export');
+
+    const subscriptionChange = (change: Change) => change.kind === 'subscription' && change.id === channel.id;
+    await waitForAnother(() => youtube.setEnabled(channel.id, false), subscriptionChange, 'subscription changed');
+    await waitForAnother(() => youtube.remove(channel.id), subscriptionChange, 'subscription removed');
+
+    const revisions = batches.map((batch) => parseCursor(batch.revision)!.number);
+    expect(revisions).toEqual(revisions.map((_value, index) => revisions[0]! + index));
+    expect(revisions[0]).toBe(startRevision + 1);
+  });
+
+  it('reads device-level activity event files even when no Vault has been selected yet', async () => {
+    const setup = await options({ capture: vi.fn() });
+    const { uiPort: _port, explicitVaultPath: _explicit, ...runtimeOptions } = setup.value;
+    let services!: RuntimeServices;
+    const runtime = await CollectorRuntime.start(runtimeOptions, async (ready) => {
+      services = ready;
+      return { close: async () => undefined };
+    });
+    cleanups.push(() => runtime.close());
+    expect(runtime.status().state).toBe('not_ready');
+
+    const today = new Date().toISOString();
+    await mkdir(path.join(setup.value.profilePath, 'jobs', 'events'), { recursive: true });
+    await writeFile(path.join(setup.value.profilePath, 'jobs', 'events', `${today.slice(0, 10)}.jsonl`), `${JSON.stringify({
+      eventId: 'old-vault', timestamp: today, severity: 'error', eventType: 'vault.transfer_failed',
+      message: '合併失敗', vaultPath: '/vaults/elsewhere', jobId: null,
+    })}\n`);
+
+    const page = await services.vault!.activity.query({ limit: 50 });
+    expect(page.events.map((event) => event.eventId)).toEqual(['old-vault']);
   });
 });

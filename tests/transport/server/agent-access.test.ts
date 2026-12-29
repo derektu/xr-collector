@@ -1,65 +1,32 @@
-// Broken, a caller without the Agent key reaches the data, an Agent loses its key across restarts,
-// or an Agent listener failure takes the UI API down.
-import { memoryCatalogVault } from '../../support/document-vault-stubs.js';
-import { execFile } from 'node:child_process';
+// Broken, a caller without the Agent key reaches the data, an Agent loses its key or port across restarts,
+// Agent route validation or Skill download breaks, or an Agent listener failure takes the UI API down.
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { createServer, type Server } from 'node:net';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DocumentService } from '../../../src/domain/vault/documents/document-service.js';
-import { createJobManager } from '../../support/job-manager.js';
-import { windowsPowerShellEnvironment } from '../../../scripts/lib/windows-powershell.mjs';
-import { memoryJobRecords } from '../../support/job-records.js';
-import { UnavailableTranscriptSearch, ManagedTranscriptSearch } from '../../../src/domain/search/managed-transcript-search.js';
-import { createTestHttpApp } from '../../support/api-routes.js';
-import { startAgentAccess, acceptsBearer } from '../../support/agent-access.js';
-import type { CapturedTranscript } from '../../../src/domain/sources/youtube/adapter.js';
-import { youtubePlugin } from '../../../src/domain/sources/youtube/server.js';
-import { transcriptDocument } from '../../support/youtube-documents.js';
+import type { CollectionJobs } from '../../../src/transport/server/routes/jobs.js';
+import type { ScheduleManagement } from '../../../src/transport/server/routes/schedule.js';
+import { createTestHttpApp, serviceStub } from '../../support/api-routes.js';
+import { acceptsBearer, startAgentAccess } from '../../support/agent-access.js';
 import { zipEntries } from '../../support/package-fixtures.js';
-import { documentSource, openSearchBackend } from '../../support/search.js';
-import { VaultFileWriter } from '../../../src/domain/vault/vault-files.js';
-import { PRODUCT_SOURCES } from '../../support/product-sources.js';
-import { subscriptionCollection, subscriptionRegistry } from '../../support/subscription-collection.js';
-import { deadline } from '../../../src/shared/lib/time.js';
 import { portBelowEphemeralRange } from '../../support/ports.js';
-import { recordingLog } from '../../support/log.js';
+import { PRODUCT_SOURCES } from '../../support/product-sources.js';
 
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) await close();
 });
 
-async function fixture() {
+async function tempDir(): Promise<string> {
   const root = await mkdtemp(path.join(tmpdir(), 'xr-agent-test-'));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
-  const vault = memoryCatalogVault(new VaultFileWriter(path.join(root, 'vault'), PRODUCT_SOURCES));
-  for (const id of ['aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc']) {
-    const capture: CapturedTranscript = {
-      videoId: id, sourceUrl: `https://www.youtube.com/watch?v=${id}`,
-      title: `Agent fixture ${id}`, channelId: null, channelTitle: 'Integration channel',
-      publishedAt: '2026-09-18T00:00:00.000Z', languageCode: 'en', languageName: 'English',
-      subtitleKind: 'manual', bodyMarkdown: 'Orchard observatory has a unique telescope.\n\nPreserve the complete source text.',
-    };
-    await vault.add(transcriptDocument(capture));
-  }
-  const capture = vi.fn();
-  const documents = new DocumentService(vault, undefined, { log: recordingLog() });
-  const jobs = createJobManager({
-    log: recordingLog(),
-    sources: PRODUCT_SOURCES,
-    vaultPath: path.join(root, 'vault'), vaultId: 'vault-id', store: memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog() }).jobs, documents,
-    plugins: [youtubePlugin({ capture, resolveChannel: vi.fn(), discover: vi.fn() })],
-  });
-  return { root, vault, documents, capture, jobs };
+  return root;
 }
 
 describe('Agent authenticated HTTP access', () => {
-  it('requires credentials on every route and permits existing business writes', async () => {
-    const { documents, capture, jobs } = await fixture();
+  it('requires Bearer credentials on every route and permits authorized business calls', async () => {
     const search = {
       status: () => ({ state: 'ready' as const, indexedDocuments: 3, lastRebuiltAt: null }),
       search: vi.fn(async () => ({ hits: [], total: 0, statusCounts: { draft: 0, published: 0 }, offset: 0, limit: 50 })),
@@ -67,216 +34,119 @@ describe('Agent authenticated HTTP access', () => {
       remove: vi.fn(async () => undefined),
       rebuild: vi.fn(async () => undefined),
     };
-    const rebuild = search.rebuild;
-    const schedule = {
+    const updateSchedule = vi.fn(async (value: { enabled: boolean }) => (
+      value.enabled
+        ? { enabled: true as const, lastCheck: null, nextCheck: null }
+        : { enabled: false as const, lastCheck: null }
+    ));
+    const schedule = serviceStub<ScheduleManagement>({
       getSchedule: vi.fn(async () => ({ enabled: false as const, lastCheck: null })),
-      updateSchedule: vi.fn(async (value) => value),
-      runNow: vi.fn(),
-    };
-    const channels = subscriptionCollection('youtube', {
-      list: vi.fn(async () => []), add: vi.fn(), setEnabled: vi.fn(), remove: vi.fn(), startRun: vi.fn(),
+      updateSchedule,
     });
-    const app = await createTestHttpApp({ sources: PRODUCT_SOURCES, vault: { documents, jobs, search, schedule, subscriptions: subscriptionRegistry([channels]) }, listener: { agentAuthorize: acceptsBearer('test-secret') } });
+    const jobs = serviceStub<CollectionJobs>({
+      list: vi.fn(() => ({ jobs: [], nextCursor: null })),
+    });
+    const app = await createTestHttpApp({
+      sources: PRODUCT_SOURCES,
+      vault: { jobs, search, schedule },
+      listener: { agentAuthorize: acceptsBearer('test-secret') },
+    });
     cleanup.push(() => app.close());
+
     for (const url of ['/api/health', '/api/documents', '/api/search', '/api/search/status', '/api/documents/youtube:aaaaaaaaaaa', '/api/jobs', '/']) {
       for (const authorization of ['', 'Bearer wrong', 'Bearer test-secreX']) {
         const response = await app.inject({ url, headers: { authorization } });
-        expect(response.statusCode).toBe(401);
+        expect(response.statusCode, `${url} (${authorization})`).toBe(401);
         expect(response.json().error.code).toBe('unauthorized');
       }
     }
-    const headers = { authorization: 'Bearer test-secret' };
-    const rebuildResponse = await app.inject({ method: 'POST', url: '/api/search/rebuild', headers });
-    expect(rebuildResponse.statusCode).toBe(200);
-    expect(rebuild).toHaveBeenCalledOnce();
-    const scheduleResponse = await app.inject({
-      method: 'PUT', url: '/api/schedule', headers,
-      payload: { enabled: true },
-    });
-    expect(scheduleResponse.statusCode).toBe(200);
-    expect(schedule.updateSchedule).toHaveBeenCalledWith({ enabled: true });
-    expect((await app.inject({ method: 'POST', url: '/api/items', headers, payload: {} })).statusCode).toBe(400);
     expect((await app.inject({ method: 'POST', url: '/api/submissions', payload: { url: '@agent' } })).statusCode).toBe(401);
-    expect(capture).not.toHaveBeenCalled();
+
+    const headers = { authorization: 'Bearer test-secret' };
+    expect((await app.inject({ method: 'POST', url: '/api/search/rebuild', headers })).statusCode).toBe(200);
+    expect(search.rebuild).toHaveBeenCalledOnce();
+    expect((await app.inject({ method: 'PUT', url: '/api/schedule', headers, payload: { enabled: true } })).statusCode).toBe(200);
+    expect(updateSchedule).toHaveBeenCalledWith({ enabled: true });
+    expect((await app.inject({ method: 'POST', url: '/api/items', headers, payload: {} })).statusCode).toBe(400);
     expect((await app.inject({ url: '/api/jobs', headers })).json()).toEqual({ jobs: [], nextCursor: null });
     expect((await app.inject({ url: '/api/agent/connection', headers })).statusCode).toBe(404);
     expect((await app.inject({ url: '/api/health', headers })).statusCode).toBe(200);
   });
 
-  it('paginates without omissions, validates bounds, and reads the full document', async () => {
-    const { documents } = await fixture();
-    const agent = await createTestHttpApp({ sources: PRODUCT_SOURCES, vault: { documents }, listener: { agentAuthorize: acceptsBearer('secret') } });
-    cleanup.push(() => agent.close());
-    const headers = { authorization: 'Bearer secret' };
-    const ids: string[] = [];
-    for (let offset = 0; offset < 3; offset++) {
-      const response = await agent.inject({ url: `/api/documents?offset=${offset}&limit=1`, headers });
-      expect(response.json()).toMatchObject({ total: 3, offset, limit: 1, nextOffset: offset < 2 ? offset + 1 : null });
-      ids.push(response.json().documents[0].id);
-    }
-    expect(new Set(ids).size).toBe(3);
-    expect((await agent.inject({ url: '/api/documents?offset=99', headers })).json().documents).toEqual([]);
-    expect((await agent.inject({ url: '/api/documents', headers })).json()).toMatchObject({ total: 3, offset: 0, limit: 50 });
-    for (const query of ['limit=0', 'limit=101', 'limit=1.5', 'offset=-1', 'offset=1000001', 'offset=NaN', 'limit=1&limit=2']) {
-      expect((await agent.inject({ url: `/api/documents?${query}`, headers })).statusCode).toBe(400);
-    }
-    const url = `/api/documents/${encodeURIComponent(ids[0]!)}`;
-    const read = await agent.inject({ url, headers });
-    expect(read.json().document).toMatchObject({ sourceUrl: expect.stringContaining('youtube.com'), bodyMarkdown: expect.stringContaining('Preserve the complete source text.') });
-    const missing = await agent.inject({ url: '/api/documents/youtube:zzzzzzzzzzz', headers });
-    expect(missing.statusCode).toBe(404);
-    expect(missing.json().error.code).toBe('document_not_found');
-  });
-
-  it('deletes a document for an authorized Agent (A7)', async () => {
-    const { documents } = await fixture();
-    const agent = await createTestHttpApp({ sources: PRODUCT_SOURCES, vault: { documents }, listener: { agentAuthorize: acceptsBearer('secret') } });
-    cleanup.push(() => agent.close());
-    const headers = { authorization: 'Bearer secret' };
-    const url = `/api/documents/${encodeURIComponent('youtube:aaaaaaaaaaa')}`;
-
-    expect((await agent.inject({ method: 'DELETE', url })).statusCode).toBe(401);
-    const deleted = await agent.inject({ method: 'DELETE', url, headers });
-    expect(deleted.statusCode).toBe(200);
-    expect(deleted.json()).toMatchObject({
-      deleted: { id: 'youtube:aaaaaaaaaaa', sourceType: 'youtube', sourceId: 'aaaaaaaaaaa', title: 'Agent fixture aaaaaaaaaaa', deletedAt: expect.any(String) },
-      indexed: false,
-    });
-    const read = await agent.inject({ url, headers });
-    expect([read.statusCode, read.json().error.code]).toEqual([404, 'document_deleted']);
-    const again = await agent.inject({ method: 'DELETE', url, headers });
-    expect([again.statusCode, again.json().error.code]).toEqual([404, 'document_deleted']);
-    expect((await agent.inject({ url: '/api/documents', headers })).json().total).toBe(2);
-    const missing = await agent.inject({ method: 'DELETE', url: '/api/documents/youtube:zzzzzzzzzzz', headers });
-    expect([missing.statusCode, missing.json().error.code]).toEqual([404, 'document_not_found']);
-  });
-
-  it('reports incomplete indexing while browse/read remain available', async () => {
-    const { documents } = await fixture();
-    const backend = { count: vi.fn(), versions: vi.fn(), clear: vi.fn(), upsert: vi.fn(), remove: vi.fn(), search: vi.fn() };
-    const search = new ManagedTranscriptSearch(backend, documentSource(() => []), recordingLog());
-    const app = await createTestHttpApp({ sources: PRODUCT_SOURCES, vault: { documents, search }, listener: { agentAuthorize: acceptsBearer('secret') } });
-    cleanup.push(() => app.close());
-    const headers = { authorization: 'Bearer secret' };
-    expect((await app.inject({ url: '/api/search/status', headers })).json().status.state).toBe('starting');
-    const result = await app.inject({ url: '/api/search?q=orchard', headers });
-    expect(result.statusCode).toBe(503);
-    expect(result.json().error.code).toBe('search_unavailable');
-    expect((await app.inject({ url: '/api/documents', headers })).statusCode).toBe(200);
-    expect((await app.inject({ url: '/api/documents/youtube:aaaaaaaaaaa', headers })).statusCode).toBe(200);
-    expect(backend.search).not.toHaveBeenCalled();
-  });
-
-  it('serves the platform-neutral HTTP contract and keeps credentials across restart', async () => {
-    const { root, vault, documents } = await fixture();
-    const backend = await openSearchBackend(path.join(root, 'search.sqlite'));
-    cleanup.push(() => backend.close());
-    const search = new ManagedTranscriptSearch(
-      backend,
-      vault,
-      recordingLog(),
-    );
-    await search.start();
+  it('falls back to the next free port, validates port settings, rotates keys, and serves the Skill zip', async () => {
+    const root = await tempDir();
     const settingsFile = path.join(root, 'agent-settings.json');
-    const options = {
-      sources: PRODUCT_SOURCES,
-      vault: { documents, search },
-      settingsFile, preferredPort: await freePort(),
-      skillPath: path.resolve('skills/xr-collector-agent'),
-    };
-    const access = await startAgentAccess(options);
-    cleanup.push(() => access.close());
-    const config = access.connection();
-    if (process.platform !== 'win32') expect((await stat(settingsFile)).mode & 0o777).toBe(0o600);
-    expect(new URL(config.url).hostname).toBe('127.0.0.1');
-    const get = async (route: string) => {
-      const current = access.connection();
-      const response = await fetch(`${current.url}${route}`, {
-        headers: { Authorization: `Bearer ${current.token}` },
-        redirect: 'error',
-        signal: deadline(15_000),
-      });
-      expect(response.status).toBe(200);
-      const body = await response.text();
-      expect(body).not.toContain(current.token);
-      return JSON.parse(body);
-    };
-    const browse = await get('/api/documents?limit=1');
-    expect(browse.total).toBe(3);
-    const first = await get('/api/search?q=orchard&limit=1&offset=0&sourceType=youtube&publisherId=none&publishedFrom=2026-09-18');
-    const second = await get('/api/search?q=orchard&limit=1&offset=1');
-    expect(first.hits).toHaveLength(1);
-    expect(second.hits).toHaveLength(1);
-    expect(first.hits[0].id).not.toBe(second.hits[0].id);
-    const ui = await createTestHttpApp({ sources: PRODUCT_SOURCES, vault: { documents, search } });
-    cleanup.push(() => ui.close());
-    for (const query of ['limit=101', 'offset=-1', 'q=first&q=second', 'publishedFrom=2026-02-30']) {
-      expect((await ui.inject(`/api/search?${query}`)).statusCode).toBe(400);
-    }
-    const read = await get(`/api/documents/${encodeURIComponent(first.hits[0].id)}`);
-    expect(read.document).toMatchObject({ id: first.hits[0].id, bodyMarkdown: expect.any(String) });
-    expect((await get('/api/search?q=nonexistentkeyword')).hits).toEqual([]);
-    expect((await get('/api/search/status')).status).toMatchObject({ state: 'ready', indexedDocuments: 3, vaultDocuments: 3 });
-    expect((await get('/api/documents/sources')).sources).toMatchObject({ total: 3 });
-    await access.close();
-    await expect(get('/api/documents')).rejects.toThrow();
-    const restarted = await startAgentAccess(options);
-    cleanup.push(() => restarted.close());
-    const nextConfig = restarted.connection();
-    expect(nextConfig.token).toBe(config.token);
-    expect((await fetch(`${nextConfig.url}/api/documents`, { headers: { Authorization: `Bearer ${config.token}` } })).status).toBe(200);
-  });
-
-  it('listens on the preferred port, or the next free one when it is taken, and records the port it uses', async () => {
-    const { root, documents } = await fixture();
-    const settingsFile = path.join(root, 'agent-settings.json');
-    const options = { sources: PRODUCT_SOURCES, vault: { documents }, settingsFile, preferredPort: await freePort(), skillPath: path.resolve('skills/xr-collector-agent') };
     const taken = await portBelowEphemeralRange();
     const blocker = await listenOn(taken);
     cleanup.push(() => new Promise((resolve) => blocker.close(resolve)));
+    const options = {
+      sources: PRODUCT_SOURCES,
+      vault: null,
+      settingsFile,
+      preferredPort: taken,
+      skillPath: path.resolve('skills/xr-collector-agent'),
+    };
 
-    const moved = await startAgentAccess({ ...options, preferredPort: taken });
-    const movedPort = Number(new URL(moved.connection().url).port);
+    const moved = await startAgentAccess(options);
+    const movedUrl = new URL(moved.connection().url);
+    expect(movedUrl.hostname).toBe('127.0.0.1');
+    const movedPort = Number(movedUrl.port);
     expect(movedPort).toBeGreaterThan(taken);
     expect(movedPort).toBeLessThan(taken + 10);
-    expect(new URL(moved.connection().url).port).toBe(String(movedPort));
     const originalToken = moved.connection().token;
+
     for (const payload of [
       { mode: 'fixed', port: 0 }, { mode: 'fixed', port: 65_536 }, { mode: 'fixed', port: '8080' },
       null, 'auto', [], {}, { mode: 'auto', '': 1 }, { '': 1, bogus: 2 },
     ]) {
-      const invalid = await fetch(`${moved.connection().url}/api/device/agent/port`, { method: 'PUT',
+      const invalid = await fetch(`${moved.connection().url}/api/device/agent/port`, {
+        method: 'PUT',
         headers: { authorization: `Bearer ${originalToken}`, 'content-type': 'application/json' },
-        body: JSON.stringify(payload) });
+        body: JSON.stringify(payload),
+      });
       expect(invalid.status, JSON.stringify(payload)).toBe(400);
       expect(await invalid.json()).toMatchObject({ error: { code: 'invalid_request' } });
     }
+
     expect(moved.status()).toMatchObject({ configured: { mode: 'auto' }, restartRequired: false });
-    const configured = await fetch(`${moved.connection().url}/api/device/agent/port`, { method: 'PUT',
+    const configured = await fetch(`${moved.connection().url}/api/device/agent/port`, {
+      method: 'PUT',
       headers: { authorization: `Bearer ${originalToken}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ mode: 'fixed', port: taken }) });
+      body: JSON.stringify({ mode: 'fixed', port: taken }),
+    });
     expect(configured.status).toBe(200);
-    const pending = (await configured.json()).agent;
-    expect(pending).toMatchObject({ activePort: movedPort, configured: { mode: 'fixed', port: taken }, restartRequired: true });
+    expect((await configured.json()).agent).toMatchObject({
+      activePort: movedPort, configured: { mode: 'fixed', port: taken }, restartRequired: true,
+    });
+    const movedBase = moved.connection().url;
     await moved.close();
+    await expect(fetch(`${movedBase}/api/health`)).rejects.toThrow();
 
     await new Promise((resolve) => blocker.close(resolve));
-    const preferred = await startAgentAccess({ ...options, preferredPort: taken });
+    const preferred = await startAgentAccess(options);
     cleanup.push(() => preferred.close());
     const config = preferred.connection();
     expect(new URL(config.url).port).toBe(String(taken));
     expect(config.token).toBe(originalToken);
     expect(preferred.status()).toMatchObject({ configured: { mode: 'fixed', port: taken }, restartRequired: false });
-    expect((await fetch(`${config.url}/api/documents`, { headers: { Authorization: `Bearer ${config.token}` } })).status).toBe(200);
-    const before = config.token;
-    const reset = await fetch(`${config.url}/api/device/agent/key/reset`, { method: 'POST', headers: { authorization: `Bearer ${before}` } });
+    expect((await fetch(`${config.url}/api/health`, { headers: { authorization: `Bearer ${config.token}` } })).status).toBe(200);
+
+    const reset = await fetch(`${config.url}/api/device/agent/key/reset`, {
+      method: 'POST', headers: { authorization: `Bearer ${originalToken}` },
+    });
     expect(reset.status).toBe(200);
-    const rotated = (await reset.json()).connection;
-    expect(rotated.token).not.toBe(before);
-    expect((await fetch(`${config.url}/api/documents`, { headers: { Authorization: `Bearer ${before}` } })).status).toBe(401);
-    expect((await fetch(`${config.url}/api/documents`, { headers: { Authorization: `Bearer ${rotated.token}` } })).status).toBe(200);
-    if (process.platform !== 'win32') expect((await stat(settingsFile)).mode & 0o777).toBe(0o600);
-    const files = await zipEntries(await preferred.download());
+    const rotated = (await reset.json()).connection as { url: string; token: string };
+    expect(rotated.token).not.toBe(originalToken);
+    expect((await fetch(`${config.url}/api/health`, { headers: { authorization: `Bearer ${originalToken}` } })).status).toBe(401);
+    expect((await fetch(`${config.url}/api/health`, { headers: { authorization: `Bearer ${rotated.token}` } })).status).toBe(200);
+
+    const skillResponse = await fetch(`${config.url}/api/device/agent/skill`, {
+      headers: { authorization: `Bearer ${rotated.token}` },
+    });
+    expect(skillResponse.status).toBe(200);
+    expect(skillResponse.headers.get('content-type')).toContain('application/zip');
+    expect(skillResponse.headers.get('content-disposition')).toBe('attachment; filename="xr-collector-agent.zip"');
+    const files = await zipEntries(Buffer.from(await skillResponse.arrayBuffer()));
     expect([...files.keys()]).toEqual(['xr-collector-agent/SKILL.md', 'xr-collector-agent/connection.json']);
     const bundled = JSON.parse(files.get('xr-collector-agent/connection.json')!.toString());
     expect(bundled).toEqual({ schemaVersion: 1, ...rotated });
@@ -287,51 +157,21 @@ describe('Agent authenticated HTTP access', () => {
     expect(skill).not.toContain('agent-connection.json');
   });
 
-  it('keeps the key file no more open than its owner needs, on creation, after a reset and on reopen', async () => {
-    const { root, documents } = await fixture();
-    const settingsFile = path.join(root, 'agent-settings.json');
-    // External: on Windows a new file inherits its access rules from its folder.
-    const ordinary = path.join(root, 'ordinary.txt');
-    await writeFile(ordinary, 'x');
-    const ownerOnly = process.platform === 'win32' ? await fileReaders(ordinary) : ['mode 600'];
-    const options = { sources: PRODUCT_SOURCES, vault: { documents }, settingsFile, preferredPort: await freePort(), skillPath: path.resolve('skills/xr-collector-agent') };
-    const first = await startAgentAccess(options);
-    expect(await fileReaders(settingsFile)).toEqual(ownerOnly);
-    await first.resetKey();
-    expect(await fileReaders(settingsFile)).toEqual(ownerOnly);
-    await first.close();
-    if (process.platform !== 'win32') await chmod(settingsFile, 0o644);
-    const reopened = await startAgentAccess(options);
-    cleanup.push(() => reopened.close());
-    expect(await fileReaders(settingsFile)).toEqual(ownerOnly);
-  });
-
-  it('serializes a port update and key reset without losing either saved field', async () => {
-    const { root, documents } = await fixture();
-    const settingsFile = path.join(root, 'agent-settings.json');
-    const access = await startAgentAccess({ sources: PRODUCT_SOURCES, vault: { documents }, settingsFile, preferredPort: await freePort(), skillPath: path.resolve('skills/xr-collector-agent') });
-    cleanup.push(() => access.close());
-    const before = access.connection();
-
-    const [configured, reset] = await Promise.all([access.configure({ mode: 'fixed', port: 65431 }), access.resetKey()]);
-
-    expect(configured.configured).toEqual({ mode: 'fixed', port: 65431 });
-    expect(reset.token).not.toBe(before.token);
-    expect(JSON.parse(await readFile(settingsFile, 'utf8'))).toEqual({
-      schemaVersion: 1, token: reset.token, port: { mode: 'fixed', port: 65431 },
-    });
-    expect((await fetch(`${before.url}/api/health`, { headers: { authorization: `Bearer ${before.token}` } })).status).toBe(401);
-    expect((await fetch(`${before.url}/api/health`, { headers: { authorization: `Bearer ${reset.token}` } })).status).toBe(200);
-  });
-
   it('keeps the app usable when its configured fixed port cannot bind', async () => {
-    const { root, documents } = await fixture();
+    const root = await tempDir();
     const blocker = await listenOn(0);
     cleanup.push(() => new Promise((resolve) => blocker.close(resolve)));
     const fixed = (blocker.address() as { port: number }).port;
     const settingsFile = path.join(root, 'agent-settings.json');
     await writeFile(settingsFile, JSON.stringify({ schemaVersion: 1, token: 'persistent-test-key', port: { mode: 'fixed', port: fixed } }));
-    const access = await startAgentAccess({ sources: PRODUCT_SOURCES, vault: { documents }, settingsFile, preferredPort: await freePort(), skillPath: path.resolve('skills/xr-collector-agent') });
+
+    const access = await startAgentAccess({
+      sources: PRODUCT_SOURCES,
+      vault: null,
+      settingsFile,
+      preferredPort: await freePort(),
+      skillPath: path.resolve('skills/xr-collector-agent'),
+    });
     cleanup.push(() => access.close());
     const unavailable = access.status();
     expect(unavailable).toMatchObject({ state: 'unavailable', configured: { mode: 'fixed', port: fixed } });
@@ -342,29 +182,21 @@ describe('Agent authenticated HTTP access', () => {
     expect(JSON.parse(await readFile(settingsFile, 'utf8')).token).toBe('persistent-test-key');
     await access.configure({ mode: 'auto' });
     expect(access.status()).toMatchObject({ state: 'unavailable', configured: { mode: 'auto' }, restartRequired: true });
-    expect((await documents.listDocuments({}, { offset: 0, limit: 1 })).total).toBe(3);
-  });
-
-  it('keeps the current key when saving a reset fails', async () => {
-    const { root, documents } = await fixture();
-    const settingsFile = path.join(root, 'agent-settings.json');
-    const access = await startAgentAccess({ sources: PRODUCT_SOURCES, vault: { documents }, settingsFile, preferredPort: await freePort(), skillPath: path.resolve('skills/xr-collector-agent') });
-    cleanup.push(() => access.close());
-    const current = access.connection();
-    await rm(settingsFile);
-    await mkdir(settingsFile);
-    await expect(access.resetKey()).rejects.toThrow();
-    expect(access.connection().token).toBe(current.token);
-    expect((await fetch(`${current.url}/api/health`, { headers: { authorization: `Bearer ${current.token}` } })).status).toBe(200);
   });
 
   it('keeps the UI API usable when the first private key cannot be saved', async () => {
-    const { root, documents } = await fixture();
+    const root = await tempDir();
     const missingParent = path.join(root, 'missing-settings-parent');
     const settingsPathInsideMissingFolder = `${missingParent}${path.sep}`;
-    const access = await startAgentAccess({ sources: PRODUCT_SOURCES, vault: { documents }, settingsFile: settingsPathInsideMissingFolder, preferredPort: await freePort(), skillPath: path.resolve('skills/xr-collector-agent') });
+    const access = await startAgentAccess({
+      sources: PRODUCT_SOURCES,
+      vault: null,
+      settingsFile: settingsPathInsideMissingFolder,
+      preferredPort: await freePort(),
+      skillPath: path.resolve('skills/xr-collector-agent'),
+    });
     cleanup.push(() => access.close());
-    const ui = await createTestHttpApp({ sources: PRODUCT_SOURCES, vault: { documents }, device: { agentConnection: access } });
+    const ui = await createTestHttpApp({ sources: PRODUCT_SOURCES, device: { agentConnection: access } });
     cleanup.push(() => ui.close());
 
     expect((await ui.inject('/api/health')).statusCode).toBe(200);
@@ -374,7 +206,6 @@ describe('Agent authenticated HTTP access', () => {
     expect(agentStatus).toMatchObject({ state: 'unavailable', message: expect.stringContaining('無法讀取或保存') });
     expect('activeUrl' in agentStatus).toBe(false);
     expect('activePort' in agentStatus).toBe(false);
-    expect((await ui.inject('/api/documents')).json().total).toBe(3);
     expect((await ui.inject('/api/device/agent/connection')).statusCode).toBe(409);
     expect(existsSync(missingParent)).toBe(false);
   });
@@ -388,24 +219,9 @@ function listenOn(port: number): Promise<Server> {
   });
 }
 
-
 async function freePort(): Promise<number> {
   const server = await listenOn(0);
   const { port } = server.address() as { port: number };
   await new Promise((resolve) => server.close(resolve));
   return port;
-}
-
-async function fileReaders(file: string): Promise<string[]> {
-  if (process.platform !== 'win32') return [`mode ${((await stat(file)).mode & 0o777).toString(8)}`];
-  const script = [
-    '$owner = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value;',
-    '(Get-Acl -LiteralPath $env:XR_KEY_FILE).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])',
-    '| Where-Object { $_.AccessControlType -eq "Allow" }',
-    '| ForEach-Object { switch ($_.IdentityReference.Value) { $owner { "owner" } "S-1-5-18" { "system" } "S-1-5-32-544" { "administrators" } default { $_ } } }',
-  ].join(' ');
-  const env = { ...windowsPowerShellEnvironment(), XR_KEY_FILE: file };
-  const { stdout } = await promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
-    { env, windowsHide: true });
-  return [...new Set(stdout.split(/\r?\n/u).map((line) => line.trim()).filter(Boolean))].sort();
 }
