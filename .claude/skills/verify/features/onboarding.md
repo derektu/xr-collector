@@ -25,7 +25,7 @@
 
 ## Regression flows
 
-- `onboarding`：`onboarding-home`、`onboarding-create`、`onboarding-open`、`onboarding-missing`、`onboarding-from-export`、`onboarding-agent-setup`（Web 模式，以輸入路徑代替原生選擇器）
+- `onboarding`：`onboarding-home`、`onboarding-create`、`onboarding-open`、`onboarding-missing`、`onboarding-from-export`（Web 模式，以輸入路徑代替原生選擇器）
 
 ## Backlog
 

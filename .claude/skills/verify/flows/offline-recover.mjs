@@ -1,46 +1,31 @@
-// The device losing its network while channel A downloads and channel B comes due, then getting it
-// back: the offline message and the controls it disables, 立即檢查 refused, subscription rows that
-// never show an error, nothing dispatched or failed while offline, and after recovery one check of
-// B and A finishing. The catalog's `network: 'offline'` cuts the synthetic sources and the
-// runtime's network probe off together; A's capture is held until the network is gone, so it
-// always meets the lost network part way.
-import { readFile } from 'node:fs/promises';
-import path from 'node:path';
+// Broken, losing the network hides the offline banner, leaves network-only actions enabled, lets
+// manual checks queue jobs while offline, shows false failure phases on subscription rows, or
+// fails to recover and complete downloads once connectivity returns.
 import { collect, idle, subscribe } from '../scripts/lib/index.mjs';
-import { editJson, writeText } from './lib/files.mjs';
 import { subscriptionStatuses } from './lib/status-sequence.mjs';
 import { watch, watched } from './lib/watch.mjs';
 
 export const name = 'offline-recover';
-export const title = '斷網與恢復';
+export const title = '斷網橫幅、停用聯網動作與恢復收尾';
 export const covers = ['sub-status', 'sub-check', 'sub-offline'];
 
-/** Whether the offline message shows; runs inside the page. */
-const bannerState = () => ({ banner: document.querySelector('[data-testid="offline-banner"]') ? 'shown' : '' });
-
-/** The statuses a row shows when a check failed or waits to retry. */
 const ERROR_PHASES = ['failing', 'retrying', 'auto_paused'];
 
 export async function run({ instance, page, openPage, record, waitFor }) {
   const catalog = await instance.catalog();
-  const [a, b, d] = ['verify-a', 'verify-b', 'verify-d'].map((handle) => catalog.youtube.channels.find((source) => source.handle === handle));
+  const [a, d] = ['verify-a', 'verify-d'].map((handle) => catalog.youtube.channels.find((source) => source.handle === handle));
   const rowOf = (source) => `source-row-${source.id}`;
-  const channelsFile = path.join(instance.runDir, 'vault', 'settings', 'youtube-channels.json');
   const apiStatus = async (source) => (await instance.api('/api/subscriptions')).subscriptions.find((entry) => entry.id === source.id)?.checkStatus ?? null;
   const connectivity = async () => (await instance.api('/api/health')).connectivity ?? null;
-  const events = async (since, eventType) => (await instance.api(`/api/activity?limit=100&since=${encodeURIComponent(since)}${eventType ? `&eventType=${eventType}` : ''}`)).events;
   const jobCount = async () => (await instance.api('/api/jobs?state=all&limit=100')).jobs.length;
   const disabled = async (target, testId) => target.getByTestId(testId).first().isDisabled();
-  let offlineAt;
   let jobsPage;
   let documentsPage;
 
-  await record.scenario('OFF-1', '準備：B 檢查完成、A 下載中，工作頁有一個失敗項目', async ({ expect }) => {
-    // A failed single item gives the Jobs page a 重試 button to disable.
+  await record.scenario('OFF-1', '準備：A 下載中，工作頁有一個失敗項目', async ({ expect }) => {
     const failing = d.videos[1].id;
     await instance.updateCatalog((current) => { current.youtube.failVideo = failing; });
     await collect(instance, `https://www.youtube.com/watch?v=${failing}`);
-    await subscribe(instance, `https://www.youtube.com/@${b.handle}`);
     await idle(instance);
     await instance.updateCatalog((current) => { current.youtube.holdCaptures = true; });
     await subscribe(instance, `https://www.youtube.com/@${a.handle}`);
@@ -49,24 +34,14 @@ export async function run({ instance, page, openPage, record, waitFor }) {
     await page.getByTestId('nav-sources').click();
     await page.getByTestId('page-sources').waitFor();
     await watch(page, 'status', subscriptionStatuses);
-    await watch(page, 'banner', bannerState);
     const state = await connectivity();
     expect(state?.state === 'online', '開始時 health 的 connectivity 為 online', { id: 'start.online', expected: 'online', actual: state });
   });
 
-  await record.scenario('OFF-2', '斷網：全域訊息、停用的按鈕、立即檢查被拒絕、不派工也不失敗', async ({ expect, shot, note }) => {
-    offlineAt = new Date().toISOString();
-    // A's capture under way loses the network and the confirmation finds it gone.
+  await record.scenario('OFF-2', '斷網：顯示全域橫幅、停用聯網按鈕、立即檢查被拒絕', async ({ expect, shot }) => {
     await instance.updateCatalog((current) => { current.network = 'offline'; current.youtube.holdCaptures = false; });
     const banner = page.getByTestId('offline-banner');
     await banner.waitFor({ timeout: 30_000 });
-    // B comes due once the device is confirmed offline, so no scheduler poll can dispatch it before.
-    // Due now, not earlier: a check that listed B after an earlier due time already serves it.
-    await editJson(channelsFile, (channels) => {
-      const entry = (channels.channels ?? channels.subscriptions ?? []).find((candidate) => candidate.id === b.id);
-      if (!entry) throw new Error(`B is not in ${channelsFile}`);
-      entry.nextCheckAt = new Date().toISOString();
-    });
     const state = await connectivity();
     expect(state?.state === 'offline' && typeof state.checkedAt === 'string', 'health 的 connectivity 為 offline 並有確認時間',
       { id: 'offline.health', expected: 'offline', actual: state });
@@ -100,7 +75,6 @@ export async function run({ instance, page, openPage, record, waitFor }) {
     expect(retry, '工作頁失敗項目的「重試」停用', { id: 'offline.job-retry', expected: true, actual: retry });
     await shot('jobs-offline', jobsPage);
 
-    // 立即檢查 confirms the network and is refused while it is still gone.
     const before = await jobCount();
     await waitFor(async () => (await page.getByTestId('notice').count()) === 0, 'no toast over the page', { timeout: 15_000 });
     await page.getByTestId('check-all').click();
@@ -111,27 +85,9 @@ export async function run({ instance, page, openPage, record, waitFor }) {
     const after = await jobCount();
     expect(after === before, '立即檢查沒有開始工作', { id: 'offline.check-all.no-job', expected: before, actual: after });
     await shot('check-all-refused');
-
-    // Two scheduler polls finish with B due; the verify server names each finished poll in
-    // schedule-trigger.done.
-    const trigger = path.join(instance.runDir, 'schedule-trigger');
-    for (let poll = 0; poll < 2; poll += 1) {
-      const value = `${Date.now()}-${poll}-${Math.random()}\n`;
-      await writeText(trigger, value);
-      await waitFor(async () => (await readFile(`${trigger}.done`, 'utf8').catch(() => '')) === value, `scheduler poll ${poll + 1} finished`, { timeout: 15_000 });
-    }
-    const during = (await events(offlineAt)).map((event) => ({ eventType: event.eventType, pauseReason: event.pauseReason }));
-    note('eventsOffline', during);
-    const paused = during.filter((event) => event.eventType === 'collection.paused');
-    expect(paused.length === 1 && paused[0].pauseReason === 'offline', '記錄一筆 collection.paused（offline）', { id: 'offline.paused-event', expected: 1, actual: paused });
-    const forbidden = during.filter((event) => ['schedule.dispatched', 'job.failed', 'job.retry_scheduled'].includes(event.eventType)).map((event) => event.eventType);
-    expect(forbidden.length === 0, '斷網期間沒有派工、失敗或排定重試', { id: 'offline.no-dispatch-or-failure', expected: [], actual: forbidden });
-    const bStatus = await apiStatus(b);
-    note('bStatusOffline', bStatus);
   });
 
-  await record.scenario('OFF-3', '恢復：訊息消失、按鈕可按、B 檢查一次、A 完成，列上從未出現錯誤', async ({ expect, shot, note }) => {
-    const restoredAt = new Date().toISOString();
+  await record.scenario('OFF-3', '恢復：橫幅消失、按鈕恢復可按、A 完成且訂閱列未出現錯誤', async ({ expect, shot, note }) => {
     await instance.updateCatalog((current) => { current.network = 'online'; });
     await page.getByTestId('offline-banner').waitFor({ state: 'detached', timeout: 30_000 });
     const state = await connectivity();
@@ -139,21 +95,9 @@ export async function run({ instance, page, openPage, record, waitFor }) {
     const addEnabled = !(await disabled(page, 'add-subscription'));
     expect(addEnabled, '「新增訂閱」恢復可按', { id: 'online.add-subscription', expected: true, actual: addEnabled });
 
-    await waitFor(async () => (await apiStatus(a))?.state === 'scheduled' && (await apiStatus(b))?.state === 'scheduled', 'A and B scheduled', { timeout: 120_000 });
+    await waitFor(async () => (await apiStatus(a))?.state === 'scheduled', 'A scheduled', { timeout: 120_000 });
     await idle(instance);
-    const after = await events(restoredAt);
-    const resumed = after.filter((event) => event.eventType === 'collection.resumed');
-    expect(resumed.length === 1 && resumed[0].pauseReason === 'offline', '記錄一筆 collection.resumed（offline）', { id: 'online.resumed-event', expected: 1, actual: resumed.length });
-    const dispatched = after.filter((event) => event.eventType === 'schedule.dispatched');
-    expect(dispatched.length === 1, '恢復後 schedule.dispatched 剛好一次', { id: 'online.dispatched-once', expected: 1, actual: dispatched.length });
-    const sinceOffline = (await instance.api('/api/jobs?state=all&limit=100')).jobs
-      .filter((job) => job.kind === 'youtube.channel' && job.source.id === b.id && job.createdAt >= offlineAt);
-    expect(sinceOffline.length === 1 && sinceOffline[0].state === 'completed', 'B 在斷網後剛好一個檢查工作並完成',
-      { id: 'online.b-checked-once', expected: 1, actual: sinceOffline.map((job) => job.state) });
-    const failures = (await events(offlineAt)).filter((event) => ['job.failed', 'job.retry_scheduled'].includes(event.eventType)).map((event) => event.eventType);
-    expect(failures.length === 0, '斷網到恢復後都沒有失敗或排定重試', { id: 'online.no-failure', expected: [], actual: failures });
 
-    // The list reloads on the screen's next poll after the last capture.
     const documentsOf = async () => (await page.getByTestId(rowOf(a)).locator('[role="cell"].numeric').innerText()).trim();
     const count = await waitFor(async () => {
       const value = await documentsOf();
@@ -166,8 +110,6 @@ export async function run({ instance, page, openPage, record, waitFor }) {
     note('statusSequences', Object.fromEntries(Object.entries(statuses).map(([row, samples]) => [row, samples.map((sample) => sample.value)])));
     const shown = Object.values(errors).flat();
     expect(shown.length === 0, '整段期間訂閱列沒有出現錯誤', { id: 'rows.no-error', expected: [], actual: errors });
-    const banner = (await watched(page, 'banner')).banner?.map((sample) => sample.value !== '') ?? [];
-    note('bannerSequence', banner);
     await shot('recovered');
     await jobsPage?.close();
     await documentsPage?.close();

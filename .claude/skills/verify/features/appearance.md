@@ -25,6 +25,4 @@
 
 ## Backlog
 
-- `appearance-theme`：深淺色切換與鍵盤循環操作。
-- `appearance-persist`：Web 重整保留、跟隨系統切換與 Desktop 偏好檔持久性。
-- `appearance-focus`：按鈕無外框與文字輸入框／篩選欄／搜尋欄容器外框。
+- `appearance-persist`：Desktop 經 preload bridge 保存外觀偏好與跟隨系統切換。

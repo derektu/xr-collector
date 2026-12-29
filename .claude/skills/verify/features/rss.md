@@ -26,12 +26,8 @@
 
 ## Regression flows
 
-- `rss-rate-limit`：`rss-atom`、`rss-check`、`rss-failure`
-- `workspace-content`：`rss-add-feed`、`rss-add-page`、`rss-articles`、`rss-settings`
+- `sources-and-remove`：`rss-add-page`、`rss-articles`、`rss-settings`
 
 ## Backlog
 
-- `rss-failure`：503 恢復後同一工作完成，以及 404／410／非 feed 的代表畫面。
-- `rss-add-page`：頁面宣告 canonical feed 辨識，以及文件頁貼 feed 網址切換訂閱。
-- `rss-atom`：RDF feed 實際收集代表流程。
-- `rss-articles`：閱讀頁「開啟原始文章」與「只有摘要」副標畫面流程。
+沒有待補項目。

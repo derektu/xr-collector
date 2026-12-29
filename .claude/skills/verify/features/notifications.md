@@ -23,11 +23,8 @@
 
 ## Regression flows
 
-- `agent-connection`：`notification-settings`
 - `notification-clicks`：`notification-events`、`notification-actionable`、`notification-click`（Desktop 隱藏視窗；NCLICK-D1 的聚焦與最小化還原須使用 --visible）
 
 ## Backlog
 
-- `notification-actionable`：恢復訂閱後從需處理清單消失。
-- `notification-click`：跨知識庫通知顯示的拒絕切換提示文字。
 - `notification-native`：macOS／Windows 打包版登入桌面目視真實系統通知與 Windows 重啟後點擊。

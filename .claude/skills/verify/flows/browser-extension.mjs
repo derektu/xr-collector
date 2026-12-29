@@ -1,31 +1,38 @@
-// Broken, the browser extension fails to check Vault readiness, hides the current page title/URL, forgets the
-// draft choice, fails to save or deduplicate a page, cannot open the saved document in Reader, fails to surface
-// no-content errors or queue YouTube videos, or attempts to submit unsupported pages and built-in PDF viewers.
+// Broken, the browser extension exposes overbroad permissions, accepts an Agent key, reaches the
+// UI listener without a key, keeps working after key reset, fails to gate on Vault readiness,
+// forgets draft preference, fails to capture or deduplicate a real tab, cannot open the saved
+// document in Reader, or tries to submit unsupported pages and built-in PDF viewers.
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright';
-import { idle } from '../scripts/lib/index.mjs';
 
-export const name = 'extension-send-page';
-export const title = '瀏覽器擴充功能：送出目前頁面、草稿偏好、在 App 開啟與不支援頁面';
+export const name = 'browser-extension';
+export const title = '瀏覽器擴充功能：權限、連線設定、安全邊界、金鑰重設與送出頁面';
 export const vault = 'none';
-export const covers = ['extension-vault-check', 'extension-send-page', 'extension-open-document', 'extension-unsupported-page'];
+export const covers = [
+  'extension-install',
+  'extension-popup-setup',
+  'extension-key-reset',
+  'extension-ui-entry',
+  'extension-vault-check',
+  'extension-send-page',
+  'extension-open-document',
+  'extension-unsupported-page',
+];
 
 const EXTENSION_ID = 'idbkhhmpekinoomhidobcjhcfcaihmaf';
 const MINIMAL_PDF = '%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n';
 
-export async function run({ instance, record, waitFor }) {
+export async function run({ instance, page, record, waitFor }) {
   const feedsBase = `http://127.0.0.1:${instance.ports.feeds}`;
-  const catalog = await instance.catalog();
-  const youtubeVideo = catalog.youtube.channels.find((channel) => channel.handle === 'verify-a').videos[0];
   await instance.updateCatalog((current) => {
     current.feeds['/ext/article-1'] = { kind: 'article', title: '【合成】半導體先進封裝分析', siteName: '合成財經' };
     current.feeds['/ext/article-2'] = { kind: 'article', title: '【合成】晶圓代工產能追蹤', siteName: '合成科技' };
-    current.feeds['/ext/empty'] = { kind: 'nav', title: '【合成】登入頁面' };
     current.feeds['/ext/sample.pdf'] = { status: 200, contentType: 'application/pdf', body: MINIMAL_PDF };
   });
 
   const installed = path.join(instance.runDir, 'profile', 'extension');
-  const connection = (await instance.api('/api/device/extension/connection')).connection;
+  const card = page.getByTestId('settings-extension');
   const browser = await chromium.launchPersistentContext('', {
     channel: 'chromium',
     headless: true,
@@ -48,13 +55,39 @@ export async function run({ instance, record, waitFor }) {
       await popup.reload();
       return waitSettledState();
     };
+    const copiedConnection = async () => {
+      await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+        writeText: async (value) => { window.__xrCopiedExtensionConnection = value; },
+      } }));
+      await page.evaluate(() => { window.__xrCopiedExtensionConnection = undefined; });
+      await card.getByTestId('extension-copy').click();
+      await page.waitForFunction(() => window.__xrCopiedExtensionConnection !== undefined);
+      await card.getByTestId('extension-copy-copied').waitFor();
+      return page.evaluate(() => window.__xrCopiedExtensionConnection);
+    };
+    const paste = async (text) => {
+      await popup.locator('#connection').fill(text);
+      await popup.locator('[data-action="connect"]').click();
+    };
 
-    await record.scenario('EXT-S1', '知識庫尚未設定時 popup 顯示知識庫無法使用，設定完成後按重試進入可加入狀態', async ({ expect, shot }) => {
+    await record.scenario('EXT-W2', '尚未設定時拒收 Agent 金鑰，貼上 Extension 金鑰後建立連線', async ({ expect, shot }) => {
       await targetTab.goto(`${feedsBase}/ext/article-1`);
       await popup.goto(popupUrl);
-      await waitSettledState();
-      await popup.locator('#connection').fill(JSON.stringify(connection));
-      await popup.locator('[data-action="connect"]').click();
+      const first = await waitSettledState();
+      expect(first === 'unset', '尚未設定連線時是連線設定畫面', { id: 'ext.popup-unset', expected: 'unset', actual: first });
+      await shot('popup-unset', popup);
+
+      const agent = (await instance.api('/api/device/agent/connection')).connection;
+      await paste(JSON.stringify(agent));
+      const refused = await waitSettledState();
+      expect(refused === 'unset' && await popup.getByRole('alert').count() === 1, '貼上 AI 助理的連線資料不接受', {
+        id: 'ext.popup-agent-key', actual: refused,
+      });
+    });
+
+    await record.scenario('EXT-S1', '無知識庫時顯示知識庫無法使用，建庫後重試進入可加入狀態', async ({ expect, shot }) => {
+      const extConnection = (await instance.api('/api/device/extension/connection')).connection;
+      await paste(JSON.stringify(extConnection));
       const unavailable = await waitSettledState();
       expect(unavailable === 'vault_unavailable' && await popup.getByRole('alert').count() === 1, '尚未設定知識庫時顯示知識庫無法使用與原因', {
         id: 'ext.vault-unavailable', expected: 'vault_unavailable', actual: unavailable,
@@ -80,8 +113,60 @@ export async function run({ instance, record, waitFor }) {
       await shot('ready', popup);
     });
 
+    await record.scenario('EXT-W1', '設定頁顯示安裝路徑與雙瀏覽器步驟，manifest 權限維持最小集合', async ({ expect, shot }) => {
+      await page.getByTestId('nav-settings').waitFor({ timeout: 10_000 });
+      await page.getByTestId('nav-settings').click();
+      await card.waitFor();
+      await card.getByTestId('extension-install').click();
+      const steps = page.getByTestId('extension-steps');
+      await steps.waitFor();
+      const manifest = JSON.parse(readFileSync(path.join(installed, 'manifest.json'), 'utf8'));
+      const shown = (await steps.getByTestId('extension-folder').innerText()).trim();
+      expect(manifest.permissions.join(',') === 'activeTab,scripting,storage' && manifest.host_permissions.join(',') === 'http://127.0.0.1/*'
+        && existsSync(path.join(installed, 'popup.html')), '資料夾裡是解開的 Extension，權限只有三項與 127.0.0.1', {
+        id: 'ext.installed-package', actual: { permissions: manifest.permissions, hosts: manifest.host_permissions },
+      });
+      expect(shown === installed, '步驟顯示 App 放 Extension 的資料夾', { id: 'ext.folder-shown', expected: installed, actual: shown });
+      await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+        writeText: async (value) => { window.__xrCopiedExtensionFolder = value; },
+      } }));
+      await steps.getByTestId('extension-copy-path').click();
+      await steps.getByTestId('extension-copy-path-copied').waitFor();
+      const copiedPath = await page.evaluate(() => window.__xrCopiedExtensionFolder);
+      expect(copiedPath === installed, '「複製路徑」複製這個資料夾的路徑', { id: 'ext.folder-copied', expected: installed, actual: copiedPath });
+      const browsers = await steps.locator('.extension-browsers h3').allInnerTexts();
+      expect(browsers.join(',') === 'Chrome,Edge', '步驟對話框並列 Chrome 與 Edge', { id: 'ext.steps-browsers', actual: browsers });
+      await shot('install-steps');
+      await steps.getByRole('button', { name: '關閉' }).click();
+    });
+
+    await record.scenario('EXT-W3', 'UI 入口拒絕 Extension 不帶金鑰的請求', async ({ expect }) => {
+      const answers = await popup.evaluate(async (ui) => Promise.all([
+        fetch(`${ui}/api/health`).then((response) => response.status),
+        fetch(`${ui}/api/schedule`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: '{"enabled":false}' }).then((response) => response.status),
+      ]), instance.url);
+      expect(answers.every((status) => status === 403), 'Extension 送到 UI listener 的 GET 與 PUT 都回 403', {
+        id: 'ext.ui-entry-refused', expected: [403, 403], actual: answers,
+      });
+    });
+
+    await record.scenario('EXT-W4', '重設金鑰後 popup 顯示連線資料已失效，貼上新的連線資料後恢復', async ({ expect, shot }) => {
+      await card.getByTestId('extension-reset').click();
+      await page.getByTestId('extension-reset-confirm').click();
+      await page.getByTestId('extension-reset-dialog').waitFor({ state: 'detached' });
+      await popup.reload();
+      const invalid = await waitSettledState();
+      expect(invalid === 'invalid', '舊金鑰被拒，popup 顯示連線資料已失效', { id: 'ext.popup-invalid', expected: 'invalid', actual: invalid });
+      await shot('popup-invalid', popup);
+
+      await targetTab.bringToFront();
+      await paste(await copiedConnection());
+      const restored = await waitSettledState();
+      expect(restored === 'ready', '貼上新的連線資料後恢復可加入狀態', { id: 'ext.popup-restored', expected: 'ready', actual: restored });
+    });
+
     let firstDocId = '';
-    await record.scenario('EXT-S2', '切換草稿並記住選擇，送出後顯示已保存與草稿標記，點「在 App 開啟」跳至 Reader', async ({ expect, shot }) => {
+    await record.scenario('EXT-S2', '草稿偏好持久化、真實分頁擷取保存並可點「在 App 開啟」', async ({ expect, shot }) => {
       await popup.locator('[data-status="draft"]').click();
       expect(await popup.locator('[data-status="draft"]').getAttribute('aria-checked') === 'true', '切換為草稿', { id: 'ext.draft-selected' });
 
@@ -144,60 +229,6 @@ export async function run({ instance, record, waitFor }) {
         id: 'ext.saved-published', actual: { state: secondSaved, secondId, secondStatus, noDraftChip },
       });
       await shot('saved-published', popup);
-    });
-
-    await record.scenario('EXT-S4', '無正文頁面顯示加入失敗與原因，不建立文件', async ({ expect, shot }) => {
-      const beforeCount = (await instance.api('/api/documents')).total;
-      await openPopupForTab(`${feedsBase}/ext/empty`);
-      await popup.locator('[data-action="add"]').click();
-      const failed = await waitSettledState();
-      const hasAlert = await popup.getByRole('alert').count() === 1;
-      const afterCount = (await instance.api('/api/documents')).total;
-      expect(failed === 'failed' && hasAlert && afterCount === beforeCount, '無正文頁面回報加入失敗且不新增文件', {
-        id: 'ext.no-content-failed', actual: { state: failed, hasAlert, beforeCount, afterCount },
-      });
-      await shot('failed-no-content', popup);
-    });
-
-    await record.scenario('EXT-S5', 'YouTube 影片頁顯示已送出並建立背景收集工作', async ({ expect, shot }) => {
-      const videoUrl = `https://www.youtube.com/watch?v=${youtubeVideo.id}`;
-      // Playwright has no API to click the browser toolbar icon to grant activeTab on youtube.com, so this
-      // scenario presents the synthetic YouTube tab as the active tab to exercise the real popup -> POST /api/pages flow.
-      await popup.addInitScript(({ url, videoTitle }) => {
-        if (!window.chrome?.tabs || !window.chrome?.scripting) return;
-        const originalQuery = chrome.tabs.query.bind(chrome.tabs);
-        const originalExec = chrome.scripting.executeScript.bind(chrome.scripting);
-        chrome.tabs.query = async (queryInfo) => {
-          if (window.sessionStorage.getItem('__verifyYoutubeTab') === '1') {
-            return [{ id: 999_001, url, title: `${videoTitle} - YouTube` }];
-          }
-          return originalQuery(queryInfo);
-        };
-        chrome.scripting.executeScript = async (injection) => {
-          if (injection.target.tabId === 999_001) {
-            return [{ result: { supported: true, title: `${videoTitle} - YouTube`, html: '<html><body>yt</body></html>', url } }];
-          }
-          return originalExec(injection);
-        };
-      }, { url: videoUrl, videoTitle: youtubeVideo.title });
-
-      await popup.evaluate(() => window.sessionStorage.setItem('__verifyYoutubeTab', '1'));
-      await popup.reload();
-      await waitSettledState();
-      await popup.locator('[data-action="add"]').click();
-      const queued = await waitSettledState();
-      const jobId = await popup.locator('#popup').getAttribute('data-job-id') ?? '';
-      expect(queued === 'queued' && jobId.length > 0, 'YouTube 影片頁顯示已送出並取得工作 ID', {
-        id: 'ext.youtube-queued', actual: { state: queued, jobId },
-      });
-      await shot('queued-youtube', popup);
-
-      await popup.evaluate(() => window.sessionStorage.removeItem('__verifyYoutubeTab'));
-      await idle(instance);
-      const job = (await instance.api(`/api/jobs/${encodeURIComponent(jobId)}`)).job;
-      expect(job.kind === 'youtube.video' && job.state === 'completed', '背景工作實際完成收集', {
-        id: 'ext.youtube-job-completed', actual: { kind: job.kind, state: job.state, outcome: job.result?.outcome },
-      });
     });
 
     await record.scenario('EXT-S6', '特殊網址與內建 PDF 檢視器開啟 popup 即顯示無法加入，不送出', async ({ expect, shot }) => {

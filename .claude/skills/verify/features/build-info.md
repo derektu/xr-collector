@@ -21,9 +21,8 @@
 
 ## Regression flows
 
-- `agent-connection`：`build-info-settings`、`build-info-api`
+沒有已收錄的流程。
 
 ## Backlog
 
-- `build-info-onboarding`：開始使用畫面底部的精簡卡片顯示。
 - `build-info-api`：實際打包產物比對 API／DOM 與 `app.asar` 建置資訊。

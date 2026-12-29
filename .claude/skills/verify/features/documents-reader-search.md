@@ -37,17 +37,12 @@
 ## Regression flows
 
 - `core-journey`：`docs-list`、`docs-filter`、`docs-search`、`reader-view`、`reader-delete`
-- `subscription-remove`：`docs-filter`、`reader-view`
+- `sources-and-remove`：`docs-filter`、`reader-view`
 - `documents-reader-search`：`docs-list`、`docs-search`、`docs-status`、`reader-delete`、`docs-trash`、`reader-recollect`
-- `document-editing`：`reader-edit`、`reader-links`
-- `note-writing`：`note-write`
-- `workspace-content`：`docs-list`、`docs-filter`、`docs-search`、`docs-search-unavailable`、`reader-view`、`reader-delete`、`reader-recollect`
-- `search-normalization`：`docs-search-fragments`、`docs-filter`、`docs-search`
-- `live-updates`：`docs-list`、`docs-search`、`reader-view`
+- `document-editing`：`reader-edit`、`reader-links`、`note-write`
+- `live-updates`：`docs-list`、`reader-view`
 
 ## Backlog
 
-- `reader-view`：從訂閱詳情與記錄進入閱讀頁，以及從閱讀頁發布者連結回到訂閱詳情。
-- `docs-search`：已索引篇數與知識庫篇數不一致時的重建提示。
-- `docs-search-normalization`：正規化、原文標記與外置詞庫／資料庫啟動失敗的獨立 smoke。
-- `reader-links`：修飾鍵游標與底線、捲動隱藏網址卡片，以及 Desktop 交由系統瀏覽器開啟。
+- `docs-search-normalization`：外置詞庫／資料庫啟動失敗的獨立 smoke。
+- `reader-links`：Desktop 交由系統瀏覽器開啟內文連結。

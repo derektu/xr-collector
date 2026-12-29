@@ -32,20 +32,11 @@
 ## Regression flows
 
 - `core-journey`：`sub-add`、`sub-status`、`sub-pause`
-- `subscription-remove`：`sub-remove`
-- `check-history-summary`：`sub-detail`、`sub-failure`
+- `jobs-and-activity`：`sub-status`
+- `sources-and-remove`：`sub-remove`
 - `offline-recover`：`sub-status`、`sub-check`、`sub-offline`
-- `subscription-failures`：`sub-status`、`sub-failure`
-- `youtube-cooldown`：`sub-status`
-- `subscribe-a-b`：`sub-add`、`sub-status`
-- `workspace-content`：`sub-detail`
 - `live-updates`：`sub-status`、`sub-pause`、`sub-detail`、`sub-remove`
 
 ## Backlog
 
-- `sub-auto`：Web 畫面切換自動檢查開關時各狀態列的顯示。
-- `sub-check`：線上狀態按下「立即檢查」只派工給已啟用訂閱。
-- `sub-status`：pending 列、名稱加類型組合篩選，以及頁尾上次／下次檢查時間。
-- `sub-remove`：「一併刪除」文件進垃圾桶與空訂閱確認框。
-- `sub-add`：新增訂閱選草稿後收集的文件為草稿與頁內沿用選擇。
-- `sub-detail`：詳情改預設狀態、設定非法值擋存與「套用到所有」確認流程。
+- `sub-remove`：移除訂閱時選「一併刪除」將文件移進垃圾桶。

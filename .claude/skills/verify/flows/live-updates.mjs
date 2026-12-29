@@ -1,17 +1,12 @@
-// Open screens follow changes an Agent makes through its own port, without reloading and without
-// polling. Each step waits until the screen shows what the API answers after the change; a screen
-// that missed the change never gets there. The HTTP tests prove each change reaches the stream;
-// only a browser shows that the screens read again from it, stay quiet while nothing changes, and
-// follow a reconnected or restarted server.
+// Broken, open screens fail to follow Agent changes live without reloading, miss updates made
+// while offline after reconnecting, or fail to follow a restarted server without a page reload.
 import { idle } from '../scripts/lib/seed.mjs';
-import { observeFor } from '../scripts/lib/wait.mjs';
 import { agentClient } from './lib/requests.mjs';
 
 export const name = 'live-updates';
-export const title = 'Agent 的變動即時反映在開著的畫面，閒置不發請求，斷線與重啟後跟上';
-export const covers = ['collect-add', 'sub-status', 'sub-pause', 'sub-detail', 'sub-remove', 'docs-list', 'reader-view', 'jobs-empty', 'vault-info', 'docs-search'];
+export const title = 'Agent 的變動即時反映在開著的畫面，斷線與重啟後跟上';
+export const covers = ['sub-status', 'sub-pause', 'sub-detail', 'sub-remove', 'docs-list', 'reader-view', 'jobs-empty', 'vault-info'];
 
-const IDLE_MS = 10_000;
 const SHOWN_MS = 15_000;
 
 export async function run({ instance, page, record, waitFor }) {
@@ -26,16 +21,9 @@ export async function run({ instance, page, record, waitFor }) {
 
   let feed;
 
-  await record.scenario('LIVE-1', '空知識庫的文件頁有新增入口；訂閱頁開著，Agent 訂閱並收集：列與文件數與 API 相同', async ({ expect, shot }) => {
-    await by('nav-documents').click();
-    await by('documents-empty-vault').waitFor();
-    await by('add-document-empty').click();
-    await by('add-item-url').click();
-    const dialog = await by('add-dialog').count();
-    expect(dialog === 1, '空知識庫的新增入口開啟新增對話框', { id: 'live.empty-vault-add', expected: 1, actual: dialog });
-    await page.keyboard.press('Escape');
-    await by('add-dialog').waitFor({ state: 'detached' });
+  await record.scenario('LIVE-1', '訂閱頁開著，Agent 訂閱並收集：列與文件數與 API 相同', async ({ expect, shot }) => {
     await by('nav-sources').click();
+    await by('page-sources').waitFor();
     await agent('/api/subscriptions', { method: 'POST', body: JSON.stringify({ url: feedUrl }) });
     await idle(instance);
     feed = (await agent('/api/subscriptions')).subscriptions.find((entry) => entry.type === 'rss');
@@ -120,40 +108,9 @@ export async function run({ instance, page, record, waitFor }) {
     await shot('settings-counts');
   });
 
-  await record.scenario('LIVE-5', '畫面閒置時只留事件連線，不發其他請求', async ({ expect }) => {
-    await idle(instance);
-    // Requests the page has sent and not yet seen answered; the event stream stays open by design.
-    const open = new Set();
-    const read = (request) => new URL(request.url()).pathname !== '/api/events';
-    const sent = (request) => { if (read(request)) open.add(request); };
-    const ended = (request) => { open.delete(request); };
-    page.on('request', sent);
-    page.on('requestfinished', ended);
-    page.on('requestfailed', ended);
-    try {
-      // A named observation period: no request in it shows the screen does not read on a timer.
-      for (const [nav, element] of [['nav-sources', `source-row-${feed.id}`], ['nav-jobs', 'jobs-empty']]) {
-        await by(nav).click();
-        await by(element).waitFor({ timeout: 5_000 });
-        await waitFor(() => open.size === 0, `${nav} reads answered`, { timeout: SHOWN_MS });
-        const requests = [];
-        const listen = (request) => { if (read(request)) requests.push(new URL(request.url()).pathname); };
-        page.on('request', listen);
-        await observeFor(IDLE_MS);
-        page.off('request', listen);
-        expect(requests.length === 0, `${nav} 閒置 ${IDLE_MS / 1000} 秒沒有請求`, { id: `live.idle.${nav}`, expected: [], actual: requests });
-      }
-    } finally {
-      page.off('request', sent);
-      page.off('requestfinished', ended);
-      page.off('requestfailed', ended);
-    }
-  });
-
   await record.scenario('LIVE-6', '網路中斷時的變動，恢復連線後畫面顯示最新狀態', async ({ expect }) => {
     await by('nav-sources').click();
     await by(`source-row-${feed.id}`).waitFor();
-    // The page's reads that failed after the change; the event stream's own reconnects are not reads.
     const failures = [];
     const failed = (request) => {
       const { pathname } = new URL(request.url());

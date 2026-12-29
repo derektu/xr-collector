@@ -67,9 +67,9 @@ node .claude/skills/verify/scripts/verify.mjs launch --issue 91 --evidence /tmp/
 V=.claude/skills/verify/scripts/verify.mjs
 node $V flows list                                                   # 每支流程與它涵蓋的子功能
 node $V flows run --feature subscriptions --web --issue 91 --label subscriptions --jobs 3 # 涵蓋訂閱功能檔子功能的 Web 流程
-node $V flows run subscribe-a-b --issue 91 --checkout /Users/derektu/projects/km/xr-collector --label baseline
+node $V flows run jobs-and-activity --issue 91 --checkout /Users/derektu/projects/km/xr-collector --label baseline
 node $V flows run --issue 91 --label ticket                          # 不給名稱就跑全部
-node $V flows run search-normalization --issue 91 --label search      # 片段的條件／分頁、UI 與 Agent 一致、重建與重啟
+node $V flows run documents-reader-search --issue 91 --label docs    # 文件分頁、草稿發布、刪除與垃圾桶、重新收集與重建索引
 node $V flows run --web --issue 91 --label web --jobs 3              # nightly：動態跑全部 Web 流程（Desktop 以外），同時三支
 node $V flows run --desktop --issue 91 --label desktop               # Desktop 流程，視窗隱藏
 node $V flows run --desktop --visible --issue 91 --label visible     # 有 visibleScenarios 的 Desktop 流程，視窗會跳出來

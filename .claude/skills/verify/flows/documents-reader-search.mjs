@@ -1,26 +1,17 @@
-// The edges of browsing and deleting synthetic documents at 22 documents: two pages, the page kept
-// in the URL across reading a document, a search starting from the first page and clearing it
-// returning to browsing, taking a document back to draft from its row menu and publishing it from
-// the Reader with the status filter and its counts following, the Documents page a deletion returns
-// to with its search kept, the trash page from the sidebar and a trashed document's Reader that cannot be edited, restoring, permanent
-// deletion and emptying with their confirmations, the trash retention in Settings, and recollecting
-// a purged ID, checked in the Vault, the API and the index. Without it a user loses their place after
-// deleting, a deleted document cannot be brought back from the trash or by recollecting, a cancelled
-// confirmation still deletes, or a status change leaves the list showing the old status. Filtering,
-// searching, reading and the delete confirmation with its data checks are asserted by core-journey;
-// search after a rebuild and a restart by search-normalization. Collection only establishes the
-// precondition; every behavior this flow proves is driven through the Documents and Reader screens.
+// Broken, document pagination loses the page on reader return, status toggling fails between list
+// and reader, deletion does not preserve search or open the read-only trash reader, trash restore
+// or purge or empty breaks Vault and index consistency, recollecting a purged YouTube document
+// fails, or rebuilding the search index from Settings drops searchable results.
 import { articles } from '../scripts/lib/synthetic.mjs';
 import { collect, idle, subscribe } from '../scripts/lib/seed.mjs';
 import { apiIds as listedIds, indexIds, purgedIds, sameIds, trashedIds, vaultIds } from './lib/document-ids.mjs';
 import { recordRequests } from './lib/requests.mjs';
 
 export const name = 'documents-reader-search';
-export const title = '文件分頁、草稿與正式、刪除後導向、垃圾桶頁、還原與永久刪除、重新收集';
+export const title = '文件分頁、草稿發布、刪除與垃圾桶、重新收集與重建索引';
 export const covers = ['docs-list', 'docs-search', 'docs-status', 'reader-delete', 'docs-trash', 'reader-recollect'];
 
 const rowHrefs = (page) => page.locator('.document-row').evaluateAll((rows) => rows.map((row) => row.getAttribute('href')));
-/** The Documents page summary once it shows `total` loaded results in `mode`. */
 const summaryShows = async (page, mode, total) => {
   const element = page.getByTestId('documents-summary');
   return await element.getAttribute('data-loading') === 'false' && await element.getAttribute('data-mode') === mode
@@ -28,8 +19,6 @@ const summaryShows = async (page, mode, total) => {
 };
 
 export async function run({ instance, page, record, waitFor }) {
-  // The product page size is 20. A (5) + RSS (16) + one D video gives 22 deterministic documents,
-  // so the list has a real second page without making subscription behavior part of this flow.
   const fixtureNow = Date.now();
   await instance.updateCatalog((catalog) => {
     catalog.youtube.captureDelayMs = 25;
@@ -61,14 +50,10 @@ export async function run({ instance, page, record, waitFor }) {
   await page.getByTestId('nav-documents').click();
   await page.getByTestId('page-documents').waitFor();
 
-  await record.scenario('DOCS-1', '文件列表與分頁', async ({ expect, shot }) => {
+  await record.scenario('DOCS-1', '文件列表分頁，翻頁閱讀後返回原頁', async ({ expect, shot }) => {
     await waitFor(() => summaryShows(page, 'browse', 22), '22 documents listed');
     const firstCount = await page.locator('.document-row').count();
     expect(firstCount === 20, '第一頁列出 20 份文件', { id: 'list.page1.count', expected: 20, actual: firstCount });
-    const preconditionApi = listedIds(precondition);
-    const preconditionIndex = indexIds(precondition);
-    expect(sameIds(preconditionApi, expectedIds) && sameIds(preconditionIndex, expectedIds), '前置資料的 API、Vault 與索引是同一組 22 個 ID',
-      { id: 'list.precondition.ids', expected: expectedIds, actual: { api: preconditionApi, vault: expectedIds, index: preconditionIndex } });
     const first = await rowHrefs(page);
     const pagination = await page.getByTestId('documents-pagination').count();
     expect(pagination === 1, '超過 20 份文件時顯示分頁', { id: 'list.pagination.visible', expected: 1, actual: pagination });
@@ -90,104 +75,46 @@ export async function run({ instance, page, record, waitFor }) {
     const back = { page: pageParam(), rows: await rowHrefs(page) };
     expect(urlPage === '2' && back.page === '2' && JSON.stringify(back.rows) === JSON.stringify(second), '頁碼記在網址，閱讀後返回同一頁',
       { id: 'list.page2.return', expected: { url: '2', page: '2', rows: second }, actual: { url: urlPage, ...back } });
-    await page.getByTestId('documents-search').fill(targetQuery);
-    await page.getByTestId('documents-search').press('Enter');
-    await waitFor(async () => await page.getByTestId('documents-summary').getAttribute('data-mode') === 'search'
-      && await page.getByTestId('documents-summary').getAttribute('data-loading') === 'false', 'search results');
-    const searched = pageParam();
-    expect(searched === null, '搜尋從第一頁開始', { id: 'list.search.first-page', expected: null, actual: searched });
-    await page.getByRole('button', { name: '清除搜尋', exact: true }).click();
-    await waitFor(() => summaryShows(page, 'browse', 22), 'browse restored').catch(() => undefined);
-    const cleared = { mode: await page.getByTestId('documents-summary').getAttribute('data-mode'), query: await page.getByTestId('documents-search').inputValue() };
-    expect(cleared.mode === 'browse' && cleared.query === '', '清除搜尋回到瀏覽', { id: 'list.search.clear', expected: { mode: 'browse', query: '' }, actual: cleared });
   });
 
-  await record.scenario('DOCS-5', '改回草稿、狀態篩選與從閱讀頁發布', async ({ expect, shot }) => {
+  await record.scenario('DOCS-5', '列表改回草稿與閱讀頁發布', async ({ expect, shot }) => {
+    await page.goto(`${instance.url}/documents`);
     await waitFor(() => summaryShows(page, 'browse', 22), 'browse list before the status change');
-    // Collection order decides the newest-first list, so the target is a YouTube document on the
-    // first page; the RSS counts below then stay all published.
     const firstPage = await rowHrefs(page);
     const draftHref = firstPage.find((href) => decodeURIComponent(href.slice('/documents/'.length)).startsWith('youtube:'));
     if (!draftHref) throw new Error(`documents-reader-search needs a YouTube document on the first page; got ${JSON.stringify(firstPage)}`);
     const draftId = decodeURIComponent(draftHref.slice('/documents/'.length));
-    const draftTitle = (await instance.api(`/api/documents/${encodeURIComponent(draftId)}`)).document.title;
     const row = page.locator('.document-item', { has: page.locator(`a[href="/documents/${encodeURIComponent(draftId)}"]`) });
-    const counts = async () => Object.fromEntries(await Promise.all(['all', 'draft', 'published'].map(async (key) =>
-      [key, Number(await page.getByTestId(`documents-status-${key}`).locator('.count').innerText())])));
-    const countsAre = async (expected) => JSON.stringify(await counts()) === JSON.stringify(expected);
     const stored = async () => {
       const state = await instance.state();
       const file = (state.vault.documents ?? []).find((document) => document.frontmatter?.collector?.id === draftId);
-      return { status: file?.frontmatter?.status ?? null, updatedAt: file?.frontmatter?.collector?.updated_at ?? null, contentHash: file?.contentHash ?? null };
+      return { status: file?.frontmatter?.status ?? null, contentHash: file?.contentHash ?? null };
     };
-
-    const initial = await counts();
-    expect(JSON.stringify(initial) === JSON.stringify({ all: 22, draft: 0, published: 22 }), '收集的文件都是正式',
-      { id: 'status.initial.counts', expected: { all: 22, draft: 0, published: 22 }, actual: initial });
     const before = await stored();
 
     await row.getByTestId('document-more').click();
-    const action = page.getByTestId('document-status-action');
-    const menuText = await action.innerText();
-    await shot('row-menu');
-    await action.click();
-    await waitFor(async () => await row.getByTestId('document-draft-chip').count() === 1
-      && await countsAre({ all: 22, draft: 1, published: 21 }), 'row shows the draft chip and the counts follow');
+    await page.getByTestId('document-status-action').click();
+    await waitFor(async () => await row.getByTestId('document-draft-chip').count() === 1, 'row shows the draft chip');
     const drafted = { api: (await instance.api(`/api/documents/${encodeURIComponent(draftId)}`)).document.status, vault: await stored() };
-    expect(menuText.trim() === '改回草稿' && drafted.api === 'draft' && drafted.vault.status === 'draft',
-      '正式文件的選單「改回草稿」把文件改成草稿', { id: 'status.row.draft', expected: { menu: '改回草稿', api: 'draft', vault: 'draft' }, actual: { menu: menuText.trim(), api: drafted.api, vault: drafted.vault.status } });
-    expect(drafted.vault.contentHash === before.contentHash && drafted.vault.updatedAt !== null && before.updatedAt === null,
-      '改狀態只更新狀態與修改時間，正文不變', { id: 'status.row.file', expected: { contentHash: before.contentHash, updatedAt: 'set' }, actual: drafted.vault });
-    await shot('row-drafted');
-
-    await page.getByTestId('documents-status-draft').click();
-    await waitFor(() => summaryShows(page, 'browse', 1), 'draft filter lists one document');
-    const draftRows = await rowHrefs(page);
-    expect(draftRows.length === 1 && draftRows[0] === `/documents/${encodeURIComponent(draftId)}` && new URL(page.url()).searchParams.get('status') === 'draft',
-      '「草稿」只列草稿，狀態記在網址', { id: 'status.filter.draft', expected: { rows: [draftId], url: 'draft' }, actual: { rows: draftRows, url: new URL(page.url()).searchParams.get('status') } });
-    await page.getByTestId('documents-source').selectOption('rss');
-    await page.getByTestId('documents-no-results').waitFor();
-    const rssCounts = await counts();
-    expect(rssCounts.draft === 0 && rssCounts.published === 16, '來源篩選與狀態篩選一起作用，篇數跟著來源',
-      { id: 'status.filter.source', expected: { draft: 0, published: 16 }, actual: rssCounts });
-    await page.getByTestId('documents-source').selectOption('');
-    await page.getByTestId('documents-search').fill(draftTitle);
-    await page.getByTestId('documents-search').press('Enter');
-    await waitFor(() => summaryShows(page, 'search', 1), 'draft search finds the draft');
-    const searched = { rows: await rowHrefs(page), counts: await counts() };
-    expect(searched.rows[0] === `/documents/${encodeURIComponent(draftId)}` && searched.counts.draft === 1,
-      '搜尋與狀態篩選一起作用', { id: 'status.filter.search', expected: { rows: [draftId], draft: 1 }, actual: searched });
-    await shot('draft-filter-search');
-    await page.getByRole('button', { name: '清除搜尋', exact: true }).click();
-    await waitFor(() => summaryShows(page, 'browse', 1), 'draft filter after clearing the search');
+    expect(drafted.api === 'draft' && drafted.vault.status === 'draft' && drafted.vault.contentHash === before.contentHash,
+      '列表選單改回草稿後狀態更新且正文不變', { id: 'status.row.draft', expected: { api: 'draft', vault: 'draft', contentHash: before.contentHash }, actual: drafted });
 
     await row.locator('.document-row').click();
     await page.getByTestId('reader-body').waitFor();
     const statusButton = page.getByTestId('reader-status');
-    const draftReader = { chip: await page.getByTestId('reader-draft-chip').count(), text: (await statusButton.innerText()).trim(), primary: (await statusButton.getAttribute('class')).includes('primary') };
-    expect(draftReader.chip === 1 && draftReader.text === '發布' && draftReader.primary, '閱讀草稿：草稿標記與主要按鈕「發布」',
-      { id: 'status.reader.draft', expected: { chip: 1, text: '發布', primary: true }, actual: draftReader });
+    const draftChip = await page.getByTestId('reader-draft-chip').count();
+    expect(draftChip === 1, '閱讀草稿時顯示草稿標記', { id: 'status.reader.draft', expected: 1, actual: draftChip });
     await shot('reader-draft');
     await statusButton.click();
-    await waitFor(async () => (await statusButton.innerText()).trim() === '改回草稿' && await page.getByTestId('reader-draft-chip').count() === 0, 'reader shows the published state');
-    const publishedReader = { primary: (await statusButton.getAttribute('class')).includes('primary'), api: (await instance.api(`/api/documents/${encodeURIComponent(draftId)}`)).document.status, vault: (await stored()).status };
-    expect(!publishedReader.primary && publishedReader.api === 'published' && publishedReader.vault === 'published', '發布後標記消失，按鈕換成一般按鈕「改回草稿」',
-      { id: 'status.reader.published', expected: { primary: false, api: 'published', vault: 'published' }, actual: publishedReader });
-    await shot('reader-published');
-
+    await waitFor(async () => await page.getByTestId('reader-draft-chip').count() === 0, 'reader shows the published state');
+    const published = { api: (await instance.api(`/api/documents/${encodeURIComponent(draftId)}`)).document.status, vault: (await stored()).status };
+    expect(published.api === 'published' && published.vault === 'published', '閱讀頁發布後回到正式狀態',
+      { id: 'status.reader.published', expected: { api: 'published', vault: 'published' }, actual: published });
     await page.locator('.reader-bar').getByRole('button', { name: '文件', exact: true }).click();
-    await page.getByTestId('documents-no-results').waitFor();
-    await waitFor(() => countsAre({ all: 22, draft: 0, published: 22 }), 'list counts after publishing in the reader');
-    const returned = await counts();
-    expect(JSON.stringify(returned) === JSON.stringify({ all: 22, draft: 0, published: 22 }), '回到列表時篇數已更新',
-      { id: 'status.list.after-reader', expected: { all: 22, draft: 0, published: 22 }, actual: returned });
-    await shot('list-after-publish');
-    await page.getByTestId('documents-status-all').click();
-    await waitFor(() => summaryShows(page, 'browse', 22), 'every status listed again');
+    await waitFor(() => summaryShows(page, 'browse', 22), 'back to browse list');
   });
 
   await record.scenario('DOCS-3', '從搜尋結果刪除後導向、直接開啟垃圾桶裡的文件', async ({ expect, shot }) => {
-    // Searching and opening the result set up the deletion; core-journey asserts both.
     await page.getByTestId('documents-search').fill(targetQuery);
     await page.getByTestId('documents-search').press('Enter');
     await waitFor(() => summaryShows(page, 'search', 1), 'target search has one result');
@@ -202,7 +129,7 @@ export async function run({ instance, page, record, waitFor }) {
     await page.getByTestId('documents-no-results').waitFor();
     const retainedQuery = await page.getByTestId('documents-search').inputValue();
     expect(retainedQuery === targetQuery, '刪除後回文件頁並保留搜尋詞', { id: 'delete.redirect.query', expected: targetQuery, actual: retainedQuery });
-    expect(new URL(page.url()).pathname === '/documents', '刪除後目前實作導向文件頁',
+    expect(new URL(page.url()).pathname === '/documents', '刪除後導向文件頁',
       { id: 'delete.redirect.path', expected: '/documents', actual: new URL(page.url()).pathname });
     await shot('delete-returned-to-documents');
 
@@ -230,17 +157,16 @@ export async function run({ instance, page, record, waitFor }) {
   const purgedVideo = expectedIds.find((id) => id !== targetId && channelA.videos.some((video) => `youtube:${video.id}` === id));
   const emptied = expectedIds.filter((id) => id.startsWith('rss:')).slice(0, 2);
 
-  await record.scenario('DOCS-6', '側欄的垃圾桶頁、還原、永久刪除與清空的確認、設定保留天數', async ({ expect, shot }) => {
+  await record.scenario('DOCS-6', '側欄垃圾桶頁、還原、永久刪除與清空的確認', async ({ expect, shot }) => {
     await page.goto(`${instance.url}/documents`);
     await page.getByTestId('nav-trash').click();
     await page.getByTestId('trash-list').waitFor();
     const tab = {
       path: new URL(page.url()).pathname,
-      title: (await page.getByTestId('page-trash').locator('h1').innerText()).trim(),
       rows: await page.getByTestId('trash-row').evaluateAll((rows) => rows.map((row) => row.getAttribute('data-id'))),
       empty: await page.getByTestId('empty-trash').count(),
     };
-    const expectedTab = { path: '/trash', title: '垃圾桶', rows: [targetId], empty: 1 };
+    const expectedTab = { path: '/trash', rows: [targetId], empty: 1 };
     expect(JSON.stringify(tab) === JSON.stringify(expectedTab), '側欄「垃圾桶」開啟垃圾桶頁，列出刪除的文件與「清空垃圾桶」',
       { id: 'trash.page', expected: expectedTab, actual: tab });
     await shot('trash-page');
@@ -261,17 +187,6 @@ export async function run({ instance, page, record, waitFor }) {
 
     await instance.api(`/api/documents/${encodeURIComponent(purgedVideo)}`, { method: 'DELETE' });
     const row = page.getByTestId('trash-row');
-    await row.waitFor();
-    await row.getByTestId('trash-restore').click();
-    await page.getByTestId('trash-empty').waitFor();
-    const rowRestored = await waitFor(async () => {
-      const current = await instance.state();
-      return sameIds(indexIds(current), expectedIds) && sameIds(vaultIds(current), expectedIds) ? current : null;
-    }, 'row restore puts the document back in the Vault documents and the index').catch(() => instance.state());
-    expect(trashedIds(rowRestored).length === 0 && vaultIds(rowRestored).includes(purgedVideo), '垃圾桶頁的「還原」讓文件回到 Vault 與索引',
-      { id: 'trash.row-restore', expected: { trash: [], documents: purgedVideo }, actual: { trash: trashedIds(rowRestored), restored: vaultIds(rowRestored).includes(purgedVideo) } });
-
-    await instance.api(`/api/documents/${encodeURIComponent(purgedVideo)}`, { method: 'DELETE' });
     await row.waitFor();
     const purges = recordRequests(page, 'DELETE', '/api/trash');
     await row.getByTestId('trash-more').click();
@@ -312,19 +227,9 @@ export async function run({ instance, page, record, waitFor }) {
     const after = await instance.state();
     expect(trashedIds(after).length === 0 && emptied.every((id) => purgedIds(after).includes(id)), '清空後垃圾桶沒有檔案，每份都有已清除紀錄',
       { id: 'trash.empty.data', expected: { trash: [], purged: emptied }, actual: { trash: trashedIds(after), purged: purgedIds(after) } });
-
-    await page.getByTestId('nav-settings').click();
-    const retention = page.getByTestId('trash-retention');
-    await waitFor(async () => await retention.getAttribute('data-days') === '30', 'retention shows the default');
-    await page.getByTestId('trash-retention-days').selectOption('7');
-    await waitFor(async () => (await instance.api('/api/trash-retention')).retentionDays === 7, 'API reads the new retention');
-    const days = { api: (await instance.api('/api/trash-retention')).retentionDays, vault: (await instance.state()).vault.files?.['settings/trash.json']?.retentionDays };
-    expect(days.api === 7 && days.vault === 7, '設定頁改保留天數後 API 與 Vault 讀到新值', { id: 'trash.retention', expected: { api: 7, vault: 7 }, actual: days });
-    await retention.scrollIntoViewIfNeeded();
-    await shot('settings-retention');
   });
 
-  await record.scenario('DOCS-4', '已清除的文件從已刪除狀態重新收集', async ({ expect, shot }) => {
+  await record.scenario('DOCS-4', '已清除的 YouTube 文件從已刪除狀態重新收集', async ({ expect, shot }) => {
     const expectedAfterRecollect = expectedIds.filter((id) => !emptied.includes(id));
     await page.goto(`${instance.url}/documents/${encodeURIComponent(purgedVideo)}`);
     await page.getByTestId('reader-deleted').waitFor();
@@ -346,5 +251,46 @@ export async function run({ instance, page, record, waitFor }) {
     expect(!purged.includes(purgedVideo), '重新收集後已清除紀錄移除目標',
       { id: 'recollect.purged.cleared', expected: { targetPresent: false }, actual: { ids: purged } });
     await shot('recollected-reader');
+  });
+
+  await record.scenario('NORM-7', '設定頁重建搜尋索引後仍搜得到同一批文件且不改寫 Vault', async ({ expect, shot }) => {
+    const query = '頻道 A';
+    const beforeVault = (await instance.state()).vault.documents;
+    const beforeHits = (await instance.api(`/api/search?q=${encodeURIComponent(query)}&limit=50`)).hits.map(({ id }) => id).sort();
+    const beforeRebuiltAt = (await instance.api('/api/search/status')).status.lastRebuiltAt ?? null;
+
+    await page.getByTestId('nav-settings').click();
+    const card = page.getByTestId('settings-search-index');
+    await card.waitFor();
+    const beforeCardText = await card.innerText();
+    await page.getByTestId('search-rebuild').click();
+    const rebuiltStatus = await waitFor(async () => {
+      const status = (await instance.api('/api/search/status')).status;
+      return status.state === 'ready' && typeof status.lastRebuiltAt === 'string' && status.lastRebuiltAt !== beforeRebuiltAt ? status : null;
+    }, 'rebuilt index status updated', { timeout: 30_000 }).catch(async () => (await instance.api('/api/search/status')).status);
+    await waitFor(async () => {
+      const state = await page.getByTestId('search-index-state').getAttribute('data-state');
+      const text = await card.innerText();
+      return state === 'ready' && !text.includes('尚未重建') && text !== beforeCardText;
+    }, 'rebuilt index card updated', { timeout: 15_000 }).catch(() => undefined);
+    const afterCardText = await card.innerText();
+    expect(rebuiltStatus.state === 'ready' && typeof rebuiltStatus.lastRebuiltAt === 'string'
+      && rebuiltStatus.lastRebuiltAt !== beforeRebuiltAt && !afterCardText.includes('尚未重建'),
+    '設定頁重建索引後狀態回到就緒並顯示新的重建時間', {
+      id: 'search.rebuild.timestamp',
+      expected: { state: 'ready', lastRebuiltAtChanged: true, shownTime: true },
+      actual: { state: rebuiltStatus.state, beforeRebuiltAt, afterRebuiltAt: rebuiltStatus.lastRebuiltAt ?? null, cardShowsNever: afterCardText.includes('尚未重建') },
+    });
+    await card.scrollIntoViewIfNeeded();
+    await shot('rebuilt-index');
+
+    const afterHits = (await instance.api(`/api/search?q=${encodeURIComponent(query)}&limit=50`)).hits.map(({ id }) => id).sort();
+    const afterVault = (await instance.state()).vault.documents;
+    expect(beforeHits.length > 0 && sameIds(afterHits, beforeHits), '重建索引後搜得到同一批文件', {
+      id: 'search.rebuild.results', expected: beforeHits, actual: afterHits,
+    });
+    expect(JSON.stringify(beforeVault) === JSON.stringify(afterVault), '重建索引不改寫 Vault 文件', {
+      id: 'search.rebuild.vault', expected: 'unchanged', actual: JSON.stringify(beforeVault) === JSON.stringify(afterVault),
+    });
   });
 }

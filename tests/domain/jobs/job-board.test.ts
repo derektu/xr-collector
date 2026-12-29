@@ -172,4 +172,76 @@ describe('jobOverview', () => {
     const listed = await failedJobs([rssUpper, rssUpperHost, rssLower, ytUpper, ytLower], context);
     expect(listed.map((entry) => entry.jobId)).toEqual(['yt-lower', 'rss-upper-host', 'rss-lower']);
   });
+
+  it('excludes failed subscription checks from overview.failed while keeping failed item jobs', async () => {
+    const failedCheck = job({
+      id: 'failed-check',
+      kind: 'youtube.channel',
+      state: 'failed',
+      source: { type: 'youtube', id: 'UC1', url: 'https://www.youtube.com/channel/UC1', title: 'Channel', publisher: null },
+      startedAt: '2026-10-20T07:10:00.000Z',
+      finishedAt: '2026-10-20T07:11:00.000Z',
+      result: { kind: 'failed', outcome: 'failed' },
+      error: { code: 'network_error', message: '連線失敗。' },
+    });
+    const failedItem = job({
+      id: 'failed-item',
+      kind: 'youtube.video',
+      state: 'failed',
+      source: { type: 'youtube', id: 'v9', url: 'https://www.youtube.com/watch?v=v9', title: 'Broken Video', publisher: 'Channel' },
+      startedAt: '2026-10-20T07:12:00.000Z',
+      finishedAt: '2026-10-20T07:13:00.000Z',
+      result: { kind: 'failed', outcome: 'failed' },
+      error: { code: 'no_subtitles', message: '沒有字幕。' },
+    });
+
+    const overview = await jobOverview([failedCheck, failedItem], context);
+
+    expect(overview.failed.map((entry) => entry.jobId)).toEqual(['failed-item']);
+  });
+
+  it('lists a check job waiting to retry under overview.running instead of overview.queued', async () => {
+    const retryingCheck = job({
+      id: 'retry-check',
+      kind: 'rss.feed',
+      state: 'queued',
+      source: { type: 'rss', id: 'feed-1', url: 'https://example.test/feed.xml', title: 'Example Feed', publisher: null },
+      startedAt: '2026-10-20T07:15:00.000Z',
+      retry: {
+        attempts: 1,
+        maxAttempts: 3,
+        nextAttemptAt: '2026-10-20T08:05:00.000Z',
+        lastError: { code: 'network_error', message: '暫時無法連線。' },
+      },
+    });
+    const freshQueued = job({
+      id: 'fresh-queued',
+      kind: 'rss.feed',
+      state: 'queued',
+      source: { type: 'rss', id: 'feed-2', url: 'https://example.test/other.xml', title: 'Other Feed', publisher: null },
+    });
+
+    const overview = await jobOverview([retryingCheck, freshQueued], context);
+
+    expect(overview.running).toStrictEqual([{
+      jobId: 'retry-check',
+      type: 'rss',
+      role: 'check',
+      title: 'Example Feed',
+      url: 'https://example.test/feed.xml',
+      publisher: null,
+      progress: null,
+      status: {
+        state: 'retrying',
+        at: '2026-10-20T08:05:00.000Z',
+        cause: {
+          reason: 'failed',
+          error: { code: 'network_error', message: '暫時無法連線。' },
+          attempt: 2,
+          maxAttempts: 3,
+        },
+      },
+    }]);
+    expect(overview.queued.map((entry) => entry.jobId)).toEqual(['fresh-queued']);
+  });
 });

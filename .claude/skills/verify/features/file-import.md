@@ -21,8 +21,8 @@
 
 ## Regression flows
 
-- `file-import`：`file-add-dialog`、`file-open-and-dedup`、`file-agent-api`
+- `file-import`：`file-add-dialog`、`file-open-and-dedup`
 
 ## Backlog
 
-- `file-add-dialog`：超過 50 MiB 單檔上限的選取標示與 413 拒絕。
+沒有待補項目。
