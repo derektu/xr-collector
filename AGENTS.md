@@ -6,7 +6,7 @@
 - [專案驗證設定](docs/project-validation.md)：驗收計畫、回歸流程、指令、驗證層級、平台、門檻、真實資料、nightly 與打包簽章
 - [verify skill](.claude/skills/verify/SKILL.md)：實際操作 App 並留下證據
 - [程式規範](docs/code-guidelines.md)：lint 與結構測試強制的寫法，以及尚未強制的規則
-- [詞彙表](GLOSSARY.md)：程式、規格與討論共用的詞；畫面、伺服器訊息與 Agent Skill 的用字由 `tests/tooling/terminology.test.ts` 檢查
+- [詞彙表](GLOSSARY.md)：程式、規格與討論共用的詞
 
 新讀者先從 [README 文件導航](README.md#從這裡開始閱讀) 了解現況。開發依據為當前 issue，以及 issue 引用的 `docs/` 規格與 [Agent Skill](skills/xr-collector-agent/SKILL.md)。
 

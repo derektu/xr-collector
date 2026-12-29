@@ -18,19 +18,3 @@ export function withoutComments(text: string): string {
     .replace(/\/\*[\s\S]*?\*\//gu, (comment) => comment.replace(/[^\n]/gu, ' '))
     .replace(/(^|[^:\\])(\/\/[^\n]*)/gu, (_match, before: string, comment: string) => `${before}${' '.repeat(comment.length)}`);
 }
-
-/** A line with its comments blanked; `topLevel` when the line starts at column 0 and holds code. */
-export interface CodeLine {
-  number: number;
-  code: string;
-  topLevel: boolean;
-}
-
-/** The lines of `text` with comments blanked. A top-level line drops the blanks a leading block comment left, so its code starts at column 0. */
-export function codeLines(text: string): CodeLine[] {
-  const original = text.split('\n');
-  return withoutComments(text).split('\n').map((line, index) => {
-    const startsAtColumnZero = /^\S/u.test(original[index]!) && line.trim().length > 0;
-    return { number: index + 1, code: startsAtColumnZero ? line.trimStart() : line, topLevel: startsAtColumnZero };
-  });
-}

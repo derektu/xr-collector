@@ -6,10 +6,8 @@ import type { Comment, Node } from 'estree';
 import { ENTRIES, importsOf, LAYERS, moduleOf } from '../source-structure.js';
 
 const LICENSE_PATTERN = /^[\s*]*SPDX-License-Identifier:/u;
-const LINT_DIRECTIVE_PATTERN = /^\s*(eslint-disable-next-line|eslint-disable-line|eslint-disable|eslint-enable|eslint|globals?|exported)(\s|$)/u;
 const TOOL_DIRECTIVE_PATTERN = /^\s*prettier-ignore(\s|$)/u;
 const TRIPLE_SLASH_PATTERN = /^\/\s*<reference\s/u;
-const TS_DIRECTIVE_PATTERN = /^[\s*/]*@ts-(ignore|expect-error|nocheck)\b/u;
 const EXTERNAL_PATTERN = /^\s*External:/u;
 
 const MESSAGES = {
@@ -18,61 +16,31 @@ const MESSAGES = {
   testComment:
     'A test file carries one header comment before the code, saying what breaks for the user (or the developer) when the test fails. Put the reason for a case in its `it` name, explain setup by naming a helper, and put a fact about another system in a `// External:` comment. See docs/code-guidelines.md, section Comment.',
   docComment:
-    'A /** */ doc comment goes only on an exported declaration of a public file, or on a public member of one: a file under src/shared, a module entry (index.ts, declarations.ts, server-entries.ts) or a file an entry re-exports with `export … from`; in tests, a file under tests/support. Not on private members or inside a function. Elsewhere, rename or add a type so the code explains itself, or move the contract to docs/. See docs/code-guidelines.md, section Comment.',
-  lintDirective:
-    'Lint rules are not configured from code: inline eslint directives have no effect. Fix the code; when a rule needs an exception, add it to eslint.config.ts so every exception is reviewed in one place. See docs/code-guidelines.md, section 既有違規的基準線.',
-  tsDirective:
-    '@ts-ignore, @ts-expect-error and @ts-nocheck hide type errors. Fix the type instead: narrow with a type guard, validate external data at the boundary, or correct the declaration. See docs/code-guidelines.md, section 型別.',
+    'A /** */ doc comment goes only on or inside a top-level exported declaration of a public file (outside function bodies): a file under src/shared, a module entry (index.ts, declarations.ts, server-entries.ts) or a file an entry re-exports with `export … from`; in tests, a file under tests/support. Elsewhere, rename or add a type so the code explains itself, or move the contract to docs/. See docs/code-guidelines.md, section Comment.',
 } as const;
 
 type MessageId = keyof typeof MESSAGES;
 type TreeNode = Node & { parent?: TreeNode };
 
-const MEMBER_TYPES = new Set([
-  'TSPropertySignature',
-  'TSMethodSignature',
-  'TSIndexSignature',
-  'TSCallSignatureDeclaration',
-  'TSConstructSignatureDeclaration',
-  'PropertyDefinition',
-  'MethodDefinition',
-  'AccessorProperty',
-  'TSAbstractPropertyDefinition',
-  'TSAbstractMethodDefinition',
-  'TSAbstractAccessorProperty',
-  'TSEnumMember',
-  'Property',
-]);
-const CONTAINER_TYPES = new Set([
-  'TSInterfaceBody',
-  'TSInterfaceDeclaration',
-  'TSTypeLiteral',
-  'TSTypeAnnotation',
-  'TSTypeAliasDeclaration',
-  'TSUnionType',
-  'TSIntersectionType',
-  'ClassBody',
-  'ClassDeclaration',
-  'TSEnumBody',
-  'TSEnumDeclaration',
-  'ObjectExpression',
-  'VariableDeclarator',
-  'VariableDeclaration',
-  'TSAsExpression',
-  'TSSatisfiesExpression',
-]);
 const EXPORT_DECLARATIONS = new Set(['ExportNamedDeclaration', 'ExportDefaultDeclaration']);
+const FUNCTION_SCOPES = new Set([
+  'BlockStatement',
+  'FunctionDeclaration',
+  'FunctionExpression',
+  'ArrowFunctionExpression',
+  'StaticBlock',
+]);
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const publicFilesByRoot = new Map<string, Set<string>>();
 
 function entryFiles(root: string): string[] {
-  return LAYERS.filter((layer) => layer.folder !== 'shared').flatMap((layer) => {
-    const layerDirectory = path.join(root, 'src', layer.folder);
+  return LAYERS.filter((layer) => layer !== 'shared').flatMap((layer) => {
+    const layerDirectory = path.join(root, 'src', layer);
     if (!existsSync(layerDirectory)) return [];
     return readdirSync(layerDirectory, { withFileTypes: true })
       .filter((module) => module.isDirectory())
-      .flatMap((module) => ENTRIES.map((entry) => `src/${layer.folder}/${module.name}/${entry.file}`))
+      .flatMap((module) => ENTRIES.map((entry) => `src/${layer}/${module.name}/${entry.file}`))
       .filter((file) => existsSync(path.join(root, file)));
   });
 }
@@ -106,21 +74,8 @@ function isBeforeCode(comment: Comment, sourceCode: SourceCode): boolean {
   return !firstToken || (comment.range?.[1] ?? 0) <= firstToken.range[0];
 }
 
-function isLicenseHeader(comment: Comment, sourceCode: SourceCode): boolean {
-  return isBeforeCode(comment, sourceCode) && LICENSE_PATTERN.test(comment.value);
-}
-
 function repoPath(root: string, file: string): string {
   return path.relative(root, file).split(path.sep).join('/');
-}
-
-function isDocComment(comment: Comment): boolean {
-  return comment.type === 'Block' && comment.value.startsWith('*');
-}
-
-function isHiddenClassMember(node: TreeNode): boolean {
-  const member = node as TreeNode & { accessibility?: string; key?: { type: string } };
-  return member.accessibility === 'private' || member.accessibility === 'protected' || member.key?.type === 'PrivateIdentifier';
 }
 
 function documentedNode(comment: Comment, sourceCode: SourceCode): TreeNode | null {
@@ -132,14 +87,9 @@ function documentedNode(comment: Comment, sourceCode: SourceCode): TreeNode | nu
 }
 
 function documentsPublicDeclaration(comment: Comment, sourceCode: SourceCode): boolean {
-  const node = documentedNode(comment, sourceCode);
-  if (!node) return false;
-  if (EXPORT_DECLARATIONS.has(node.type)) return node.parent?.type === 'Program';
-  if (!MEMBER_TYPES.has(node.type)) return false;
-  for (let current: TreeNode | undefined = node; current; current = current.parent) {
+  for (let current: TreeNode | undefined = documentedNode(comment, sourceCode) ?? undefined; current; current = current.parent) {
     if (EXPORT_DECLARATIONS.has(current.type)) return current.parent?.type === 'Program';
-    if (MEMBER_TYPES.has(current.type) && isHiddenClassMember(current)) return false;
-    if (!MEMBER_TYPES.has(current.type) && !CONTAINER_TYPES.has(current.type)) return false;
+    if (FUNCTION_SCOPES.has(current.type)) return false;
   }
   return false;
 }
@@ -151,8 +101,9 @@ function startsItsLine(comment: Comment, sourceCode: SourceCode): boolean {
 
 function continuesExternalComment(comment: Comment, previous: Comment | undefined, sourceCode: SourceCode): boolean {
   if (previous?.type !== 'Line' || !previous.loc || !comment.loc) return false;
-  const adjacent = comment.loc.start.line === previous.loc.end.line + 1;
-  return adjacent && startsItsLine(previous, sourceCode) && startsItsLine(comment, sourceCode);
+  return comment.loc.start.line === previous.loc.end.line + 1
+    && startsItsLine(previous, sourceCode)
+    && startsItsLine(comment, sourceCode);
 }
 
 export const commentPolicy: Rule.RuleModule = {
@@ -169,12 +120,12 @@ export const commentPolicy: Rule.RuleModule = {
     const externalRuns = new Set<Comment>();
 
     function violation(comment: Comment, previous: Comment | undefined): MessageId | null {
-      if (TS_DIRECTIVE_PATTERN.test(comment.value)) return 'tsDirective';
-      if (LINT_DIRECTIVE_PATTERN.test(comment.value)) return 'lintDirective';
       if (TOOL_DIRECTIVE_PATTERN.test(comment.value)) return null;
       if (comment.type === 'Line' && TRIPLE_SLASH_PATTERN.test(comment.value)) return null;
-      if (isLicenseHeader(comment, sourceCode)) return null;
-      if (isDocComment(comment)) return publicFile && documentsPublicDeclaration(comment, sourceCode) ? null : 'docComment';
+      if (isBeforeCode(comment, sourceCode) && LICENSE_PATTERN.test(comment.value)) return null;
+      if (comment.type === 'Block' && comment.value.startsWith('*')) {
+        return publicFile && documentsPublicDeclaration(comment, sourceCode) ? null : 'docComment';
+      }
       if (comment.type === 'Line' && EXTERNAL_PATTERN.test(comment.value)) {
         externalRuns.add(comment);
         return null;

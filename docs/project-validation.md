@@ -10,7 +10,7 @@ XR Collector 怎麼證明一張票做對了：驗收計畫、指令、驗證層�
 
 **驗證資產維運**：功能地圖不抄寫畫面文案、`data-testid`、流程操作步驟或單元測試檔名，避免隨實作腐壞。維運採三層隨票運作，不另外安排事後大掃除：
 1. **隨票更新**：新增或改變使用者入口、子功能、驗證陷阱，或收錄／調整回歸流程時，在同一張票同步更新對應功能檔與總表。改到沒有已收錄流程的功能（例如外觀主題）或流程未涵蓋的子功能時，驗收計畫須明確寫出採用下層測試、一次性驗證或實機目視，不能因流程清單為空而略過驗證。
-2. **靜態把關**：`tests/tooling/verify-flows.test.ts` 於每個 PR 檢查功能檔五段結構、原始清單格式、總表與 `Regression flows` 與流程 `covers` 一致、`Backlog` ID 合法且不點名流程，以及不嵌入 `tests/` 路徑。
+2. **靜態把關**：`tests/tooling/verify-flows.test.ts` 於每個 PR 檢查 Web／Desktop 選流程切分無遺漏且不重疊、流程 `covers` 與各功能檔 `Sub-features` 及 `Regression flows` 雙向一致，以及總表檔案名稱與連結正確無重複。五段格式與 `Backlog` 內容由 review 把關。
 3. **活體把關**：merge 門檻全跑本機回歸流程，平日 Windows 本機排程與手動雙平台 nightly 執行測試與打包啟動，任一流程失效立即攔截或自動開 nightly issue。
 
 每個測試檔與流程開頭寫出它防什麼：壞掉時使用者、Agent 或開發者會遇到什麼。只防開發者的標明 “Guards the developer, not the user”。

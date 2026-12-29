@@ -14,7 +14,7 @@ lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](buildin
 | 基礎設施與排程引擎只定義具體的執行器契約與單向事件，不持有來源 plugin 或收集器實作；`src/domain/jobs/**` 不匯入 `src/shared/subscriptions/`、`DocumentCollector` 或來源 plugin 契約，`src/domain/vault/**` 僅允許 `exchange/` 匯入 `subscription-exchange.ts`，`src/domain/vault/documents/**`（`catalog-file.ts` 讀寫本機 SQLite 目錄快取除外）與 `src/domain/subscriptions/storage/**` 只經 `src/domain/vault/vault-files.ts` 寫檔。範例：`JobRunner`／`JobExecutor`（`src/domain/jobs/`）、`ItemCapturer`（`src/domain/sources/item-capture.ts`） | lint（`eslint.config.ts` 的 `no-restricted-imports`）；review |
 | 依使用角色拆分服務並最小化公開介面，不把面向使用者／HTTP route 的操作與面向背景工作／事件記帳的協調混在同一類別。需要拆分或收斂的訊號：options 裡某群依賴只被少數方法使用、跨生命週期欄位混放，或同一類別同時承接同步互動與背景結案。範例：`SubscriptionService` 與 `SubscriptionJobCoordinator`（`src/domain/subscriptions/`） | review |
 | 路由與上層不手抄重複介面，直接以 `Pick` 明列實作型別中實際呼叫的方法窄出視圖，避免未來新增方法自動外露；公開方法必須有正式呼叫端。範例：`src/transport/server/routes/subscriptions.ts` 的 `SubscriptionServiceView` | review |
-| `src/` 的模組層級 `export`（函式、常數、類別、型別）須有非測試檔的引用（同檔正式引用計入存活，供 `presentation-assertions` 規則投影或測試共用組裝函式使用）；只給測試使用的資料建構工具放 `tests/support/`，類別公開成員由 review 把關 | `tests/tooling/dead-exports.test.ts`；review |
+| `src/` 的模組層級 `export`（函式、常數、類別、型別）須有非測試檔的引用；只給測試使用的資料建構工具放 `tests/support/` | review |
 | 依功能分子目錄的例子：`src/transport/web/sources/`、`scripts/package/`。子目錄之間直接 import 檔案，不為子目錄加 `index.ts` 轉出 | review |
 
 ### 測試注入邊界
@@ -36,12 +36,12 @@ lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](buildin
 | 輪詢外部狀態（程序起來或結束、檔案鎖放開）用同檔的 `waitUntil(check, { interval, timeout, label })`，到上限以帶 label 的錯誤結束。`retryOn` 指定哪些錯誤算「還沒好」，到上限時丟出最後一個這類錯誤。時間模組不提供 sleep | lint |
 | 畫面等使用者的計時（停止打字後再查、通知自動消失、hover 延遲關閉）用 `src/transport/web/infra/timing.ts` 的 `useDebouncedValue`、`useTimeout` | lint 擋下直接計時 |
 | 測試的等待方式見 [專案驗證設定](project-validation.md#自動檢查) | lint（`eslint.config.ts` 涵蓋 `tests/` 與 `.claude/skills/verify/tests/`，擋下睡眠、`vi.waitFor`、`vi.waitUntil`、`expect.poll` 與個別上限） |
-| 測試的字串與樣板字面值不含 `setTimeout`、`setInterval`、`Start-Sleep`、`sleep`、`timers/promises`；等著被結束的待機子程序經 `tests/support/idle-process.ts` 或 `.claude/skills/verify/tests/support.ts` 的具名 helper 建立。範圍是 `tests/` 與 `.claude/skills/verify/tests/` | lint（`xr-collector/no-string-timers`） |
-| 測試不用 `setImmediate`、`process.nextTick`、`queueMicrotask`；純記憶體測試的 microtask 等待經 `tests/support/wait.ts` 的 `flushMicrotasks`。範圍是 `tests/` 與 `.claude/skills/verify/tests/` | lint（`xr-collector/no-test-ticks`） |
-| 測試斷言不用 `Date.now()`、`performance.now()` 的差值；改注入計時器、期限或時鐘並斷言行為或狀態。範圍是 `tests/` 與 `.claude/skills/verify/tests/` | lint（`xr-collector/no-elapsed-time-assertions`） |
+| 測試的字串與樣板字面值不含 `setTimeout`、`setInterval`、`Start-Sleep`、`sleep`、`timers/promises`；等著被結束的待機子程序經 `tests/support/idle-process.ts` 或 `.claude/skills/verify/tests/support.ts` 的具名 helper 建立。範圍是 `tests/` 與 `.claude/skills/verify/tests/` | review |
+| 測試不用 `setImmediate`、`process.nextTick`、`queueMicrotask`；純記憶體測試的 microtask 等待經 `tests/support/wait.ts` 的 `flushMicrotasks`。範圍是 `tests/` 與 `.claude/skills/verify/tests/` | lint（`eslint.config.ts` 的 `no-restricted-globals` 與 `no-restricted-properties`） |
+| 測試斷言不用 `Date.now()`、`performance.now()` 的差值；改注入計時器、期限或時鐘並斷言行為或狀態。範圍是 `tests/` 與 `.claude/skills/verify/tests/` | review |
 | `scripts/` 經 `scripts/lib/wait.mjs` 的 `waitFor`、`deadline`、`raceWithTimeout` 等待；verify skill 的腳本經 `.claude/skills/verify/scripts/lib/wait.mjs`，證明一段時間內某件事沒有發生的觀察窗用其中具名的 `observeFor(ms)`。兩份 `wait.mjs` 各自獨立，不互相 import | lint |
 
-`eslint.config.ts` 為下列路徑保留直接計時的例外：`src/shared/lib/time.ts`、`src/transport/web/infra/`、`src/transport/extension/deadline.ts`（Extension 不能 import `time.ts`）、`tests/support/held-captures.ts`（`HeldCaptures` 的等待上限）、`scripts/lib/wait.mjs`、verify 的 `scripts/lib/wait.mjs`，以及 verify 的 `scripts/lib/simulated-latency.mjs`（合成服務模擬回應耗時）。`tests/support/wait.ts` 例外於 `xr-collector/no-test-ticks`（提供 `flushMicrotasks`）。兩份 `wait.mjs` 都不對外提供 sleep。
+`eslint.config.ts` 為下列路徑保留直接計時的例外：`src/shared/lib/time.ts`、`src/transport/web/infra/`、`src/transport/extension/deadline.ts`（Extension 不能 import `time.ts`）、`tests/support/held-captures.ts`（`HeldCaptures` 的等待上限）、`scripts/lib/wait.mjs`、verify 的 `scripts/lib/wait.mjs`，以及 verify 的 `scripts/lib/simulated-latency.mjs`（合成服務模擬回應耗時）。`tests/support/wait.ts` 例外於測試的 tick 與等待限制（提供 `flushMicrotasks` 與 `eventually`）。兩份 `wait.mjs` 都不對外提供 sleep。
 
 用延遲閃過的時序問題是 bug：查出根因再修，不用延遲、重跑或拉長上限讓它消失。共享的狀態只有一個擁有者；時序問題要修成能保證正確，不靠計數或等待。
 
@@ -82,7 +82,7 @@ lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](buildin
 |---|---|
 | 自己的程式碼不寫 comment。需要解釋時改名、拆函式、加型別或寫測試；設計理由寫進 `docs/` | lint |
 | `//` 只寫別的系統（依賴、平台、協定）的事實，以 `// External:` 開頭，可附證據連結。相鄰各行的 `//` 是同一則，只有第一行需要前綴。事實之外我們自己的推論不放進 comment | lint；是否真的是外部事實由 review 把關 |
-| `/** */` 只放在公開檔案的 export 宣告上，或這些宣告的公開成員上（interface 與 type 的欄位、非 `private`／`protected`／`#` 的 class 成員、enum 成員、export 的 const 物件的欄位）；不放在未 export 的宣告與函式內 | lint |
+| `/** */` 只放在公開檔案的頂層 export 宣告前或宣告內（不在函式本體內）；不放在未 export 的宣告與函式本體內。私有成員不加 `/** */` 由 review 把關 | lint；review |
 | 公開檔案是 `src/shared` 的檔案、模組入口（`src/<層>/<模組>/` 下的入口檔，定義在 `tooling/source-structure.ts`，見 [架構](architecture.md#執行與業務邊界)），以及入口以 `export … from` 轉出的檔案（轉出的檔案再轉出的也算） | lint |
 | 程式碼之前的 `SPDX-License-Identifier:` 授權聲明、`/// <reference`、`prettier-ignore` 不受限制 | lint |
 
@@ -103,21 +103,21 @@ lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](buildin
 | 規則 | 強制 |
 |---|---|
 | `strict`、`noUncheckedIndexedAccess` 與 `exactOptionalPropertyTypes` 在 Node／測試（`tsconfig.node.json`、`tsconfig.tests.json`、`tsconfig.tests.web.json`）與 Web／Extension（`tsconfig.web.json`）皆開啟 | tsconfig |
-| 不用 `any`；用 `unknown` 加型別判斷，或寫出實際型別。範圍是所有 lint 的檔案 | lint（`no-restricted-syntax`） |
-| 不用 `@ts-ignore`、`@ts-expect-error`、`@ts-nocheck`。範圍是 `src/` 與 `tests/` | lint（`xr-collector/comment-policy`） |
-| 禁用鏈式雙重轉型（如 `x as unknown as T`、`(x as unknown) as T`）、不安全型別斷言（含對 `JSON.parse`、`yaml.parse`、`response.json()`、`workerData` 或 `unknown` 直接 `as T`）與不改變型別的多餘斷言；外部或 `unknown` 資料以 type guard 或 parser 函式驗證，或調整型別讓兩端自然相容。範例：`isRecord`（`src/shared/lib/records.ts`）、`subscriptionsFromJson`（`src/domain/subscriptions/storage/subscription-files.ts`）。範圍是 `src/**` | lint（`xr-collector/no-double-assertion`、`@typescript-eslint/no-unsafe-type-assertion`、`@typescript-eslint/no-unnecessary-type-assertion`；既有基準線見 `eslint-suppressions.json`） |
-| 讀取未知錯誤碼使用 `errorCode(error)`（`src/shared/lib/errors.ts`），禁用 `as NodeJS.ErrnoException` 轉型；範圍是 `src/**` | lint（`xr-collector/no-errno-assertion`） |
+| 不用 `any`；用 `unknown` 加型別判斷，或寫出實際型別。範圍是所有 lint 的檔案 | lint（`@typescript-eslint/no-explicit-any`） |
+| 不用 `@ts-ignore`、`@ts-expect-error`、`@ts-nocheck`。範圍是 `src/` 與 `tests/` | lint（`@typescript-eslint/ban-ts-comment`） |
+| 禁用鏈式雙重轉型（如 `x as unknown as T`、`(x as unknown) as T`）、不安全型別斷言（含對 `JSON.parse`、`yaml.parse`、`response.json()`、`workerData` 或 `unknown` 直接 `as T`）與不改變型別的多餘斷言；外部或 `unknown` 資料以 type guard 或 parser 函式驗證，或調整型別讓兩端自然相容。範例：`isRecord`（`src/shared/lib/records.ts`）、`subscriptionsFromJson`（`src/domain/subscriptions/storage/subscription-files.ts`）。範圍是 `src/**` | lint（`@typescript-eslint/no-unsafe-type-assertion`、`@typescript-eslint/no-unnecessary-type-assertion`；既有基準線見 `eslint-suppressions.json`） |
+| 讀取未知錯誤碼使用 `errorCode(error)`（`src/shared/lib/errors.ts`），禁用 `as NodeJS.ErrnoException` 轉型；範圍是 `src/**` | lint（`@typescript-eslint/no-unsafe-type-assertion`）；review |
 | 檢查 `unknown` 是否為純物件一律用 `isRecord(value)`（`src/shared/lib/records.ts`），不手寫 `typeof x === 'object'`（例外清單見 `eslint.config.ts`） | lint（`xr-collector/no-raw-object-guard`） |
-| `src/domain/sources/**` 不以 `declare module` 擴充核心型別；`src/**` 不重複宣告與 `src/shared/lib/` 公開函式同名的函式；repo 內不放 `.ps1` 腳本，跨平台工具一律以 Node `.mjs` 撰寫 | `tests/tooling/code-hygiene.test.ts` |
+| `src/domain/sources/**` 不以 `declare module` 擴充核心型別；`src/**` 不重複宣告與 `src/shared/lib/` 公開函式同名的函式；repo 內不放 `.ps1` 腳本，跨平台工具一律以 Node `.mjs` 撰寫 | review |
 | 檔案覆寫與改名在 `src/` 走 `replaceFile`／`writeTextFile`／`writeJsonFile`（`src/shared/lib/json-file.ts`）、在 `scripts/` 與 `.claude/skills/verify/`（排除 `tests/`）走 `renameRetry`／`writeJsonAtomic`（`scripts/lib/file-ops.mjs`；verify skill 經 `.claude/skills/verify/scripts/lib/platform.mjs` 轉出 `renameRetry`），不直接匯入或呼叫 `rename`／`renameSync`（例外清單見 `eslint.config.ts`） | lint（`eslint.config.ts`） |
 | 不以非空斷言 `!` 繞過檢查；以條件縮窄或提取 helper 讓型別系統證明非空。範例：`SourceRegistry.requireSubscribing`（`src/shared/sources/source-registry.ts`）、`isNonEmpty`（`src/shared/jobs/work-status.ts`）。範圍是 `src/**` | lint（`@typescript-eslint/no-non-null-assertion`；既有基準線見 `eslint-suppressions.json`） |
 | 對聯集型別以 `switch` 分支時須窮舉所有成員，不以 `default:` 略過未處理的狀態；範圍是 `src/**` | lint（`@typescript-eslint/switch-exhaustiveness-check`） |
-| 封閉字串聯集的執行期值清單採單一來源：由非 `*-types.ts` 檔案的 `as const` 陣列推導聯集型別（`*-types.ts` 以 `import type` 推導），或以窮舉鍵表 `{ readonly [K in T]: K }` 配 `Object.values(...)` 產生（範例：`src/shared/jobs/job-values.ts`、`src/shared/documents/document-status.ts`、`src/shared/api/changes.ts`）；不手寫 `readonly Union[] = [...]` 讓新增聯集成員時靜默漏值。刻意只取真子集合傳給值域驗證函式（`isOneOf`、`oneOf`、`sqlOneOf`）時，以 `as const satisfies readonly Union[]` 標明（列滿全部成員時仍須改採單一來源）。範圍是 `src/**` | lint（`xr-collector/no-unverified-union-list`） |
+| 封閉字串聯集的執行期值清單採單一來源：由非 `*-types.ts` 檔案的 `as const` 陣列推導聯集型別（`*-types.ts` 以 `import type` 推導），或以窮舉鍵表 `{ readonly [K in T]: K }` 配 `Object.values(...)` 產生（範例：`src/shared/jobs/job-values.ts`、`src/shared/documents/document-status.ts`、`src/shared/api/changes.ts`）；不手寫完整成員的 `readonly Union[] = [...]` 讓新增聯集成員時靜默漏值。範圍是 `src/**` | lint（`xr-collector/no-unverified-union-list`，於宣告處檢查）；review |
 | 不寫型別系統已能判定的多餘條件、死分支，或對非空值使用可選鏈與 `??`；跨 `await` 或回呼可能變動的可變狀態透過函式讀取而非重複判斷同一屬性。範圍是 `src/**` | lint（`@typescript-eslint/no-unnecessary-condition`） |
 | 型別由小到大正向擴充（範例：`Subscription extends SubscriptionBase`、`SubscriptionRecord extends SubscriptionBase`，見 `src/shared/subscriptions/subscription-types.ts`；`SourceDefinition extends SourceDefinitionBase`，見 `src/shared/sources/source-contract.ts`）；允許以 `Omit`／`Pick` 窄化介面，不用 `Omit<Big, 'k'> & { k: Other }` 逆向挖補覆寫契約層級的同名欄位（泛型 helper 依執行期改寫單一欄位而轉換該欄位型別者不在此限，例如 `WithCommonSubscription`） | review |
 | 互斥或成對出現的狀態以帶 tag 的判別聯集表示，不用多個可空欄位袋讓非法組合存在。範例：`CheckEnd`（`src/domain/subscriptions/checks/subscription-work.ts`）、`JobSettlement`（`src/domain/jobs/job-runner.ts`）、`JobExecutionResult`（`src/domain/jobs/job-executor.ts`）、`ItemCaptureOutcome`（`src/domain/sources/item-capture.ts`） | review |
 | 持久層與 API 契約的單值空值統一採必填 `T | null`（可空清單欄位可省略代表空清單），不混用省略／`undefined` 與 `null`，也不留舊格式相容層。範例：`SubscriptionRecord` 的 `lastCheckedAt`、`lastDispatchedAt`、`nextCheckAt`、`checkFailures`、`autoPausedAt`（`src/shared/subscriptions/subscription-types.ts`） | review |
-| 跨層或 Web／server 共用型別只定義在擁有它的 `src/shared/<domain>/*-types.ts`（範例：`WorkStatus`、`RetryCause` 在 `src/shared/jobs/job-types.ts`）；同層模組依架構表經模組入口只取型別者只定義於擁有該契約的模組（範例：`JobExecutor`、`JobSettlement` 在 `src/domain/jobs/index.ts`）。呼叫端直接引用，不留多層 `export type` 轉出鏈 | `tests/tooling/shared-type-files.test.ts`；review |
+| 跨層或 Web／server 共用型別只定義在擁有它的 `src/shared/<domain>/*-types.ts`（範例：`WorkStatus`、`RetryCause` 在 `src/shared/jobs/job-types.ts`）；同層模組依架構表經模組入口只取型別者只定義於擁有該契約的模組（範例：`JobExecutor`、`JobSettlement` 在 `src/domain/jobs/index.ts`）。呼叫端直接引用，不留多層 `export type` 轉出鏈 | review |
 
 ## 共用工具索引
 

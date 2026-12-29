@@ -1,4 +1,4 @@
-// Compiled by tests/tooling/api-route-table.test.ts and never run. Each `@ts-expect-error` line is a
+// Compiled by `npm run typecheck:tests` (`tsconfig.tests.json`) and never run. Each `@ts-expect-error` line is a
 // mismatch between a handler or a client and the API table that the typecheck must refuse; when the
 // table stops refusing it, the directive is unused and the compile fails.
 import type { FastifyInstance } from 'fastify';

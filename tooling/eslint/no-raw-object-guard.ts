@@ -1,7 +1,10 @@
 import type { Rule } from 'eslint';
-import { isAstLike } from './ast-utils.js';
 
 const EQUALITY_OPERATORS = new Set(['===', '!==', '==', '!=']);
+
+function isAstLike(value: unknown): value is { type: string } {
+  return typeof value === 'object' && value !== null && 'type' in value && typeof value.type === 'string';
+}
 
 function isTypeofExpression(node: unknown): boolean {
   return isAstLike(node) && node.type === 'UnaryExpression' && 'operator' in node && node.operator === 'typeof';

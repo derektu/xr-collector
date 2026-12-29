@@ -20,6 +20,7 @@
     "src/shared/sources/source-registry.ts",
     "src/shared/subscriptions/check-interval.ts",
     "src/shared/sources/source-contract.ts",
-    "src/domain/sources/*/shared.ts"
+    "src/domain/sources/*/shared.ts",
+    "src/*/*/declarations.ts"
   ]
 }

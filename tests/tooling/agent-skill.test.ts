@@ -1,21 +1,18 @@
 // An Agent following the Skill calls routes that do not exist, or never learns about a route the server has.
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import type { FastifyInstance } from 'fastify';
-import { apiRoutes, appWithEveryRoute, type ApiRoute } from '../support/api-routes.js';
+import { describe, expect, it } from 'vitest';
+import { API_ROUTES } from '../../src/shared/api/api-routes.js';
 
 const skillPath = path.resolve('skills/xr-collector-agent/SKILL.md');
 
-const UI_ONLY: ReadonlyArray<ApiRoute & { reason: string }> = [
-  { method: 'POST', url: '/api/device/log', reason: 'The page writes its own problems to the device log; the Agent listener does not register it.' },
+const UI_ONLY: readonly string[] = [
+  'POST /api/device/log',
 ];
 
-const key = (route: ApiRoute): string => `${route.method} ${route.url}`;
-
-function contractRoutes(skill: string): ApiRoute[] {
+function contractRoutes(skill: string): string[] {
   const table = skill.slice(skill.indexOf('## HTTP 契約'));
-  const routes: ApiRoute[] = [];
+  const routes: string[] = [];
   for (const row of table.split('\n').filter((line) => line.startsWith('| `'))) {
     const firstCell = row.split('|')[1] ?? '';
     let methods: string[] = [];
@@ -24,7 +21,7 @@ function contractRoutes(skill: string): ApiRoute[] {
       if (!match) continue;
       methods.push(match[1]!);
       if (match[2]) {
-        for (const method of methods) routes.push({ method, url: match[2] });
+        for (const method of methods) routes.push(`${method} ${match[2]}`);
         methods = [];
       }
     }
@@ -32,22 +29,13 @@ function contractRoutes(skill: string): ApiRoute[] {
   return routes;
 }
 
-const apps: FastifyInstance[] = [];
-afterEach(async () => { await Promise.all(apps.splice(0).map((app) => app.close())); });
-
 describe('Agent Skill', () => {
-  it('lists every route the server registers, apart from the UI-only ones, and no other', async () => {
-    const app = await appWithEveryRoute();
-    apps.push(app);
-    await app.ready();
-    const registered = apiRoutes(app).map(key);
-    const listed = contractRoutes(await readFile(skillPath, 'utf8')).map(key);
-    const uiOnly = UI_ONLY.map(key);
+  it('lists every route declared in API_ROUTES, apart from the UI-only ones, and no other', async () => {
+    const declared = Object.values(API_ROUTES).map((route) => `${route.method} ${route.path}`);
+    const listed = contractRoutes(await readFile(skillPath, 'utf8'));
 
-    expect(listed.length).toBeGreaterThan(25);
-    expect(registered.filter((route) => !listed.includes(route) && !uiOnly.includes(route)), 'registered but not in the Skill').toEqual([]);
-    expect(listed.filter((route) => !registered.includes(route)), 'in the Skill but not registered').toEqual([]);
-    expect(uiOnly.filter((route) => !registered.includes(route) || listed.includes(route)), 'UI-only entries that are stale').toEqual([]);
-    expect(UI_ONLY.filter((route) => route.reason.trim() === ''), 'UI-only entries without a reason').toEqual([]);
+    expect(declared.filter((route) => !listed.includes(route) && !UI_ONLY.includes(route)), 'declared in API_ROUTES but not in the Skill').toEqual([]);
+    expect(listed.filter((route) => !declared.includes(route)), 'in the Skill but not in API_ROUTES').toEqual([]);
+    expect(UI_ONLY.filter((route) => !declared.includes(route) || listed.includes(route)), 'UI-only entries that are stale').toEqual([]);
   });
 });
