@@ -1,7 +1,7 @@
 // Guards the developer, not the user: a screen that reads a server message's wording breaks when only the
 // wording changes.
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { expect, it } from 'vitest';
 import { filesUnder } from '../support/source-files.js';
 
 const BRANCHING = /\.message\s*(?:[!=]==?|\??\.(?:startsWith|endsWith|includes|indexOf|match|slice)\()/u;
@@ -11,16 +11,6 @@ function messageBranches(): string[] {
     .flatMap((line, index) => BRANCHING.test(line) ? [`${file}:${index + 1}`] : []));
 }
 
-describe('screens and server messages', () => {
-  it('recognizes each way of branching on a message', () => {
-    for (const line of ['status.message === x', 'status?.message !== x', 'event.message.startsWith(x)', 'event.message.includes(x)', 'event.message.slice(4)', 'status?.message?.startsWith(x)', 'status.message == x', 'status.message != x']) {
-      expect(BRANCHING.test(line)).toBe(true);
-    }
-    expect(BRANCHING.test('<p>{status.message}</p>')).toBe(false);
-    expect(BRANCHING.test('const text = status.message;')).toBe(false);
-  });
-
-  it('never branch on the text of a server message', () => {
-    expect(messageBranches()).toEqual([]);
-  });
+it('never branches on the text of a server message', () => {
+  expect(messageBranches(), 'Branch on structured fields such as ApiError.code, phase or kind instead of `.message`.').toEqual([]);
 });

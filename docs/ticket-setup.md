@@ -34,6 +34,6 @@ node scripts/dev.mjs stop
 3. 用 `node scripts/dev.mjs stop` 停掉 dev instance，開過 App 就關掉 App。把 `.local/ticket-artifacts/<issue>/` 複製到主 checkout 的同一路徑，不覆寫已有的檔案；主 checkout 是 `git worktree list` 的第一行。
 4. 回到最新的 main：worktree 用 `git fetch origin && git checkout --detach origin/main`，主 checkout 用 `git checkout main && git pull --ff-only`。之後刪除本機與遠端的 ticket branch。
 5. 看板移到 Done。
-6. 不另外觸發事後的驗證文件大掃除：功能地圖與回歸流程在開工與交付該票時同步維護，結構與對應由 `tests/tooling/verify-flows.test.ts`、merge 門檻與 nightly 自動把關（規則見 [專案驗證設定](project-validation.md#驗收計畫與回歸流程)）。
+6. 不另外觸發事後的驗證文件大掃除：功能地圖與回歸流程在開工與交付該票時同步維護，流程與功能檔的對應由 `tests/tooling/verify-flows.test.ts`、merge 門檻與 nightly 自動把關（規則見 [專案驗證設定](project-validation.md#驗收計畫與回歸流程)）。
 
 只有 CI 或回歸流程失敗、或 rebase 的衝突解不掉時，才停下來回報。

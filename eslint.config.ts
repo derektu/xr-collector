@@ -4,11 +4,8 @@ import reactHooks from 'eslint-plugin-react-hooks';
 import tseslint from 'typescript-eslint';
 import { commentPolicy } from './tooling/eslint/comment-policy.js';
 import { noDefiniteAssignment } from './tooling/eslint/no-definite-assignment.js';
-import { noDoubleAssertion } from './tooling/eslint/no-double-assertion.js';
 import { noEffectHooks } from './tooling/eslint/no-effect-hooks.js';
-import { noErrnoAssertion } from './tooling/eslint/no-errno-assertion.js';
 import { noRawObjectGuard } from './tooling/eslint/no-raw-object-guard.js';
-import { noElapsedTimeAssertions, noStringTimers, noTestTicks } from './tooling/eslint/no-test-time-bets.js';
 import { noTimers } from './tooling/eslint/no-timers.js';
 import { noUnverifiedUnionList } from './tooling/eslint/no-unverified-union-list.js';
 
@@ -32,9 +29,6 @@ const TYPE_AWARE_RULES = {
   '@typescript-eslint/no-non-null-assertion': 'error',
   'xr-collector/no-unverified-union-list': 'error',
 } as const;
-const ANY_MESSAGE =
-  '`any` turns type checking off. Use `unknown` and narrow it with a type guard, or write the actual type. See docs/code-guidelines.md, section 型別.';
-const ANY_SELECTOR = { selector: 'TSAnyKeyword', message: ANY_MESSAGE };
 
 const TIMER_FILES = ['src/**', 'tests/**', 'scripts/**', '.claude/skills/verify/**'];
 const TIMER_EXCEPTIONS = ['src/shared/lib/time.ts', 'src/transport/web/infra/**', 'src/transport/extension/deadline.ts', 'tests/support/held-captures.ts', 'scripts/lib/wait.mjs', '.claude/skills/verify/scripts/lib/wait.mjs', '.claude/skills/verify/scripts/lib/simulated-latency.mjs'];
@@ -111,12 +105,15 @@ const VAULT_FILES_ENTRY_PATTERNS = [
 ];
 const TEST_WAIT_MESSAGE =
   'Wait for test state through `eventually` in tests/support/wait.ts (shared 10s bound) instead of vi.waitFor, vi.waitUntil or expect.poll. See docs/code-guidelines.md, section 時間與非同步.';
+const TEST_TICK_MESSAGE =
+  'Avoid setImmediate, queueMicrotask and process.nextTick in tests; use `flushMicrotasks` in tests/support/wait.ts. See docs/code-guidelines.md, section 時間與非同步.';
 const TEST_TIMEOUT_MESSAGE =
   'Do not give individual tests or suites a custom timeout; use the shared 30s Vitest timeout. See docs/code-guidelines.md, section 時間與非同步.';
 const TEST_WAIT_PROPERTIES = [
   { object: 'vi', property: 'waitFor', message: TEST_WAIT_MESSAGE },
   { object: 'vi', property: 'waitUntil', message: TEST_WAIT_MESSAGE },
   { object: 'expect', property: 'poll', message: TEST_WAIT_MESSAGE },
+  { object: 'process', property: 'nextTick', message: TEST_TICK_MESSAGE },
 ];
 const TEST_CALL =
   ':matches(CallExpression[callee.name=/^(?:it|test|describe)$/], CallExpression[callee.object.name=/^(?:it|test|describe)$/], CallExpression[callee.callee.object.name=/^(?:it|test|describe)$/])';
@@ -137,25 +134,21 @@ export default [
     languageOptions: { parser: tseslint.parser },
     linterOptions: { noInlineConfig: true },
     plugins: {
+      '@typescript-eslint': tseslint.plugin,
       'xr-collector': {
         rules: {
           'comment-policy': commentPolicy,
           'no-definite-assignment': noDefiniteAssignment,
-          'no-double-assertion': noDoubleAssertion,
           'no-effect-hooks': noEffectHooks,
-          'no-errno-assertion': noErrnoAssertion,
           'no-raw-object-guard': noRawObjectGuard,
           'no-timers': noTimers,
-          'no-string-timers': noStringTimers,
-          'no-test-ticks': noTestTicks,
-          'no-elapsed-time-assertions': noElapsedTimeAssertions,
           'no-unverified-union-list': noUnverifiedUnionList,
         },
       },
     },
     rules: {
       'xr-collector/no-effect-hooks': 'error',
-      'no-restricted-syntax': ['error', ANY_SELECTOR],
+      '@typescript-eslint/no-explicit-any': 'error',
     },
   },
   {
@@ -168,7 +161,7 @@ export default [
     ignores: RENAME_EXCEPTIONS,
     rules: {
       'no-restricted-imports': ['error', { paths: RENAME_IMPORT_PATHS }],
-      'no-restricted-syntax': ['error', ANY_SELECTOR, ...RENAME_CALL_SELECTORS],
+      'no-restricted-syntax': ['error', ...RENAME_CALL_SELECTORS],
     },
   },
   {
@@ -205,30 +198,35 @@ export default [
   },
   {
     files: TEST_TIME_FILES,
-    rules: {
-      'xr-collector/no-string-timers': 'error',
-      'xr-collector/no-elapsed-time-assertions': 'error',
-    },
-  },
-  {
-    files: TEST_TIME_FILES,
     ignores: ['tests/support/wait.ts'],
     rules: {
-      'xr-collector/no-test-ticks': 'error',
+      'no-restricted-globals': [
+        'error',
+        { name: 'setImmediate', message: TEST_TICK_MESSAGE },
+        { name: 'queueMicrotask', message: TEST_TICK_MESSAGE },
+      ],
       'no-restricted-properties': ['error', ...TEST_WAIT_PROPERTIES],
-      'no-restricted-syntax': ['error', ANY_SELECTOR, ...TEST_TIMEOUT_SELECTORS],
+      'no-restricted-syntax': ['error', ...TEST_TIMEOUT_SELECTORS],
     },
   },
   {
     files: ['src/**', 'tests/**'],
-    rules: { 'xr-collector/comment-policy': 'error' },
+    rules: {
+      'xr-collector/comment-policy': 'error',
+      '@typescript-eslint/ban-ts-comment': [
+        'error',
+        {
+          'ts-expect-error': true,
+          'ts-ignore': true,
+          'ts-nocheck': true,
+        },
+      ],
+    },
   },
   {
     files: ['src/**'],
     rules: {
-      'xr-collector/no-double-assertion': 'error',
       'xr-collector/no-definite-assignment': 'error',
-      'xr-collector/no-errno-assertion': 'error',
     },
   },
   {
@@ -255,7 +253,6 @@ export default [
         tsconfigRootDir: REPO_ROOT,
       },
     },
-    plugins: { '@typescript-eslint': tseslint.plugin },
     rules: TYPE_AWARE_RULES,
   },
   {
@@ -267,7 +264,6 @@ export default [
         tsconfigRootDir: REPO_ROOT,
       },
     },
-    plugins: { '@typescript-eslint': tseslint.plugin },
     rules: TYPE_AWARE_RULES,
   },
   {

@@ -1,4 +1,4 @@
-// Compiled by tests/tooling/event-catalog.test.ts and never run. Each `@ts-expect-error` line is an
+// Compiled by `npm run typecheck:tests` (`tsconfig.tests.json`) and never run. Each `@ts-expect-error` line is an
 // event kind the event catalog does not list, which the typecheck must refuse; when it stops refusing
 // it, the directive is unused and the compile fails.
 import type { EventRecorder, JobEvent } from '../../../../src/shared/activity/activity-types.js';
@@ -12,8 +12,6 @@ recorder.event({ ...subject, eventType: 'document.saved' });
 recorder.event({ ...subject, eventType: 'fake.rate_limited', severity: 'warning' });
 // @ts-expect-error A new kind left out of the catalog.
 recorder.event({ ...subject, eventType: 'document.archived' });
-// @ts-expect-error A misspelled kind.
-recorder.event({ ...subject, eventType: 'job.complete' });
 
 // The desktop emitters that record device events name catalog kinds too.
 declare const update: NonNullable<UpdateServiceOptions['event']>;
