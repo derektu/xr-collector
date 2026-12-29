@@ -30,10 +30,10 @@
 
 ## Regression flows
 
-- `vault-actions`：`vault-actions`、`vault-native-dialogs`（Desktop 隱藏視窗，對話框與 shell 使用替身）
+- `tray`：`vault-actions`、`vault-native-dialogs`（Desktop 隱藏視窗，對話框與 shell 使用替身）
 - `vault-transfer`：`vault-info`、`vault-actions`、`vault-export`、`vault-import-merge`、`vault-import-replace`、`vault-import-nothing`、`vault-open-other`
 - `live-updates`：`vault-info`
 
 ## Backlog
 
-- `vault-native-dialogs`：原生對話框取消無副作用與實際完成結果。
+- `vault-native-dialogs`：原生檔案對話框實際選取路徑並完成開啟、匯入或匯出流程。
