@@ -51,4 +51,4 @@
 
 - 新增或改變使用者入口、子功能、驗證陷阱，或收錄／調整回歸流程時，在同一張票同步更新對應功能檔與總表。
 - `tests/tooling/verify-flows.test.ts` 在每次 `npm test` 與 CI（含單獨修改本目錄 `.md` 的 PR）檢查：Web／Desktop 選流程切分無遺漏且不重疊、流程 `covers` 與各功能檔 `Sub-features` 及 `Regression flows` 雙向一致，以及總表檔案名稱與連結正確無重複。五段格式與 `Backlog` 內容由 review 把關。
-- 回歸流程本身是否仍有效，由每張票的 merge 門檻全跑，以及平日 Windows 本機排程與手動雙平台 nightly 驗證。
+- 回歸流程本身是否仍有效，由每張票的 merge 門檻全跑，以及平日 Windows 本機排程 nightly 驗證。

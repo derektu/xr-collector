@@ -1,6 +1,6 @@
-// Guards the developer, not the user: broken, GitHub Actions or local Windows nightly runs fail to
-// open or comment on the nightly issue, leak raw host error text into public issues, drop recovery
-// comments, or crash on unreadable results.json files.
+// Guards the developer, not the user: broken, local nightly runs fail to open or comment on the
+// nightly issue, leak raw host error text into public issues, drop recovery comments, or crash on
+// unreadable results.json files.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,7 +21,6 @@ afterEach(() => {
 
 type FakeGhState = {
   openIssues: Array<{ number: number; url: string }>;
-  actionsJobs?: Array<{ name: string; status: string; conclusion: string; html_url: string }>;
   createdUrl?: string;
 };
 
@@ -29,9 +28,6 @@ function createFakeGh(state: FakeGhState) {
   const calls: string[][] = [];
   const runGh = (args: string[]): string => {
     calls.push(args);
-    if (args[0] === 'api' && args[1]?.includes('/actions/runs/')) {
-      return JSON.stringify({ jobs: state.actionsJobs ?? [] });
-    }
     if (args[0] === 'issue' && args[1] === 'list') return JSON.stringify(state.openIssues);
     if (args[0] === 'label' && args[1] === 'create') return '';
     if (args[0] === 'issue' && args[1] === 'create') {
@@ -41,6 +37,14 @@ function createFakeGh(state: FakeGhState) {
     throw new Error(`Unexpected gh invocation: ${args.join(' ')}`);
   };
   return { runGh, calls };
+}
+
+function bodyOfIssueCall(calls: string[][], action: 'create' | 'comment'): string {
+  const call = calls.find((args) => args[0] === 'issue' && args[1] === action);
+  if (!call) throw new Error(`Expected gh issue ${action} call`);
+  const body = call[call.indexOf('--body') + 1];
+  if (body === undefined) throw new Error(`Missing --body in gh issue ${action} call`);
+  return body;
 }
 
 function writeFlowResults(resultsDir: string): void {
@@ -72,18 +76,22 @@ function writeFlowResults(resultsDir: string): void {
   writeFileSync(path.join(corruptDir, 'results.json'), '{not-valid-json');
 }
 
-describe('runNightlyReport', () => {
-  const actionsEnv = (resultsDir: string) => ({
+function localEnv(jobsFile: string, resultsDir?: string) {
+  return {
     GITHUB_REPOSITORY: 'derektu/xr-collector',
-    RUN_ID: '123456',
-    RUN_URL: 'https://github.com/derektu/xr-collector/actions/runs/123456',
     REF_NAME: 'main',
-    SHA: 'abcdef1234567890abcdef1234567890abcdef12',
-    RESULTS_DIR: resultsDir,
-  });
+    SHA: '9876543210abcdef9876543210abcdef98765432',
+    JOBS_FILE: jobsFile,
+    ...(resultsDir ? { RESULTS_DIR: resultsDir } : {}),
+    HOST_LABEL: 'win32-x64 (local)',
+    LOG_PATH: '.local/nightly-logs/20261228-030000.log',
+    EVIDENCE_DIR: '.local/nightly-logs/20261228-030000/evidence',
+  };
+}
 
-  it('opens a local JOBS_FILE failure issue with relative paths, unreadable JSON marker, and no raw host errors', () => {
-    const dir = makeTempDir('xr-nightly-local-');
+describe('runNightlyReport', () => {
+  it('opens a failure issue from JOBS_FILE with relative paths, unreadable JSON marker, and no raw host errors', () => {
+    const dir = makeTempDir('xr-nightly-open-');
     const resultsDir = path.join(dir, 'evidence');
     const jobsFile = path.join(dir, 'jobs.json');
     writeFlowResults(resultsDir);
@@ -97,23 +105,13 @@ describe('runNightlyReport', () => {
 
     const fake = createFakeGh({ openIssues: [], createdUrl: 'https://github.com/derektu/xr-collector/issues/720' });
     const outcome = runNightlyReport({
-      env: {
-        GITHUB_REPOSITORY: 'derektu/xr-collector',
-        REF_NAME: 'main',
-        SHA: '9876543210abcdef9876543210abcdef98765432',
-        JOBS_FILE: jobsFile,
-        RESULTS_DIR: resultsDir,
-        HOST_LABEL: 'win32-x64 (local)',
-        LOG_PATH: '.local/nightly-logs/20261228-030000.log',
-        EVIDENCE_DIR: '.local/nightly-logs/20261228-030000/evidence',
-      },
+      env: localEnv(jobsFile, resultsDir),
       runGh: fake.runGh,
     });
 
     expect(outcome).toEqual({ outcome: 'failed', issueNumber: 720, action: 'opened' });
-    const createCall = fake.calls.find((call) => call[0] === 'issue' && call[1] === 'create');
-    const body = createCall![createCall!.indexOf('--body') + 1]!;
-    expect(body).toContain('Web flows (win32-x64)');
+    const body = bodyOfIssueCall(fake.calls, 'create');
+    expect(body).toContain('Web flows (win32-x64)：failure（245s）');
     expect(body).toContain('OB-1 ob.fail');
     expect(body).toContain('results.json 無法解析');
     expect(body).toContain('.local/nightly-logs/20261228-030000.log');
@@ -126,41 +124,51 @@ describe('runNightlyReport', () => {
     expect(body).not.toContain('10.0.0.5');
   });
 
-  it('comments on an existing open issue in Actions mode without opening a duplicate or leaking raw error text', () => {
-    const resultsDir = makeTempDir('xr-nightly-actions-');
+  it('comments on an existing open issue without opening a duplicate or leaking raw error text', () => {
+    const dir = makeTempDir('xr-nightly-comment-');
+    const resultsDir = path.join(dir, 'evidence');
+    const jobsFile = path.join(dir, 'jobs.json');
     writeFlowResults(resultsDir);
+    writeFileSync(jobsFile, JSON.stringify({
+      jobs: [
+        { name: 'Verify (win32-x64)', conclusion: 'success', durationSeconds: 120 },
+        { name: 'Web flows (win32-x64)', conclusion: 'failure', durationSeconds: 180.2, log: 'http://10.0.0.5:4873/private' },
+      ],
+    }));
+
     const fake = createFakeGh({
       openIssues: [{ number: 512, url: 'https://github.com/derektu/xr-collector/issues/512' }],
-      actionsJobs: [
-        { name: 'Verify (win32-x64)', status: 'completed', conclusion: 'success', html_url: 'https://example.test/1' },
-        { name: 'Web flows (darwin-arm64)', status: 'completed', conclusion: 'failure', html_url: 'https://example.test/2' },
-      ],
     });
 
-    expect(runNightlyReport({ env: actionsEnv(resultsDir), runGh: fake.runGh }))
+    expect(runNightlyReport({ env: localEnv(jobsFile, resultsDir), runGh: fake.runGh }))
       .toEqual({ outcome: 'failed', issueNumber: 512, action: 'commented_failure' });
     expect(fake.calls.some((call) => call[0] === 'issue' && call[1] === 'create')).toBe(false);
-    const commentCall = fake.calls.find((call) => call[0] === 'issue' && call[1] === 'comment');
-    const body = commentCall![commentCall!.indexOf('--body') + 1]!;
-    expect(body).toContain('https://example.test/2');
+    const body = bodyOfIssueCall(fake.calls, 'comment');
+    expect(body).toContain('Web flows (win32-x64)：failure（180s）');
     expect(body).toContain('OB-1 ob.fail');
+    expect(body).toContain('results.json 無法解析');
+    expect(body).toContain('.local/nightly-logs/20261228-030000.log');
     expect(body).not.toContain('private-user');
     expect(body).not.toContain('secret.txt');
+    expect(body).not.toContain('10.0.0.5');
   });
 
   it('comments recovery when passing with an open issue and stays silent when none is open', () => {
-    const resultsDir = makeTempDir('xr-nightly-pass-');
-    const passingJobs = [{ name: 'Verify (win32-x64)', status: 'completed', conclusion: 'success', html_url: 'https://example.test/1' }];
+    const dir = makeTempDir('xr-nightly-pass-');
+    const jobsFile = path.join(dir, 'jobs.json');
+    writeFileSync(jobsFile, JSON.stringify({
+      jobs: [{ name: 'Verify (win32-x64)', conclusion: 'success', durationSeconds: 120 }],
+    }));
 
     const withOpen = createFakeGh({
       openIssues: [{ number: 512, url: 'https://github.com/derektu/xr-collector/issues/512' }],
-      actionsJobs: passingJobs,
     });
-    expect(runNightlyReport({ env: actionsEnv(resultsDir), runGh: withOpen.runGh }))
+    expect(runNightlyReport({ env: localEnv(jobsFile), runGh: withOpen.runGh }))
       .toEqual({ outcome: 'passed', issueNumber: 512, action: 'commented_pass' });
+    expect(bodyOfIssueCall(withOpen.calls, 'comment')).toContain('Nightly（win32-x64 (local)）在 `main`（9876543）通過');
 
-    const withoutOpen = createFakeGh({ openIssues: [], actionsJobs: passingJobs });
-    expect(runNightlyReport({ env: actionsEnv(resultsDir), runGh: withoutOpen.runGh }))
+    const withoutOpen = createFakeGh({ openIssues: [] });
+    expect(runNightlyReport({ env: localEnv(jobsFile), runGh: withoutOpen.runGh }))
       .toEqual({ outcome: 'passed', issueNumber: null, action: 'none' });
     expect(withoutOpen.calls.some((call) => call[0] === 'issue' && (call[1] === 'comment' || call[1] === 'create'))).toBe(false);
   });

@@ -119,7 +119,6 @@ GitHub Actions（`.github/workflows/`）與本機排程的工作：
 | --- | --- | --- | --- |
 | Classify changes | 指向 main 的 pull request 與手動觸發 | Ubuntu | 判斷改動是否僅限未被 `tests/` 引用的 `docs/**/*.md`，決定是否執行 Verify (Linux) |
 | Verify (Linux) | 同上；只改未受測試引用的 `docs/**/*.md` 時略過，規則見 [專案驗證設定](project-validation.md#自動檢查) | Ubuntu | `npm ci`、`npm run verify`（改動 verify skill 的腳本、流程或測試時加跑 `npm run test:verify-skill`） |
-| Nightly（GitHub） | 手動觸發（`workflow_dispatch`，可在任何分支與發布候選執行） | macOS 15 與 Windows Server 2022（Report 在 Ubuntu） | 兩平台的完整驗證與打包，各 job 見 [專案驗證設定的門檻](project-validation.md#門檻) |
 | Nightly（本機 Windows 排程） | 本機排程執行 `scripts/ci/run-local-nightly.mjs` | Windows x64 | 平日 Windows 全套驗證與回報，步驟與主機設定見 [專案驗證設定的門檻](project-validation.md#門檻) |
 | Code audit reminder | 每週一 09:00（台北）檢查 `main`；也可手動觸發並以 `force` 強制建票 | Ubuntu | 依最新 `audit/code/<YYYY-MM-DD>` git tag 計算 `src/` 變動與間隔，達門檻時開立 `code-audit` issue |
 
