@@ -3,7 +3,10 @@
 import { describe, expect, it } from 'vitest';
 import { checkStatus, subscriptionBase, subscriptionList, type StatusContext } from '../../../src/domain/subscriptions/subscription-list.js';
 import type { CheckActivity } from '../../../src/domain/subscriptions/checks/subscription-work.js';
+import type { JobView, WorkStatus } from '../../../src/shared/jobs/job-types.js';
+import { workStatus } from '../../../src/shared/jobs/work-status.js';
 import type { SubscriptionCheckStatus, SubscriptionRecord } from '../../../src/shared/subscriptions/subscription-types.js';
+import { PRODUCT_SOURCES } from '../../support/product-sources.js';
 
 const now = new Date('2026-10-15T04:00:00.000Z');
 const later = '2026-10-15T05:00:00.000Z';
@@ -16,6 +19,34 @@ const paused: StatusRecord = { enabled: false, nextCheckAt: null, checkFailures:
 const failures = { count: 3, since: now.toISOString(), error: { code: 'network_error', message: '無法連線。' } };
 
 type StatusRecord = Pick<SubscriptionRecord, 'enabled' | 'nextCheckAt' | 'checkFailures' | 'autoPausedAt'>;
+
+const baseJob: JobView = {
+  id: 'j',
+  kind: 'youtube.channel',
+  state: 'queued',
+  phase: 'discover',
+  vaultPath: '/vault',
+  vaultId: 'vault-id',
+  parentId: null,
+  source: { type: 'youtube', id: 'UC1', url: 'https://www.youtube.com/channel/UC1', title: 'A', publisher: null },
+  createdAt: now.toISOString(),
+  startedAt: now.toISOString(),
+  finishedAt: null,
+  updatedAt: now.toISOString(),
+  progress: null,
+  scope: null,
+  publishedNotBefore: null,
+  documentStatus: null,
+  items: null,
+  result: null,
+  error: null,
+  retry: null,
+  wait: null,
+  recovery: null,
+  retryOf: null,
+  dismissedAt: null,
+  retriedBy: null,
+};
 
 describe('checkStatus', () => {
   it.each<[string, StatusRecord, CheckActivity | null, StatusContext, SubscriptionCheckStatus]>([
@@ -39,6 +70,18 @@ describe('checkStatus', () => {
     ['a due check after failures as queued', { ...enabled, nextCheckAt: now.toISOString(), checkFailures: failures }, null, context, { state: 'queued' }],
   ])('shows %s', (_case, record, check, statusContext, status) => {
     expect(checkStatus(record, check, statusContext)).toEqual(status);
+  });
+});
+
+describe('workStatus', () => {
+  it.each<[string, Partial<JobView>, WorkStatus]>([
+    ['keeps a started job that waits in line again out of queued', {}, { state: 'checking' }],
+    ['shows an unstarted job as queued', { startedAt: null }, { state: 'queued' }],
+    ['shows an unstarted job held by cooldown as queued', { startedAt: null, wait: { reason: 'rate_limited', until: later } }, { state: 'queued' }],
+    ['reads a started job waiting on cooldown as retrying', { wait: { reason: 'rate_limited', until: later } }, { state: 'retrying', at: later, cause: { reason: 'rate_limited' } }],
+    ['reads a running add job as checking', { state: 'running', kind: 'youtube.channel-add', phase: 'resolve' }, { state: 'checking' }],
+  ])('%s', (_case, patch, expected) => {
+    expect(workStatus(PRODUCT_SOURCES, { ...baseJob, ...patch })).toEqual(expected);
   });
 });
 

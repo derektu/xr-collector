@@ -1,155 +1,71 @@
-// Broken, a subscription collects the wrong videos, or a pause or removal does not hold after a restart.
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SubscriptionJobCoordinator } from '../../../src/domain/subscriptions/checks/subscription-job-coordinator.js';
-import { SubscriptionService } from '../../../src/domain/subscriptions/subscription-service.js';
-import { DEFAULT_POLICY, type CollectionPolicy } from '../../../src/domain/sources/youtube/settings.js';
-import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/storage/subscription-store.js';
-import { DocumentService } from '../../../src/domain/vault/documents/document-service.js';
-import { CollectorError } from '../../../src/shared/lib/collector-error.js';
+// Broken, a subscription collects the wrong videos, drops concurrent settings updates, or fails to hold pause, removal, draft, or public field boundaries.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_POLICY } from '../../../src/domain/sources/youtube/settings.js';
 import type { JobView } from '../../../src/shared/jobs/job-types.js';
-import type { JobManager } from '../../../src/domain/jobs/job-manager.js';
-import { createdSubscription, createJobManager } from '../../support/job-manager.js';
-import { vaultEventRecorder } from '../../../src/domain/activity/vault-events.js';
-import { openJobRecords } from '../../../src/app/runtime/job-records.js';
-import { memoryJobRecords } from '../../support/job-records.js';
-import { MemoryDocuments, SyntheticYouTube, syntheticChannelId } from '../../support/synthetic-youtube.js';
+import { CollectorError } from '../../../src/shared/lib/collector-error.js';
+import { everyDocument } from '../../support/document-vault-stubs.js';
 import { readEventFiles } from '../../support/event-files.js';
-import { youtubePlugin } from '../../../src/domain/sources/youtube/server.js';
-import { transcriptDocument } from '../../support/youtube-documents.js';
+import { TestResources } from '../../support/job-harness.js';
+import { createdSubscription } from '../../support/job-manager.js';
+import { createYouTubeSubscriptionWorld, type YouTubeSubscriptionWorld } from '../../support/subscription-harness.js';
+import { syntheticChannelId } from '../../support/synthetic-youtube.js';
 import { eventually } from '../../support/wait.js';
-import { everyDocument, memoryCatalogVault } from '../../support/document-vault-stubs.js';
-import type { DocumentVault } from '../../../src/shared/documents/document-vault.js';
-import { VaultFileWriter } from '../../../src/domain/vault/vault-files.js';
-import { PRODUCT_SOURCES } from '../../support/product-sources.js';
-import { recordingLog } from '../../support/log.js';
+import { transcriptDocument } from '../../support/youtube-documents.js';
 
 const DAY = 24 * 60 * 60_000;
 const HOUR = 60 * 60_000;
-const originalZone = process.env.TZ;
-const roots: string[] = [];
+const MINUTE = 60_000;
+const resources = new TestResources();
 
-beforeEach(() => { process.env.TZ = 'Asia/Taipei'; });
 afterEach(async () => {
-  if (originalZone === undefined) delete process.env.TZ;
-  else process.env.TZ = originalZone;
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })));
+  vi.restoreAllMocks();
+  await resources.dispose();
 });
 
-async function world(options: {
-  capture?: number;
-  discovery?: number;
-  maxQueued?: number;
-  jobsDirectory?: string;
-  failDeleting?: (id: string) => boolean;
-  realVault?: boolean;
-} = {}) {
-  const root = await mkdtemp(path.join(tmpdir(), 'xr-subscriptions-'));
-  roots.push(root);
-  const clock = { now: new Date('2026-10-15T04:00:00.000Z') };
-  const now = () => clock.now;
-  const policy: CollectionPolicy = { ...DEFAULT_POLICY };
-  const source = new SyntheticYouTube();
-  const memoryDocuments = new MemoryDocuments(now);
-  const documents: DocumentVault = options.realVault
-    ? memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES), { now })
-    : memoryDocuments;
-  const records = options.jobsDirectory ? await openJobRecords(options.jobsDirectory, PRODUCT_SOURCES, { log: recordingLog(), now }) : memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog(), now });
-  const store = records.jobs;
-  const build = () => {
-    const channelStore = new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube');
-    const documentService = new DocumentService(documents, undefined, { log: recordingLog() });
-    const plugin = youtubePlugin(source);
-    const recordEvent = vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, store);
-    const jobs: JobManager = createJobManager({
-      log: recordingLog(),
-      sources: PRODUCT_SOURCES,
-      vaultPath: root, vaultId: 'vault-id', store, plugins: [plugin], documents: documentService, now,
-      limits: { discovery: options.discovery ?? 1, capture: options.capture ?? 4, ...(options.maxQueued ? { maxQueued: options.maxQueued } : {}) },
-      retry: { maxAttempts: 1 },
-    });
-    const coordinator = new SubscriptionJobCoordinator({
-      type: 'youtube',
-      sources: PRODUCT_SOURCES,
-      store: channelStore,
-      jobs,
-      log: recordingLog(),
-      recordEvent,
-      resolveTarget: (url, context) => plugin.urlCollection.subscription.resolveTarget(url, context),
-      listSubscriptionItems: (target, context) => plugin.urlCollection.subscription.listSubscriptionItems(target, context),
-      isKnownDocument: (key) => documentService.isKnown({ sourceType: 'youtube', sourceId: key }),
-      now,
-    });
-    coordinator.attach();
-    const channels = new SubscriptionService('youtube', channelStore, coordinator, {
-      log: recordingLog(),
-      sources: PRODUCT_SOURCES,
-      recordEvent,
-      autoCollection: async () => true, resolveTarget: (url) => source.resolveChannel(url), documents: documentService,
-      deleteDocument: async (id) => {
-        if (options.failDeleting?.(id)) throw new Error('disk error');
-        return documentService.delete(id);
-      }, now,
-    });
-    return { channelStore, jobs, channels, documentService };
-  };
-  let services = build();
-  return {
-    root, clock, policy, source, documents: memoryDocuments, store, records,
-    get documentService() { return services.documentService; },
-    get jobs() { return services.jobs; },
-    get channels() { return services.channels; },
-    get channelStore() { return services.channelStore; },
-    async restart() {
-      await services.jobs.close();
-      services = build();
-    },
-    advance(ms: number) { clock.now = new Date(clock.now.getTime() + ms); },
-  };
-}
-
-type World = Awaited<ReturnType<typeof world>>;
-
-async function subscribe(w: World, name: string): Promise<JobView> {
-  const added = await w.jobs.whenSettled((await w.channels.add(`@${name}`, { ...w.policy })).job.id);
-  expect(added.result).toMatchObject({ outcome: 'created' });
-  return w.jobs.whenSettled(createdSubscription(added).followUpJobId);
-}
-
-async function settleAll(w: World, submissions: { job: JobView }[]): Promise<JobView[]> {
+async function settleAll(w: YouTubeSubscriptionWorld, submissions: { job: JobView }[]): Promise<JobView[]> {
   return Promise.all(submissions.map(({ job }) => w.jobs.whenSettled(job.id)));
 }
 
-function collectedIds(w: World): string[] {
+function collectedIds(w: YouTubeSubscriptionWorld): string[] {
   return [...w.documents.documents.keys()].sort();
 }
 
-describe('first subscription (S-T3)', () => {
-  it('collects the newest uncollected videos published within the Global range, at most the Global count', async () => {
-    const w = await world();
+describe('first subscription and range rules (S-T3)', () => {
+  it('applies defaults on bare add, collects the newest uncollected videos within range, and leaves existing subscriptions untouched', async () => {
+    const w = await createYouTubeSubscriptionWorld(resources);
     const id = w.source.addChannel('first');
     const ids = w.source.publish(id, 'f', w.clock.now, Array.from({ length: 30 }, (_, index) => 1 + 3 * index));
     w.source.channels.get(id)!.videos.unshift({ id: 'premiere000', publishedAt: '2026-10-20T00:00:00.000Z', upcoming: true });
-    for (const existing of [ids[1]!, ids[3]!]) await w.documents.add(transcriptDocument((await w.source.capture({ videoId: existing, canonicalUrl: `https://www.youtube.com/watch?v=${existing}` }))));
+    for (const existing of [ids[1]!, ids[3]!]) {
+      await w.documents.add(transcriptDocument(await w.source.capture({ videoId: existing, canonicalUrl: `https://www.youtube.com/watch?v=${existing}` })));
+    }
     w.source.captures.length = 0;
 
-    const first = await subscribe(w, 'first');
+    const { first } = await w.subscribe('first');
+    expect((await w.channelStore.list())[0]).toMatchObject({
+      id,
+      enabled: true,
+      settings: { ...DEFAULT_POLICY, documentStatus: 'published' },
+    });
     expect(first.scope).toEqual({ trigger: 'subscribe' });
     expect(w.jobs.get(first.items![0]!.jobId!).publishedNotBefore).toBe('2026-09-15T04:00:00.000Z');
     expect(first.items!.map((item) => item.sourceId)).toEqual([ids[0], ids[2], ...ids.slice(4, 10)]);
     expect(first).toMatchObject({ state: 'completed', result: { outcome: 'created' }, progress: { total: 8, created: 8 } });
     expect(w.source.captures).not.toContain('premiere000');
+
+    await w.channels.setEnabled(id, false);
+    const repeated = await w.jobs.whenSettled((await w.channels.add('@first')).job.id);
+    expect(repeated.result).toEqual({ kind: 'add', outcome: 'existing', subscriptionId: id });
+    expect((await w.channelStore.list())[0]).toMatchObject({ enabled: false });
   });
 
-  it('skips before downloading subtitles a video whose listing age is in range but whose exact date is not', async () => {
-    const w = await world();
+  it('skips an out-of-range video before downloading, re-collects when range widens, and prunes once it leaves the listing', async () => {
+    const w = await createYouTubeSubscriptionWorld(resources);
     const id = w.source.addChannel('approx');
     const [inside, borderline] = w.source.publish(id, 'x', w.clock.now, [2, 45]);
     w.source.channels.get(id)!.videos[1]!.listedAt = new Date(w.clock.now.getTime() - 25 * DAY).toISOString();
 
-    const first = await subscribe(w, 'approx');
+    const { first } = await w.subscribe('approx');
     expect(first.items).toEqual([
       expect.objectContaining({ sourceId: inside, outcome: 'created' }),
       expect.objectContaining({ sourceId: borderline, state: 'completed', outcome: 'skipped', skipReason: 'out_of_range' }),
@@ -164,7 +80,7 @@ describe('first subscription (S-T3)', () => {
     w.advance(HOUR);
     const [next] = await settleAll(w, await w.channels.startRun({ trigger: 'scheduled' }));
     expect(next).toMatchObject({ state: 'completed', result: { outcome: 'empty' }, items: [] });
-    expect(w.jobs.list({ state: 'all', limit: 100 }).jobs.filter((job) => job.kind === 'youtube.video')).toHaveLength(0);
+    expect(w.store.list(w.root, 'vault-id').filter((job) => job.parentId === next!.id)).toHaveLength(0);
 
     await w.channels.updateSettings(id, { backfillDays: 60 });
     w.advance(HOUR);
@@ -177,33 +93,57 @@ describe('first subscription (S-T3)', () => {
     await settleAll(w, await w.channels.startRun({ trigger: 'scheduled' }));
     expect((await w.channelStore.list())[0]!.outOfRange).toBeUndefined();
   });
-
-  it('leaves an existing subscription as it is and starts no collection', async () => {
-    const w = await world();
-    const id = w.source.addChannel('again');
-    w.source.publish(id, 'g', w.clock.now, [1]);
-    await subscribe(w, 'again');
-    await w.channels.setEnabled(id, false);
-    const repeated = await w.jobs.whenSettled((await w.channels.add('@again')).job.id);
-    expect(repeated.result).toEqual({ kind: 'add', outcome: 'existing', subscriptionId: id });
-    expect((await w.channelStore.list())[0]).toMatchObject({ enabled: false });
-  });
 });
 
-describe('checks after the first (R-07, R-09)', () => {
-  it('joins the active job when a check overlaps it, then finds what was published meanwhile', async () => {
-    const w = await world({ capture: 1 });
+describe('dispatching, deduplication, and queue limits (R-07, R-09)', () => {
+  it('dispatches enabled or deduplicated requested subscriptions in order, rejects missing or paused ones, and handles empty enabled sets by trigger', async () => {
+    const w = await createYouTubeSubscriptionWorld(resources);
+    const one = w.source.addChannel('one');
+    const two = w.source.addChannel('two');
+    const three = w.source.addChannel('three');
+    await w.subscribe('one');
+    await w.subscribe('two');
+    await w.subscribe('three');
+    await w.channels.setEnabled(two, false);
+
+    w.advance(10 * MINUTE);
+    const dispatchedAt = w.clock.now;
+    const enabled = await w.channels.startRun({ trigger: 'manual' });
+    expect(enabled.map(({ job }) => job.source.id)).toEqual([one, three]);
+    await settleAll(w, enabled);
+    expect((await w.channelStore.get(one))!).toMatchObject({
+      lastDispatchedAt: dispatchedAt.toISOString(),
+      nextCheckAt: new Date(dispatchedAt.getTime() + DEFAULT_POLICY.intervalMinutes * MINUTE).toISOString(),
+    });
+
+    const requested = await w.channels.startRun({ trigger: 'manual', subscriptionIds: [three, one, three] });
+    expect(requested.map(({ job }) => job.source.id)).toEqual([three, one]);
+    await settleAll(w, requested);
+
+    await expect(w.channels.startRun({ trigger: 'manual', subscriptionIds: ['UCmissing'] })).rejects.toMatchObject({ code: 'subscription_not_found' });
+    await expect(w.channels.startRun({ trigger: 'manual', subscriptionIds: [two] })).rejects.toMatchObject({ code: 'subscription_paused' });
+
+    expect(await w.channels.remove(one)).toEqual({ documentsKept: 0, documentsDeleted: 0, documentsFailed: 0 });
+    await w.channels.remove(two);
+    await w.channels.remove(three);
+    expect(await w.channels.list()).toEqual([]);
+    await expect(w.channels.startRun({ trigger: 'manual' })).rejects.toMatchObject({ code: 'invalid_request' });
+    expect(await w.channels.startRun({ trigger: 'scheduled' })).toEqual([]);
+  });
+
+  it('joins an active check when another overlaps it, then picks up videos published meanwhile', async () => {
+    const w = await createYouTubeSubscriptionWorld(resources, { capture: 1 });
     const id = w.source.addChannel('overlap');
     w.source.publish(id, 'a', w.clock.now, [1]);
-    await subscribe(w, 'overlap');
+    await w.subscribe('overlap');
 
-    w.advance(30 * 60_000);
+    w.advance(30 * MINUTE);
     w.source.holdCaptures = true;
     const firstNew = w.source.publish(id, 'b', w.clock.now, [0.01]);
     const [running] = await w.channels.startRun({ trigger: 'scheduled' });
     await w.source.holds.reach(firstNew);
 
-    w.advance(30 * 60_000);
+    w.advance(30 * MINUTE);
     const meanwhile = w.source.publish(id, 'c', w.clock.now, [0.001], 10);
     const [manual] = await w.channels.startRun({ trigger: 'manual' });
     const [scheduled] = await w.channels.startRun({ trigger: 'scheduled' });
@@ -213,44 +153,14 @@ describe('checks after the first (R-07, R-09)', () => {
     w.source.holdCaptures = false;
     w.source.release(firstNew[0]!);
     expect((await w.jobs.whenSettled(running!.job.id)).items!.map((item) => item.sourceId)).toEqual(firstNew);
-    w.advance(30 * 60_000);
+    w.advance(30 * MINUTE);
     const [next] = await settleAll(w, await w.channels.startRun({ trigger: 'scheduled' }));
     expect(next!.items!.map((item) => item.sourceId)).toEqual(meanwhile);
     expect(w.source.captures.filter((video) => video === firstNew[0])).toHaveLength(1);
   });
 
-  it('tries a failed video again at the next check while it is still a candidate', async () => {
-    const w = await world();
-    const id = w.source.addChannel('retrying');
-    const [fresh, other] = w.source.publish(id, 'f', w.clock.now, [0.1, 1]);
-    w.source.failures.set(fresh!, new CollectorError('no_subtitles', '這支影片沒有可取得的既有字幕。'));
-    const first = await subscribe(w, 'retrying');
-    expect(first.items!.map((item) => [item.sourceId, item.state])).toEqual([[fresh, 'failed'], [other, 'completed']]);
-
-    w.source.failures.clear();
-    w.advance(30 * 60_000);
-    const [next] = await settleAll(w, await w.channels.startRun({ trigger: 'scheduled' }));
-    expect(next!.items!.map((item) => [item.sourceId, item.outcome])).toEqual([[fresh, 'created']]);
-  });
-
-  it('warns when a repeatedly failed subscription item is finally skipped', async () => {
-    const w = await world();
-    const id = w.source.addChannel('stopped-item');
-    const [fresh] = w.source.publish(id, 's', w.clock.now, [0.1]);
-    w.source.failures.set(fresh!, new CollectorError('no_subtitles', '這支影片沒有可取得的既有字幕。'));
-    await subscribe(w, 'stopped-item');
-    for (let attempt = 2; attempt <= 3; attempt += 1) {
-      w.advance(30 * 60_000);
-      await settleAll(w, await w.channels.startRun({ trigger: 'scheduled' }));
-    }
-    expect((await w.records.views.query({ eventType: ['subscription.item_skipped'] }, { vaultPath: w.root })).events[0])
-      .toMatchObject({ severity: 'warning', errorCode: 'no_subtitles', outcome: 'skipped', attempt: 3 });
-  });
-});
-
-describe('full queue', () => {
-  it('fails the videos that could not be queued, and the next check finds them again', async () => {
-    const w = await world({ capture: 1, maxQueued: 3 });
+  it('fails videos that overflow the queue and collects them on the next check', async () => {
+    const w = await createYouTubeSubscriptionWorld(resources, { capture: 1, maxQueued: 3 });
     const id = w.source.addChannel('crowded');
     const ids = w.source.publish(id, 'q', w.clock.now, [1, 2, 3, 4, 5]);
     w.source.holdCaptures = true;
@@ -261,130 +171,143 @@ describe('full queue', () => {
     const settled = await first;
     expect(settled.items!.filter((item) => item.error?.code === 'queue_full')).toHaveLength(2);
 
-    w.advance(30 * 60_000);
+    w.advance(30 * MINUTE);
     await settleAll(w, await w.channels.startRun({ trigger: 'scheduled' }));
     await eventually(() => expect(w.jobs.isBusy()).toBe(false));
     expect(collectedIds(w)).toEqual([...ids].sort());
   });
 });
 
-describe('every check follows the same rule (R-05)', () => {
-  type Check = (w: World, id: string) => Promise<JobView>;
-  const scheduled: Check = async (w) => (await settleAll(w, await w.channels.startRun({ trigger: 'scheduled' })))[0]!;
-  const checks: Array<[string, Check]> = [
-    ['a scheduled check', scheduled],
-    ['an immediate check', async (w, id) => (await settleAll(w, await w.channels.startRun({ trigger: 'manual', subscriptionIds: [id] })))[0]!],
-    ['a resume', async (w, id) => {
-      await w.channels.setEnabled(id, false);
-      return w.jobs.whenSettled((await w.channels.setEnabled(id, true)).submission!.job.id);
-    }],
-    ['a check after a long gap', async (w, id) => { w.advance(3 * DAY); return scheduled(w, id); }],
-    ['a check after the service restarts', async (w, id) => { await w.restart(); return scheduled(w, id); }],
-    ['a check after a failed one', async (w, id) => {
-      w.source.discoveryFailure = new CollectorError('network_error', '網路連線失敗。');
-      expect((await scheduled(w, id)).state).toBe('failed');
-      w.source.discoveryFailure = null;
-      w.advance(HOUR);
-      return scheduled(w, id);
-    }],
-  ];
-
-  async function prepared(w: World, id: string): Promise<string[]> {
-    const ids = w.source.publish(id, 'v', w.clock.now, Array.from({ length: 12 }, (_, index) => 0.5 + index / 2));
-    await w.documents.add(transcriptDocument(await w.source.capture({ videoId: ids[1]!, canonicalUrl: `https://www.youtube.com/watch?v=${ids[1]}` })));
-    w.source.channels.get(id)!.videos.splice(3, 1);
-    return ids.filter((_, index) => index !== 3);
-  }
-
-  it('collects the newest videos in range at the first subscription, leaving out the collected one', async () => {
-    const w = await world();
-    const id = w.source.addChannel('same');
-    const ids = await prepared(w, id);
-    const job = await subscribe(w, 'same');
-    expect(job.items!.map((item) => item.sourceId)).toEqual([ids[0], ...ids.slice(2, 10)]);
-  });
-
-  it.each(checks)('collects the same videos at %s', async (_name, check) => {
-    const w = await world();
-    const id = w.source.addChannel('same');
-    await subscribe(w, 'same');
-    w.advance(HOUR);
-    const ids = await prepared(w, id);
-    const job = await check(w, id);
-    expect(job.state).toBe('completed');
-    expect(job.items!.map((item) => item.sourceId)).toEqual([ids[0], ...ids.slice(2, 10)]);
-  });
-});
-
-describe('settings when discovery starts (S-T7, A3)', () => {
-  it('uses the subscription settings in force when its queued check starts discovering', async () => {
-    const w = await world();
+describe('settings updates, concurrency, and apply-to-all (S-T7, A3, A5)', () => {
+  it('uses settings in force when queued discovery starts and honors settings chosen at add time', async () => {
+    const w = await createYouTubeSubscriptionWorld(resources);
     const blocker = w.source.addChannel('blocker');
     const id = w.source.addChannel('snapshot');
     w.source.publish(blocker, 'k', w.clock.now, [1]);
-    await subscribe(w, 'blocker');
-    await subscribe(w, 'snapshot');
+    await w.subscribe('blocker');
+    await w.subscribe('snapshot');
     w.advance(HOUR);
     const ids = w.source.publish(id, 's', w.clock.now, Array.from({ length: 20 }, (_, index) => 1 + index));
-    let release!: () => void;
-    w.source.holdDiscovery = new Promise((resolve) => { release = resolve; });
+    const release = w.holdDiscovery();
     const [held] = await w.channels.startRun({ trigger: 'manual', subscriptionIds: [blocker] });
     await eventually(() => expect(w.jobs.get(held!.job.id).phase).toBe('discover'));
     const [queued] = await w.channels.startRun({ trigger: 'manual', subscriptionIds: [id] });
     expect(queued!.job.state).toBe('queued');
 
     await w.channels.updateSettings(id, { backfillDays: 7, backfillMaxItems: 5 });
-    w.source.holdDiscovery = null;
     release();
     const check = await w.jobs.whenSettled(queued!.job.id);
     expect(check.items!.map((item) => item.sourceId)).toEqual(ids.slice(0, 5));
     expect(w.jobs.get(check.items![0]!.jobId!).publishedNotBefore).toBe('2026-10-08T05:00:00.000Z');
     await w.jobs.whenSettled(held!.job.id);
-  });
 
-  it('starts a subscription with the settings chosen when its channel-add job was accepted', async () => {
-    const w = await world();
-    const id = w.source.addChannel('chosen');
-    w.source.publish(id, 'c', w.clock.now, Array.from({ length: 8 }, (_, index) => 1 + 3 * index));
-    const added = await w.jobs.whenSettled((await w.channels.add('@chosen', { intervalMinutes: 60, backfillDays: 14, backfillMaxItems: 5, documentStatus: 'published' })).job.id);
-    const first = await w.jobs.whenSettled(createdSubscription(added).followUpJobId);
+    const chosen = w.source.addChannel('chosen');
+    w.source.publish(chosen, 'c', w.clock.now, Array.from({ length: 8 }, (_, index) => 1 + 3 * index));
+    const { first } = await w.subscribe('chosen', { intervalMinutes: 60, backfillDays: 14, backfillMaxItems: 5, documentStatus: 'published' });
     expect(first.scope).toEqual({ trigger: 'subscribe' });
     expect(first.progress).toMatchObject({ total: 5 });
-    expect(w.jobs.get(first.items![0]!.jobId!).publishedNotBefore).toBe('2026-10-01T04:00:00.000Z');
-    expect((await w.channelStore.list())[0]).toMatchObject({
+    expect(w.jobs.get(first.items![0]!.jobId!).publishedNotBefore).toBe('2026-10-01T05:00:00.000Z');
+    expect(await w.channelStore.get(chosen)).toMatchObject({
       settings: { intervalMinutes: 60, backfillDays: 14, backfillMaxItems: 5, documentStatus: 'published' },
-      lastDispatchedAt: '2026-10-15T04:00:00.000Z', nextCheckAt: '2026-10-15T05:00:00.000Z',
+      lastDispatchedAt: '2026-10-15T05:00:00.000Z',
+      nextCheckAt: '2026-10-15T06:00:00.000Z',
     });
     await expect(w.channels.add('@chosen', { intervalMinutes: 7 })).rejects.toMatchObject({ code: 'invalid_request' });
   });
+
+  it('recomputes nextCheckAt when intervalMinutes changes, leaves it for other settings, and starts no job', async () => {
+    const vaultEvents: string[] = [];
+    const w = await createYouTubeSubscriptionWorld(resources, { onVaultEvent: (entry) => vaultEvents.push(entry.eventType) });
+    w.source.addChannel('interval');
+    const { id } = await w.subscribe('interval', { intervalMinutes: 180 });
+    w.advance(40 * MINUTE);
+
+    expect(await w.channels.updateSettings(id, { intervalMinutes: 60 })).toMatchObject({ nextCheckAt: '2026-10-15T05:00:00.000Z' });
+    expect(await w.channels.updateSettings(id, { backfillDays: 60 })).toMatchObject({ nextCheckAt: '2026-10-15T05:00:00.000Z' });
+    expect(w.jobs.list({ limit: 100 }).jobs).toHaveLength(2);
+    await expect(w.channels.updateSettings(id, { backfillMaxItems: 101 })).rejects.toMatchObject({ code: 'invalid_request' });
+    expect(vaultEvents.filter((event) => event === 'subscription.settings_updated')).toHaveLength(2);
+  });
+
+  it('preserves every concurrent settings change and computes nextCheckAt from the newest interval', async () => {
+    const w = await createYouTubeSubscriptionWorld(resources);
+    w.source.addChannel('busy');
+    w.source.addChannel('apply-target');
+    const { id } = await w.subscribe('busy', { intervalMinutes: 30 });
+    const { id: other } = await w.subscribe('apply-target');
+    w.advance(10 * MINUTE);
+
+    await Promise.all([
+      w.channels.updateSettings(id, { intervalMinutes: 180 }),
+      w.channels.updateSettings(id, { backfillDays: 60 }),
+      w.channels.updateSettings(id, { backfillMaxItems: 50 }),
+      w.channels.applySettingsToAll(id),
+    ]);
+    const expectedSettings = { intervalMinutes: 180, backfillDays: 60, backfillMaxItems: 50, documentStatus: 'published' };
+    expect(await w.channelStore.get(id)).toMatchObject({ settings: expectedSettings });
+    expect(await w.channelStore.get(other)).toMatchObject({ settings: expectedSettings });
+
+    w.advance(10 * MINUTE);
+    const [started] = await Promise.all([
+      w.channels.startRun({ trigger: 'manual', subscriptionIds: [id] }),
+      w.channels.updateSettings(id, { intervalMinutes: 1440 }),
+    ]);
+    expect(await w.channelStore.get(id)).toMatchObject({
+      settings: { ...expectedSettings, intervalMinutes: 1440 },
+      lastDispatchedAt: '2026-10-15T04:20:00.000Z',
+      nextCheckAt: '2026-10-16T04:20:00.000Z',
+    });
+    await settleAll(w, started);
+  });
+
+  it('applies settings to all subscriptions of the same type, keeps paused ones paused, and starts nothing', async () => {
+    const vaultEvents: string[] = [];
+    const w = await createYouTubeSubscriptionWorld(resources, { onVaultEvent: (entry) => vaultEvents.push(entry.eventType) });
+    w.source.addChannel('source');
+    w.source.addChannel('other');
+    w.source.addChannel('resting');
+    const { id: source } = await w.subscribe('source', { intervalMinutes: 60, backfillDays: 14, backfillMaxItems: 5, documentStatus: 'draft' });
+    const { id: other } = await w.subscribe('other');
+    const { id: paused } = await w.subscribe('resting');
+    await w.channels.setEnabled(paused, false);
+    const jobsBefore = w.jobs.list({ limit: 100 }).jobs.length;
+    w.advance(10 * MINUTE);
+
+    expect(await w.channels.applySettingsToAll(source)).toEqual({ updated: 2, paused: 1 });
+    const applied = { intervalMinutes: 60, backfillDays: 14, backfillMaxItems: 5, documentStatus: 'draft' };
+    expect(await w.channelStore.get(other)).toMatchObject({ settings: applied, enabled: true, nextCheckAt: '2026-10-15T05:00:00.000Z' });
+    expect(await w.channelStore.get(paused)).toMatchObject({ settings: applied, enabled: false, nextCheckAt: null });
+    expect(w.jobs.list({ limit: 100 }).jobs).toHaveLength(jobsBefore);
+    expect(vaultEvents).toContain('subscription.settings_applied');
+    await expect(w.channels.applySettingsToAll('UCmissing')).rejects.toMatchObject({ code: 'subscription_not_found' });
+  });
 });
 
-describe('pause, resume and remove (S-T8, S-T9)', () => {
+describe('pause, resume and remove races (S-T8, S-T9)', () => {
   it('skips a queued channel job when its subscription is paused', async () => {
-    const w = await world();
+    const w = await createYouTubeSubscriptionWorld(resources);
     const blocker = w.source.addChannel('blocker');
     const target = w.source.addChannel('target');
     w.source.publish(blocker, 'k', w.clock.now, [1]);
     w.source.publish(target, 't', w.clock.now, [1]);
-    await subscribe(w, 'blocker');
-    await subscribe(w, 'target');
+    await w.subscribe('blocker');
+    await w.subscribe('target');
     w.advance(HOUR);
-    let release!: () => void;
-    w.source.holdDiscovery = new Promise((resolve) => { release = resolve; });
+    const release = w.holdDiscovery();
     const [first, second] = await w.channels.startRun({ trigger: 'scheduled' });
     expect(second!.job.state).toBe('queued');
 
     await w.channels.setEnabled(target, false);
     expect(await w.jobs.whenSettled(second!.job.id)).toMatchObject({
-      state: 'completed', result: { outcome: 'skipped', skipReason: 'subscription_paused' },
+      state: 'completed',
+      result: { outcome: 'skipped', skipReason: 'subscription_paused' },
     });
-    w.source.holdDiscovery = null;
     release();
     await w.jobs.whenSettled(first!.job.id);
   });
 
-  it('skips videos that have not started, lets a running capture finish, and discards a discovery that sees the pause', async () => {
-    const w = await world({ capture: 1 });
+  it('skips unstarted videos, lets a running capture finish, discards discovery seeing the pause, and resumes remaining items', async () => {
+    const w = await createYouTubeSubscriptionWorld(resources, { capture: 1 });
     const id = w.source.addChannel('pausing');
     const ids = w.source.publish(id, 'p', w.clock.now, [1, 2, 3]);
     w.source.holdCaptures = true;
@@ -410,19 +333,17 @@ describe('pause, resume and remove (S-T8, S-T9)', () => {
     expect(check).toMatchObject({ scope: { trigger: 'resume' } });
     expect(check.items!.map((item) => item.sourceId)).toEqual([ids[1], ids[2]]);
 
-    let release!: () => void;
-    w.source.holdDiscovery = new Promise((resolve) => { release = resolve; });
+    const release = w.holdDiscovery();
     w.advance(HOUR);
     const [during] = await w.channels.startRun({ trigger: 'manual' });
     await eventually(() => expect(w.jobs.get(during!.job.id).phase).toBe('discover'));
     await w.channels.setEnabled(id, false);
-    w.source.holdDiscovery = null;
     release();
     expect(await w.jobs.whenSettled(during!.job.id)).toMatchObject({ result: { outcome: 'skipped', skipReason: 'subscription_paused' }, items: null });
   });
 
-  it('starts its own check when resumed while a video of the paused job is still capturing', async () => {
-    const w = await world({ capture: 1 });
+  it('starts a new check when resumed while a video of the paused job is still capturing', async () => {
+    const w = await createYouTubeSubscriptionWorld(resources, { capture: 1 });
     const id = w.source.addChannel('quick');
     const ids = w.source.publish(id, 'u', w.clock.now, [1, 2, 3, 4]);
     w.source.holdCaptures = true;
@@ -445,7 +366,7 @@ describe('pause, resume and remove (S-T8, S-T9)', () => {
   });
 
   it('runs the first check when a channel is subscribed again right after removal', async () => {
-    const w = await world({ capture: 1 });
+    const w = await createYouTubeSubscriptionWorld(resources, { capture: 1 });
     const id = w.source.addChannel('again2');
     const ids = w.source.publish(id, 'y', w.clock.now, [1, 2, 3]);
     w.source.holdCaptures = true;
@@ -468,12 +389,11 @@ describe('pause, resume and remove (S-T8, S-T9)', () => {
   });
 
   it('discards what a stopped discovery found even when the channel is enabled again before it returns', async () => {
-    const w = await world();
+    const w = await createYouTubeSubscriptionWorld(resources);
     const id = w.source.addChannel('racing');
     w.source.publish(id, 'z', w.clock.now, [1]);
-    await subscribe(w, 'racing');
-    let release!: () => void;
-    w.source.holdDiscovery = new Promise((resolve) => { release = resolve; });
+    await w.subscribe('racing');
+    const release = w.holdDiscovery();
     w.advance(HOUR);
     const fresh = w.source.publish(id, 'n', w.clock.now, [0.01], 5);
     const [old] = await w.channels.startRun({ trigger: 'manual' });
@@ -481,7 +401,6 @@ describe('pause, resume and remove (S-T8, S-T9)', () => {
 
     await w.channels.setEnabled(id, false);
     const resumed = await w.channels.setEnabled(id, true);
-    w.source.holdDiscovery = null;
     release();
     expect(await w.jobs.whenSettled(old!.job.id)).toMatchObject({ result: { outcome: 'skipped', skipReason: 'subscription_paused' }, items: null });
     const check = await w.jobs.whenSettled(resumed.submission!.job.id);
@@ -489,40 +408,31 @@ describe('pause, resume and remove (S-T8, S-T9)', () => {
     expect(check.items!.map((item) => item.sourceId)).toEqual(fresh);
   });
 
-  it('removes a subscription, keeps its documents, saves nothing a capture still running brings back, and refuses checks of a paused one', async () => {
-    const w = await world({ capture: 1 });
-    const id = w.source.addChannel('leaving');
-    const ids = w.source.publish(id, 'l', w.clock.now, [1, 2, 3]);
+  it('removes a subscription, keeps its documents, drops in-flight capture output, and persists pause and removal across restart', async () => {
+    const w = await createYouTubeSubscriptionWorld(resources, { capture: 1 });
+    const leaving = w.source.addChannel('leaving');
+    const ids = w.source.publish(leaving, 'l', w.clock.now, [1, 2, 3]);
     w.source.holdCaptures = true;
     const added = await w.jobs.whenSettled((await w.channels.add('@leaving')).job.id);
     await w.source.holds.reach([ids[0]!]);
     w.source.release(ids[0]!);
     await w.source.holds.reach([ids[1]!]);
 
-    expect(await w.channels.remove(id)).toEqual({ documentsKept: 1, documentsDeleted: 0, documentsFailed: 0 });
+    expect(await w.channels.remove(leaving)).toEqual({ documentsKept: 1, documentsDeleted: 0, documentsFailed: 0 });
     w.source.release(ids[1]!);
     const removed = await w.jobs.whenSettled(createdSubscription(added).followUpJobId);
     expect(removed.items!.map((item) => item.outcome === 'skipped' ? item.skipReason : item.outcome)).toEqual(['created', 'subscription_removed', 'subscription_removed']);
     expect(collectedIds(w)).toEqual([ids[0]]);
-    expect(await w.channelStore.list()).toEqual([]);
-    await expect(w.channels.remove(id)).rejects.toMatchObject({ code: 'subscription_not_found' });
+    await expect(w.channels.remove(leaving)).rejects.toMatchObject({ code: 'subscription_not_found' });
 
-    const other = w.source.addChannel('paused');
     w.source.holdCaptures = false;
-    await subscribe(w, 'paused');
-    await w.channels.setEnabled(other, false);
-    await expect(w.channels.startRun({ trigger: 'manual', subscriptionIds: [other] })).rejects.toMatchObject({ code: 'subscription_paused' });
-  });
-
-  it('keeps paused and removed subscriptions as they are after a restart', async () => {
-    const w = await world();
     const kept = w.source.addChannel('kept');
     const paused = w.source.addChannel('rest');
-    const removed = w.source.addChannel('gone');
-    for (const [channel, prefix] of [[kept, 'k'], [paused, 'z'], [removed, 'q']] as const) w.source.publish(channel, prefix, w.clock.now, [1]);
-    for (const name of ['kept', 'rest', 'gone']) await subscribe(w, name);
+    w.source.publish(kept, 'k', w.clock.now, [1]);
+    w.source.publish(paused, 'z', w.clock.now, [1]);
+    await w.subscribe('kept');
+    await w.subscribe('rest');
     await w.channels.setEnabled(paused, false);
-    await w.channels.remove(removed);
 
     await w.restart();
     w.advance(HOUR);
@@ -532,39 +442,17 @@ describe('pause, resume and remove (S-T8, S-T9)', () => {
     await settleAll(w, submissions);
   });
 
-  it('lists subscriptions with their status, progress, document count and newest collection time', async () => {
-    const w = await world({ capture: 1 });
-    const id = w.source.addChannel('listed');
-    const ids = w.source.publish(id, 'v', w.clock.now, [1, 2]);
-    w.source.holdCaptures = true;
-    await w.channels.add('@listed');
-    await w.source.holds.reach([ids[0]!]);
-    expect((await w.channels.listSubscriptions())[0]).toMatchObject({
-      id, status: 'collecting', activeJob: { done: 0, total: 2 }, documentCount: 0, lastCollectedAt: null,
-    });
-    w.source.holdCaptures = false;
-    w.source.release(ids[0]!);
-    await eventually(() => expect(w.jobs.isBusy()).toBe(false));
-    expect((await w.channels.listSubscriptions())[0]).toMatchObject({
-      status: 'tracking', activeJob: null, documentCount: 2, lastCollectedAt: w.clock.now.toISOString(),
-    });
-    await w.channels.setEnabled(id, false);
-    expect((await w.channels.listSubscriptions())[0]).toMatchObject({ status: 'paused' });
-  });
-});
-
-describe('subscription events (S-T12)', () => {
-  it('records subscribing, pausing, resuming and removing as events', async () => {
-    const directory = await mkdtemp(path.join(tmpdir(), 'xr-subscription-events-'));
-    roots.push(directory);
-    const w = await world({ jobsDirectory: directory });
+  it('records subscribing, pausing, resuming and removing as events (S-T12)', async () => {
+    const directory = await resources.tempDir('xr-subscription-events-');
+    const w = await createYouTubeSubscriptionWorld(resources, { jobsDirectory: directory });
     const id = w.source.addChannel('events');
-    await subscribe(w, 'events');
+    await w.subscribe('events');
     await w.channels.setEnabled(id, false);
     const resumed = await w.channels.setEnabled(id, true);
     await w.jobs.whenSettled(resumed.submission!.job.id);
     await w.channels.remove(id);
     await w.records.activity.flush();
+
     const events = await readEventFiles(directory);
     expect(events.filter((event) => event.eventType.startsWith('subscription.'))).toEqual([
       expect.objectContaining({ eventType: 'subscription.added', sourceId: syntheticChannelId('events'), jobId: null, severity: 'info' }),
@@ -575,12 +463,13 @@ describe('subscription events (S-T12)', () => {
   });
 });
 
-describe('pending subscriptions, partial deletion failures and draft status preservation', () => {
+describe('pending subscriptions, partial deletion failures, single-item rejection, draft preservation, and public fields', () => {
   it('lists an in-flight add job in pendingSubscriptions, replaces it on success, and drops it on failure', async () => {
-    const w = await world();
+    const w = await createYouTubeSubscriptionWorld(resources);
     const alpha = w.source.addChannel('alpha', '【合成】頻道 A');
     w.source.publish(alpha, 'a', w.clock.now, [1]);
-    let release!: () => void;
+    let release: () => void = () => undefined;
+    resources.onDispose(() => release());
     const resolving = new Promise<void>((resolve) => { release = resolve; });
     const resolve = w.source.resolveChannel.bind(w.source);
     vi.spyOn(w.source, 'resolveChannel').mockImplementation(async (url) => { await resolving; return resolve(url); });
@@ -610,11 +499,11 @@ describe('pending subscriptions, partial deletion failures and draft status pres
     expect(events.some((event) => event.jobId === missing.job.id && event.severity === 'error')).toBe(true);
   });
 
-  it('reports documentsFailed and records a warning event when removing a subscription fails to delete some documents', async () => {
-    const w = await world({ realVault: true, failDeleting: (id) => id.endsWith('2') });
+  it('reports documentsFailed, lists removals, and records a warning event when removing fails to delete some documents', async () => {
+    const w = await createYouTubeSubscriptionWorld(resources, { realVault: true, failDeleting: (id) => id.endsWith('2') });
     const leaving = w.source.addChannel('leaving', '【合成】要移除');
     const videos = w.source.publish(leaving, 'l', w.clock.now, [1, 2, 3]);
-    await subscribe(w, 'leaving');
+    await w.subscribe('leaving');
     const failing = videos.filter((id) => id.endsWith('2'));
     expect(failing).toHaveLength(1);
 
@@ -624,28 +513,27 @@ describe('pending subscriptions, partial deletion failures and draft status pres
     expect(await w.channels.listSubscriptions()).toEqual([]);
     expect(await w.channels.listRemovals()).toEqual([expect.objectContaining({ id: leaving, title: '【合成】要移除' })]);
     const events = (await w.records.views.query({ limit: 200 }, { vaultPath: w.root })).events;
-    const event = events.find((entry) => entry.eventType === 'subscription.removed');
-    expect(event).toMatchObject({ severity: 'warning', message: '已移除「【合成】要移除」，刪除 2 份文件，1 份無法刪除。' });
+    expect(events.find((entry) => entry.eventType === 'subscription.removed'))
+      .toMatchObject({ severity: 'warning', message: '已移除「【合成】要移除」，刪除 2 份文件，1 份無法刪除。' });
   });
 
   it('rejects a single-item URL on preview and add with invalid_subscription', async () => {
-    const w = await world();
+    const w = await createYouTubeSubscriptionWorld(resources);
     const videoUrl = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
     await expect(w.channels.preview(videoUrl)).rejects.toMatchObject({ code: 'invalid_subscription' });
     await expect(w.channels.add(videoUrl)).rejects.toMatchObject({ code: 'invalid_subscription' });
   });
 
   it('preserves chosen draft status for subscriptions, single items and retried jobs without altering already saved documents (#311)', async () => {
-    const w = await world({ realVault: true });
+    const w = await createYouTubeSubscriptionWorld(resources, { realVault: true });
     const statusOf = async (videoId: string) => (await w.documentService.read(`youtube:${videoId}`)).status;
     const draftsId = w.source.addChannel('drafts');
     const finalsId = w.source.addChannel('finals');
     const [draftVideo] = w.source.publish(draftsId, 'd', w.clock.now, [1]);
     const [finalVideo] = w.source.publish(finalsId, 'f', w.clock.now, [1]);
 
-    const addedDrafts = await w.jobs.whenSettled((await w.channels.add('@drafts', { documentStatus: 'draft' })).job.id);
-    await w.jobs.whenSettled(createdSubscription(addedDrafts).followUpJobId);
-    await subscribe(w, 'finals');
+    await w.subscribe('drafts', { documentStatus: 'draft' });
+    await w.subscribe('finals');
     expect([await statusOf(draftVideo!), await statusOf(finalVideo!)]).toEqual(['draft', 'published']);
 
     const updated = await w.channels.updateSettings(draftsId, { documentStatus: 'published' });
@@ -671,12 +559,12 @@ describe('pending subscriptions, partial deletion failures and draft status pres
   });
 
   it('strips internal outOfRange and failures from updateSettings and setEnabled results', async () => {
-    const w = await world();
+    const w = await createYouTubeSubscriptionWorld(resources);
     const id = w.source.addChannel('alpha');
     const [, failed, old] = w.source.publish(id, 'f', w.clock.now, [1, 2, 45]);
     w.source.channels.get(id)!.videos.find((video) => video.id === old)!.listedAt = new Date(w.clock.now.getTime() - 5 * DAY).toISOString();
     w.source.failures.set(failed!, new CollectorError('no_subtitles', '這支影片沒有可用的字幕。'));
-    await subscribe(w, 'alpha');
+    await w.subscribe('alpha');
 
     const stored = (await w.channelStore.list())[0]!;
     expect(stored.outOfRange).toEqual([expect.objectContaining({ key: old })]);

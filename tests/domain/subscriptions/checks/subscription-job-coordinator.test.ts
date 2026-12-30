@@ -1,30 +1,32 @@
-// Broken, subscriptions miscount failures, flicker active state while settling, fail to auto-pause, or lose interrupted checks on restart.
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
+// Broken, subscriptions miscount failures, flicker active state while settling, emit job completion before saving check end, fail to auto-pause, or lose interrupted checks on restart.
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ChangeFeed } from '../../../../src/app/runtime/change-feed.js';
 import { openJobRecords } from '../../../../src/app/runtime/job-records.js';
 import { vaultEventRecorder } from '../../../../src/domain/activity/vault-events.js';
-import { SubscriptionJobCoordinator } from '../../../../src/domain/subscriptions/checks/subscription-job-coordinator.js';
 import { JsonSubscriptionStore, type SubscriptionPatch, type SubscriptionStore } from '../../../../src/domain/subscriptions/storage/subscription-store.js';
 import { DocumentService } from '../../../../src/domain/vault/documents/document-service.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
+import type { ChangeBatch } from '../../../../src/shared/api/changes.js';
 import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
 import { AUTO_PAUSE_AFTER_MS, AUTO_PAUSE_FAILURES } from '../../../../src/shared/subscriptions/subscription-limits.js';
 import type { SubscriptionRecord } from '../../../../src/shared/subscriptions/subscription-types.js';
 import { memoryCatalogVault } from '../../../support/document-vault-stubs.js';
 import { createFakePlugin, FAKE, FAKE_DEFAULTS, FakeSource } from '../../../support/fake-source-plugin.js';
+import { TestResources } from '../../../support/job-harness.js';
 import { createdSubscription, createJobManager } from '../../../support/job-manager.js';
+import { memoryJobRecords } from '../../../support/job-records.js';
 import { recordingLog } from '../../../support/log.js';
 import { productSourcesWith } from '../../../support/product-sources.js';
-import { eventually } from '../../../support/wait.js';
+import { attachSubscriptionCoordinator } from '../../../support/subscription-harness.js';
+import { eventually, flushMicrotasks } from '../../../support/wait.js';
 
 const SOURCES = productSourcesWith(FAKE);
 const T0 = new Date('2026-10-15T04:00:00.000Z');
-const roots: string[] = [];
+const resources = new TestResources();
 
 afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })));
+  await resources.dispose();
 });
 
 interface StoreHook {
@@ -55,25 +57,34 @@ function wrapStore(inner: SubscriptionStore, hook: StoreHook): SubscriptionStore
   };
 }
 
-async function persistentWorld(options: {
+async function createWorld(options: {
+  persistentJobs?: boolean;
   onAutoPaused?: (record: SubscriptionRecord) => void | Promise<void>;
   storeHook?: StoreHook;
+  noteChange?: (change: Parameters<ChangeFeed['note']>[0]) => void;
 } = {}) {
-  const root = await mkdtemp(path.join(tmpdir(), 'xr-coordinator-'));
-  const jobsDir = await mkdtemp(path.join(tmpdir(), 'xr-coordinator-jobs-'));
-  roots.push(root, jobsDir);
+  const root = await resources.tempDir('xr-coordinator-');
+  const jobsDir = options.persistentJobs ? await resources.tempDir('xr-coordinator-jobs-') : null;
   const clock = { now: new Date(T0) };
   const now = () => clock.now;
   const source = new FakeSource('fake');
+  resources.onDispose(() => {
+    source.held.clear();
+    for (const id of source.holds.running()) source.release(id);
+  });
   const plugin = createFakePlugin(FAKE, source);
 
   const boot = async () => {
-    const records = await openJobRecords(jobsDir, SOURCES, { log: recordingLog(), now });
+    const records = resources.trackStore(
+      jobsDir
+        ? await openJobRecords(jobsDir, SOURCES, { log: recordingLog(), now })
+        : memoryJobRecords(SOURCES, { log: recordingLog(), now, ...(options.noteChange ? { noteChange: options.noteChange } : {}) }),
+    );
     const documents = new DocumentService(memoryCatalogVault(new VaultFileWriter(root, SOURCES), { now }), undefined, { log: recordingLog() });
     const baseStore = new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake', { now });
     const store = options.storeHook ? wrapStore(baseStore, options.storeHook) : baseStore;
     const recordEvent = vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, records.jobs);
-    const manager = createJobManager({
+    const manager = resources.track(createJobManager({
       log: recordingLog(),
       sources: SOURCES,
       vaultPath: root,
@@ -83,26 +94,24 @@ async function persistentWorld(options: {
       documents,
       now,
       retry: { maxAttempts: 1 },
-    });
+    }));
     const coordinatorLog = recordingLog();
-    const coordinator = new SubscriptionJobCoordinator({
+    const coordinator = attachSubscriptionCoordinator({
       type: 'fake',
       sources: SOURCES,
       store,
       jobs: manager,
-      log: coordinatorLog,
+      documents,
+      plugin,
       recordEvent,
-      resolveTarget: (url, context) => plugin.urlCollection.subscription.resolveTarget(url, context),
-      listSubscriptionItems: (target, context) => plugin.urlCollection.subscription.listSubscriptionItems(target, context),
-      isKnownDocument: (key) => documents.isKnown({ sourceType: 'fake', sourceId: key }),
+      log: coordinatorLog,
       now,
       ...(options.onAutoPaused ? { onAutoPaused: options.onAutoPaused } : {}),
     });
-    coordinator.attach();
     const events = async (jobId?: string) => (
       await records.views.query({ ...(jobId ? { jobId } : {}), limit: 50 }, { vaultPath: root })
     ).events;
-    return { records, store, manager, coordinator, coordinatorLog, events, jobsDir };
+    return { root, records, store, manager, coordinator, coordinatorLog, events, jobsDir };
   };
 
   return { clock, source, boot };
@@ -126,43 +135,15 @@ function seedRecord(id: string): SubscriptionRecord {
 }
 
 describe('SubscriptionJobCoordinator', () => {
-  it('records no item failure and emits no item failure event when a source requires sign-in', async () => {
-    const world = await persistentWorld();
-    const { store, manager, coordinator, records, events } = await world.boot();
+  it.each<[string, string]>([
+    ['login_needed', '需要重新登入。'],
+    ['jobs_write_failed', '無法寫入工作紀錄。'],
+  ])('records no item failure and emits no item failure event when an item fails with %s', async (code, message) => {
+    const world = await createWorld();
+    const { store, manager, coordinator, events } = await world.boot();
     const target = await store.add(seedRecord('f'));
     const [key] = world.source.addFeed('f', world.clock.now, [0]);
-    world.source.fail(key!, new CollectorError('login_needed', '需要重新登入。'));
-
-    const check = await manager.whenSettled((await coordinator.submitCheck(target, 'manual')).job.id);
-    expect(check.state).toBe('completed');
-    expect((await store.get('f'))?.failures).toBeUndefined();
-    const types = (await events()).map((event) => event.eventType);
-    expect(types).not.toContain('subscription.item_failed');
-    expect(types).not.toContain('subscription.item_skipped');
-    await manager.close();
-    await records.close();
-  });
-
-  it('records check time without incrementing consecutive failures when a check fails due to login_required', async () => {
-    const world = await persistentWorld();
-    const { store, manager, coordinator, records } = await world.boot();
-    const target = await store.add(seedRecord('f'));
-    world.source.addFeed('f', world.clock.now, [0]);
-    world.source.listFailures.push(new CollectorError('login_needed', '需要重新登入。'));
-
-    const check = await manager.whenSettled((await coordinator.submitCheck(target, 'manual')).job.id);
-    expect(check).toMatchObject({ state: 'failed', error: { code: 'login_needed' } });
-    expect(await store.get('f')).toMatchObject({ lastCheckedAt: check.finishedAt, checkFailures: null });
-    await manager.close();
-    await records.close();
-  });
-
-  it('records no item failure and emits no item failure event when an item fails with jobs_write_failed', async () => {
-    const world = await persistentWorld();
-    const { store, manager, coordinator, records, events } = await world.boot();
-    const target = await store.add(seedRecord('f'));
-    const [key] = world.source.addFeed('f', world.clock.now, [0]);
-    world.source.fail(key!, new CollectorError('jobs_write_failed', '無法寫入工作紀錄。'));
+    world.source.fail(key!, new CollectorError(code, message));
 
     const check = await manager.whenSettled((await coordinator.submitCheck(target, 'manual')).job.id);
     expect(check.items).toEqual([expect.objectContaining({ sourceId: key, state: 'failed' })]);
@@ -170,29 +151,29 @@ describe('SubscriptionJobCoordinator', () => {
     const types = (await events()).map((event) => event.eventType);
     expect(types).not.toContain('subscription.item_failed');
     expect(types).not.toContain('subscription.item_skipped');
-    await manager.close();
-    await records.close();
   });
 
-  it('records check time without incrementing consecutive failures when a check fails with jobs_write_failed', async () => {
-    const world = await persistentWorld();
-    const { store, manager, coordinator, records } = await world.boot();
+  it.each<[string, string]>([
+    ['login_needed', '需要重新登入。'],
+    ['jobs_write_failed', '無法寫入工作紀錄。'],
+  ])('records check time without incrementing consecutive failures when a check fails with %s', async (code, message) => {
+    const world = await createWorld();
+    const { store, manager, coordinator } = await world.boot();
     const target = await store.add(seedRecord('f'));
     world.source.addFeed('f', world.clock.now, [0]);
-    world.source.listFailures.push(new CollectorError('jobs_write_failed', '無法寫入工作紀錄。'));
+    world.source.listFailures.push(new CollectorError(code, message));
 
     const check = await manager.whenSettled((await coordinator.submitCheck(target, 'manual')).job.id);
-    expect(check).toMatchObject({ state: 'failed', error: { code: 'jobs_write_failed' } });
+    expect(check).toMatchObject({ state: 'failed', error: { code } });
     expect(await store.get('f')).toMatchObject({ lastCheckedAt: check.finishedAt, checkFailures: null });
-    await manager.close();
-    await records.close();
   });
 
   it('keeps an item running in active job views and capturing true while its onBeforeSettle store write is in flight, then emits subscription.item_failed before job.failed', async () => {
     let entered!: () => void;
-    let release!: () => void;
+    let release: () => void = () => undefined;
+    resources.onDispose(() => release());
     const writeEntered = new Promise<void>((resolve) => { entered = resolve; });
-    const world = await persistentWorld({
+    const world = await createWorld({
       storeHook: {
         onBeforeUpdateWith: async (patches, proceed) => {
           const writesFailure = [...patches.values()].some((patch) => patch.failures !== undefined);
@@ -204,7 +185,7 @@ describe('SubscriptionJobCoordinator', () => {
         },
       },
     });
-    const { store, manager, coordinator, records, events } = await world.boot();
+    const { store, manager, coordinator, events } = await world.boot();
     const target = await store.add(seedRecord('f'));
     const [key] = world.source.addFeed('f', world.clock.now, [0]);
     world.source.fail(key!, new CollectorError('capture_failed', '擷取失敗。'));
@@ -220,6 +201,7 @@ describe('SubscriptionJobCoordinator', () => {
     const itemJobId = checkView!.items![0]!.jobId!;
     let itemSettled = false;
     const itemSettledPromise = manager.whenSettled(itemJobId).then((job) => { itemSettled = true; return job; });
+    await flushMicrotasks();
     expect(itemSettled).toBe(false);
 
     release();
@@ -235,14 +217,78 @@ describe('SubscriptionJobCoordinator', () => {
     expect(itemFailedIndex).toBeGreaterThanOrEqual(0);
     expect(jobFailedIndex).toBeGreaterThanOrEqual(0);
     expect(itemFailedIndex).toBeLessThan(jobFailedIndex);
-    await manager.close();
-    await records.close();
+  });
+
+  it('keeps a check running without job.completed until lastCheckedAt is written, deduplicates until paused, and emits subscription change before job completion', async () => {
+    const changes = new ChangeFeed({ log: recordingLog(), defer: () => undefined });
+    const batches: ChangeBatch[] = [];
+    changes.subscribe((batch) => batches.push(batch));
+    let entered!: () => void;
+    let release: () => void = () => undefined;
+    resources.onDispose(() => release());
+    const writeEntered = new Promise<void>((resolve) => { entered = resolve; });
+    let held = false;
+
+    const world = await createWorld({
+      noteChange: changes.note,
+      storeHook: {
+        onBeforeUpdateWith: async (patches, proceed) => {
+          const writesCheckEnd = [...patches.values()].some((patch) => 'lastCheckedAt' in patch);
+          if (writesCheckEnd && !held) {
+            held = true;
+            entered();
+            await new Promise<void>((resolve) => { release = resolve; });
+          }
+          const updated = await proceed();
+          if (writesCheckEnd) {
+            for (const id of patches.keys()) changes.note({ kind: 'subscription', type: 'fake', id });
+          }
+          return updated;
+        },
+      },
+    });
+    const { root, records, store, manager, coordinator, events } = await world.boot();
+    const target = await store.add(seedRecord('f'));
+    world.source.addFeed('f', world.clock.now, []);
+
+    const submission = await coordinator.submitCheck(target, 'manual');
+    const settled = manager.whenSettled(submission.job.id);
+    await writeEntered;
+    changes.flush();
+
+    expect(manager.get(submission.job.id).state).toBe('running');
+    expect(records.jobs.list(root, 'vault-id')[0]?.state).toBe('running');
+    expect((await store.get('f'))?.lastCheckedAt).toBeNull();
+
+    const again = await coordinator.submitCheck(target, 'manual');
+    expect(again).toMatchObject({ deduplicated: true, job: { id: submission.job.id } });
+
+    coordinator.stopSubscription('f', 'subscription_paused');
+    const resumed = await coordinator.submitCheck(target, 'resume');
+    expect(resumed.deduplicated).toBe(false);
+    expect(resumed.job.id).not.toBe(submission.job.id);
+    expect((await events()).map((event) => event.eventType)).not.toContain('job.completed');
+    expect(batches.flatMap((batch) => batch.changes)).not.toContainEqual(expect.objectContaining({ kind: 'job', id: submission.job.id, state: 'completed' }));
+
+    release();
+    const job = await settled;
+    await manager.whenSettled(resumed.job.id);
+    changes.flush();
+
+    expect(job.state).toBe('completed');
+    expect((await store.get('f'))?.lastCheckedAt).toBe(job.finishedAt);
+    const order = batches.flatMap((batch) => batch.changes);
+    const recorded = order.findIndex((change) => change.kind === 'subscription' && change.id === 'f');
+    const finished = order.findIndex((change) => change.kind === 'job' && change.id === job.id && change.state === 'completed');
+    expect(recorded).toBeGreaterThanOrEqual(0);
+    expect(finished).toBeGreaterThan(recorded);
+    expect((await events(job.id)).map((event) => event.eventType)).toContain('job.completed');
   });
 
   it('auto-pauses a subscription after repeated failures spanning the threshold and notifies onAutoPaused', async () => {
     const onAutoPaused = vi.fn();
-    const world = await persistentWorld({ onAutoPaused });
-    const { store, manager, coordinator, records, events } = await world.boot();
+    const world = await createWorld({ onAutoPaused });
+    const { store, manager, coordinator, events } = await world.boot();
     world.source.addFeed('f', world.clock.now, []);
     const added = await manager.whenSettled((await coordinator.submitAdd('https://fake.example/feed/f')).job.id);
     await manager.whenSettled(createdSubscription(added).followUpJobId);
@@ -257,20 +303,17 @@ describe('SubscriptionJobCoordinator', () => {
       await manager.whenSettled(submission!.job.id);
     }
 
-    const updated = await store.get('f');
-    expect(updated).toMatchObject({
+    expect(await store.get('f')).toMatchObject({
       enabled: false,
       autoPausedAt: world.clock.now.toISOString(),
       checkFailures: { count: AUTO_PAUSE_FAILURES, error: { code: 'feed_gone' } },
     });
     expect(onAutoPaused).toHaveBeenCalledWith(expect.objectContaining({ id: 'f', enabled: false }));
     expect((await events()).map((event) => event.eventType)).toContain('subscription.auto_paused');
-    await manager.close();
-    await records.close();
   });
 
   it('resumes interrupted checks once attached before resume(), and skips checks whose subscription was paused while stopped', async () => {
-    const world = await persistentWorld();
+    const world = await createWorld({ persistentJobs: true });
     const first = await world.boot();
     world.source.addFeed('active', world.clock.now, [0]);
     world.source.addFeed('paused', world.clock.now, [0]);
@@ -293,12 +336,10 @@ describe('SubscriptionJobCoordinator', () => {
       state: 'completed',
       result: { outcome: 'skipped', skipReason: 'subscription_paused' },
     });
-    await second.manager.close();
-    await second.records.close();
   });
 
   it('logs an error and keeps the check in waiting_children when updating subscription progress fails after children are flushed', async () => {
-    const world = await persistentWorld({
+    const world = await createWorld({
       storeHook: {
         onBeforeUpdateWith: async (patches, proceed) => {
           const prunesFailures = [...patches.values()].some((patch) => Array.isArray(patch.failures) && patch.failures.length === 0);
@@ -307,7 +348,7 @@ describe('SubscriptionJobCoordinator', () => {
         },
       },
     });
-    const { store, manager, coordinator, coordinatorLog, records } = await world.boot();
+    const { store, manager, coordinator, coordinatorLog } = await world.boot();
     const target = await store.add({
       ...seedRecord('f'),
       failures: [{
@@ -337,12 +378,10 @@ describe('SubscriptionJobCoordinator', () => {
       state: 'completed',
       progress: { total: 1, done: 1, created: 1 },
     });
-    await manager.close();
-    await records.close();
   });
 
   it('logs an error without breaking item or check settlement when recording an out-of-range item fails to write', async () => {
-    const world = await persistentWorld({
+    const world = await createWorld({
       storeHook: {
         onBeforeUpdateWith: async (patches, proceed) => {
           const writesOutOfRange = [...patches.values()].some((patch) => patch.outOfRange !== undefined);
@@ -351,7 +390,7 @@ describe('SubscriptionJobCoordinator', () => {
         },
       },
     });
-    const { store, manager, coordinator, coordinatorLog, records } = await world.boot();
+    const { store, manager, coordinator, coordinatorLog } = await world.boot();
     const target = await store.add(seedRecord('f'));
     const [key] = world.source.addFeed('f', world.clock.now, [60]);
     world.source.item(key!)!.listedAt = null;
@@ -362,12 +401,10 @@ describe('SubscriptionJobCoordinator', () => {
       items: [expect.objectContaining({ sourceId: key, state: 'completed', outcome: 'skipped', skipReason: 'out_of_range' })],
     });
     expect(coordinatorLog.records).toContainEqual(expect.objectContaining({ level: 'error', source: 'subscriptions' }));
-    await manager.close();
-    await records.close();
   });
 
   it('rolls back a retried subscription check without advancing dispatch timestamps or starting discovery when jobs.json flush fails, then succeeds once writes recover', async () => {
-    const world = await persistentWorld();
+    const world = await createWorld({ persistentJobs: true });
     const { store, manager, coordinator, records, jobsDir } = await world.boot();
     const target = await store.add(seedRecord('f'));
     world.source.addFeed('f', world.clock.now, [0]);
@@ -383,8 +420,8 @@ describe('SubscriptionJobCoordinator', () => {
     const recordBefore = await store.get('f');
     const eventSpy = vi.spyOn(records.jobs, 'event');
 
-    await rm(jobsDir, { recursive: true, force: true });
-    await writeFile(jobsDir, '');
+    await rm(jobsDir!, { recursive: true, force: true });
+    await writeFile(jobsDir!, '');
     await expect(manager.retry(failed.id)).rejects.toMatchObject({ code: 'jobs_write_failed' });
 
     expect(manager.get(failed.id).retriedBy).toBeNull();
@@ -398,8 +435,8 @@ describe('SubscriptionJobCoordinator', () => {
     });
     expect(eventSpy).not.toHaveBeenCalled();
 
-    await rm(jobsDir, { force: true });
-    await mkdir(jobsDir);
+    await rm(jobsDir!, { force: true });
+    await mkdir(jobsDir!);
     const retried = await manager.retry(failed.id);
     expect(retried.deduplicated).toBe(false);
     expect(manager.get(failed.id).retriedBy).toBe(retried.job.id);
@@ -416,12 +453,10 @@ describe('SubscriptionJobCoordinator', () => {
       'job.retry_requested',
       'job.started',
     ]);
-    await manager.close();
-    await records.close();
   });
 
   it('logs an error and still runs the committed retry check when updating dispatch timestamps fails after jobs.json flush succeeds', async () => {
-    const world = await persistentWorld({
+    const world = await createWorld({
       storeHook: {
         onBeforeUpdateWith: async (patches, proceed) => {
           const writesDispatch = [...patches.values()].some((patch) => patch.lastDispatchedAt !== undefined);
@@ -430,7 +465,7 @@ describe('SubscriptionJobCoordinator', () => {
         },
       },
     });
-    const { store, manager, coordinator, coordinatorLog, records } = await world.boot();
+    const { store, manager, coordinator, coordinatorLog } = await world.boot();
     const target = await store.add(seedRecord('f'));
     world.source.addFeed('f', world.clock.now, [0]);
     world.source.listFailures.push(new CollectorError('feed_gone', '動態已不存在。'));
@@ -446,7 +481,5 @@ describe('SubscriptionJobCoordinator', () => {
       source: 'subscriptions',
       message: 'Subscription dispatch record update failed',
     }));
-    await manager.close();
-    await records.close();
   });
 });
