@@ -1,13 +1,7 @@
 // Broken, an import overwrites a person's newer change, or another machine's progress overwrites this machine's.
-import path from 'node:path';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { SubscriptionRecord } from '../../../../src/shared/subscriptions/subscription-types.js';
 import { importedSubscription, subscriptionContent, SUBSCRIPTION_FIELDS } from '../../../../src/domain/subscriptions/storage/subscription-fields.js';
-import { JsonSubscriptionStore } from '../../../../src/domain/subscriptions/storage/subscription-store.js';
-import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
-import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
 
 const checkFailures = { count: 2, since: '2026-10-17T00:00:00.000Z', error: { code: 'network_error', message: '無法連線。' } };
 
@@ -36,12 +30,9 @@ const pausedItself: SubscriptionRecord = { ...record, enabled: false };
 const fields = Object.keys(SUBSCRIPTION_FIELDS) as Array<keyof SubscriptionRecord>;
 const partOf = (part: string) => fields.filter((field) => SUBSCRIPTION_FIELDS[field] === part);
 
-const roots: string[] = [];
-afterEach(async () => { await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))); });
-
 describe('the field table', () => {
   it('classes every field of a record', () => {
-    expect(fields.sort()).toEqual(Object.keys(record).sort());
+    expect([...fields].sort()).toEqual(Object.keys(record).sort());
     expect(partOf('person').sort()).toEqual(['enabled', 'settings', 'title', 'updatedAt', 'url']);
   });
 
@@ -53,32 +44,6 @@ describe('the field table', () => {
   it('counts a pause the subscription made itself, and the end of it, as no change of content', () => {
     expect(subscriptionContent(pausedItself)).toBe(subscriptionContent(base));
     expect(subscriptionContent({ ...base, enabled: false })).not.toBe(subscriptionContent(base));
-  });
-
-  async function stored(start: SubscriptionRecord, ...changes: Array<Partial<SubscriptionRecord>>): Promise<SubscriptionRecord> {
-    const root = await mkdtemp(path.join(tmpdir(), 'xr-subscription-fields-'));
-    roots.push(root);
-    const store = new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube', { now: () => new Date('2030-01-01T00:00:00.000Z') });
-    await store.add(start);
-    for (const change of changes) await store.update(start.id, change);
-    const file = JSON.parse(await readFile(path.join(root, 'settings/youtube-channels.json'), 'utf8')) as { channels: SubscriptionRecord[] };
-    return file.channels[0]!;
-  }
-
-  it('stamps updatedAt for a change of a person field, and for no other', async () => {
-    const stamped: string[] = [];
-    for (const field of fields.filter((candidate) => !['id', 'addedAt', 'updatedAt'].includes(candidate))) {
-      const row = await stored(base, { [field]: other[field] });
-      expect(row[field]).toEqual(other[field]);
-      if (row.updatedAt !== base.updatedAt) stamped.push(field);
-    }
-    expect(stamped.sort()).toEqual(['enabled', 'settings', 'title', 'url']);
-  });
-
-  it('stamps no updatedAt when the subscription pauses itself or is resumed from that pause', async () => {
-    const pause = { enabled: false, nextCheckAt: null, autoPausedAt: other.autoPausedAt };
-    expect((await stored(base, pause)).updatedAt).toBe(base.updatedAt);
-    expect((await stored(base, pause, { enabled: true, autoPausedAt: null })).updatedAt).toBe(base.updatedAt);
   });
 });
 

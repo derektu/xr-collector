@@ -198,6 +198,7 @@ describe('YouTube request channel (P-T3)', () => {
     const abort = new AbortController();
     const preview = subscriptions.preview('https://www.youtube.com/@example', abort.signal);
     expect(timeouts).toHaveLength(1);
+    expect(timeouts[0]!.ms).toBe(60_000);
     trigger(timeouts[0]!.run, abort);
     await expect(preview).rejects.toMatchObject({ code });
     expect(gate.status().state).toBe('busy');
