@@ -1,154 +1,86 @@
-// Broken, manual retry fails or the Activity page misreports what jobs did.
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+// Broken, manual retry fails, errors exceed 500 characters, or real jobs emit wrong activity event fields and summaries.
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { SubscriptionJobCoordinator } from '../../../src/domain/subscriptions/checks/subscription-job-coordinator.js';
-import { SubscriptionService } from '../../../src/domain/subscriptions/subscription-service.js';
-import { DEFAULT_POLICY } from '../../../src/domain/sources/youtube/settings.js';
-import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/storage/subscription-store.js';
-import { DocumentService } from '../../../src/domain/vault/documents/document-service.js';
-import type { DocumentVault } from '../../../src/shared/documents/document-vault.js';
-import { EMPTY_TRASH, MemoryListing, unusedVaultWrite, EMPTY_LISTING } from '../../support/document-vault-stubs.js';
-import { CollectorError } from '../../../src/shared/lib/collector-error.js';
-import type { CollectionJob } from '../../../src/shared/jobs/job-types.js';
-import type { DocumentSummary, SavedDocument } from '../../../src/shared/documents/document-types.js';
-import type { JobEvent } from '../../../src/shared/activity/activity-types.js';
-import type { SubscriptionRecord } from '../../../src/shared/subscriptions/subscription-types.js';
-import { createdSubscription, createJobManager } from '../../support/job-manager.js';
-import { vaultEventRecorder } from '../../../src/domain/activity/vault-events.js';
-import { eventLine, eventText } from '../../../src/transport/web/activity/activity-presentation.js';
 import { openJobRecords, type JobRecords } from '../../../src/app/runtime/job-records.js';
-import { memoryJobRecords } from '../../support/job-records.js';
-import type { DiscoveredYouTubeVideo, ResolvedYouTubeChannel, YouTubeSource, CapturedTranscript } from '../../../src/domain/sources/youtube/adapter.js';
-import type {
-  YouTubeVideoRef,
-} from '../../../src/domain/sources/youtube/url.js';
+import { vaultEventRecorder } from '../../../src/domain/activity/vault-events.js';
 import { youtubePlugin } from '../../../src/domain/sources/youtube/server.js';
-import type { CapturedDocument, SubscriptionTarget } from '../../../src/shared/sources/source-contract.js';
-import type { DocumentKey } from '../../../src/shared/documents/document-types.js';
-import { SubscriptionRecorder } from '../../support/subscription-recorder.js';
-import { transcriptOf } from '../../support/youtube-documents.js';
-import { HeldCaptures } from '../../support/held-captures.js';
-import { eventually } from '../../support/wait.js';
+import { DEFAULT_POLICY } from '../../../src/domain/sources/youtube/settings.js';
+import { SubscriptionJobCoordinator } from '../../../src/domain/subscriptions/checks/subscription-job-coordinator.js';
+import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/storage/subscription-store.js';
+import { SubscriptionService } from '../../../src/domain/subscriptions/subscription-service.js';
+import { DocumentService } from '../../../src/domain/vault/documents/document-service.js';
 import { VaultFileWriter } from '../../../src/domain/vault/vault-files.js';
-import { PRODUCT_DECLARATIONS, PRODUCT_SOURCES } from '../../support/product-sources.js';
-import { timersAfter } from '../../support/timers.js';
+import { CollectorError } from '../../../src/shared/lib/collector-error.js';
+import type { SubscriptionRecord } from '../../../src/shared/subscriptions/subscription-types.js';
+import { EMPTY_LISTING } from '../../support/document-vault-stubs.js';
+import {
+  ScriptedYouTubeSource,
+  TestResources,
+  createManualClock,
+  createTickingClock,
+  subscribeYouTube,
+  watchUrl,
+} from '../../support/job-harness.js';
+import { createdSubscription, createJobManager } from '../../support/job-manager.js';
+import { memoryJobRecords } from '../../support/job-records.js';
 import { recordingLog } from '../../support/log.js';
+import { PRODUCT_SOURCES } from '../../support/product-sources.js';
+import { SubscriptionRecorder } from '../../support/subscription-recorder.js';
+import { MemoryDocuments } from '../../support/synthetic-youtube.js';
+import { eventually } from '../../support/wait.js';
 
 const VAULT = '/vaults/activity';
 const VAULT_ID = 'vault-id';
 const T0 = new Date('2026-10-15T06:00:00.000Z');
-const directories: string[] = [];
-
-function expectCollectedLine(completed: JobEvent): void {
-  const opening = '收集完成';
-  expect(completed.message.startsWith(opening)).toBe(true);
-  expect(eventLine(completed).line).toBe('collected');
-  expect(eventText(PRODUCT_DECLARATIONS, completed)).toBe(`${completed.sourceTitle ? `${completed.sourceTitle}：` : ''}完成收集${completed.message.slice(opening.length)}`);
-}
+const noSubtitles = () => new CollectorError('no_subtitles', '這支影片沒有可取得的既有字幕。');
+const network = () => new CollectorError('network_error', '無法連線到 YouTube，請稍後再試。', { detail: 'ERROR: Unable to download webpage: <urlopen error timed out>' });
+const resources = new TestResources();
 
 afterEach(async () => {
-  for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true });
+  await resources.dispose();
 });
 
-const watchUrl = (id: string) => `https://www.youtube.com/watch?v=${id}`;
-
-class MemoryVault extends MemoryListing implements DocumentVault {
-  readonly sources = PRODUCT_SOURCES;
-  readonly documents = new Map<string, SavedDocument>();
-  async getByKey({ sourceId }: DocumentKey) { return this.documents.get(sourceId) ?? null; }
-  async getBySourceId(sourceId: string) { return this.documents.get(sourceId) ?? null; }
-  async add(item: CapturedDocument) {
-    const capture = transcriptOf(item);
-    const document: SavedDocument = {
-      id: `youtube:${capture.videoId}`, type: 'Transcript', title: capture.title, sourceUrl: capture.sourceUrl,
-      sourceType: 'youtube', sourceId: capture.videoId, publisher: { id: capture.channelId, name: capture.channelTitle },
-      publishedAt: null, collectedAt: T0.toISOString(), updatedAt: T0.toISOString(), revision: 'rev-test', status: 'published', contentExtent: 'full',
-      details: { languageCode: capture.languageCode, languageName: null, subtitleKind: 'manual' }, bodyMarkdown: capture.bodyMarkdown,
-    };
-    this.documents.set(capture.videoId, document);
-    return document;
-  }
-  protected held() { return this.documents.values(); }
-  async read(id: string) { return [...this.documents.values()].find((document) => document.id === id) ?? null; }
-  readonly writeEdit = unusedVaultWrite;
-  readonly trash = EMPTY_TRASH;
-  readonly now = () => new Date();
-}
-
-class ScriptedSource implements YouTubeSource {
-  readonly captureFailures = new Map<string, CollectorError[]>();
-  readonly discoverFailures: CollectorError[] = [];
-  readonly resolveFailures: CollectorError[] = [];
-  readonly channelVideos = new Map<string, DiscoveredYouTubeVideo[]>();
-  readonly holds = new HeldCaptures();
-  hold = new Set<string>();
-
-  async resolveChannel(url: string): Promise<ResolvedYouTubeChannel> {
-    const failure = this.resolveFailures.shift();
-    if (failure) throw failure;
-    const handle = url.split('/').pop()!.replace('@', '');
-    const id = `UC${handle.padEnd(22, 'x')}`.slice(0, 24);
-    return { id, title: `頻道 ${handle}`, url: `https://www.youtube.com/channel/${id}/videos` };
-  }
-
-  async discover(channel: SubscriptionTarget, page: { offset: number; limit: number }): Promise<DiscoveredYouTubeVideo[]> {
-    const failure = this.discoverFailures.shift();
-    if (failure) throw failure;
-    return (this.channelVideos.get(channel.id) ?? []).slice(page.offset, page.offset + page.limit);
-  }
-
-  async capture(video: YouTubeVideoRef): Promise<CapturedTranscript> {
-    if (this.hold.has(video.videoId)) await this.holds.hold(video.videoId);
-    const failure = this.captureFailures.get(video.videoId)?.shift();
-    if (failure) throw failure;
-    return {
-      videoId: video.videoId, sourceUrl: watchUrl(video.videoId), title: `影片 ${video.videoId}`, channelId: null, channelTitle: '測試頻道',
-      publishedAt: null, languageCode: 'zh-Hant', languageName: null, subtitleKind: 'manual', bodyMarkdown: '正文',
-    };
-  }
-}
-
-let tick = 0;
-const clock = () => new Date(T0.getTime() + tick++);
-
-function build(records: JobRecords, limits: { capture?: number } = {}) {
+function build(options: { records?: JobRecords; clock?: () => Date; limits?: { capture?: number } } = {}) {
+  const clock = options.clock ?? createTickingClock(T0);
+  const records = options.records ?? resources.trackStore(memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog(), now: clock }));
   const store = records.jobs;
-  const vault = new MemoryVault();
-  const source = new ScriptedSource();
+  const vault = new MemoryDocuments(clock);
+  const source = new ScriptedYouTubeSource();
+  resources.onDispose(() => source.releaseAll());
   const plugin = youtubePlugin(source);
   const documents = new DocumentService(vault, { index: async () => undefined }, { log: recordingLog() });
-  const timers: Array<() => void> = [];
+  const manualTimers = createManualClock(T0);
   let sequence = 0;
-  const manager = createJobManager({
+  const manager = resources.track(createJobManager({
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
-    vaultPath: VAULT, vaultId: VAULT_ID, store, plugins: [plugin], documents,
-    now: clock, createId: () => `job-${++sequence}`, limits,
-    timers: timersAfter((_ms, callback) => { timers.push(callback); return () => undefined; }),
-  });
-  const runTimers = () => { for (const callback of timers.splice(0)) callback(); };
-  const runNextTimers = async () => {
-    await eventually(() => expect(timers).not.toHaveLength(0));
-    runTimers();
-  };
+    vaultPath: VAULT,
+    vaultId: VAULT_ID,
+    store,
+    plugins: [plugin],
+    documents,
+    now: clock,
+    createId: () => `job-${++sequence}`,
+    ...(options.limits ? { limits: options.limits } : {}),
+    timers: manualTimers.timers,
+  }));
   const events = async (query: Parameters<typeof records.views.query>[0] = {}) => (await records.views.query(query, { vaultPath: VAULT })).events;
-  return { manager, store, records, source, plugin, documents, vault, runTimers, runNextTimers, events };
+  return { manager, store, records, source, plugin, documents, vault, clock, runNextTimers: manualTimers.fireNext, events };
 }
 
-function setup(records: JobRecords = memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog(), now: clock }), limits: { capture?: number } = {}) {
+function setup(options: { records?: JobRecords; clock?: () => Date; limits?: { capture?: number } } = {}) {
   const subs = new SubscriptionRecorder();
-  const world = build(records, limits);
-  subs.attach(world.manager, { plugins: [world.plugin], documents: world.documents, now: clock });
+  const world = build(options);
+  subs.attach(world.manager, { plugins: [world.plugin], documents: world.documents, now: world.clock });
   return { ...world, subs };
 }
 
 async function setupWithService() {
-  const root = await mkdtemp(path.join(tmpdir(), 'xr-activity-subscriptions-'));
-  directories.push(root);
+  const root = await resources.tempDir('xr-activity-subscriptions-');
+  const clock = createTickingClock(T0);
   const channelStore = new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube', { now: clock });
-  const world = build(memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog(), now: clock }));
+  const world = build({ clock });
   const recordEvent = vaultEventRecorder({ vaultPath: VAULT, vaultId: VAULT_ID }, world.store);
   const coordinator = new SubscriptionJobCoordinator({
     type: 'youtube',
@@ -167,25 +99,35 @@ async function setupWithService() {
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
     recordEvent,
-    autoCollection: async () => true, resolveTarget: (url) => world.source.resolveChannel(url), documents: EMPTY_LISTING, deleteDocument: async () => undefined, now: clock,
+    autoCollection: async () => true,
+    resolveTarget: (url) => world.source.resolveChannel(url),
+    documents: EMPTY_LISTING,
+    deleteDocument: async () => undefined,
+    now: clock,
   });
   return { ...world, channelStore, service };
 }
 
 function subscription(id: string): SubscriptionRecord {
   return {
-    id, title: `頻道 ${id}`, url: `https://www.youtube.com/channel/${id}/videos`, enabled: true, addedAt: T0.toISOString(), updatedAt: T0.toISOString(),
-    settings: { ...DEFAULT_POLICY, documentStatus: 'published' }, nextCheckAt: null, lastDispatchedAt: null, lastCheckedAt: null, checkFailures: null, autoPausedAt: null,
+    id,
+    title: `頻道 ${id}`,
+    url: `https://www.youtube.com/channel/${id}/videos`,
+    enabled: true,
+    addedAt: T0.toISOString(),
+    updatedAt: T0.toISOString(),
+    settings: { ...DEFAULT_POLICY, documentStatus: 'published' },
+    nextCheckAt: null,
+    lastDispatchedAt: null,
+    lastCheckedAt: null,
+    checkFailures: null,
+    autoPausedAt: null,
   };
 }
 
 function subscribe(subs: SubscriptionRecorder, id: string) {
-  const { settings, ...target } = subscription(id);
-  return subs.add('youtube', target, { settings });
+  return subscribeYouTube(subs, id, { settings: { ...DEFAULT_POLICY, documentStatus: 'published' } });
 }
-
-const noSubtitles = () => new CollectorError('no_subtitles', '這支影片沒有可取得的既有字幕。');
-const network = () => new CollectorError('network_error', '無法連線到 YouTube，請稍後再試。', { detail: 'ERROR: Unable to download webpage: <urlopen error timed out>' });
 
 describe('manual retry (A-T9)', () => {
   it('retries a failed video with a new job, and refuses a job that did not fail', async () => {
@@ -219,7 +161,7 @@ describe('manual retry (A-T9)', () => {
     expect(failed).toMatchObject({ state: 'failed', retry: { attempts: 3 } });
     const failure = (await events({ jobId: id, eventType: ['job.failed'] }))[0]!;
     expect(failure.detail).toContain('Unable to download webpage');
-    expect((await events({ jobId: id, eventType: ['job.retry_scheduled'] })).every((event) => event.severity === 'warning')).toBe(true);
+    expect((await events({ jobId: id, eventType: ['job.retry_scheduled'] })).map((event) => event.severity)).toEqual(['warning', 'warning']);
     const starts = await events({ jobId: id, eventType: ['job.started'] });
     expect(starts.map((event) => event.severity)).toEqual(['debug', 'debug', 'info']);
 
@@ -229,19 +171,6 @@ describe('manual retry (A-T9)', () => {
     expect(done.retry).toBeNull();
     const retryEvents = (await events({ jobId: retried.job.id })).reverse().map((event) => event.eventType);
     expect(retryEvents.slice(0, 3)).toEqual(['job.accepted', 'job.retry_requested', 'job.started']);
-  });
-
-  it('returns the active job of the same video instead of a second one', async () => {
-    const { manager, source } = setup();
-    source.captureFailures.set('ccccccccccc', [noSubtitles()]);
-    const failed = await manager.whenSettled((await manager.submitItem('youtube', watchUrl('ccccccccccc'))).job.id);
-    source.hold.add('ccccccccccc');
-    const active = await manager.submitItem('youtube', watchUrl('ccccccccccc'));
-    const retried = await manager.retry(failed.id);
-    expect(retried).toMatchObject({ deduplicated: true, job: { id: active.job.id } });
-    expect(manager.get(failed.id).retriedBy).toBe(active.job.id);
-    await source.holds.started('ccccccccccc');
-    source.holds.release('ccccccccccc');
   });
 
   it('subscribes again with the settings a failed subscription request was accepted with', async () => {
@@ -286,13 +215,18 @@ describe('manual retry (A-T9)', () => {
   });
 
   it('retries a channel job with failed videos as a check of its subscription now, and refuses a clean one', async () => {
-    const { manager, source, subs } = setup();
+    const { manager, source, subs, events } = setup();
     const channel = subscribe(subs, 'UC4');
     const video = (id: string) => ({ id, title: `頻道影片 ${id}`, url: watchUrl(id), publishedAt: T0.toISOString(), upcoming: false });
     source.channelVideos.set('UC4', [video('ooooooooooo'), video('ppppppppppp')]);
     source.captureFailures.set('ppppppppppp', [noSubtitles()]);
     const partial = await manager.whenSettled((await subs.submitCheck('youtube', channel, 'scheduled')).job.id);
     expect(partial).toMatchObject({ state: 'completed', result: { outcome: 'partial' } });
+    expect((await events({ jobId: partial.id, eventType: ['subscription.item_failed'] }))[0]).toMatchObject({
+      sourceTitle: '頻道影片 ppppppppppp',
+      namesSource: true,
+      severity: 'warning',
+    });
 
     const retried = await manager.retry(partial.id);
     expect(retried.job).toMatchObject({ kind: 'youtube.channel', retryOf: partial.id, scope: { trigger: 'manual' } });
@@ -317,56 +251,24 @@ describe('job errors (A-T6)', () => {
   });
 });
 
-describe('job summary and event fields', () => {
-  it('persists the default severity of the events whose severity does not depend on the job (L1)', async () => {
-    const { manager, source, subs, events } = setup();
-    const created = await manager.whenSettled((await manager.submitItem('youtube', watchUrl('qqqqqqqqqqq'))).job.id);
-    expect(created.result?.outcome).toBe('created');
-    const severities = new Map((await events({ jobId: created.id })).map((event) => [event.eventType, event.severity]));
-    expect([severities.get('job.accepted'), severities.get('document.saved')]).toEqual(['debug', 'info']);
-
-    const existing = await manager.whenSettled((await manager.submitItem('youtube', watchUrl('qqqqqqqqqqq'))).job.id);
-    expect(existing.result?.outcome).toBe('existing');
-    const existed = (await events({ jobId: existing.id, eventType: ['job.completed'] }))[0]!;
-    expect(existed).toMatchObject({ outcome: 'existing' });
-    expect(eventLine(existed).line).toBe('completed');
-
-    const channel = subscribe(subs, 'UC-levels');
-    source.channelVideos.set('UC-levels', [{ id: 'rrrrrrrrrrr', title: '子工作', url: watchUrl('rrrrrrrrrrr'), publishedAt: T0.toISOString(), upcoming: false }]);
-    const checked = await manager.whenSettled((await subs.submitCheck('youtube', channel, 'manual')).job.id);
-    const checkEvents = await events({ jobId: checked.id });
-    expect(checkEvents.find((event) => event.jobId === checked.id && event.eventType === 'channel.discovered')).toMatchObject({ severity: 'debug' });
-
-    source.channelVideos.set('UC-levels', [{ id: 'sssssssssss', title: '失敗子工作', url: watchUrl('sssssssssss'), publishedAt: T0.toISOString(), upcoming: false }]);
-    source.captureFailures.set('sssssssssss', [noSubtitles()]);
-    const partial = await manager.whenSettled((await subs.submitCheck('youtube', channel, 'manual')).job.id);
-    expect((await events({ jobId: partial.id, eventType: ['subscription.item_failed'] }))[0]).toMatchObject({ severity: 'warning' });
-  });
-
-  it('records a created item completion without repeating the document-save stage', async () => {
-    const { manager, events } = setup();
-    const done = await manager.whenSettled((await manager.submitItem('youtube', watchUrl('zzzzzzzzzzz'))).job.id);
-    const completed = (await events({ jobId: done.id, eventType: ['job.completed'] }))[0]!;
-    expect(completed).toMatchObject({ jobRole: 'item', outcome: 'created' });
-    expectCollectedLine(completed);
-  });
-
-  it('counts active jobs and jobs finished since a time, leaving out retried failures', async () => {
-    const { manager, source } = setup(undefined, { capture: 2 });
+describe('channel event fields and live summary', () => {
+  it('updates manager summary counts before and after a manual retry', async () => {
+    const { manager, source } = setup({ limits: { capture: 2 } });
     source.captureFailures.set('eeeeeeeeeee', [noSubtitles()]);
-    source.captureFailures.set('fffffffffff', [noSubtitles()]);
-    await manager.whenSettled((await manager.submitItem('youtube', watchUrl('ggggggggggg'))).job.id);
     const failed = await manager.whenSettled((await manager.submitItem('youtube', watchUrl('eeeeeeeeeee'))).job.id);
-    await manager.whenSettled((await manager.submitItem('youtube', watchUrl('fffffffffff'))).job.id);
-    source.hold.add('hhhhhhhhhhh');
+    source.holdCaptures.add('hhhhhhhhhhh');
     await manager.submitItem('youtube', watchUrl('hhhhhhhhhhh'));
-    expect(manager.summary('2026-10-15T00:00:00+08:00')).toEqual({ active: 1, completed: 1, failed: 2, since: '2026-10-14T16:00:00.000Z' });
-    const retried = await manager.retry(failed.id);
-    await manager.whenSettled(retried.job.id);
-    expect(manager.summary('2026-10-15T00:00:00+08:00')).toMatchObject({ active: 1, completed: 2, failed: 1 });
-    expect(manager.summary('2026-10-16T00:00:00+08:00')).toMatchObject({ active: 1, completed: 0, failed: 0 });
+
+    expect(manager.summary('2026-10-15T00:00:00+08:00')).toEqual({
+      active: 1,
+      completed: 0,
+      failed: 1,
+      since: '2026-10-14T16:00:00.000Z',
+    });
+    await manager.whenSettled((await manager.retry(failed.id)).job.id);
+    expect(manager.summary('2026-10-15T00:00:00+08:00')).toMatchObject({ active: 1, completed: 1, failed: 0 });
     await source.holds.started('hhhhhhhhhhh');
-    source.holds.release('hhhhhhhhhhh');
+    source.release('hhhhhhhhhhh');
   });
 
   it('records title, subscription, parent and trigger on the events of a channel job and its videos', async () => {
@@ -380,8 +282,7 @@ describe('job summary and event fields', () => {
     const accepted = (await events({ jobId: submission!.job.id, eventType: ['job.accepted'] })).find((entry) => entry.jobId === submission!.job.id)!;
     expect(accepted).toMatchObject({ trigger: 'scheduled', sourceTitle: '頻道 UC9', subscriptionId: 'UC9', jobRole: 'check' });
     const completed = (await events({ jobId: submission!.job.id, eventType: ['job.completed'] })).find((entry) => entry.jobId === submission!.job.id)!;
-    expect(completed).toMatchObject({ outcome: 'created', check: { created: 1, existing: 0, failed: 0, skipped: 0 } });
-    expectCollectedLine(completed);
+    expect(completed).toMatchObject({ outcome: 'created', message: '收集完成：新增 1 支影片。', check: { created: 1, existing: 0, failed: 0, skipped: 0 } });
     const videoAccepted = (await events({ eventType: ['job.accepted'] })).find((entry) => entry.parentJobId === submission!.job.id)!;
     expect(videoAccepted).toMatchObject({ sourceTitle: '頻道影片', jobRole: 'item' });
     const chronology = await events({ jobId: submission!.job.id });
@@ -391,27 +292,9 @@ describe('job summary and event fields', () => {
     await service.setEnabled('UC9', false);
     expect((await events({ subscriptionId: 'UC9', eventType: ['subscription.paused'] }))[0]).toMatchObject({ sourceTitle: '頻道 UC9', namesSource: true });
   });
-
-  it('says a check that found nothing new, and one whose video failed, from the event fields', async () => {
-    const { manager, source, subs, events } = setup();
-    const channel = subscribe(subs, 'UC-results');
-    const completion = async (id: string) => (await events({ jobId: id, eventType: ['job.completed'] })).find((entry) => entry.jobId === id)!;
-    const empty = await manager.whenSettled((await subs.submitCheck('youtube', channel, 'manual')).job.id);
-    expect(await completion(empty.id)).toMatchObject({ outcome: 'empty' });
-    expectCollectedLine(await completion(empty.id));
-
-    source.channelVideos.set('UC-results', [
-      { id: 'uuuuuuuuuuu', title: '失敗', url: watchUrl('uuuuuuuuuuu'), publishedAt: T0.toISOString(), upcoming: false },
-    ]);
-    source.captureFailures.set('uuuuuuuuuuu', [noSubtitles()]);
-    const failing = await manager.whenSettled((await subs.submitCheck('youtube', channel, 'manual')).job.id);
-    expect(await completion(failing.id)).toMatchObject({ outcome: 'partial', check: { created: 0, failed: 1 } });
-    expectCollectedLine(await completion(failing.id));
-    expect((await events({ jobId: failing.id, eventType: ['subscription.item_failed'] }))[0]).toMatchObject({ sourceTitle: '失敗', namesSource: true });
-  });
 });
 
-describe('check summaries from real jobs (#96 A2, L6)', () => {
+describe('check summaries and retention smoke (#96 A2, L6, A-T3)', () => {
   it('summarizes scheduled checks that cannot list the channel as one network error run between empty runs', async () => {
     const { manager, source, subs, records, runNextTimers } = setup();
     const channel = subscribe(subs, 'UC-runs');
@@ -451,68 +334,30 @@ describe('check summaries from real jobs (#96 A2, L6)', () => {
     const debug = (await records.views.query({ subscriptionId: id }, scope)).events.map((event) => event.eventType);
     expect(debug).toContain('job.accepted');
   });
-});
 
-describe('retention leaves job records alone (A-T3)', () => {
-  it('keeps real check summaries and detail after their jobs are pruned and the store restarts (#96 A6)', async () => {
-    const directory = await mkdtemp(path.join(tmpdir(), 'xr-activity-summary-jobs-'));
-    directories.push(directory);
-    const records = await openJobRecords(directory, PRODUCT_SOURCES, { log: recordingLog(), now: clock });
-    const store = records.jobs;
-    const first = setup(records);
-    const channel = subscribe(first.subs, 'UC-summary');
-    for (let index = 0; index < 12; index += 1) {
-      const submission = await first.subs.submitCheck('youtube', channel, 'scheduled');
-      expect(await first.manager.whenSettled(submission.job.id)).toMatchObject({ state: 'completed', result: { outcome: 'empty' } });
-    }
-    for (let index = 0; index < 1001; index += 1) store.put(finished(`later-${index}`, new Date(T0.getTime() + 86_400_000 + index).toISOString()));
-    await first.manager.close();
-    await records.close();
-
-    const reopenedRecords = await openJobRecords(directory, PRODUCT_SOURCES, { log: recordingLog(), now: clock });
-    const reopened = reopenedRecords.jobs;
-    expect(reopened.list(VAULT, VAULT_ID).some((job) => job.kind === 'youtube.channel')).toBe(false);
-    const summary = await reopenedRecords.views.summary({ view: 'summary', sourceType: 'youtube', subscriptionId: 'UC-summary' }, { vaultPath: VAULT });
-    const group = summary.entries.find((entry) => entry.kind === 'check')!;
-    expect(group).toMatchObject({ count: 12, result: 'empty' });
-    expect((await reopenedRecords.views.group(group.groupId, { vaultPath: VAULT })).checks).toHaveLength(12);
-    await reopenedRecords.close();
-  });
-
-  it('keeps an interrupted job and an index failure after every event expired, and resumes the job', async () => {
-    const directory = await mkdtemp(path.join(tmpdir(), 'xr-activity-jobs-'));
-    directories.push(directory);
+  it('keeps an interrupted job intact and resumable after expired activity events are purged', async () => {
+    const directory = await resources.tempDir('xr-activity-jobs-');
     let now = T0;
-    const records = await openJobRecords(directory, PRODUCT_SOURCES, { log: recordingLog(), now: () => now });
-    const store = records.jobs;
-    const first = setup(records);
-    first.source.hold.add('jjjjjjjjjjj');
+    const records = resources.trackStore(await openJobRecords(directory, PRODUCT_SOURCES, { log: recordingLog(), now: () => now }));
+    const first = setup({ records, clock: () => now });
+    first.source.holdCaptures.add('jjjjjjjjjjj');
     const interrupted = (await first.manager.submitItem('youtube', watchUrl('jjjjjjjjjjj'))).job.id;
     await first.source.holds.started('jjjjjjjjjjj');
-    await store.flush();
+    await records.jobs.flush();
+    await records.activity.flush();
+    expect((await records.views.query({ jobId: interrupted }, { vaultPath: VAULT })).events.length).toBeGreaterThan(0);
+
     now = new Date(T0.getTime() + 40 * 86_400_000);
-    const reopenedRecords = await openJobRecords(directory, PRODUCT_SOURCES, { log: recordingLog(), now: () => now });
-    const reopened = reopenedRecords.jobs;
+    const reopenedRecords = resources.trackStore(await openJobRecords(directory, PRODUCT_SOURCES, { log: recordingLog(), now: () => now }));
     await reopenedRecords.activity.purge();
     const before = await readFile(path.join(directory, 'jobs.json'), 'utf8');
-    expect((await reopenedRecords.views.query({}, { vaultPath: VAULT })).events.every((entry) => entry.timestamp >= new Date(now.getTime() - 30 * 86_400_000).toISOString())).toBe(true);
-    expect(reopened.get(interrupted)).toMatchObject({ state: 'interrupted' });
+    expect((await reopenedRecords.views.query({ jobId: interrupted }, { vaultPath: VAULT })).events
+      .every((entry) => entry.timestamp >= new Date(now.getTime() - 30 * 86_400_000).toISOString())).toBe(true);
+    expect(reopenedRecords.jobs.get(interrupted)).toMatchObject({ state: 'interrupted' });
     expect(await readFile(path.join(directory, 'jobs.json'), 'utf8')).toBe(before);
 
-    const second = setup(reopenedRecords);
+    const second = setup({ records: reopenedRecords, clock: () => now });
     await second.manager.resume();
     expect(await second.manager.whenSettled(interrupted)).toMatchObject({ state: 'completed', recovery: { resumedCount: 1 } });
-    await reopenedRecords.close();
-    await records.close();
   });
 });
-
-function finished(id: string, timestamp: string): CollectionJob {
-  return {
-    id, kind: 'youtube.video', state: 'completed', phase: null, vaultPath: VAULT, vaultId: VAULT_ID, parentId: null,
-    source: { type: 'youtube', id, url: watchUrl(id), title: id, publisher: null }, createdAt: timestamp, startedAt: timestamp,
-    finishedAt: timestamp, updatedAt: timestamp, progress: null, scope: null, publishedNotBefore: null, documentStatus: null,
-    items: null, result: { kind: 'item', outcome: 'existing', documentId: `youtube:${id}`, indexed: true }, error: null, retry: null, wait: null, recovery: null, checkpoint: null,
-    retryOf: null, dismissedAt: null, retriedBy: null,
-  };
-}

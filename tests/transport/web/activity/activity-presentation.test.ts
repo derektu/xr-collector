@@ -9,6 +9,7 @@ import {
   diagnostics,
   eventLevel,
   eventLine,
+  eventText,
   localDayStart,
   logTime,
   mergeNewest,
@@ -17,6 +18,7 @@ import {
   severityAtLeast,
   summaryRange,
 } from '../../../../src/transport/web/activity/activity-presentation.js';
+import { PRODUCT_DECLARATIONS } from '../../../support/product-sources.js';
 
 const base = { eventId: 'e1', timestamp: '2026-10-15T06:00:00.000Z', vaultPath: '/v', jobId: 'j1', message: 'message' } as const;
 
@@ -78,6 +80,28 @@ describe('activity presentation', () => {
     expect(eventLine({ ...base, eventType: 'subscription.paused', sourceTitle: source, message: naming, namesSource: true })).toEqual({ line: 'message', source: null, message: naming });
     expect(eventLine({ ...base, eventType: 'subscription.paused', sourceTitle: source, message: 'paused', namesSource: true })).toEqual({ line: 'message', source: null, message: 'paused' });
     expect(eventLine({ ...base, eventType: 'job.retry_scheduled', sourceTitle: source, message: naming })).toEqual({ line: 'message', source, message: naming });
+  });
+
+  it.each<[string, Parameters<typeof eventText>[1], string]>([
+    ['accepted item', { ...base, eventType: 'job.accepted', sourceTitle: '3Blue1Brown', jobRole: 'item' }, '3Blue1Brown：加入收集佇列。'],
+    ['accepted subscription request', { ...base, eventType: 'job.accepted', sourceTitle: '3Blue1Brown', jobRole: 'add' }, '3Blue1Brown：訂閱請求已排入佇列。'],
+    ['started collection', { ...base, eventType: 'job.started', sourceTitle: '3Blue1Brown', jobRole: 'check' }, '3Blue1Brown：開始收集。'],
+    ['started subscription request without source', { ...base, eventType: 'job.started', jobRole: 'add' }, '開始新增訂閱。'],
+    ['saved document', { ...base, eventType: 'document.saved', sourceTitle: '3Blue1Brown' }, '3Blue1Brown：已新增文件。'],
+    ['subscription added', { ...base, eventType: 'subscription.added', sourceTitle: '3Blue1Brown' }, '新增訂閱：3Blue1Brown。'],
+    ['subscription added without source', { ...base, eventType: 'subscription.added' }, '新增訂閱。'],
+    ['subscribed completion', { ...base, eventType: 'job.completed', sourceTitle: '3Blue1Brown', jobRole: 'add' }, '3Blue1Brown：已新增訂閱。'],
+    ['failed job', { ...base, eventType: 'job.failed', sourceTitle: '3Blue1Brown', message: '無法連線。' }, '3Blue1Brown：發生錯誤：無法連線。'],
+    ['collected item indexed', { ...base, eventType: 'job.completed', sourceTitle: '影片 A', sourceType: 'youtube', jobRole: 'item', outcome: 'created' }, '影片 A：完成收集。'],
+    ['collected item unindexed', { ...base, eventType: 'job.completed', sourceTitle: '影片 A', sourceType: 'youtube', jobRole: 'item', outcome: 'created', indexed: false }, '影片 A：完成收集，搜尋更新失敗。'],
+    ['empty YouTube check', { ...base, eventType: 'job.completed', sourceTitle: '3Blue1Brown', sourceType: 'youtube', jobRole: 'check', outcome: 'empty', check: { trigger: 'manual', result: 'empty', created: 0, existing: 0, skipped: 0, failed: 0 } }, '3Blue1Brown：完成收集，沒有新影片。'],
+    ['empty check without source type', { ...base, eventType: 'job.completed', jobRole: 'check', outcome: 'empty', check: { trigger: 'manual', result: 'empty', created: 0, existing: 0, skipped: 0, failed: 0 } }, '完成收集，沒有新項目。'],
+    ['check with item counts', { ...base, eventType: 'job.completed', sourceTitle: '3Blue1Brown', sourceType: 'youtube', jobRole: 'check', outcome: 'partial', check: { trigger: 'manual', result: 'other', created: 2, existing: 1, skipped: 3, failed: 1 } }, '3Blue1Brown：完成收集：新增 2 支影片・已存在 1 支影片・略過 3 支影片・失敗 1 支影片。'],
+    ['check with zero counts', { ...base, eventType: 'job.completed', sourceTitle: '3Blue1Brown', sourceType: 'youtube', jobRole: 'check', outcome: 'existing', check: { trigger: 'manual', result: 'empty', created: 0, existing: 0, skipped: 0, failed: 0 } }, '3Blue1Brown：完成收集。'],
+    ['non-collected completion', { ...base, eventType: 'job.completed', sourceTitle: '影片 A', jobRole: 'item', outcome: 'existing', message: '文件已存在。' }, '影片 A：文件已存在。'],
+    ['plain message with namesSource', { ...base, eventType: 'subscription.paused', sourceTitle: '3Blue1Brown', message: '已暫停 3Blue1Brown。', namesSource: true }, '已暫停 3Blue1Brown。'],
+  ])('formats activity line text for %s', (_label, event, expected) => {
+    expect(eventText(PRODUCT_DECLARATIONS, event)).toBe(expected);
   });
 
   it('keeps filters in the address so a link opens the log filtered, and turns them into a query with local day bounds', () => {
