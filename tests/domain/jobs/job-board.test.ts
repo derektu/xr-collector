@@ -1,6 +1,6 @@
-// Broken, the jobs board exposes unrelated status or error fields across running, queued and failed entries, or lists incomplete failed records.
+// Broken, the jobs board exposes unrelated status or error fields across running, queued and failed entries, lists incomplete failed records, mispaginates top-level jobs, or miscounts job summaries.
 import { describe, expect, it } from 'vitest';
-import { failedJobs, jobOverview, jobPage } from '../../../src/domain/jobs/job-board.js';
+import { failedJobs, jobOverview, jobPage, jobSummary } from '../../../src/domain/jobs/job-board.js';
 import type { CollectionJob, JobView } from '../../../src/shared/jobs/job-types.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';
 
@@ -37,6 +37,44 @@ function job(overrides: Partial<JobView>): JobView {
   };
 }
 
+function stored(overrides: Partial<JobView>): CollectionJob {
+  return { ...job(overrides), checkpoint: null };
+}
+
+function failedItem(id: string, overrides: Partial<JobView> = {}): JobView {
+  return job({
+    id,
+    kind: 'youtube.video',
+    state: 'failed',
+    source: { type: 'youtube', id, url: `https://www.youtube.com/watch?v=${id}`, title: null, publisher: null },
+    startedAt: '2026-10-20T07:20:00.000Z',
+    finishedAt: '2026-10-20T07:21:00.000Z',
+    result: { kind: 'failed', outcome: 'failed' },
+    error: { code: 'no_subtitles', message: '沒有字幕。' },
+    ...overrides,
+  });
+}
+
+function failedAdd(
+  id: string,
+  type: 'rss' | 'youtube',
+  url: string,
+  minute: number,
+  error = type === 'rss'
+    ? { code: 'feed_not_found', message: '找不到。' }
+    : { code: 'invalid_subscription', message: '找不到頻道。' },
+): JobView {
+  return job({
+    id,
+    kind: type === 'rss' ? 'rss.feed-add' : 'youtube.channel-add',
+    state: 'failed',
+    source: { type, id: null, url, title: null, publisher: null },
+    createdAt: `2026-10-20T07:${String(minute).padStart(2, '0')}:00.000Z`,
+    finishedAt: `2026-10-20T07:${String(minute + 1).padStart(2, '0')}:00.000Z`,
+    error,
+  });
+}
+
 const context = {
   sources: PRODUCT_SOURCES,
   now: NOW,
@@ -59,17 +97,11 @@ describe('jobOverview', () => {
       id: 'queued-item',
       source: { type: 'youtube', id: 'v2', url: 'https://www.youtube.com/watch?v=v2', title: null, publisher: null },
     });
-    const failedItem = job({
-      id: 'failed-item',
-      state: 'failed',
+    const failed = failedItem('failed-item', {
       source: { type: 'youtube', id: 'v3', url: 'https://www.youtube.com/watch?v=v3', title: 'Broken', publisher: 'Pub' },
-      startedAt: '2026-10-20T07:20:00.000Z',
-      finishedAt: '2026-10-20T07:21:00.000Z',
-      result: { kind: 'failed', outcome: 'failed' },
-      error: { code: 'no_subtitles', message: '沒有字幕。' },
     });
 
-    const overview = await jobOverview([runningCheck, queuedItem, failedItem], context);
+    const overview = await jobOverview([runningCheck, queuedItem, failed], context);
 
     expect(overview.running).toStrictEqual([{
       jobId: 'run-check',
@@ -104,16 +136,12 @@ describe('jobOverview', () => {
   });
 
   it('omits incomplete failed records from jobs.json that lack an error or finishedAt timestamp', async () => {
-    const missingError = job({
-      id: 'no-error',
-      state: 'failed',
+    const missingError = failedItem('no-error', {
       source: { type: 'youtube', id: 'v1', url: 'https://www.youtube.com/watch?v=v1', title: null, publisher: null },
       finishedAt: '2026-10-20T07:30:00.000Z',
       error: null,
     });
-    const missingFinishedAt = job({
-      id: 'no-finish',
-      state: 'failed',
+    const missingFinishedAt = failedItem('no-finish', {
       source: { type: 'youtube', id: 'v2', url: 'https://www.youtube.com/watch?v=v2', title: null, publisher: null },
       finishedAt: null,
       error: { code: 'capture_failed', message: '失敗。' },
@@ -123,53 +151,13 @@ describe('jobOverview', () => {
   });
 
   it('keeps RSS failed additions with different path case separate while merging same-path host case and YouTube handles', async () => {
-    const rssUpper = job({
-      id: 'rss-upper',
-      kind: 'rss.feed-add',
-      state: 'failed',
-      source: { type: 'rss', id: null, url: 'https://example.test/Feed', title: null, publisher: null },
-      createdAt: '2026-10-20T07:01:00.000Z',
-      finishedAt: '2026-10-20T07:02:00.000Z',
-      error: { code: 'feed_not_found', message: '找不到。' },
-    });
-    const rssUpperHost = job({
-      id: 'rss-upper-host',
-      kind: 'rss.feed-add',
-      state: 'failed',
-      source: { type: 'rss', id: null, url: 'HTTPS://EXAMPLE.TEST/Feed', title: null, publisher: null },
-      createdAt: '2026-10-20T07:05:00.000Z',
-      finishedAt: '2026-10-20T07:06:00.000Z',
-      error: { code: 'feed_not_found', message: '找不到。' },
-    });
-    const rssLower = job({
-      id: 'rss-lower',
-      kind: 'rss.feed-add',
-      state: 'failed',
-      source: { type: 'rss', id: null, url: 'https://example.test/feed', title: null, publisher: null },
-      createdAt: '2026-10-20T07:03:00.000Z',
-      finishedAt: '2026-10-20T07:04:00.000Z',
-      error: { code: 'feed_not_found', message: '找不到。' },
-    });
-    const ytUpper = job({
-      id: 'yt-upper',
-      kind: 'youtube.channel-add',
-      state: 'failed',
-      source: { type: 'youtube', id: null, url: 'https://www.youtube.com/@One', title: null, publisher: null },
-      createdAt: '2026-10-20T07:01:00.000Z',
-      finishedAt: '2026-10-20T07:02:00.000Z',
-      error: { code: 'invalid_subscription', message: '找不到頻道。' },
-    });
-    const ytLower = job({
-      id: 'yt-lower',
-      kind: 'youtube.channel-add',
-      state: 'failed',
-      source: { type: 'youtube', id: null, url: 'https://www.youtube.com/@one', title: null, publisher: null },
-      createdAt: '2026-10-20T07:07:00.000Z',
-      finishedAt: '2026-10-20T07:08:00.000Z',
-      error: { code: 'invalid_subscription', message: '找不到頻道。' },
-    });
-
-    const listed = await failedJobs([rssUpper, rssUpperHost, rssLower, ytUpper, ytLower], context);
+    const listed = await failedJobs([
+      failedAdd('rss-upper', 'rss', 'https://example.test/Feed', 1),
+      failedAdd('rss-upper-host', 'rss', 'HTTPS://EXAMPLE.TEST/Feed', 5),
+      failedAdd('rss-lower', 'rss', 'https://example.test/feed', 3),
+      failedAdd('yt-upper', 'youtube', 'https://www.youtube.com/@One', 1),
+      failedAdd('yt-lower', 'youtube', 'https://www.youtube.com/@one', 7),
+    ], context);
     expect(listed.map((entry) => entry.jobId)).toEqual(['yt-lower', 'rss-upper-host', 'rss-lower']);
   });
 
@@ -184,18 +172,13 @@ describe('jobOverview', () => {
       result: { kind: 'failed', outcome: 'failed' },
       error: { code: 'network_error', message: '連線失敗。' },
     });
-    const failedItem = job({
-      id: 'failed-item',
-      kind: 'youtube.video',
-      state: 'failed',
+    const failed = failedItem('failed-item', {
       source: { type: 'youtube', id: 'v9', url: 'https://www.youtube.com/watch?v=v9', title: 'Broken Video', publisher: 'Channel' },
       startedAt: '2026-10-20T07:12:00.000Z',
       finishedAt: '2026-10-20T07:13:00.000Z',
-      result: { kind: 'failed', outcome: 'failed' },
-      error: { code: 'no_subtitles', message: '沒有字幕。' },
     });
 
-    const overview = await jobOverview([failedCheck, failedItem], context);
+    const overview = await jobOverview([failedCheck, failed], context);
 
     expect(overview.failed.map((entry) => entry.jobId)).toEqual(['failed-item']);
   });
@@ -248,19 +231,69 @@ describe('jobOverview', () => {
 
 describe('jobPage', () => {
   it('excludes finished jobs and child jobs when state is active, while state=all keeps finished top-level jobs', () => {
-    const stored: CollectionJob[] = [
-      { ...job({ id: 'queued-1', state: 'queued' }), checkpoint: null },
-      { ...job({ id: 'running-1', state: 'running' }), checkpoint: null },
-      { ...job({ id: 'child-1', state: 'running', parentId: 'running-1' }), checkpoint: null },
-      { ...job({ id: 'completed-1', state: 'completed', finishedAt: '2026-10-20T07:10:00.000Z' }), checkpoint: null },
-      { ...job({ id: 'failed-1', state: 'failed', finishedAt: '2026-10-20T07:11:00.000Z' }), checkpoint: null },
-      { ...job({ id: 'interrupted-1', state: 'interrupted', finishedAt: '2026-10-20T07:12:00.000Z' }), checkpoint: null },
+    const records: CollectionJob[] = [
+      stored({ id: 'queued-1', state: 'queued' }),
+      stored({ id: 'running-1', state: 'running' }),
+      stored({ id: 'child-1', state: 'running', parentId: 'running-1' }),
+      stored({ id: 'completed-1', state: 'completed', finishedAt: '2026-10-20T07:10:00.000Z' }),
+      stored({ id: 'failed-1', state: 'failed', finishedAt: '2026-10-20T07:11:00.000Z' }),
+      stored({ id: 'interrupted-1', state: 'interrupted', finishedAt: '2026-10-20T07:12:00.000Z' }),
     ];
 
-    const active = jobPage(stored, { state: 'active' }, (entry) => entry);
+    const active = jobPage(records, { state: 'active' }, (entry) => entry);
     expect(active.jobs.map((entry) => entry.id)).toEqual(['queued-1', 'running-1']);
 
-    const all = jobPage(stored, { state: 'all' }, (entry) => entry);
+    const all = jobPage(records, { state: 'all' }, (entry) => entry);
     expect(all.jobs.map((entry) => entry.id)).toEqual(['queued-1', 'running-1', 'completed-1', 'failed-1', 'interrupted-1']);
+  });
+
+  it('paginates top-level jobs in stored newest-first order with a cursor and rejects a missing cursor', () => {
+    const records: CollectionJob[] = [
+      stored({ id: 'newest', state: 'completed', createdAt: '2026-10-20T07:03:00.000Z' }),
+      stored({ id: 'child', state: 'completed', parentId: 'newest', createdAt: '2026-10-20T07:02:30.000Z' }),
+      stored({ id: 'middle', state: 'completed', createdAt: '2026-10-20T07:02:00.000Z' }),
+      stored({ id: 'oldest', state: 'completed', createdAt: '2026-10-20T07:01:00.000Z' }),
+    ];
+
+    const first = jobPage(records, { limit: 2 }, (entry) => entry);
+    expect(first.jobs.map((entry) => entry.id)).toEqual(['newest', 'middle']);
+    expect(first.nextCursor).toBe('middle');
+
+    const second = jobPage(records, { limit: 2, cursor: first.nextCursor! }, (entry) => entry);
+    expect(second.jobs.map((entry) => entry.id)).toEqual(['oldest']);
+    expect(second.nextCursor).toBeNull();
+
+    expect(() => jobPage(records, { cursor: 'stale-cursor' }, (entry) => entry))
+      .toThrowError(expect.objectContaining({ code: 'invalid_request' }));
+  });
+});
+
+describe('jobSummary', () => {
+  it('counts active top-level jobs and completions or unretried failures finished at or after the normalized bound', () => {
+    const records: CollectionJob[] = [
+      stored({ id: 'active-queued', state: 'queued' }),
+      stored({ id: 'active-child', state: 'running', parentId: 'active-queued' }),
+      stored({ id: 'completed-before', state: 'completed', finishedAt: '2026-10-14T15:59:59.999Z' }),
+      stored({ id: 'completed-at-bound', state: 'completed', finishedAt: '2026-10-14T16:00:00.000Z' }),
+      stored({ id: 'completed-after', state: 'completed', finishedAt: '2026-10-15T06:00:00.000Z' }),
+      stored({ id: 'failed-counted', state: 'failed', finishedAt: '2026-10-15T06:01:00.000Z' }),
+      stored({ id: 'failed-retried', state: 'failed', finishedAt: '2026-10-15T06:02:00.000Z', retriedBy: 'retry-1' }),
+      stored({ id: 'failed-dismissed', state: 'failed', finishedAt: '2026-10-15T06:03:00.000Z', dismissedAt: '2026-10-15T06:04:00.000Z' }),
+      stored({ id: 'interrupted', state: 'interrupted', finishedAt: '2026-10-15T06:05:00.000Z' }),
+      stored({ id: 'completed-no-finish', state: 'completed', finishedAt: null }),
+    ];
+
+    expect(jobSummary(records, '2026-10-15T00:00:00+08:00')).toEqual({
+      active: 1,
+      completed: 2,
+      failed: 1,
+      since: '2026-10-14T16:00:00.000Z',
+    });
+    expect(jobSummary(records, '2026-10-16T00:00:00+08:00')).toEqual({
+      active: 1,
+      completed: 0,
+      failed: 0,
+      since: '2026-10-15T16:00:00.000Z',
+    });
   });
 });

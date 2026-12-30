@@ -1,9 +1,7 @@
-import type { DocumentVault } from '../../src/shared/documents/document-vault.js';
+import type { DocumentVault, NewDocument } from '../../src/shared/documents/document-vault.js';
 import { EMPTY_TRASH, MemoryListing, unusedVaultWrite } from './document-vault-stubs.js';
-import type { CapturedDocument } from '../../src/shared/sources/source-contract.js';
-import type { DocumentKey } from '../../src/shared/documents/document-types.js';
+import type { DocumentKey, DocumentStatus, SavedDocument } from '../../src/shared/documents/document-types.js';
 import { CollectorError } from '../../src/shared/lib/collector-error.js';
-import type { DocumentMetadata, SavedDocument } from '../../src/shared/documents/document-types.js';
 import type { SubscriptionRecord } from '../../src/shared/subscriptions/subscription-types.js';
 import type {
   CaptureOptions,
@@ -123,8 +121,9 @@ export class SyntheticYouTube implements YouTubeSource {
 export class MemoryDocuments extends MemoryListing implements DocumentVault {
   readonly sources = PRODUCT_SOURCES;
   readonly documents = new Map<string, SavedDocument>();
+  saves = 0;
 
-  constructor(readonly now: () => Date) {
+  constructor(readonly now: () => Date = () => new Date()) {
     super();
   }
 
@@ -132,12 +131,17 @@ export class MemoryDocuments extends MemoryListing implements DocumentVault {
     return this.documents.get(key.sourceId) ?? null;
   }
 
-  async add(capture: CapturedDocument): Promise<SavedDocument> {
-    const collectedAt = this.now().toISOString();
+  async add(
+    capture: NewDocument,
+    options: { status?: DocumentStatus; collectedAt?: Date } = {},
+  ): Promise<SavedDocument> {
+    this.saves += 1;
+    const collectedAt = (options.collectedAt ?? this.now()).toISOString();
     const document: SavedDocument = {
-      id: `youtube:${capture.key}`, type: 'Transcript', title: capture.title, sourceUrl: capture.sourceUrl,
-      sourceType: 'youtube', sourceId: capture.key, publisher: capture.publisher,
-      publishedAt: capture.publishedAt, collectedAt, updatedAt: collectedAt, revision: 'rev-test', status: 'published', contentExtent: 'full',
+      id: `${capture.sourceType}:${capture.key}`, type: 'Transcript', title: capture.title, sourceUrl: capture.sourceUrl,
+      sourceType: capture.sourceType, sourceId: capture.key, publisher: capture.publisher,
+      publishedAt: capture.publishedAt, collectedAt, updatedAt: collectedAt, revision: 'rev-test',
+      status: options.status ?? 'published', contentExtent: 'full',
       details: capture.details,
       bodyMarkdown: capture.bodyMarkdown,
     };

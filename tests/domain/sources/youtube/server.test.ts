@@ -1,4 +1,4 @@
-// Broken, a check of a channel with more than one page of videos misses videos within its range.
+// Broken, a multi-page channel check misses videos within its range, subtitle frontmatter fails to round-trip, or permanent YouTube errors trigger retries.
 import { describe, expect, it, vi } from 'vitest';
 import { LISTING_PAGE, transcriptItem, youtubeDefinition, youtubePlugin } from '../../../../src/domain/sources/youtube/server.js';
 import type { DiscoveredYouTubeVideo, ListingPage } from '../../../../src/domain/sources/youtube/adapter.js';
@@ -88,5 +88,18 @@ describe('YouTube frontmatter codec', () => {
       bodyMarkdown: '字幕正文',
     });
     expect(item.details).toEqual({ languageCode: 'zh-TW', languageName: '中文（台灣）', subtitleKind: 'manual' });
+  });
+});
+
+describe('YouTube failure classification', () => {
+  it.each([
+    ['network_error', 'retry_now'],
+    ['rate_limited', 'rate_limited'],
+    ['no_subtitles', 'retry_next_check'],
+    ['capture_failed', 'retry_next_check'],
+    ['video_unavailable', 'skip'],
+    ['unexpected_error', 'skip'],
+  ] as const)('classifies %s as %s', (code, expected) => {
+    expect(youtubeDefinition.urlCollection.classifyFailure({ code })).toBe(expected);
   });
 });

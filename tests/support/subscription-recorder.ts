@@ -64,7 +64,7 @@ class MemorySubscriptionStore implements SubscriptionStore {
     this.recorder.subscriptions.set(key(this.type, record.id), stored);
     if (this.recorder.hangAfterSubscribe) {
       this.recorder.hangAfterSubscribe = false;
-      await never();
+      await this.recorder.waitForHangRelease();
     }
     return structuredClone(stored);
   }
@@ -117,6 +117,15 @@ export class SubscriptionRecorder {
   /** Set to make the next `store.add` persist the subscription and then never return, as a process killed right after. */
   hangAfterSubscribe = false;
   private readonly coordinators = new Map<string, SubscriptionJobCoordinator>();
+  private readonly hangReleasers: Array<() => void> = [];
+
+  waitForHangRelease(): Promise<void> {
+    return new Promise<void>((resolve) => { this.hangReleasers.push(resolve); });
+  }
+
+  releaseHangs(): void {
+    for (const release of this.hangReleasers.splice(0)) release();
+  }
 
   constructor(private readonly sources: SourceRegistry = PRODUCT_SOURCES) {}
 
@@ -207,8 +216,4 @@ export class SubscriptionRecorder {
 
 function key(type: string, id: string): string {
   return `${type}:${id}`;
-}
-
-function never(): Promise<never> {
-  return new Promise<never>(() => undefined);
 }
