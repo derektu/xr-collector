@@ -1,103 +1,107 @@
-// Broken, a document is lost when indexing fails, a video is captured twice, edits or status changes
+// Broken, a document or note is lost when indexing fails, a video is captured twice, edits or status changes
 // overwrite concurrent or external modifications, no-op writes touch the disk, or synchronously provided
 // files and web pages duplicate, overwrite user edits, or fail to re-collect after deletion.
-import { mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
 import type { NewJobEvent } from '../../../../src/shared/activity/activity-types.js';
 import type { Change } from '../../../../src/shared/api/changes.js';
-import { DocumentService, type DocumentServiceOptions } from '../../../../src/domain/vault/documents/document-service.js';
+import type { TranscriptSearch } from '../../../../src/shared/api/search-types.js';
+import { DocumentService } from '../../../../src/domain/vault/documents/document-service.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
-import type { DocumentVault, NewDocument } from '../../../../src/shared/documents/document-vault.js';
-import { EMPTY_TRASH, MemoryListing, memoryCatalogVault, unusedVaultWrite } from '../../../support/document-vault-stubs.js';
-import type { SavedDocument } from '../../../../src/shared/documents/document-types.js';
-import type { CapturedDocument } from '../../../../src/shared/sources/source-contract.js';
-import type { CapturedTranscript } from '../../../../src/domain/sources/youtube/adapter.js';
+import type { NewDocument } from '../../../../src/shared/documents/document-vault.js';
+import type { NewNote, SavedDocument } from '../../../../src/shared/documents/document-types.js';
+import { everyDocument, memoryCatalogVault } from '../../../support/document-vault-stubs.js';
 import { video } from '../../../support/exchange-fixtures.js';
-import { transcriptDocument, transcriptOf } from '../../../support/youtube-documents.js';
+import { transcriptDocument } from '../../../support/youtube-documents.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
 import { recordingLog } from '../../../support/log.js';
 
-const directories: string[] = [];
+const cleanup: Array<() => Promise<unknown> | unknown> = [];
 afterEach(async () => {
-  for (const dir of directories.splice(0)) await rm(dir, { recursive: true, force: true });
+  for (const step of cleanup.splice(0).reverse()) await step();
 });
 
-async function realVault() {
-  const root = await mkdtemp(path.join(tmpdir(), 'xr-doc-service-'));
-  directories.push(root);
-  return { root, vault: memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES)) };
+type SearchStub = Pick<TranscriptSearch, 'index'> & Partial<Pick<TranscriptSearch, 'remove'>>;
+
+interface ServiceOptions {
+  search?: SearchStub | null;
+  now?: Date;
 }
 
-const captureResult: CapturedTranscript = {
-  videoId: 'dQw4w9WgXcQ',
-  sourceUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
-  title: '測試影片',
-  channelId: 'channel-1',
-  channelTitle: '測試頻道',
-  publishedAt: '2026-09-01T00:00:00.000Z',
-  languageCode: 'zh-Hant',
-  languageName: '繁體中文',
-  subtitleKind: 'manual',
-  bodyMarkdown: '第一句',
-};
+async function createService(options: ServiceOptions = {}) {
+  const root = await mkdtemp(path.join(tmpdir(), 'xr-doc-service-'));
+  cleanup.push(() => rm(root, { recursive: true, force: true }));
+  const clock = { now: options.now ?? new Date('2026-11-01T00:00:00.000Z') };
+  const vault = memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES), { now: () => clock.now });
+  cleanup.push(() => vault.close());
+  const events: Array<Omit<NewJobEvent, 'vaultPath' | 'jobId'>> = [];
+  const changes: Change[] = [];
+  const indexed: SavedDocument[] = [];
+  const search: SearchStub | undefined = options.search === null
+    ? undefined
+    : options.search ?? { index: async (document) => { indexed.push(document); }, remove: async () => undefined };
+  const documents = new DocumentService(vault, search, {
+    log: recordingLog(),
+    recordEvent: (entry) => events.push(entry),
+    noteChange: (change) => changes.push(change),
+  });
+  return { root, clock, vault, documents, events, changes, indexed };
+}
 
-class MemoryVault extends MemoryListing implements DocumentVault {
-  readonly sources = PRODUCT_SOURCES;
-  document: SavedDocument | null = null;
+async function editableService() {
+  const ctx = await createService();
+  await ctx.vault.add(transcriptDocument(video('edit0000001', { bodyMarkdown: '\\>\\> 第一段 \\[music\\]。\n\n第二段。' })));
+  await ctx.vault.add(transcriptDocument(video('edit0000002', { bodyMarkdown: '會被刪除的文件。' })));
+  const file = path.join(ctx.root, 'documents', 'youtube', 'edit0000001.md');
+  return { ...ctx, file };
+}
 
-  async getByKey(): Promise<SavedDocument | null> {
-    return this.document;
-  }
+async function expectUnchangedOnDisk(
+  file: string,
+  act: () => Promise<void>,
+  trackers: { indexed: unknown[]; changes: unknown[]; events: unknown[] },
+): Promise<string> {
+  const old = new Date('2020-01-01T00:00:00Z');
+  await utimes(file, old, old);
+  const [beforeText, { mtimeMs }] = [await readFile(file, 'utf8'), await stat(file)];
+  await act();
+  expect(await readFile(file, 'utf8')).toBe(beforeText);
+  expect((await stat(file)).mtimeMs).toBe(mtimeMs);
+  expect([trackers.indexed, trackers.changes, trackers.events]).toEqual([[], [], []]);
+  return beforeText;
+}
 
-  async add(document: CapturedDocument): Promise<SavedDocument> {
-    const capture = transcriptOf(document);
-    this.document = {
-      id: `youtube:${capture.videoId}`,
-      type: 'Transcript',
-      title: capture.title,
-      sourceType: 'youtube',
-      sourceUrl: capture.sourceUrl,
-      sourceId: capture.videoId,
-      publisher: { id: capture.channelId, name: capture.channelTitle },
-      publishedAt: capture.publishedAt,
-      collectedAt: '2026-09-17T00:00:00.000Z', updatedAt: '2026-09-17T00:00:00.000Z', revision: 'rev-test', status: 'published', contentExtent: 'full',
-      details: { languageCode: capture.languageCode, languageName: capture.languageName, subtitleKind: capture.subtitleKind },
-      bodyMarkdown: capture.bodyMarkdown,
-    };
-    return this.document;
-  }
-
-  protected held() {
-    return this.document ? [this.document] : [];
-  }
-
-  async read(): Promise<SavedDocument | null> {
-    return this.document;
-  }
-
-  readonly writeEdit = unusedVaultWrite;
-  readonly trash = EMPTY_TRASH;
-  readonly now = () => new Date();
+async function expectSingleWinner(
+  first: Promise<SavedDocument>,
+  second: Promise<SavedDocument>,
+  previousRevision: string,
+): Promise<SavedDocument> {
+  const settled = await Promise.allSettled([first, second]);
+  const fulfilled = settled.filter((result): result is PromiseFulfilledResult<SavedDocument> => result.status === 'fulfilled');
+  const rejected = settled.filter((result): result is PromiseRejectedResult => result.status === 'rejected');
+  expect(fulfilled).toHaveLength(1);
+  expect(rejected).toHaveLength(1);
+  expect(rejected[0]!.reason).toMatchObject({ code: 'document_changed' });
+  expect(fulfilled[0]!.value.revision).not.toBe(previousRevision);
+  return fulfilled[0]!.value;
 }
 
 describe('DocumentService', () => {
-  it('keeps a newly saved document when its search-index update fails', async () => {
-    const vault = new MemoryVault();
+  it('keeps a newly saved document on disk when its search-index update fails', async () => {
     let indexAttempted = false;
-    const documents = new DocumentService(
-      vault,
-      {
+    const { documents } = await createService({
+      search: {
         index: async () => {
           indexAttempted = true;
           throw new Error('index unavailable');
         },
       },
-      { log: recordingLog() },
-    );
+    });
 
-    const { document } = await documents.save(transcriptDocument(captureResult));
+    const { document } = await documents.save(transcriptDocument(video('dQw4w9WgXcQ', { title: '測試影片' })));
     const outcome = await documents.index(document);
 
     expect(indexAttempted).toBe(true);
@@ -105,19 +109,45 @@ describe('DocumentService', () => {
     expect(await documents.read('youtube:dQw4w9WgXcQ')).toMatchObject({ title: '測試影片' });
   });
 
-  it('finds an existing document by its YouTube ID', async () => {
-    const vault = new MemoryVault();
-    const documents = new DocumentService(vault, { index: async () => undefined }, { log: recordingLog() });
+  it('finds an existing document by its YouTube ID and returns null for other IDs', async () => {
+    const { documents } = await createService();
     expect(await documents.findExisting({ sourceType: 'youtube', sourceId: 'dQw4w9WgXcQ' })).toBeNull();
-    const { document } = await documents.save(transcriptDocument(captureResult));
+    const { document } = await documents.save(transcriptDocument(video('dQw4w9WgXcQ', { title: '測試影片' })));
     expect(await documents.findExisting({ sourceType: 'youtube', sourceId: 'dQw4w9WgXcQ' })).toEqual(document);
+    expect(await documents.findExisting({ sourceType: 'youtube', sourceId: 'zzzzzzzzzzz' })).toBeNull();
     expect(await documents.index(document)).toEqual({ indexed: true });
   });
 
+  it('createNote saves under documents/note with its own ID and no address or publisher, and reads, lists, counts, indexes and records it', async () => {
+    const { root, vault, documents, indexed, events } = await createService();
+    await vault.add(transcriptDocument(video('dQw4w9WgXcQ')));
+    const note: NewNote = { title: '我的筆記', bodyMarkdown: '第一段。\n\n- 一\n- 二\n', status: 'draft' };
+
+    const created = await documents.createNote(note);
+
+    expect(created.id).toMatch(/^note:[0-9a-f]{16}$/u);
+    expect((await readdir(path.join(root, 'documents', 'note'))).sort()).toEqual([`${created.sourceId}.md`]);
+    const text = await readFile(path.join(root, 'documents', 'note', `${created.sourceId}.md`), 'utf8');
+    const frontmatter = parse(text.split('\n---\n')[0]!.slice(4)) as Record<string, unknown> & { collector: Record<string, unknown> };
+    expect(frontmatter).toMatchObject({ type: 'Note', title: '我的筆記', status: 'draft', collector: { id: created.id, source: 'note', source_id: created.sourceId } });
+    expect(frontmatter).not.toHaveProperty('resource');
+    expect(frontmatter.collector).not.toHaveProperty('publisher');
+
+    expect(await documents.read(created.id)).toMatchObject({
+      title: '我的筆記', bodyMarkdown: '第一段。\n\n- 一\n- 二', status: 'draft', sourceType: 'note', sourceUrl: null, publisher: null,
+    });
+    expect((await everyDocument(documents)).map((document) => document.id)).toContain(created.id);
+    const page = await documents.listDocuments({ sourceType: 'note' }, { offset: 0, limit: 20 });
+    expect([page.total, page.statusCounts]).toEqual([1, { draft: 1, published: 0 }]);
+    const publishers = await documents.publishers();
+    expect(publishers.find((row) => row.sourceType === 'note')).toMatchObject({ sourceType: 'note', publisher: null, count: 1 });
+    expect(publishers.reduce((sum, row) => sum + row.count, 0)).toBe(2);
+    expect(indexed.map((document) => document.id)).toEqual([created.id]);
+    expect(events.map(({ eventType, documentId, detail }) => [eventType, documentId, detail])).toEqual([['document.created', created.id, 'draft']]);
+  });
+
   it('saveProvided deduplicates by key without overwriting edits, saves distinct keys separately, and reports missing search', async () => {
-    const { root, vault } = await realVault();
-    const events: Parameters<NonNullable<DocumentServiceOptions['recordEvent']>>[0][] = [];
-    const documents = new DocumentService(vault, undefined, { log: recordingLog(), recordEvent: (entry) => events.push(entry) });
+    const { root, documents, events } = await createService({ search: null });
     const firstFile: NewDocument = {
       sourceType: 'file',
       key: 'aaaaaaaaaaaaaaaa',
@@ -171,12 +201,7 @@ describe('DocumentService', () => {
   });
 
   it('saveProvided serializes concurrent submissions for the same key and re-collects a trashed document', async () => {
-    const { vault } = await realVault();
-    const indexed: string[] = [];
-    const documents = new DocumentService(vault, {
-      index: async (doc) => { indexed.push(doc.id); },
-      remove: async () => undefined,
-    }, { log: recordingLog() });
+    const { documents, indexed } = await createService();
     const webPage: NewDocument = {
       sourceType: 'web',
       key: '1234567890abcdef',
@@ -197,7 +222,7 @@ describe('DocumentService', () => {
     expect(first.document.id).toBe('web:1234567890abcdef');
     expect(second.document.id).toBe('web:1234567890abcdef');
     expect(await documents.count()).toBe(1);
-    expect(indexed).toEqual(['web:1234567890abcdef']);
+    expect(indexed.map((doc) => doc.id)).toEqual(['web:1234567890abcdef']);
 
     await documents.delete('web:1234567890abcdef');
     expect(await documents.trash.list()).toHaveLength(1);
@@ -212,49 +237,25 @@ describe('DocumentService', () => {
   });
 });
 
-async function editableVault() {
-  const root = await mkdtemp(path.join(tmpdir(), 'xr-doc-edit-service-'));
-  directories.push(root);
-  const clock = { now: new Date('2026-11-01T00:00:00.000Z') };
-  const vault = memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES), { now: () => clock.now });
-  await vault.add(transcriptDocument(video('edit0000001', { bodyMarkdown: '\\>\\> 第一段 \\[music\\]。\n\n第二段。' })));
-  await vault.add(transcriptDocument(video('edit0000002', { bodyMarkdown: '會被刪除的文件。' })));
-  const events: Array<Omit<NewJobEvent, 'vaultPath' | 'jobId'>> = [];
-  const changes: Change[] = [];
-  const indexed: SavedDocument[] = [];
-  const documents = new DocumentService(
-    vault,
-    { index: async (document) => { indexed.push(document); } },
-    { log: recordingLog(), recordEvent: (entry) => events.push(entry), noteChange: (change) => changes.push(change) },
-  );
-  const file = path.join(root, 'documents', 'youtube', 'edit0000001.md');
-  return { clock, documents, events, changes, indexed, file };
-}
-
 describe('DocumentService editing and status', () => {
   const ID = 'youtube:edit0000001';
 
   it('updateContent writes changes, indexes, notifies and records, and does nothing when content is unchanged', async () => {
-    const { clock, documents, events, changes, indexed, file } = await editableVault();
+    const { clock, documents, events, changes, indexed, file } = await editableService();
     const initial = await documents.read(ID);
     expect(initial.updatedAt).toBe(initial.collectedAt);
     expect(initial.revision).toMatch(/^[0-9a-f]{64}$/u);
 
-    const old = new Date('2020-01-01T00:00:00Z');
-    await utimes(file, old, old);
-    const [beforeText, { mtimeMs }] = [await readFile(file, 'utf8'), await stat(file)];
     clock.now = new Date('2026-11-02T00:00:00.000Z');
-
-    const noop = await documents.updateContent(ID, {
-      title: initial.title,
-      bodyMarkdown: '\\>> 第一段 \\[music]。\n\n第二段。\n',
-      revision: initial.revision,
-    });
-    expect(noop.updatedAt).toBe(initial.updatedAt);
-    expect(noop.revision).toBe(initial.revision);
-    expect(await readFile(file, 'utf8')).toBe(beforeText);
-    expect((await stat(file)).mtimeMs).toBe(mtimeMs);
-    expect([indexed, changes, events]).toEqual([[], [], []]);
+    await expectUnchangedOnDisk(file, async () => {
+      const noop = await documents.updateContent(ID, {
+        title: initial.title,
+        bodyMarkdown: '\\>> 第一段 \\[music]。\n\n第二段。\n',
+        revision: initial.revision,
+      });
+      expect(noop.updatedAt).toBe(initial.updatedAt);
+      expect(noop.revision).toBe(initial.revision);
+    }, { indexed, changes, events });
 
     const saved = await documents.updateContent(ID, {
       title: '新標題',
@@ -277,7 +278,7 @@ describe('DocumentService editing and status', () => {
   });
 
   it('updateContent rejects stale revisions, external disk edits and concurrent writes with document_changed', async () => {
-    const { clock, documents, events, indexed, file } = await editableVault();
+    const { clock, documents, events, indexed, file } = await editableService();
     const initial = await documents.read(ID);
 
     clock.now = new Date('2026-11-02T00:00:00.000Z');
@@ -300,21 +301,16 @@ describe('DocumentService editing and status', () => {
     expect([events, indexed]).toEqual([[], []]);
 
     const fresh = await documents.read(ID);
-    const settled = await Promise.allSettled([
+    const winner = await expectSingleWinner(
       documents.updateContent(ID, { title: '並發修改一', revision: fresh.revision }),
       documents.updateContent(ID, { title: '並發修改二', revision: fresh.revision }),
-    ]);
-    const fulfilled = settled.filter((result): result is PromiseFulfilledResult<SavedDocument> => result.status === 'fulfilled');
-    const rejected = settled.filter((result): result is PromiseRejectedResult => result.status === 'rejected');
-    expect(fulfilled).toHaveLength(1);
-    expect(rejected).toHaveLength(1);
-    expect(rejected[0]!.reason).toMatchObject({ code: 'document_changed' });
-    expect(fulfilled[0]!.value.revision).not.toBe(fresh.revision);
-    expect(await readFile(file, 'utf8')).toContain(`\ntitle: ${fulfilled[0]!.value.title}\n`);
+      fresh.revision,
+    );
+    expect(await readFile(file, 'utf8')).toContain(`\ntitle: ${winner.title}\n`);
   });
 
   it('updateContent writes content and status together when publishing, keeps body untouched for status-only edits, and rejects stale publish', async () => {
-    const { clock, documents, events, indexed, file } = await editableVault();
+    const { clock, documents, events, indexed, file } = await editableService();
     const initial = await documents.read(ID);
     await documents.setStatus(ID, 'draft', initial.revision);
     events.length = 0;
@@ -350,17 +346,13 @@ describe('DocumentService editing and status', () => {
   });
 
   it('setStatus handles transitions, no-op without touching disk, external modification, concurrent writes and missing or trashed documents', async () => {
-    const { documents, events, changes, indexed, file } = await editableVault();
+    const { documents, events, changes, indexed, file } = await editableService();
     const initial = await documents.read(ID);
 
-    const old = new Date('2020-01-01T00:00:00Z');
-    await utimes(file, old, old);
-    const [beforeText, { mtimeMs }] = [await readFile(file, 'utf8'), await stat(file)];
-    const same = await documents.setStatus(ID, 'published', initial.revision);
-    expect([same.status, same.revision]).toEqual(['published', initial.revision]);
-    expect(await readFile(file, 'utf8')).toBe(beforeText);
-    expect((await stat(file)).mtimeMs).toBe(mtimeMs);
-    expect([indexed, changes, events]).toEqual([[], [], []]);
+    const beforeText = await expectUnchangedOnDisk(file, async () => {
+      const same = await documents.setStatus(ID, 'published', initial.revision);
+      expect([same.status, same.revision]).toEqual(['published', initial.revision]);
+    }, { indexed, changes, events });
 
     const external = beforeText.replace('第二段。', '外部改寫且保留 updated_at');
     await writeFile(file, external);
@@ -370,17 +362,12 @@ describe('DocumentService editing and status', () => {
     expect([indexed, changes, events]).toEqual([[], [], []]);
 
     const fresh = await documents.read(ID);
-    const settled = await Promise.allSettled([
+    const winner = await expectSingleWinner(
       documents.setStatus(ID, 'draft', fresh.revision),
       documents.setStatus(ID, 'draft', fresh.revision),
-    ]);
-    const fulfilled = settled.filter((result): result is PromiseFulfilledResult<SavedDocument> => result.status === 'fulfilled');
-    const rejected = settled.filter((result): result is PromiseRejectedResult => result.status === 'rejected');
-    expect(fulfilled).toHaveLength(1);
-    expect(rejected).toHaveLength(1);
-    expect(rejected[0]!.reason).toMatchObject({ code: 'document_changed' });
-    expect(fulfilled[0]!.value).toMatchObject({ status: 'draft' });
-    expect(fulfilled[0]!.value.revision).not.toBe(fresh.revision);
+      fresh.revision,
+    );
+    expect(winner).toMatchObject({ status: 'draft' });
     expect(events.map(({ eventType, detail, documentId }) => [eventType, detail, documentId])).toEqual([
       ['document.status_changed', 'draft', ID],
     ]);

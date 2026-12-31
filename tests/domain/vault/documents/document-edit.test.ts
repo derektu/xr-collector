@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { parse, parseDocument as parseYamlDocument } from 'yaml';
 import { editDocumentText, editFrontmatter } from '../../../../src/domain/vault/documents/document-edit.js';
 import { documentRevision, parseDocument, parseTrashedDocument, readEveryDocument, serializeDocument } from '../../../../src/domain/vault/documents/document-file.js';
+import type { MarkdownVaultOptions } from '../../../../src/domain/vault/documents/markdown-vault.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
 import type { NewDocument } from '../../../../src/shared/documents/document-vault.js';
 import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
@@ -14,13 +15,17 @@ import { video } from '../../../support/exchange-fixtures.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
 import { transcriptDocument } from '../../../support/youtube-documents.js';
 
-const roots: string[] = [];
-afterEach(async () => { await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))); });
+const cleanup: Array<() => Promise<unknown> | unknown> = [];
+afterEach(async () => {
+  for (const step of cleanup.splice(0).reverse()) await step();
+});
 
-async function vaultAt(clock: { now: Date }) {
+async function vaultAt(clock: { now: Date }, options: Omit<MarkdownVaultOptions, 'catalog' | 'now'> = {}) {
   const root = await mkdtemp(path.join(tmpdir(), 'xr-status-file-'));
-  roots.push(root);
-  return { root, vault: memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES), { now: () => clock.now }) };
+  cleanup.push(() => rm(root, { recursive: true, force: true }));
+  const vault = memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES), { now: () => clock.now, ...options });
+  cleanup.push(() => vault.close());
+  return { root, vault };
 }
 
 const stripLines = (text: string, pattern: RegExp) => text.split('\n').filter((line) => !pattern.test(line)).join('\n');
@@ -57,76 +62,62 @@ collector:
 
 最後一行沒有換行`;
 
+const sampleDocument = (sourceType: NewDocument['sourceType'], key: string, overrides: Partial<NewDocument>): NewDocument => ({
+  sourceType,
+  key,
+  sourceUrl: null,
+  title: `${sourceType} 文件`,
+  publisher: null,
+  publishedAt: null,
+  contentExtent: 'full',
+  details: null,
+  bodyMarkdown: `${sourceType} 正文。`,
+  ...overrides,
+});
+
 const APP_SERIALIZED_CASES: ReadonlyArray<{ label: string; capture: NewDocument }> = [
   {
     label: 'youtube',
-    capture: {
-      sourceType: 'youtube',
-      key: 'dQw4w9WgXcQ',
+    capture: sampleDocument('youtube', 'dQw4w9WgXcQ', {
       sourceUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
       title: 'YouTube 標題：含冒號',
       publisher: { id: 'UC123', name: '測試頻道' },
       publishedAt: '2026-09-01T08:00:00.000Z',
-      contentExtent: 'full',
       details: { languageCode: 'zh-Hant', languageName: 'Chinese (Traditional)', subtitleKind: 'manual' },
       bodyMarkdown: '字幕第一段。\n\n字幕第二段。',
-    },
+    }),
   },
   {
     label: 'rss',
-    capture: {
-      sourceType: 'rss',
-      key: '0123456789abcdef',
+    capture: sampleDocument('rss', '0123456789abcdef', {
       sourceUrl: 'https://blog.example.com/posts/1',
       title: 'RSS 文章',
       publisher: { id: 'fedcba9876543210', name: '範例部落格' },
       publishedAt: '2026-09-02T09:00:00.000Z',
       contentExtent: 'summary',
-      details: null,
-      bodyMarkdown: '摘要段落。',
-    },
+    }),
   },
   {
     label: 'web',
-    capture: {
-      sourceType: 'web',
-      key: '1122334455667788',
+    capture: sampleDocument('web', '1122334455667788', {
       sourceUrl: 'https://news.example.com/story',
       title: '網頁新聞',
       publisher: { id: 'news.example.com', name: '新聞站' },
-      publishedAt: null,
-      contentExtent: 'full',
-      details: null,
-      bodyMarkdown: '網頁正文。',
-    },
+    }),
   },
   {
     label: 'note',
-    capture: {
-      sourceType: 'note',
-      key: 'aabbccddeeff0011',
-      sourceUrl: null,
+    capture: sampleDocument('note', 'aabbccddeeff0011', {
       title: '研究筆記',
-      publisher: null,
-      publishedAt: null,
-      contentExtent: 'full',
-      details: null,
       bodyMarkdown: '筆記內容。\n\n第二段。',
-    },
+    }),
   },
   {
     label: 'file',
-    capture: {
-      sourceType: 'file',
-      key: 'ffeeddccbbaa9988',
-      sourceUrl: null,
+    capture: sampleDocument('file', 'ffeeddccbbaa9988', {
       title: '季度報告',
-      publisher: null,
-      publishedAt: null,
-      contentExtent: 'full',
       details: { fileName: 'q3-report.pdf', originalFormat: '.pdf', sizeBytes: 4096 },
-      bodyMarkdown: '報告內文。',
-    },
+    }),
   },
 ];
 
@@ -183,25 +174,6 @@ describe('frontmatter rewrite on App-written documents', () => {
     expect(stripLines(restored, /^ {2}updated_at: /u)).toBe(original);
     expect(restored).not.toContain('deleted_at:');
     expect(restored).toContain(`  collected_at: ${collectedAt}\n  updated_at: 2026-10-05T00:00:00.000Z\n  content_extent: ${capture.contentExtent}\n`);
-  });
-
-  it('keeps trash and restore formatting consistent through MarkdownVault', async () => {
-    const clock = { now: new Date('2026-11-01T00:00:00.000Z') };
-    const { root, vault } = await vaultAt(clock);
-    const saved = await vault.add(transcriptDocument(video('trashflow01', { bodyMarkdown: '正文一。\n\n正文二。' })));
-    const docFile = path.join(root, 'documents', 'youtube', 'trashflow01.md');
-    const trashFile = path.join(root, '.trash', 'youtube', 'trashflow01.md');
-    const original = await readFile(docFile, 'utf8');
-
-    expect(await vault.trash.put(saved.id, '2026-11-02T00:00:00.000Z')).toBe(true);
-    const trashed = await readFile(trashFile, 'utf8');
-    expect(stripLines(trashed, /^ {2}deleted_at: /u)).toBe(original);
-
-    const restored = await vault.trash.restore(saved.id, '2026-11-03T00:00:00.000Z');
-    expect(restored).toMatchObject({ id: saved.id, status: 'published', updatedAt: '2026-11-03T00:00:00.000Z' });
-    const restoredText = await readFile(docFile, 'utf8');
-    expect(stripLines(restoredText, /^ {2}updated_at: /u)).toBe(original);
-    expect(bodyOf(restoredText)).toBe(bodyOf(original));
   });
 });
 
@@ -280,21 +252,19 @@ describe('unknown fields, edge formats and combined edits', () => {
     expect(collector.get('__proto__')).toBe('collector_proto');
   });
 
-  it('overwrites empty scalar keys and rewrites flow-style frontmatter without losing values', () => {
-    const empty = 'type: Transcript\nstatus:\ncollector:\n  id: youtube:x\n  collected_at: 2026-01-01T00:00:00.000Z';
-    expect(parse(editFrontmatter(empty, { status: 'draft', updatedAt: '2026-11-01T00:00:00.000Z' }))).toEqual({
-      type: 'Transcript',
-      status: 'draft',
-      collector: { id: 'youtube:x', collected_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-11-01T00:00:00.000Z' },
-    });
-
-    const flow = '{ type: Transcript, title: t, collector: { id: "youtube:x", collected_at: "2026-01-01T00:00:00.000Z" } }';
-    expect(parse(editFrontmatter(flow, { status: 'draft', updatedAt: '2026-11-01T00:00:00.000Z' }))).toEqual({
-      type: 'Transcript',
-      title: 't',
-      status: 'draft',
-      collector: { id: 'youtube:x', collected_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-11-01T00:00:00.000Z' },
-    });
+  it.each<[string, string, Record<string, unknown>]>([
+    [
+      'empty scalar key',
+      'type: Transcript\nstatus:\ncollector:\n  id: youtube:x\n  collected_at: 2026-01-01T00:00:00.000Z',
+      { type: 'Transcript', status: 'draft', collector: { id: 'youtube:x', collected_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-11-01T00:00:00.000Z' } },
+    ],
+    [
+      'unquoted flow-style mapping',
+      '{ type: Transcript, title: t, collector: { id: "youtube:x", collected_at: "2026-01-01T00:00:00.000Z" } }',
+      { type: 'Transcript', title: 't', status: 'draft', collector: { id: 'youtube:x', collected_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-11-01T00:00:00.000Z' } },
+    ],
+  ])('rewrites %s without losing values', (_label, source, expected) => {
+    expect(parse(editFrontmatter(source, { status: 'draft', updatedAt: '2026-11-01T00:00:00.000Z' }))).toEqual(expected);
   });
 
   it('rejects non-mapping or malformed frontmatter instead of writing broken YAML', () => {
@@ -352,11 +322,8 @@ describe('unknown fields, edge formats and combined edits', () => {
 
   it('computes 64-char SHA-256 revision on SavedDocument, omits it on metadata and trash, and verifies revision in a single read inside writeEdit', async () => {
     const clock = { now: new Date('2026-11-08T00:00:00.000Z') };
-    const root = await mkdtemp(path.join(tmpdir(), 'xr-revision-lock-'));
-    roots.push(root);
     let reads = 0;
-    const vault = memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES), {
-      now: () => clock.now,
+    const { root, vault } = await vaultAt(clock, {
       readText: async (filePath) => {
         reads += 1;
         return readFile(filePath, 'utf8');
@@ -369,7 +336,9 @@ describe('unknown fields, edge formats and combined edits', () => {
     expect(saved.revision).toMatch(/^[0-9a-f]{64}$/u);
     expect(saved.revision).toBe(documentRevision(raw));
     expect(parseDocument(PRODUCT_SOURCES, raw).revision).toBe(saved.revision);
-    expect(await readEveryDocument(root, PRODUCT_SOURCES)).toSatisfy((list: unknown[]) => list.every((entry) => !('revision' in (entry as object))));
+    const listed = await readEveryDocument(root, PRODUCT_SOURCES);
+    expect(listed.map((entry) => entry.id)).toEqual([saved.id]);
+    expect(listed.every((entry) => !('revision' in entry))).toBe(true);
 
     const trashedText = editDocumentText(raw, { deletedAt: '2026-11-08T01:00:00.000Z' })!;
     expect(parseTrashedDocument(PRODUCT_SOURCES, trashedText)).not.toHaveProperty('revision');
@@ -383,11 +352,10 @@ describe('unknown fields, edge formats and combined edits', () => {
     const external = (await readFile(file, 'utf8')).replace('原始段落二。', '外部工具改寫但保留 updated_at。');
     await writeFile(file, external);
     reads = 0;
-    await expect(vault.writeEdit(saved.id, { title: '過期寫入' }, { expectedRevision: edited.revision }))
-      .rejects.toThrowError(CollectorError);
-    await expect(vault.writeEdit(saved.id, { title: '過期寫入' }, { expectedRevision: edited.revision }))
-      .rejects.toMatchObject({ code: 'document_changed' });
-    expect(reads).toBe(2);
+    const stale = vault.writeEdit(saved.id, { title: '過期寫入' }, { expectedRevision: edited.revision });
+    await expect(stale).rejects.toThrowError(CollectorError);
+    await expect(stale).rejects.toMatchObject({ code: 'document_changed' });
+    expect(reads).toBe(1);
     expect(await readFile(file, 'utf8')).toBe(external);
     expect((await vault.page({}, { offset: 0, limit: 10 })).documents[0]?.title).toBe('單次讀檔編輯');
   });

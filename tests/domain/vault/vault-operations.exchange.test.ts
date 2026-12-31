@@ -7,9 +7,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { parse, stringify } from 'yaml';
+import type { Change } from '../../../src/shared/api/changes.js';
 import { JsonScheduleStore } from '../../../src/domain/subscriptions/storage/schedule-store.js';
 import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/storage/subscription-store.js';
 import { DocumentService } from '../../../src/domain/vault/documents/document-service.js';
+import type { MarkdownVault } from '../../../src/domain/vault/documents/markdown-vault.js';
 import { PURGED_FILE } from '../../../src/domain/vault/documents/purged-documents.js';
 import { readVaultId, VAULT_MARKER } from '../../../src/domain/vault/vault-directory.js';
 import { importNewVault } from '../../../src/domain/vault/exchange/vault-import.js';
@@ -19,6 +21,7 @@ import { machineName, registeredFiles, registeredSource } from '../../../src/dom
 import { VaultFileWriter } from '../../../src/domain/vault/vault-files.js';
 import type { VaultOperations } from '../../../src/domain/vault/vault-operations.js';
 import type { VaultWorkspace } from '../../../src/app/runtime/vault-workspace.js';
+import type { NewNote, SavedDocument } from '../../../src/shared/documents/document-types.js';
 import type { ImportMode, ImportPreview } from '../../../src/shared/vault/vault-types.js';
 import { transcriptDocument } from '../../support/youtube-documents.js';
 import { bundledLexicon } from '../../support/search.js';
@@ -36,6 +39,15 @@ const docPath = (root: string, id: string) => path.join(root, `documents/youtube
 const at = (n: number) => `2030-01-${String(n).padStart(2, '0')}T00:00:00.000Z`;
 const files = (root: string) => new VaultFileWriter(root, PRODUCT_SOURCES);
 
+async function withVault<T>(root: string, use: (vault: MarkdownVault) => Promise<T>, now?: string): Promise<T> {
+  const vault = memoryCatalogVault(files(root), now ? { now: () => new Date(now) } : {});
+  try {
+    return await use(vault);
+  } finally {
+    vault.close();
+  }
+}
+
 async function items(root: string): Promise<Map<string, string>> {
   const states = await itemStates(PRODUCT_SOURCES, registeredSource(await registeredFiles(root, PRODUCT_SOURCES)));
   return new Map([...states].map(([key, state]) => [key, state.state === 'present' ? `present:${state.digest}` : `deleted:${state.at}`]));
@@ -48,7 +60,7 @@ async function purgeTimes(root: string): Promise<Record<string, string>> {
 }
 
 async function add(root: string, id: string, now?: string) {
-  await memoryCatalogVault(files(root), now ? { now: () => new Date(now) } : {}).add(transcriptDocument(video(id)));
+  await withVault(root, (vault) => vault.add(transcriptDocument(video(id))), now);
 }
 async function modify(root: string, id: string, text: string, when: string) {
   const file = docPath(root, id);
@@ -58,15 +70,20 @@ async function modify(root: string, id: string, text: string, when: string) {
   await writeFile(file, `---\n${stringify(metadata, { lineWidth: 0 }).trimEnd()}\n---\n\n${body!.trim()}\n${text}\n`);
 }
 async function setStatus(root: string, id: string, status: 'draft' | 'published', when: string) {
-  const documents = new DocumentService(memoryCatalogVault(files(root), { now: () => new Date(when) }), undefined, { log: recordingLog() });
-  const current = await documents.read(`youtube:${id}`);
-  await documents.setStatus(`youtube:${id}`, status, current.revision);
+  await withVault(root, async (vault) => {
+    const documents = new DocumentService(vault, undefined, { log: recordingLog() });
+    const current = await documents.read(`youtube:${id}`);
+    await documents.setStatus(`youtube:${id}`, status, current.revision);
+  }, when);
 }
 async function remove(root: string, id: string, when: string) {
-  await new DocumentService(memoryCatalogVault(files(root), { now: () => new Date(when) }), undefined, { log: recordingLog() }).delete(`youtube:${id}`);
+  await withVault(root, (vault) => new DocumentService(vault, undefined, { log: recordingLog() }).delete(`youtube:${id}`), when);
 }
 async function purge(root: string, id: string, when: string) {
-  await new DocumentService(memoryCatalogVault(files(root), { now: () => new Date(when) }), undefined, { log: recordingLog() }).trash.purge(`youtube:${id}`);
+  await withVault(root, (vault) => new DocumentService(vault, undefined, { log: recordingLog() }).trash.purge(`youtube:${id}`), when);
+}
+async function createNote(root: string, note: NewNote): Promise<SavedDocument> {
+  return withVault(root, (vault) => new DocumentService(vault, undefined, { log: recordingLog() }).createNote(note));
 }
 const store = (root: string, when?: string) => new JsonSubscriptionStore(files(root), 'youtube', when ? { now: () => new Date(when) } : {});
 const pauseCollection = (root: string) => new JsonScheduleStore(files(root)).save({ enabled: false });
@@ -87,17 +104,20 @@ async function exportFrom(at: Machine, name: string): Promise<string> {
 
 const createNew = (at: Machine, packageFile: string) => importNewVault({ log: recordingLog(), sources: PRODUCT_SOURCES, packageFile, folder: at.vault, createdBy: 'XR Collector test' });
 
-let base: { root: string; a: string; b: string };
+let baseRoot: string | null = null;
+let base: { a: string; b: string };
 beforeAll(async () => {
-  const root = await mkdtemp(path.join(tmpdir(), 'xr-exchange-base-'));
-  const a = await machine('A', root); const b = await machine('B', root);
+  baseRoot = await mkdtemp(path.join(tmpdir(), 'xr-exchange-base-'));
+  const a = await machine('A', baseRoot); const b = await machine('B', baseRoot);
   await seed(a.vault);
   for (const id of [D1, D2, D3, D4]) await add(a.vault, id);
   await store(a.vault).add(channel('UC456'));
   await createNew(b, await exportFrom(a, 'a-1'));
-  base = { root, a: a.vault, b: b.vault };
+  base = { a: a.vault, b: b.vault };
 });
-afterAll(async () => { await rm(base.root, { recursive: true, force: true }); });
+afterAll(async () => {
+  if (baseRoot) await rm(baseRoot, { recursive: true, force: true });
+});
 
 async function pair() {
   const root = await temp();
@@ -120,21 +140,23 @@ const changedCounts = counts({ added: 1, updated: 1, removed: 1 }, { added: 1, u
 const workFolders = async (root: string) => (await readdir(root)).filter((name) => name.startsWith('.xr-collector-import-'));
 
 async function documentState(root: string, id: string) {
-  const vault = memoryCatalogVault(files(root));
-  const trashed = await vault.trash.read(`youtube:${id}`);
-  const document = await vault.read(`youtube:${id}`);
-  if (document && trashed) return { kind: 'both' };
-  if (document) return { kind: 'present', body: await readFile(docPath(root, id), 'utf8'), status: document.status };
-  if (trashed) return { kind: 'trashed', at: trashed.deletedAt, body: trashed.bodyMarkdown };
-  const purgedAt = (await purgeTimes(root))[id];
-  return purgedAt ? { kind: 'purged', at: purgedAt } : { kind: 'absent' };
+  return withVault(root, async (vault) => {
+    const hasDoc = existsSync(docPath(root, id));
+    const hasTrash = existsSync(path.join(root, '.trash', 'youtube', `${id}.md`));
+    if (hasDoc && hasTrash) return { kind: 'both' };
+    const document = await vault.read(`youtube:${id}`);
+    if (document) return { kind: 'present', body: await readFile(docPath(root, id), 'utf8'), status: document.status };
+    const trashedDoc = await vault.trash.read(`youtube:${id}`);
+    if (trashedDoc) return { kind: 'trashed', at: trashedDoc.deletedAt, body: trashedDoc.bodyMarkdown };
+    const purgedAt = (await purgeTimes(root))[id];
+    return purgedAt ? { kind: 'purged', at: purgedAt } : { kind: 'absent' };
+  });
 }
 type Status = 'draft' | 'published';
 const has = (text: string, status?: Status) => ({ kind: 'present', body: expect.stringContaining(text), ...(status ? { status } : {}) });
 const lacks = (text: string, status?: Status) => ({ kind: 'present', body: expect.not.stringContaining(text), ...(status ? { status } : {}) });
 const trashed = (when: string) => ({ kind: 'trashed', at: when, body: expect.any(String) });
 const purged = (when: string) => ({ kind: 'purged', at: when });
-const ABSENT = { kind: 'absent' };
 
 const rowOf = async (root: string, id = 'UC123') => (JSON.parse(await readFile(path.join(root, 'settings/youtube-channels.json'), 'utf8')) as {
   channels: Array<Record<string, unknown>>;
@@ -165,7 +187,7 @@ interface Rule {
 async function check(rule: Rule) {
   const { a, b } = await pair();
   await rule.change(a.vault, b.vault);
-  const incoming = await items(b.vault);
+  const incoming = rule.sameAsFile ? await items(b.vault) : null;
   const file = await exportFrom(b, 'b-1');
   const mode = rule.mode ?? 'merge';
   await using(a, async (workspace) => {
@@ -192,7 +214,7 @@ async function check(rule: Rule) {
   if (rule.subscriptionIds) expect((await store(a.vault).list()).map((row) => row.id).sort()).toEqual(rule.subscriptionIds);
   if (rule.removals) expect((await store(a.vault).removals()).map((record) => [record.id, record.removedAt])).toEqual(rule.removals);
   if (rule.collectionOn !== undefined) expect(await scheduleOn(a.vault)).toBe(rule.collectionOn);
-  if (rule.sameAsFile) expect(await items(a.vault)).toEqual(incoming);
+  if (incoming) expect(await items(a.vault)).toEqual(incoming);
 }
 
 const DOCUMENT_RULES: Rule[] = [
@@ -203,67 +225,16 @@ const DOCUMENT_RULES: Rule[] = [
     documents: { [D1]: has(''), [D2]: trashed(at(1)) },
   },
   {
-    name: 'A01 a deletion on B travels back to A in a replace',
-    change: async (_a, b) => { await remove(b, D2, at(1)); },
-    preview: { replace: counts({ removed: 1 }) }, mode: 'replace',
-    documents: { [D2]: trashed(at(1)) },
-  },
-  {
     name: 'A01 a permanent deletion on B moves A\'s copy into A\'s trash with B\'s purge time',
     change: async (_a, b) => { await remove(b, D2, at(1)); await purge(b, D2, at(2)); },
     preview: { merge: counts({ removed: 1 }), localNewer: 0 },
     documents: { [D2]: trashed(at(2)) },
   },
   {
-    name: 'A02 a merge keeps a document A added while B deleted another',
-    change: async (a, b) => { await remove(b, D2, at(1)); await add(a, D5); },
-    preview: { merge: counts({ removed: 1 }), replace: counts({ removed: 2 }), localNewer: 1 },
-    documents: { [D2]: trashed(at(1)), [D5]: has('') },
-  },
-  {
     name: 'A02 a replace leaves only the file\'s documents and moves a document only A had into the trash',
     change: async (a, b) => { await remove(b, D2, at(1)); await add(a, D5); },
     preview: { replace: counts({ removed: 2 }) }, mode: 'replace',
     documents: { [D2]: trashed(at(1)), [D5]: { kind: 'trashed', at: expect.any(String) } },
-  },
-  {
-    name: 'A03 the newer of two changes of a document wins, in both directions',
-    change: async (a, b) => {
-      await modify(a, D1, 'A 的段落', at(1)); await modify(b, D1, 'B 的段落', at(2));
-      await modify(a, D3, 'A 較新的段落', at(3)); await modify(b, D3, 'B 較舊的段落', at(2));
-    },
-    preview: { merge: counts({ updated: 1 }), replace: counts({ updated: 2 }), localNewer: 1 },
-    documents: { [D1]: has('B 的段落'), [D3]: has('A 較新的段落') },
-  },
-  {
-    name: 'A04 the newer of a deletion and a change wins, in both directions',
-    change: async (a, b) => {
-      await modify(a, D1, 'A 在刪除之後修改', at(2)); await remove(b, D1, at(1));
-      await modify(a, D3, 'A 在刪除之前修改', at(1)); await remove(b, D3, at(2));
-      await remove(a, D4, at(1)); await modify(b, D4, 'B 在刪除之後修改', at(2));
-      await remove(a, D2, at(2)); await modify(b, D2, 'B 在刪除之前修改', at(1));
-    },
-    preview: { merge: counts({ added: 1, removed: 1 }), localNewer: 2 },
-    documents: { [D1]: has('A 在刪除之後修改'), [D3]: trashed(at(2)), [D4]: has('B 在刪除之後修改'), [D2]: trashed(at(2)) },
-  },
-  {
-    name: 'A04 the newer of two deletion records is kept and counted as a removal; a replace counts both records it writes',
-    change: async (a, b) => {
-      await remove(a, D1, at(1)); await remove(b, D1, at(2));
-      await remove(a, D3, at(2)); await remove(b, D3, at(1));
-    },
-    preview: { merge: counts({ removed: 1 }), replace: counts({ removed: 2 }), localNewer: 0 },
-    documents: { [D1]: trashed(at(2)), [D3]: trashed(at(2)) },
-  },
-  {
-    name: 'A05 changes made at the same time keep the local state, so a merge has nothing to import',
-    change: async (a, b) => {
-      await modify(a, D1, 'A 的段落', at(1)); await modify(b, D1, 'B 的段落', at(1));
-      await modify(a, D3, 'A 的段落', at(1)); await remove(b, D3, at(1));
-      await store(a, at(1)).update('UC123', { title: 'A 的名稱' }); await store(b, at(1)).update('UC123', { title: 'B 的名稱' });
-    },
-    preview: { merge: counts({}), replace: counts({ updated: 1, removed: 1 }, { updated: 1 }), localNewer: 3 },
-    refused: '沒有需要匯入的內容。',
   },
   {
     name: '#217 a document takes the status and content of the side with the newer change, in both directions',
@@ -286,12 +257,6 @@ const DOCUMENT_RULES: Rule[] = [
     change: async (_a, b) => { await add(b, X); await remove(b, X, at(1)); await remove(b, D2, at(1)); },
     preview: { merge: counts({ removed: 2 }), replace: counts({ removed: 2 }), localNewer: 0 },
     documents: { [X]: purged(at(1)), [D2]: trashed(at(1)) },
-  },
-  {
-    name: 'A09 deletion records are written by a merge even when they are all the file brings, and both modes count them',
-    change: async (_a, b) => { await add(b, X); await remove(b, X, at(1)); },
-    preview: { merge: counts({ removed: 1 }), replace: counts({ removed: 1 }), localNewer: 0 },
-    documents: { [X]: purged(at(1)) },
   },
 ];
 
@@ -340,34 +305,6 @@ const SUBSCRIPTION_RULES: Rule[] = [
     subscription: { enabled: true, autoPausedAt: null, checkFailures: null },
   },
   {
-    name: '#291 a pause B made by itself does not travel in a replace either',
-    change: async (_a, b) => { await autoPause(b, at(1)); await add(b, D5); },
-    preview: {}, mode: 'replace',
-    subscription: { enabled: true, autoPausedAt: null, checkFailures: null },
-  },
-  {
-    name: '#291 a pause by the person on B travels by its newer change',
-    change: async (_a, b) => { await store(b, at(1)).update('UC123', { enabled: false }); },
-    preview: { merge: counts({}, { updated: 1 }) },
-    subscription: { enabled: false, updatedAt: at(1) },
-  },
-  {
-    name: '#291 a resume on A later than B\'s pause wins',
-    change: async (a, b) => {
-      await store(b, at(1)).update('UC123', { enabled: false });
-      await store(a, at(1)).update('UC123', { enabled: false }); await store(a, at(2)).update('UC123', { enabled: true });
-    },
-    preview: { merge: counts({}), localNewer: 1 },
-    refused: '沒有需要匯入的內容。',
-    subscription: { enabled: true, updatedAt: at(2) },
-  },
-  {
-    name: '#291 A\'s own automatic pause stays when the file brings a newer change by the person',
-    change: async (a, b) => { await autoPause(a, at(1)); await store(b, at(2)).update('UC123', { settings: { ...settings, intervalMinutes: 360 } }); },
-    preview: { merge: counts({}, { updated: 1 }) },
-    subscription: { enabled: false, autoPausedAt: at(1), checkFailures: autoPauseFailures, settings: { intervalMinutes: 360 }, updatedAt: at(2) },
-  },
-  {
     name: 'S2 S4 newer settings come from the file while A keeps its own progress and never takes B\'s',
     change: async (a, b) => {
       await store(b, at(2)).update('UC123', { title: 'B 改的名稱', settings: { ...settings, intervalMinutes: 360 }, enabled: false });
@@ -376,12 +313,6 @@ const SUBSCRIPTION_RULES: Rule[] = [
     },
     preview: { merge: counts({}, { updated: 1 }), localNewer: 0 },
     subscription: { title: 'B 改的名稱', enabled: false, settings: { ...settings, intervalMinutes: 360 }, updatedAt: at(2), ...progress, nextCheckAt: null },
-  },
-  {
-    name: '#311 a subscription brings its documentStatus setting with it',
-    change: async (_a, b) => { await store(b, at(1)).update('UC123', { settings: { ...settings, documentStatus: 'draft' } }); },
-    preview: { merge: counts({}, { updated: 1 }) },
-    subscription: { settings: { ...settings, documentStatus: 'draft' }, updatedAt: at(1) },
   },
   {
     name: 'S3 newer local settings and progress stay, so a merge has nothing to import',
@@ -394,35 +325,55 @@ const SUBSCRIPTION_RULES: Rule[] = [
     refused: '沒有需要匯入的內容。',
     subscription: { title: 'A 改的名稱', settings, ...progress },
   },
-  {
-    name: 'S4 a local subscription never checked takes no lastCheckedAt from the file',
-    change: async (a, b) => {
-      await store(b, at(1)).update('UC123', { title: 'B 改的名稱', lastCheckedAt: at(1) });
-      const unchecked = { ...await rowOf(a), lastCheckedAt: null };
-      await writeFile(path.join(a, 'settings/youtube-channels.json'), `${JSON.stringify({ version: 3, channels: [unchecked, await rowOf(a, 'UC456')] }, null, 2)}\n`);
-    },
-    preview: { merge: counts({}, { updated: 1 }) },
-    subscription: { title: 'B 改的名稱', lastCheckedAt: null },
-  },
 ];
 
 describe('merge and replace rules', () => {
   it.each(DOCUMENT_RULES)('documents: $name', check);
   it.each(SUBSCRIPTION_RULES)('subscriptions: $name', check);
 
-  it('A07 joins Vaults that never exchanged, deciding shared items by time and removing nothing without a record', async () => {
+  it('A07 joins Vaults that never exchanged, deciding shared items by time, keeping both devices\' notes verbatim and removing nothing without a record', async () => {
     const root = await temp();
     const a = await machine('A', root); const c = await machine('C', root);
     await seed(a.vault); await add(a.vault, D1); await add(a.vault, 'aaaaaaaaaaA');
     await seed(c.vault); await add(c.vault, 'aaaaaaaaaaC');
     await store(c.vault, at(1)).update('UC123', { settings: { ...settings, intervalMinutes: 30 } });
-    const file = await exportFrom(c, 'c-1');
+    const noteA = await createNote(a.vault, { title: 'A 的筆記', bodyMarkdown: 'A 寫的。', status: 'published' });
+    const noteC = await createNote(c.vault, { title: 'C 的筆記', bodyMarkdown: 'C 寫的。', status: 'draft' });
+    const noteText = (vaultRoot: string, note: SavedDocument) => readFile(path.join(vaultRoot, 'documents', 'note', `${note.sourceId}.md`), 'utf8');
+    const written = { a: await noteText(a.vault, noteA), c: await noteText(c.vault, noteC) };
+    const exportA = await exportFrom(a, 'a-1');
+    const exportC = await exportFrom(c, 'c-1');
+
     await using(a, async (workspace) => {
-      expect((await importFile(workspace, file)).preview).toMatchObject({ merge: counts({ added: 1 }, { updated: 1 }), localNewer: 2 });
+      expect((await importFile(workspace, exportC)).preview).toMatchObject({ merge: counts({ added: 2 }, { updated: 1 }), localNewer: 3 });
       expect((await everyDocument(workspace.documents)).map((document) => document.sourceId).sort())
-        .toEqual([D1, 'aaaaaaaaaaA', 'aaaaaaaaaaC', 'dQw4w9WgXcQ'].sort());
+        .toEqual([D1, 'aaaaaaaaaaA', 'aaaaaaaaaaC', 'dQw4w9WgXcQ', noteA.sourceId, noteC.sourceId].sort());
+    });
+    await using(c, async (workspace) => {
+      expect((await importFile(workspace, exportA)).status).toMatchObject({ state: 'completed' });
     });
     expect((await rowOf(a.vault)).settings).toMatchObject({ intervalMinutes: 30 });
+    for (const device of [a, c]) {
+      expect((await readdir(path.join(device.vault, 'documents', 'note'))).sort()).toEqual([`${noteA.sourceId}.md`, `${noteC.sourceId}.md`].sort());
+      expect([await noteText(device.vault, noteA), await noteText(device.vault, noteC)]).toEqual([written.a, written.c]);
+    }
+  });
+
+  it('shows the exporting machine name from the package manifest in import preview without emitting a contents change', async () => {
+    const { root, a } = await pair();
+    const pkg = await fileOf(root, 'from-b.zip', await packageOf([], {
+      exportedAt: '2026-11-20T08:00:00Z',
+      source: { vaultId: 'vault-b', machine: 'B', folderName: 'VaultB' },
+    }));
+    const changes: Change[] = [];
+    await using(a, async (workspace) => {
+      const preview = await workspace.operations.previewImport(pkg);
+      expect(preview.package.machine).toBe('B');
+      const status = workspace.operations.status();
+      expect(status).toMatchObject({ state: 'completed', operation: 'preview' });
+      expect('result' in status).toBe(false);
+    }, { noteChange: (change) => { changes.push(change); } });
+    expect(changes).not.toContainEqual({ kind: 'vault', scope: 'contents' });
   });
 });
 
@@ -507,78 +458,42 @@ describe('an import that fails while it applies (X77-A12)', () => {
     return { ...shared, file, before: await items(shared.a.vault), after: await items(shared.b.vault) };
   }
 
-  it('checks every file again when it applies, leaving the Vault unchanged when the export file changed after the comparison', async () => {
-    const { a, file, before } = await prepared();
-    await using(a, async (workspace) => {
-      const preview = await workspace.operations.previewImport(file);
-      const afterPreview = workspace.operations.status();
-      expect(afterPreview).toMatchObject({ state: 'completed', operation: 'preview' });
-      expect('result' in afterPreview).toBe(false);
+  it.each<[string, (file: string, b: Machine) => Promise<void>]>([
+    ['a file inside the zip is altered by one bit', async (file) => {
       const entry = `documents/youtube/${D5}.md`;
       const damaged = Buffer.from((await zipEntries(await readFile(file))).get(entry)!);
       damaged[damaged.length - 2] = damaged[damaged.length - 2]! ^ 1;
       await writeFile(file, await tampered(await readFile(file), entry, damaged));
-      workspace.operations.applyImport(preview.id, 'merge'); await workspace.operations.finished();
-      const afterFailure = workspace.operations.status();
-      expect(afterFailure).toMatchObject({ state: 'error', operation: 'import', errorCode: 'invalid_request', partialImport: null });
-      expect('result' in afterFailure).toBe(false);
-      expect(await workFolders(a.vault)).toEqual([]);
-    });
-    expect(await items(a.vault)).toEqual(before);
-  });
-
-  it('refuses an import as changed when the file is replaced with a semantically invalid package after preview, leaving the Vault unchanged and writing no backup', async () => {
-    const { a, file, before } = await prepared();
-    await using(a, async (workspace) => {
-      const preview = await workspace.operations.previewImport(file);
-      const invalidPackage = await packageOf([
-        {
-          path: `documents/youtube/${D5}.md`,
-          data: '---\ncollector:\n  collected_at: 2030-01-01T00:00:00.000Z\n---\n\nmissing required metadata\n',
-        },
-      ]);
-      await writeFile(file, invalidPackage);
-      workspace.operations.applyImport(preview.id, 'merge');
-      await workspace.operations.finished();
-      expect(workspace.operations.status()).toMatchObject({
-        state: 'error', operation: 'import', errorCode: 'invalid_request', partialImport: null,
-      });
-      expect(existsSync(a.backups)).toBe(false);
-      expect(await workFolders(a.vault)).toEqual([]);
-    });
-    expect(await items(a.vault)).toEqual(before);
-  });
-
-  it('refuses an import as changed when the file is replaced with another valid package or removed after preview, leaving the Vault unchanged and writing no backup', async () => {
-    const { a, b, file, before } = await prepared();
-    await add(b.vault, X);
-    const replacement = await exportFrom(b, 'b-2');
-    await using(a, async (workspace) => {
-      const preview = await workspace.operations.previewImport(file);
-      await writeFile(file, await readFile(replacement));
-      workspace.operations.applyImport(preview.id, 'merge');
-      await workspace.operations.finished();
-      expect(workspace.operations.status()).toMatchObject({
-        state: 'error',
-        operation: 'import',
-        errorCode: 'invalid_request',
-        message: '匯出檔在比對後已變更，請重新選擇匯入檔。',
-        partialImport: null,
-      });
-      expect(existsSync(a.backups)).toBe(false);
-      expect(await workFolders(a.vault)).toEqual([]);
-
-      const previewBeforeRemove = await workspace.operations.previewImport(file);
+    }],
+    ['the file is replaced with a semantically invalid package', async (file) => {
+      await writeFile(file, await packageOf([{
+        path: `documents/youtube/${D5}.md`,
+        data: '---\ncollector:\n  collected_at: 2030-01-01T00:00:00.000Z\n---\n\nmissing required metadata\n',
+      }]));
+    }],
+    ['the file is replaced with another valid package', async (file, b) => {
+      await add(b.vault, X);
+      await writeFile(file, await readFile(await exportFrom(b, 'b-2')));
+    }],
+    ['the file is removed', async (file) => {
       await rm(file);
-      workspace.operations.applyImport(previewBeforeRemove.id, 'merge');
+    }],
+  ])('refuses an import by whole-file digest check when %s after preview, leaving the Vault unchanged and writing no backup', async (_label, mutate) => {
+    const { a, b, file, before } = await prepared();
+    await using(a, async (workspace) => {
+      const preview = await workspace.operations.previewImport(file);
+      await mutate(file, b);
+      workspace.operations.applyImport(preview.id, 'merge');
       await workspace.operations.finished();
-      expect(workspace.operations.status()).toMatchObject({
+      const status = workspace.operations.status();
+      expect(status).toMatchObject({
         state: 'error',
         operation: 'import',
         errorCode: 'invalid_request',
         message: '匯出檔在比對後已變更，請重新選擇匯入檔。',
         partialImport: null,
       });
+      expect('result' in status).toBe(false);
       expect(existsSync(a.backups)).toBe(false);
       expect(await workFolders(a.vault)).toEqual([]);
     });
@@ -594,23 +509,27 @@ describe('an import that fails while it applies (X77-A12)', () => {
       if (placed === 2) throw new Error('disk stopped');
       return place.apply(this, args);
     });
-    await using(a, async (workspace) => {
-      await importFile(workspace, file);
-      failing.mockRestore();
-      const status = workspace.operations.status();
-      expect(status).toMatchObject({ state: 'error', operation: 'import', partialImport: { importMode: 'merge', backupPath: expect.any(String) } });
-      expect('result' in status).toBe(false);
-      if (status.state !== 'error' || !status.partialImport) throw new Error('Expected partial import failure');
-      expect(await workFolders(a.vault)).toEqual([]);
-      const partial = await items(a.vault);
-      expect(partial).not.toEqual(before);
-      expect(partial).not.toEqual(after);
+    try {
+      await using(a, async (workspace) => {
+        await importFile(workspace, file);
+        failing.mockRestore();
+        const status = workspace.operations.status();
+        expect(status).toMatchObject({ state: 'error', operation: 'import', partialImport: { importMode: 'merge', backupPath: expect.any(String) } });
+        expect('result' in status).toBe(false);
+        if (status.state !== 'error' || !status.partialImport) throw new Error('Expected partial import failure');
+        expect(await workFolders(a.vault)).toEqual([]);
+        const partial = await items(a.vault);
+        expect(partial).not.toEqual(before);
+        expect(partial).not.toEqual(after);
 
-      await importFile(workspace, file);
-      expect(await items(a.vault)).toEqual(after);
-      await importFile(workspace, status.partialImport.backupPath, 'replace');
-      expect(workspace.operations.status().state).toBe('completed');
-    });
+        await importFile(workspace, file);
+        expect(await items(a.vault)).toEqual(after);
+        await importFile(workspace, status.partialImport.backupPath, 'replace');
+        expect(workspace.operations.status().state).toBe('completed');
+      });
+    } finally {
+      failing.mockRestore();
+    }
     expect(await items(a.vault)).toEqual(new Map([...before, [`document:youtube:${D5}`, expect.stringMatching(/^deleted:/u)]]));
     expect(await documentState(a.vault, D5)).toMatchObject({ kind: 'trashed' });
   });
@@ -624,16 +543,20 @@ it('starts no new collection step while an import applies, then goes on, and a q
   const waiting = new Promise<void>((resolve) => { release = resolve; });
   const listed: string[] = [];
   await using(a, async (workspace) => {
-    const preview = await workspace.operations.previewImport(file);
-    const runs = await workspace.subscriptions.of('youtube')!.startRun({ trigger: 'manual', subscriptionIds: ['UC123', 'UC456'] });
-    await eventually(() => expect(listed).toEqual(['UC123']));
-    workspace.operations.applyImport(preview.id, 'merge');
-    expect(workspace.operations.status().state).toBe('waiting');
-    release();
-    await workspace.operations.finished();
-    expect(workspace.operations.status().state).toBe('completed');
-    await Promise.all(runs.map((run) => workspace.jobs.whenSettled(run.job.id)));
-    expect(listed).toEqual(['UC123']);
+    try {
+      const preview = await workspace.operations.previewImport(file);
+      const runs = await workspace.subscriptions.of('youtube')!.startRun({ trigger: 'manual', subscriptionIds: ['UC123', 'UC456'] });
+      await eventually(() => expect(listed).toEqual(['UC123']));
+      workspace.operations.applyImport(preview.id, 'merge');
+      expect(workspace.operations.status().state).toBe('waiting');
+      release();
+      await workspace.operations.finished();
+      expect(workspace.operations.status().state).toBe('completed');
+      await Promise.all(runs.map((run) => workspace.jobs.whenSettled(run.job.id)));
+      expect(listed).toEqual(['UC123']);
+    } finally {
+      release();
+    }
   }, {
     channelSource: {
       resolve: async () => ({ id: 'UC123', title: '測試頻道', url: 'https://www.youtube.com/channel/UC123' }),

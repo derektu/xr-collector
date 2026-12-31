@@ -38,7 +38,7 @@ async function snapshot(root: string): Promise<Record<string, string>> {
 async function settingsFile(root: string, name: string, content: unknown): Promise<void> {
   await vault(root);
   await mkdir(path.join(root, 'settings'), { recursive: true });
-  await writeFile(path.join(root, 'settings', name), JSON.stringify(content));
+  await writeFile(path.join(root, 'settings', name), typeof content === 'string' ? content : JSON.stringify(content));
 }
 
 describe('inspectVaultDirectory', () => {
@@ -81,6 +81,18 @@ describe('inspectVaultDirectory', () => {
       await settingsFile(root, 'schedule.json', { version: 1, enabled: true, intervalMinutes: 60 });
       return root;
     }, 'schedule.json'],
+    ['a purged-documents file with an invalid record', async (root: string) => {
+      await settingsFile(root, 'purged-documents.json', { version: 1, purged: [{ sourceType: 'youtube', sourceId: 'short' }] });
+      return root;
+    }, 'purged-documents.json'],
+    ['a malformed purged-documents file', async (root: string) => {
+      await settingsFile(root, 'purged-documents.json', '{');
+      return root;
+    }, 'purged-documents.json'],
+    ['a trash settings file with an invalid retention', async (root: string) => {
+      await settingsFile(root, 'trash.json', { version: 1, retentionDays: 14 });
+      return root;
+    }, 'trash.json'],
   ])('rejects %s without changing it', async (_label, prepare, reason) => {
     const root = await temp();
     const target = await prepare(root);
