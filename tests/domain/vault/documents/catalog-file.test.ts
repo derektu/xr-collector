@@ -28,10 +28,12 @@ it('keeps the current version of this Vault and deletes its other versions, leav
   for (const file of [...kept, otherVersion, `${otherVersion}-wal`]) await writeFile(file, '');
 
   const catalog = await openCatalogFile({ catalogData, vaultRoot, log: recordingLog() });
-  catalog.close();
-
-  expect((await readdir(profile)).filter((name) => !name.startsWith(path.basename(current))).sort())
-    .toEqual(kept.map((entry) => path.basename(entry)).sort());
+  try {
+    expect((await readdir(profile)).filter((name) => !name.startsWith(path.basename(current))).sort())
+      .toEqual(kept.map((entry) => path.basename(entry)).sort());
+  } finally {
+    catalog.close();
+  }
 });
 
 it('replaces a catalog file that is not a database with an empty catalog, which the Vault then fills from its files', async () => {
@@ -39,7 +41,9 @@ it('replaces a catalog file that is not a database with an empty catalog, which 
   await writeFile(catalogFile(catalogData, vaultRoot), 'not a database '.repeat(100));
 
   const catalog = await openCatalogFile({ catalogData, vaultRoot, log: recordingLog() });
-
-  expect(catalog.versions()).toEqual([]);
-  catalog.close();
+  try {
+    expect(catalog.versions()).toEqual([]);
+  } finally {
+    catalog.close();
+  }
 });

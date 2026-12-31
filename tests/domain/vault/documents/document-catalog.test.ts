@@ -199,21 +199,30 @@ describe('the document catalog while the App writes', () => {
 });
 
 describe('the document catalog with malformed SQLite rows', () => {
-  it('rejects a corrupt document status in the catalog instead of returning broken counts', async () => {
+  async function corruptCatalog(
+    sql: string,
+    params: readonly string[],
+    channelId?: string,
+  ): Promise<DocumentCatalog> {
     const root = await temporary();
     const clock = { now: new Date('2026-10-01T00:00:00.000Z') };
     const { vault } = await vaultWithCatalog(root, clock);
-    await vault.add(transcriptDocument(video('aaaaaaaaaa1')));
+    await vault.add(transcriptDocument(video('aaaaaaaaaa1', channelId ? { channelId } : {})));
+    vault.close();
     const file = catalogFile(path.join(root, 'catalog'), path.join(root, 'vault'));
     const raw = new DatabaseSync(file);
     try {
-      raw.prepare("update documents set status = 'bogus' where id = ?").run('youtube:aaaaaaaaaa1');
+      raw.prepare(sql).run(...params);
     } finally {
       raw.close();
     }
-
     const catalog = DocumentCatalog.open(file);
     cleanup.push(() => catalog.close());
+    return catalog;
+  }
+
+  it('rejects a corrupt document status in the catalog instead of returning broken counts', async () => {
+    const catalog = await corruptCatalog("update documents set status = 'bogus' where id = ?", ['youtube:aaaaaaaaaa1']);
     expect(() => catalog.page({}, { offset: 0, limit: 10 })).toThrow(/status.*bogus/u);
   });
 
@@ -223,23 +232,10 @@ describe('the document catalog with malformed SQLite rows', () => {
     ['invalid status inside metadata', JSON.stringify({
       id: 'youtube:aaaaaaaaaa1', type: 'Transcript', sourceType: 'youtube', sourceId: 'aaaaaaaaaa1',
       sourceUrl: null, title: 'T', publisher: null, publishedAt: null, collectedAt: '2026-10-01T00:00:00.000Z',
-      status: 'bogus', details: null,
+      status: 'bogus', contentExtent: 'full', details: null,
     })],
   ])('rejects corrupt metadata JSON (%s) when reading pages or publisher documents', async (_label, broken) => {
-    const root = await temporary();
-    const clock = { now: new Date('2026-10-01T00:00:00.000Z') };
-    const { vault } = await vaultWithCatalog(root, clock);
-    await vault.add(transcriptDocument(video('aaaaaaaaaa1', { channelId: 'UC-a' })));
-    const file = catalogFile(path.join(root, 'catalog'), path.join(root, 'vault'));
-    const raw = new DatabaseSync(file);
-    try {
-      raw.prepare('update documents set metadata = ? where id = ?').run(broken, 'youtube:aaaaaaaaaa1');
-    } finally {
-      raw.close();
-    }
-
-    const catalog = DocumentCatalog.open(file);
-    cleanup.push(() => catalog.close());
+    const catalog = await corruptCatalog('update documents set metadata = ? where id = ?', [broken, 'youtube:aaaaaaaaaa1'], 'UC-a');
     expect(() => catalog.page({}, { offset: 0, limit: 10 })).toThrow(/Invalid document metadata/u);
     expect(() => catalog.publisherDocuments('youtube', 'UC-a')).toThrow(/Invalid document metadata/u);
   });

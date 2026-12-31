@@ -37,19 +37,24 @@ const capture: CapturedTranscript = {
 };
 const settings = { intervalMinutes: 60, backfillDays: 30, backfillMaxItems: 10, documentStatus: 'published' as const };
 const deletedId = 'gone0000001';
-async function seed(root: string) {
+async function seed(root: string): Promise<string> {
   const vault = memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES));
-  await vault.add(transcriptDocument(capture));
-  await vault.add(transcriptDocument({ ...capture, videoId: 'abcdefghijk', sourceUrl: 'https://www.youtube.com/watch?v=abcdefghijk', title: '第二份' }));
-  await vault.add(transcriptDocument({ ...capture, videoId: deletedId, sourceUrl: `https://www.youtube.com/watch?v=${deletedId}`, title: '已刪除' }));
-  const documents = new DocumentService(vault, undefined, { log: recordingLog() });
-  await documents.delete(`youtube:${deletedId}`);
-  await documents.trash.setRetentionDays(7);
-  await new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube').add({
-    id: 'UC123', title: '測試頻道', url: 'https://www.youtube.com/channel/UC123', enabled: true, addedAt: '2026-09-18T00:00:00.000Z', updatedAt: '2026-09-18T00:00:00.000Z',
-    settings, nextCheckAt: null, lastDispatchedAt: null, lastCheckedAt: null, checkFailures: null, autoPausedAt: null, outOfRange: [{ key: 'old00000001', before: '2026-09-01T00:00:00.000Z' }],
-  });
-  await new JsonScheduleStore(new VaultFileWriter(root, PRODUCT_SOURCES)).save({ enabled: true });
+  try {
+    await vault.add(transcriptDocument(capture));
+    await vault.add(transcriptDocument({ ...capture, videoId: 'abcdefghijk', sourceUrl: 'https://www.youtube.com/watch?v=abcdefghijk', title: '第二份' }));
+    await vault.add(transcriptDocument({ ...capture, videoId: deletedId, sourceUrl: `https://www.youtube.com/watch?v=${deletedId}`, title: '已刪除' }));
+    const documents = new DocumentService(vault, undefined, { log: recordingLog() });
+    const { deleted } = await documents.delete(`youtube:${deletedId}`);
+    await documents.trash.setRetentionDays(7);
+    await new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube').add({
+      id: 'UC123', title: '測試頻道', url: 'https://www.youtube.com/channel/UC123', enabled: true, addedAt: '2026-09-18T00:00:00.000Z', updatedAt: '2026-09-18T00:00:00.000Z',
+      settings, nextCheckAt: null, lastDispatchedAt: null, lastCheckedAt: null, checkFailures: null, autoPausedAt: null, outOfRange: [{ key: 'old00000001', before: '2026-09-01T00:00:00.000Z' }],
+    });
+    await new JsonScheduleStore(new VaultFileWriter(root, PRODUCT_SOURCES)).save({ enabled: true });
+    return deleted.deletedAt;
+  } finally {
+    vault.close();
+  }
 }
 const REGISTERED = [
   'documents/youtube/abcdefghijk.md', 'documents/youtube/dQw4w9WgXcQ.md',
@@ -72,12 +77,16 @@ async function addPersonalFiles(root: string): Promise<void> {
 const DOCUMENT = 'documents/youtube/dQw4w9WgXcQ.md';
 describe('package format (PKG-01)', () => {
   it('is a zip of the registered files at their Vault paths, compressed, with a manifest of sizes and digests; the trash travels as its IDs and deletion times only', async () => {
-    const root = path.join(await temp(), 'Vault'); await seed(root);
+    const root = path.join(await temp(), 'Vault');
+    const deletedAt = await seed(root);
     const bytes = await packageBytes(root, { createdBy: 'XR Collector test', exportedAt: new Date('2026-10-18T00:00:00.000Z') });
     const zip = await yauzl.fromBufferPromise(bytes, { lazyEntries: true });
     const entries: yauzl.Entry[] = [];
-    for await (const entry of zip.eachEntry()) entries.push(entry);
-    zip.close();
+    try {
+      for await (const entry of zip.eachEntry()) entries.push(entry);
+    } finally {
+      zip.close();
+    }
     expect(entries.map((entry) => entry.fileName).sort()).toEqual([...REGISTERED, MANIFEST].sort());
     expect(entries.every((entry) => entry.compressionMethod === 8)).toBe(true);
     const document = entries.find((entry) => entry.fileName === 'documents/youtube/dQw4w9WgXcQ.md')!;
@@ -94,9 +103,8 @@ describe('package format (PKG-01)', () => {
       expect(row).toEqual({ path: row.path, size: files.get(row.path)!.length, sha256: sha(files.get(row.path)!) });
       if (row.path !== PURGED_FILE) expect(files.get(row.path)).toEqual(await readFile(path.join(root, row.path)));
     }
-    const trashed = await memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES)).trash.list();
     expect(JSON.parse(files.get(PURGED_FILE)!.toString())).toEqual({
-      version: 1, purged: [{ sourceType: 'youtube', sourceId: deletedId, purgedAt: trashed[0]!.deletedAt }],
+      version: 1, purged: [{ sourceType: 'youtube', sourceId: deletedId, purgedAt: deletedAt }],
     });
     expect(JSON.parse(files.get('settings/youtube-channels.json')!.toString()).channels[0].outOfRange).toEqual([{ key: 'old00000001', before: '2026-09-01T00:00:00.000Z' }]);
   });
