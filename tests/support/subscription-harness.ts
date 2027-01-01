@@ -19,7 +19,7 @@ import type { SubscribingPlugin } from '../../src/shared/sources/source-contract
 import type { SourceRegistry } from '../../src/shared/sources/source-registry.js';
 import type { SubscriptionRecord, SubscriptionSettings } from '../../src/shared/subscriptions/subscription-types.js';
 import { memoryCatalogVault } from './document-vault-stubs.js';
-import type { TestResources } from './job-harness.js';
+import { TestJobChanges, registerJobChanges, waitForJobSettled, type TestResources } from './job-harness.js';
 import { createdSubscription, createJobManager } from './job-manager.js';
 import { memoryJobRecords } from './job-records.js';
 import { recordingLog } from './log.js';
@@ -114,11 +114,13 @@ export async function createYouTubeSubscriptionWorld(
   const documents: DocumentVault = options.realVault
     ? memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES), { now })
     : memoryDocuments;
+  const diskChanges = options.jobsDirectory ? new TestJobChanges() : null;
   const records = resources.trackStore(
     options.jobsDirectory
-      ? await openJobRecords(options.jobsDirectory, PRODUCT_SOURCES, { log: recordingLog(), now })
+      ? await openJobRecords(options.jobsDirectory, PRODUCT_SOURCES, { log: recordingLog(), now, noteChange: diskChanges!.note })
       : memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog(), now }),
   );
+  if (diskChanges) registerJobChanges(records.jobs, diskChanges);
   const store = records.jobs;
   const autoCollection = options.autoCollection ?? (async () => true);
 
@@ -202,9 +204,9 @@ export async function createYouTubeSubscriptionWorld(
       return unblock;
     },
     async subscribe(name: string, settings?: Partial<SubscriptionSettings>) {
-      const added = await current.jobs.whenSettled((await current.channels.add(`@${name}`, settings)).job.id);
+      const added = await waitForJobSettled(current.jobs, (await current.channels.add(`@${name}`, settings)).job.id);
       const { subscriptionId, followUpJobId } = createdSubscription(added);
-      return { id: subscriptionId, first: await current.jobs.whenSettled(followUpJobId) };
+      return { id: subscriptionId, first: await waitForJobSettled(current.jobs, followUpJobId) };
     },
     async restart() {
       await current.jobs.close();

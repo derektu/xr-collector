@@ -6,6 +6,7 @@ export const ISOLATED_TESTS = [
   'tests/desktop/electron/notifications/system-notifications.test.ts',
   'tests/desktop/electron/tray/tray.test.ts',
   'tests/desktop/electron/updates/app-updater.test.ts',
+  'tests/domain/jobs/job-store.test.ts',
   'tests/domain/search/sqlite-search-backend.worker.test.ts',
   'tests/domain/updates/build-info.test.ts',
   'tests/domain/vault/exchange/vault-import.fault.test.ts',

@@ -5,6 +5,7 @@ import { errorCode } from '../../shared/lib/errors.js';
 import { isOneOf } from '../../shared/lib/guards.js';
 import { replaceFile, writeTextFile } from '../../shared/lib/json-file.js';
 import { isRecord } from '../../shared/lib/records.js';
+import { SerialQueue } from '../../shared/lib/serial.js';
 import { inOwnStep, jobEventSubject } from '../../shared/jobs/job-role.js';
 import {
   CHECK_JOB_TRIGGERS,
@@ -48,6 +49,7 @@ interface JobsFile {
 
 export class JobStore {
   private readonly jobs = new Map<string, CollectionJob>();
+  private readonly writes = new SerialQueue();
   private flushing: Promise<void> | null = null;
   private dirty = false;
   private writeFailure: CollectorError | null = null;
@@ -110,19 +112,41 @@ export class JobStore {
 
   put(job: CollectionJob): void {
     this.jobs.set(job.id, structuredClone(job));
-    this.prune();
+    pruneJobs(this.jobs);
     this.scheduleFlush();
     this.noteChange({ kind: 'job', id: job.id, parentId: job.parentId, state: job.state });
   }
 
-  /** Reverts an unflushed in-memory job entry without scheduling a write or change notification. */
-  restore(job: CollectionJob): void {
-    this.jobs.set(job.id, structuredClone(job));
-  }
-
-  /** Removes an unflushed in-memory job entry without scheduling a write or change notification. */
-  discard(id: string): void {
-    this.jobs.delete(id);
+  /**
+   * Atomically writes a batch of job additions or updates to disk before applying them to the
+   * queryable map and emitting change notifications. Rejects with `jobs_write_failed` without
+   * mutating visible state or notifying listeners when the write fails.
+   */
+  async commit(entries: readonly CollectionJob[]): Promise<void> {
+    if (entries.length === 0) return;
+    const clones = entries.map((entry) => structuredClone(entry));
+    await this.writes.run(async () => {
+      if (this.directory !== null) {
+        const candidate = new Map(this.jobs);
+        for (const entry of clones) candidate.set(entry.id, entry);
+        pruneJobs(candidate);
+        const hadDirty = this.dirty;
+        this.dirty = false;
+        const failure = await this.writeSnapshot(this.directory, candidate);
+        if (failure) {
+          if (hadDirty) this.dirty = true;
+          throw failure;
+        }
+        this.writeFailure = null;
+      }
+      for (const entry of clones) this.jobs.set(entry.id, entry);
+      pruneJobs(this.jobs);
+      for (const entry of clones) {
+        if (this.jobs.has(entry.id)) {
+          this.noteChange({ kind: 'job', id: entry.id, parentId: entry.parentId, state: entry.state });
+        }
+      }
+    });
   }
 
   interrupt(job: CollectionJob, message: string, options: { stop: JobStopKind; unclean?: boolean }): void {
@@ -169,15 +193,32 @@ export class JobStore {
    */
   async flush(): Promise<void> {
     if (this.writeFailure) this.scheduleFlush();
-    while (this.dirty || this.flushing) {
-      if (this.flushing) await this.flushing;
-      else this.scheduleFlush();
+    for (;;) {
+      const active = this.activeFlush();
+      if (active) {
+        await active;
+        continue;
+      }
+      if (this.isDirty()) {
+        this.scheduleFlush();
+        continue;
+      }
+      await this.writes.idle();
+      if (!this.isDirty() && !this.activeFlush()) break;
     }
     if (this.writeFailure) throw this.writeFailure;
   }
 
   async close(): Promise<void> {
     await this.flushOrLog();
+  }
+
+  private activeFlush(): Promise<void> | null {
+    return this.flushing;
+  }
+
+  private isDirty(): boolean {
+    return this.dirty;
   }
 
   private async flushOrLog(): Promise<void> {
@@ -189,31 +230,35 @@ export class JobStore {
     if (!directory) return;
     this.dirty = true;
     if (this.flushing) return;
-    this.flushing = (async () => {
-      while (this.dirty) {
-        this.dirty = false;
-        try {
-          await this.write(directory);
-          this.writeFailure = null;
-        } catch (error) {
-          this.log.write({ level: 'error', source: 'jobs', message: 'Collection jobs write failed', error });
-          this.writeFailure = new CollectorError('jobs_write_failed', '無法寫入工作紀錄，請確認磁碟空間後再試。', { cause: error });
+    this.flushing = this.writes.run(async () => {
+      try {
+        while (this.dirty) {
+          this.dirty = false;
+          this.writeFailure = await this.writeSnapshot(directory, this.jobs);
         }
+      } finally {
+        this.flushing = null;
       }
-    })().finally(() => { this.flushing = null; });
+    });
   }
 
-  private async write(directory: string): Promise<void> {
-    const file: JobsFile = { version: FILE_VERSION, jobs: [...this.jobs.values()] };
-    await writeTextFile(path.join(directory, JOBS_FILE), `${JSON.stringify(file)}\n`, { mode: 0o600 });
+  private async writeSnapshot(directory: string, jobs: ReadonlyMap<string, CollectionJob>): Promise<CollectorError | null> {
+    const file: JobsFile = { version: FILE_VERSION, jobs: [...jobs.values()] };
+    try {
+      await writeTextFile(path.join(directory, JOBS_FILE), `${JSON.stringify(file)}\n`, { mode: 0o600 });
+      return null;
+    } catch (error) {
+      this.log.write({ level: 'error', source: 'jobs', message: 'Collection jobs write failed', error });
+      return new CollectorError('jobs_write_failed', '無法寫入工作紀錄，請確認磁碟空間後再試。', { cause: error });
+    }
   }
+}
 
-  private prune(): void {
-    const finished = [...this.jobs.values()]
-      .filter((job) => job.state === 'completed' || job.state === 'failed')
-      .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));
-    for (const job of finished.slice(0, Math.max(0, finished.length - FINISHED_JOB_LIMIT))) this.jobs.delete(job.id);
-  }
+function pruneJobs(jobs: Map<string, CollectionJob>): void {
+  const finished = [...jobs.values()]
+    .filter((job) => job.state === 'completed' || job.state === 'failed')
+    .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));
+  for (const job of finished.slice(0, Math.max(0, finished.length - FINISHED_JOB_LIMIT))) jobs.delete(job.id);
 }
 
 function belongsTo(job: CollectionJob, vaultPath: string, vaultId: string): boolean {

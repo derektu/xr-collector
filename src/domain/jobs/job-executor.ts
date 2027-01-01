@@ -1,5 +1,4 @@
 import type { DocumentSourceType, DocumentStatus } from '../../shared/documents/document-types.js';
-import type { RoleJob } from '../../shared/jobs/job-role.js';
 import type {
   CheckJobScope,
   CollectionJob,
@@ -19,7 +18,6 @@ export interface JobSourceInput {
   id: string | null;
   url: string;
   title: string | null;
-  publisher?: string;
 }
 
 export interface ChildJobRequest {
@@ -27,8 +25,6 @@ export interface ChildJobRequest {
   source: JobSourceInput & { type: DocumentSourceType };
   documentStatus?: DocumentStatus;
   publishedNotBefore?: string;
-  scope?: CheckJobScope;
-  checkpoint?: JobCheckpoint;
 }
 
 export type JobExecutionResult =
@@ -70,8 +66,6 @@ export interface JobExecutor {
   readonly lane: JobLane;
   /** Phase recorded when the job starts executing; defaults to `capture` on the capture lane and `discover` on the discovery lane. */
   readonly initialPhase?: JobPhase;
-  /** Deduplication key for jobs of this kind; defaults to `jobKey(sources, job)`. */
-  dedupeKey?(job: RoleJob): string;
   execute(job: CollectionJob, context: JobExecutionContext): Promise<JobExecutionResult>;
   classifyFailure(job: CollectionJob, error: { code: string }): FailureClass;
   skipOnResume?(job: CollectionJob): Promise<SkipReason | null>;

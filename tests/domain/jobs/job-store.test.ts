@@ -1,19 +1,36 @@
 // Broken, persisted job files lose results, fail to quarantine corrupt data, drop interrupted jobs at the retention limit, or leak jobs across Vaults.
-import { readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { JobStore } from '../../../src/domain/jobs/job-store.js';
 import type { CollectionJob } from '../../../src/shared/jobs/job-types.js';
 import { CHECK_JOB_TRIGGERS, JOB_PHASES, JOB_STATES, JOB_STOP_KINDS, SKIP_REASONS } from '../../../src/shared/jobs/job-values.js';
 import { TestResources } from '../../support/job-harness.js';
 import { recordingLog } from '../../support/log.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';
+import { flushMicrotasks } from '../../support/wait.js';
+
+const writeControl = vi.hoisted(() => ({
+  onWrite: null as ((run: () => Promise<void>) => Promise<void>) | null,
+}));
+
+vi.mock('../../../src/shared/lib/json-file.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../../src/shared/lib/json-file.js')>();
+  return {
+    ...original,
+    writeTextFile: async (...args: Parameters<typeof original.writeTextFile>) => {
+      const run = () => original.writeTextFile(...args);
+      return writeControl.onWrite ? writeControl.onWrite(run) : run();
+    },
+  };
+});
 
 const NO_EVENTS = { event: () => undefined };
 const CORRUPT_CLOCK = () => new Date('2026-10-15T01:02:03.456Z');
 const resources = new TestResources();
 
 afterEach(async () => {
+  writeControl.onWrite = null;
   await resources.dispose();
 });
 
@@ -249,5 +266,91 @@ describe('JobStore persistence', () => {
     expect(store.list('/vaults/a', 'id-a').map((job) => job.id)).toEqual(['vault-a']);
     expect(store.list('/vaults/b', 'id-a').map((job) => job.id)).toEqual(['other-path']);
     expect(store.list('/vaults/a', 'id-b').map((job) => job.id)).toEqual(['other-id']);
+  });
+
+  it('commits a batch atomically and neither mutates store state nor notifies on write failure', async () => {
+    const directory = await resources.tempDir('xr-job-store-commit-');
+    const changes: Array<{ kind: string; id?: string; state?: string }> = [];
+    const store = resources.trackStore(await JobStore.open(
+      directory,
+      PRODUCT_SOURCES,
+      NO_EVENTS,
+      recordingLog(),
+      undefined,
+      (change) => changes.push(change),
+    ));
+    const original = record({ id: 'job-1', state: 'failed' });
+    await store.commit([original]);
+    changes.length = 0;
+
+    await rm(directory, { recursive: true, force: true });
+    await writeFile(directory, '');
+    const retried = record({ id: 'job-2', state: 'queued', retryOf: 'job-1' });
+    const updatedOriginal = record({ id: 'job-1', state: 'failed', retriedBy: 'job-2' });
+    await expect(store.commit([retried, updatedOriginal])).rejects.toMatchObject({ code: 'jobs_write_failed' });
+    expect(store.get('job-2')).toBeUndefined();
+    expect(store.get('job-1')?.retriedBy).toBeNull();
+    expect(changes).toEqual([]);
+
+    await rm(directory, { force: true });
+    await mkdir(directory);
+    await store.commit([retried, updatedOriginal]);
+    expect(store.get('job-2')).toMatchObject({ id: 'job-2', state: 'queued', retryOf: 'job-1' });
+    expect(store.get('job-1')?.retriedBy).toBe('job-2');
+    expect(changes).toEqual([
+      { kind: 'job', id: 'job-2', parentId: null, state: 'queued' },
+      { kind: 'job', id: 'job-1', parentId: null, state: 'failed' },
+    ]);
+    const onDisk = JSON.parse(await readFile(path.join(directory, 'jobs.json'), 'utf8')).jobs as CollectionJob[];
+    expect(onDisk.map((job) => job.id).sort()).toEqual(['job-1', 'job-2']);
+  });
+
+  it('serializes commit() with concurrent put() and waits for in-flight commits in flush()', async () => {
+    const directory = await resources.tempDir('xr-job-store-serial-');
+    const store = resources.trackStore(await JobStore.open(directory, PRODUCT_SOURCES, NO_EVENTS, recordingLog()));
+
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let commitWriteEntered!: () => void;
+    let releaseCommitWrite!: () => void;
+    const entered = new Promise<void>((resolve) => { commitWriteEntered = resolve; });
+    const hold = new Promise<void>((resolve) => { releaseCommitWrite = resolve; });
+    let holdFirst = true;
+
+    writeControl.onWrite = async (run) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      try {
+        if (holdFirst) {
+          holdFirst = false;
+          commitWriteEntered();
+          await hold;
+        }
+        await run();
+      } finally {
+        inFlight -= 1;
+      }
+    };
+
+    const committing = store.commit([record({ id: 'committed-1', state: 'queued' })]);
+    await entered;
+
+    let flushDone = false;
+    const flushingBeforePut = store.flush().then(() => { flushDone = true; });
+    await flushMicrotasks();
+    expect(flushDone).toBe(false);
+
+    store.put(record({ id: 'put-2', state: 'running' }));
+    await flushMicrotasks();
+    expect(maxInFlight).toBe(1);
+
+    releaseCommitWrite();
+    await committing;
+    await flushingBeforePut;
+    await store.flush();
+
+    expect(maxInFlight).toBe(1);
+    const onDisk = JSON.parse(await readFile(path.join(directory, 'jobs.json'), 'utf8')).jobs as CollectionJob[];
+    expect(onDisk.map((job) => job.id).sort()).toEqual(['committed-1', 'put-2']);
   });
 });
