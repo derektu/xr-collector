@@ -12,6 +12,7 @@ import type {
   SkipReason,
 } from '../../shared/jobs/job-types.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
+import { SerialQueue } from '../../shared/lib/serial.js';
 import { retryRequestedEvent } from './job-activity.js';
 import { failedJobs, jobOverview, jobPage, jobSummary } from './job-board.js';
 import type { JobExecutor } from './job-executor.js';
@@ -32,6 +33,7 @@ export interface JobManagerOptions extends JobRunnerOptions {
 
 export class JobManager {
   private readonly runner: JobRunner;
+  private readonly mutations = new SerialQueue();
 
   constructor(private readonly options: JobManagerOptions) {
     const { hasDocument: _hasDocument, ...runnerOptions } = options;
@@ -101,7 +103,11 @@ export class JobManager {
     return jobPage(this.runner.stored(), query, (job) => this.runner.live(job));
   }
 
-  async retry(id: string): Promise<JobSubmission> {
+  retry(id: string): Promise<JobSubmission> {
+    return this.mutations.run(() => this.runRetry(id));
+  }
+
+  private async runRetry(id: string): Promise<JobSubmission> {
     const job = this.options.store.get(id);
     if (!job || !this.runner.owns(job)) throw new CollectorError('job_not_found', '找不到這個收集工作。');
     const type = job.source.type;
@@ -118,7 +124,6 @@ export class JobManager {
       throw new CollectorError('job_not_retryable', `${target}收集中的${noun}隨${target}工作處理，請重試${target}工作。`);
     }
     if (!isRetryable(this.options.sources, job)) throw new CollectorError('job_not_retryable', `只有失敗或有${noun}失敗的工作可以重試。`);
-    const original = structuredClone(job);
     const staged = this.runner.beginStaging();
     const afterCommit: Array<() => Promise<void> | void> = [];
     let submission: JobSubmission;
@@ -128,11 +133,14 @@ export class JobManager {
         (request) => staged.enqueue(request),
         (callback) => { afterCommit.push(callback); },
       );
-      this.updateStored(job, { retriedBy: submission.job.id, updatedAt: this.runner.now().toISOString() });
-      await this.options.store.flush();
+      const updatedOriginal: CollectionJob = {
+        ...job,
+        retriedBy: submission.job.id,
+        updatedAt: this.runner.now().toISOString(),
+      };
+      await this.options.store.commit([...staged.pending(), updatedOriginal]);
     } catch (error) {
-      this.options.store.restore(original);
-      staged.rollback();
+      staged.rollback(error);
       throw error;
     }
     const committed = staged.commit(() => {
@@ -157,7 +165,11 @@ export class JobManager {
     });
   }
 
-  async dismiss(id: string): Promise<JobView> {
+  dismiss(id: string): Promise<JobView> {
+    return this.mutations.run(() => this.runDismiss(id));
+  }
+
+  private async runDismiss(id: string): Promise<JobView> {
     const job = this.options.store.get(id);
     if (!job || !this.runner.owns(job)) throw new CollectorError('job_not_found', '找不到這個收集工作。');
     const listed = await failedJobs(this.runner.stored(), {
@@ -166,16 +178,10 @@ export class JobManager {
     if (!listed.some((candidate) => candidate.jobId === id)) {
       throw new CollectorError('job_not_dismissable', '只有失敗清單中的工作可以移除。');
     }
-    const original = structuredClone(job);
     const timestamp = this.runner.now().toISOString();
-    this.updateStored(job, { dismissedAt: timestamp, updatedAt: timestamp });
-    try {
-      await this.options.store.flush();
-    } catch (error) {
-      this.options.store.restore(original);
-      throw error;
-    }
-    this.runner.emitEvent(job, { eventType: 'job.dismissed', message: '已從失敗清單移除。' });
+    const dismissed: CollectionJob = { ...job, dismissedAt: timestamp, updatedAt: timestamp };
+    await this.options.store.commit([dismissed]);
+    this.runner.emitEvent(dismissed, { eventType: 'job.dismissed', message: '已從失敗清單移除。' });
     return jobView(this.requireStored(id));
   }
 
@@ -202,11 +208,6 @@ export class JobManager {
     return this.runner.isBusy();
   }
 
-  /** Resolves when the job finishes, fails or is interrupted. */
-  whenSettled(id: string): Promise<JobView> {
-    return this.runner.whenSettled(id);
-  }
-
   /** Called once when the Vault opens, before the scheduler starts. */
   resume(): Promise<void> {
     return this.runner.resume();
@@ -221,10 +222,5 @@ export class JobManager {
     const job = this.options.store.get(id);
     if (!job) throw new Error(`Job ${id} is missing from the job store`);
     return job;
-  }
-
-  private updateStored(job: CollectionJob, patch: Partial<CollectionJob>): void {
-    Object.assign(job, patch);
-    this.options.store.put(job);
   }
 }

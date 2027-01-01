@@ -20,7 +20,7 @@ export interface SubscriptionJobHost {
 export interface SubscriptionCoordinator {
   work(): SubscriptionWorkReport;
   submitAdd(url: string, settings?: SubscriptionSettings): Promise<JobSubmission>;
-  submitCheck(subscription: SubscriptionTarget, trigger: CheckJobTrigger, retryOf?: string): Promise<JobSubmission>;
+  submitCheck(subscription: SubscriptionTarget, trigger: CheckJobTrigger): Promise<JobSubmission>;
   dispatchChecks(selected: readonly SubscriptionRecord[], trigger: DispatchTrigger): Promise<JobSubmission[]>;
   stopSubscription(id: string, reason: SkipReason): void;
 }

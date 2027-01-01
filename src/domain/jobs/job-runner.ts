@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { VaultEvent } from '../../shared/activity/activity-types.js';
 import type { CollectionPause } from '../../shared/jobs/collection-pause.js';
-import { jobEventSubject, jobKey, jobView, roleOf, type RoleJob } from '../../shared/jobs/job-role.js';
+import { jobEventSubject, jobKey, jobView, roleOf } from '../../shared/jobs/job-role.js';
 import type {
   CollectionJob,
   CompletedJobResult,
@@ -95,7 +95,6 @@ export interface JobRunnerOptions {
   vaultId: string;
   store: JobStore;
   sources: SourceRegistry;
-  executors?: ReadonlyMap<string, JobExecutor>;
   log: LogWriter;
   limits?: Partial<JobLimits>;
   retry?: Partial<RetryPolicy>;
@@ -115,6 +114,11 @@ type SettledOutcome =
   | { state: 'completed'; result: CompletedJobResult | SkippedJobResult }
   | { state: 'failed'; error: JobError };
 
+interface StagedJob {
+  job: CollectionJob;
+  settled: Promise<void>;
+}
+
 /** Schedules, deduplicates, retries, pauses, recovers, and tracks jobs executed by registered `JobExecutor`s. */
 export class JobRunner {
   private readonly limits: JobLimits;
@@ -122,10 +126,10 @@ export class JobRunner {
   private readonly waits: JobWaits;
   private readonly nowFn: () => Date;
   private readonly createId: () => string;
-  private readonly executors: Map<string, JobExecutor>;
+  private readonly executors = new Map<string, JobExecutor>();
   private readonly beforeSettleListeners = new Set<JobSettlingListener>();
   private readonly jobs = new Map<string, CollectionJob>();
-  private readonly staged = new Map<string, CollectionJob>();
+  private readonly staged = new Map<string, StagedJob>();
   private readonly settling = new Map<string, CollectionJob>();
   private readonly keys = new JobKeys();
   private readonly checkItems: CheckItems;
@@ -133,7 +137,6 @@ export class JobRunner {
   private runningDiscovery = 0;
   private runningCapture = 0;
   private readonly running = new Set<Promise<void>>();
-  private readonly settleWaiters = new Map<string, Array<(job: JobView) => void>>();
   private readonly stoppedRunning = new Map<string, SkipReason>();
   private closeState: { message: string; stop: JobStopKind } | null = null;
   private resuming = false;
@@ -149,7 +152,6 @@ export class JobRunner {
     this.retryPolicy = { ...DEFAULT_RETRY_POLICY, ...options.retry };
     this.nowFn = options.now ?? (() => new Date());
     this.createId = options.createId ?? (() => randomUUID());
-    this.executors = new Map(options.executors);
     this.waits = new JobWaits({
       now: this.nowFn,
       timers: options.timers ?? systemTimers,
@@ -238,33 +240,47 @@ export class JobRunner {
   }
 
   async submit(request: EnqueueJobRequest): Promise<JobSubmission> {
-    const submission = this.enqueue(request);
+    const result = this.createQueuedJob(request, null);
+    if (result.waitForCommit) {
+      await result.waitForCommit;
+      return { job: this.get(result.submission.job.id), deduplicated: true };
+    }
     await this.flushThenPump();
-    return submission;
+    return result.submission;
   }
 
   enqueue(request: EnqueueJobRequest): JobSubmission {
-    return this.createQueuedJob(request, false).submission;
+    return this.createQueuedJob(request, null).submission;
   }
 
   /**
-   * Holds newly created jobs out of `jobs` and the runnable queue and omits `job.accepted` until
-   * `commit()`, isolating uncommitted work from concurrent `pump()`, `stopMatching()`, and `close()`
-   * while `store.flush()` is in flight.
+   * Reserves deduplication keys and queue capacity for candidate jobs while keeping them out of
+   * `jobs`, the runnable queue, and `JobStore` until `store.commit(staged.pending())` succeeds and
+   * `commit()` activates them. Concurrent callers that deduplicate onto a staged job await the
+   * same commit or rollback outcome.
    */
   beginStaging(): {
     enqueue(request: EnqueueJobRequest): JobSubmission;
+    pending(): CollectionJob[];
     commit(beforePump?: () => void): boolean;
-    rollback(): void;
+    rollback(error?: unknown): void;
   } {
     const created: CollectionJob[] = [];
     let finished = false;
+    let resolveSettled: () => void = () => undefined;
+    let rejectSettled: (error: unknown) => void = () => undefined;
+    const settled = new Promise<void>((resolve, reject) => {
+      resolveSettled = resolve;
+      rejectSettled = reject;
+    });
+    void settled.catch(() => undefined);
     return {
       enqueue: (request) => {
-        const result = this.createQueuedJob(request, true);
+        const result = this.createQueuedJob(request, settled);
         if (result.created) created.push(result.created);
         return result.submission;
       },
+      pending: () => [...created],
       commit: (beforePump) => {
         if (finished) return false;
         finished = true;
@@ -276,6 +292,7 @@ export class JobRunner {
             this.options.store.interrupt(job, message, { stop });
           }
           if (created.length > 0) this.flushAsync();
+          resolveSettled();
           return false;
         }
         for (const job of created) {
@@ -287,34 +304,35 @@ export class JobRunner {
         }
         beforePump?.();
         this.pump();
+        resolveSettled();
         return true;
       },
-      rollback: () => {
+      rollback: (error) => {
         if (finished) return;
         finished = true;
         for (const job of created) {
           this.staged.delete(job.id);
           this.keys.release(job.id);
-          this.options.store.discard(job.id);
         }
+        rejectSettled(error ?? new CollectorError('jobs_write_failed', '無法寫入工作紀錄，請確認磁碟空間後再試。'));
       },
     };
   }
 
   private createQueuedJob(
     request: EnqueueJobRequest,
-    staged: boolean,
-  ): { submission: JobSubmission; created: CollectionJob | null } {
+    stagedSettled: Promise<void> | null,
+  ): { submission: JobSubmission; created: CollectionJob | null; waitForCommit: Promise<void> | null } {
     if (this.closed) throw new CollectorError('vault_busy', '服務正在停止，無法接受新的收集工作。');
     const source: CollectionJob['source'] = {
       type: request.type,
       id: request.source.id,
       url: request.source.url,
       title: request.source.title,
-      publisher: request.source.publisher ?? null,
+      publisher: null,
     };
     const scope = request.scope ?? null;
-    const key = this.keyOf({
+    const key = jobKey(this.options.sources, {
       kind: request.kind,
       source,
       parentId: request.parentId,
@@ -323,7 +341,17 @@ export class JobRunner {
       result: null,
     });
     const activeId = this.keys.holder(key);
-    if (activeId) return { submission: { job: this.get(activeId), deduplicated: true }, created: null };
+    if (activeId) {
+      const stagedEntry = this.staged.get(activeId);
+      if (stagedEntry) {
+        return {
+          submission: { job: jobView(structuredClone(stagedEntry.job)), deduplicated: true },
+          created: null,
+          waitForCommit: stagedEntry.settled,
+        };
+      }
+      return { submission: { job: this.get(activeId), deduplicated: true }, created: null, waitForCommit: null };
+    }
     if (this.queue.size + this.staged.size >= this.limits.maxQueued) {
       throw new CollectorError('queue_full', '等待中的收集工作已達上限，請等目前的工作完成後再試。');
     }
@@ -360,16 +388,15 @@ export class JobRunner {
     const cooldownUntil = group ? this.waits.cooldownUntil(group) : null;
     if (cooldownUntil) job.wait = { reason: 'rate_limited', until: cooldownUntil };
     this.keys.take(job.id, key);
-    if (staged) {
-      this.staged.set(job.id, job);
-      this.options.store.put(job);
+    if (stagedSettled) {
+      this.staged.set(job.id, { job, settled: stagedSettled });
     } else {
       this.jobs.set(job.id, job);
       this.requeue(job);
       this.options.store.put(job);
       this.emitAccepted(job);
     }
-    return { submission: { job: jobView(structuredClone(job)), deduplicated: false }, created: job };
+    return { submission: { job: jobView(structuredClone(job)), deduplicated: false }, created: job, waitForCommit: null };
   }
 
   private emitAccepted(job: CollectionJob): void {
@@ -441,16 +468,6 @@ export class JobRunner {
     return this.jobs.size > 0 || this.settling.size > 0;
   }
 
-  /** Resolves when the job finishes, fails or is interrupted. */
-  whenSettled(id: string): Promise<JobView> {
-    if (!this.jobs.has(id) && !this.settling.has(id)) return Promise.resolve(this.get(id));
-    return new Promise((resolve) => {
-      const waiters = this.settleWaiters.get(id) ?? [];
-      waiters.push(resolve);
-      this.settleWaiters.set(id, waiters);
-    });
-  }
-
   /** Called once when the Vault opens, before the scheduler starts. */
   async resume(): Promise<void> {
     if (this.closed) return;
@@ -497,7 +514,6 @@ export class JobRunner {
     for (const job of [...this.jobs.values()]) {
       this.options.store.interrupt(job, message, { stop });
       this.release(job);
-      this.notifySettled(this.requireStored(job.id));
     }
     this.queue.clear();
     await this.options.store.flush().catch((error: unknown) => this.options.log.write({ level: 'error', source: 'jobs', message: 'Interrupted jobs are not written', error }));
@@ -507,10 +523,6 @@ export class JobRunner {
     return this.executors.get(job.kind)?.classifyFailure(job, error)
       ?? this.options.sources.urlCollectionDefinition(job.source.type)?.classifyFailure(error)
       ?? 'skip';
-  }
-
-  private keyOf(job: RoleJob): string {
-    return this.executors.get(job.kind)?.dedupeKey?.(job) ?? jobKey(this.options.sources, job);
   }
 
   private onPacing(group: string, event: PacingEvent): void {
@@ -593,7 +605,7 @@ export class JobRunner {
     const startsOver = this.executors.get(stored.kind)?.lane !== 'capture';
     const job = resumedRecord(stored, startsOver, this.nowFn().toISOString());
     this.jobs.set(job.id, job);
-    this.keys.take(job.id, this.keyOf(job));
+    this.keys.take(job.id, jobKey(this.options.sources, job));
     const waits = this.waits.unexpiredWaitsOf(job);
     const group = this.groupOf(job);
     if (job.wait) {
@@ -895,7 +907,6 @@ export class JobRunner {
     this.release(job);
     const settled = this.requireStored(job.id);
     this.checkItems.settled(settled);
-    this.notifySettled(settled);
   }
 
   private leaveActive(job: CollectionJob): void {
@@ -908,12 +919,6 @@ export class JobRunner {
     this.leaveActive(job);
     this.stoppedRunning.delete(job.id);
     this.keys.release(job.id);
-  }
-
-  private notifySettled(job: CollectionJob): void {
-    const waiters = this.settleWaiters.get(job.id) ?? [];
-    this.settleWaiters.delete(job.id);
-    for (const resolve of waiters) resolve(jobView(job));
   }
 
   private update(job: CollectionJob, patch: Partial<CollectionJob>): void {

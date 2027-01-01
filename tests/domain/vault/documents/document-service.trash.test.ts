@@ -14,7 +14,7 @@ import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
 import type { Timers } from '../../../../src/shared/lib/time.js';
 import type { SubscriptionRecord } from '../../../../src/shared/subscriptions/subscription-types.js';
 import { everyDocument, memoryCatalogVault } from '../../../support/document-vault-stubs.js';
-import { ScriptedYouTubeSource, TestResources, watchUrl } from '../../../support/job-harness.js';
+import { ScriptedYouTubeSource, TestResources, waitForJobSettled, watchUrl } from '../../../support/job-harness.js';
 import { createJobManager } from '../../../support/job-manager.js';
 import { memoryJobRecords } from '../../../support/job-records.js';
 import { recordingLog } from '../../../support/log.js';
@@ -117,11 +117,11 @@ async function collectionWorld() {
     },
     async collect(id: string) {
       const submission = await manager.submitItem('youtube', watchUrl(id));
-      return manager.whenSettled(submission.job.id);
+      return waitForJobSettled(manager, submission.job.id);
     },
     async checkChannel() {
       const submission = await subs.submitCheck('youtube', subscription, 'manual');
-      return manager.whenSettled(submission.job.id);
+      return waitForJobSettled(manager, submission.job.id);
     },
   };
 }
@@ -244,7 +244,7 @@ describe('trashed and purged items and collection (#3)', () => {
     await remove(w, a);
     w.release(hold);
 
-    const job = await w.manager.whenSettled(check.job.id);
+    const job = await waitForJobSettled(w.manager, check.job.id);
 
     expect(job.items?.find((item) => item.sourceId === a)).toMatchObject({ outcome: 'skipped', skipReason: 'deleted' });
     expect(w.source.captures).toEqual([hold]);
@@ -267,7 +267,7 @@ describe('trashed and purged items and collection (#3)', () => {
 
     w.tick();
     const retry = await w.manager.retry(failed.id);
-    const retried = await w.manager.whenSettled(retry.job.id);
+    const retried = await waitForJobSettled(w.manager, retry.job.id);
     expect(retried.result).toMatchObject({ outcome: 'created', documentId: `youtube:${a}` });
     expect(await exists(documentFile(w.root, a))).toBe(true);
     expect(await exists(trashFile(w.root, a))).toBe(false);
@@ -307,9 +307,9 @@ describe('trashed and purged items and collection (#3)', () => {
     w.tick();
     await w.documents.delete(`youtube:${a}`);
     w.release(hold);
-    await w.manager.whenSettled(blocker.job.id);
+    await waitForJobSettled(w.manager, blocker.job.id);
 
-    expect((await w.manager.whenSettled(early.job.id)).result).toMatchObject({ outcome: 'skipped', skipReason: 'deleted' });
+    expect((await waitForJobSettled(w.manager, early.job.id)).result).toMatchObject({ outcome: 'skipped', skipReason: 'deleted' });
     expect(await w.documents.findExisting(youtubeKey(a))).toBeNull();
 
     w.tick();
