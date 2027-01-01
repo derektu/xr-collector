@@ -1,4 +1,4 @@
-import type { ActivityCheckSummary } from '../activity/activity-types.js';
+import type { ActivityCheckResult } from '../activity/activity-types.js';
 import type { ConnectivityStatus } from '../api/device-types.js';
 import type { DocumentSourceType, DocumentStatus } from '../documents/document-types.js';
 import type { CheckJobTrigger, JobError, RetryCause } from '../jobs/job-types.js';
@@ -141,7 +141,7 @@ export type SubscriptionCollectionEntry =
   }
   | {
     kind: 'check-group'; at: string; firstAt: string; groupId: string; trigger: CheckJobTrigger;
-    result: ActivityCheckSummary['result']; count: number; errorCode: string | null; message: string;
+    result: ActivityCheckResult; count: number; errorCode: string | null; message: string;
   };
 
 export interface SubscriptionDetail {

@@ -1,10 +1,10 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import type { DocumentListPage, DocumentVersion, PublisherDocuments } from '../../../shared/documents/document-vault.js';
 import { NO_PUBLISHER_ID } from '../../../shared/documents/document-vault.js';
-import type { DocumentFilter, DocumentMetadata, DocumentRecord, DocumentStatus, DocumentStatusCounts } from '../../../shared/documents/document-types.js';
+import type { DocumentFilter, DocumentMetadata, DocumentRecord, DocumentStatus } from '../../../shared/documents/document-types.js';
 import { documentHash, documentMetadata } from '../../../shared/documents/document-hash.js';
 import { parseDocumentMetadata, parseVersionRow } from '../../../shared/documents/document-metadata.js';
-import { DOCUMENT_STATUSES } from '../../../shared/documents/document-status.js';
+import { DOCUMENT_STATUSES, emptyDocumentStatusCounts, totalDocumentStatusCounts } from '../../../shared/documents/document-status.js';
 import { sqlNullableString, sqlNumber, sqlOneOf, sqlString } from '../../../shared/lib/sqlite-rows.js';
 
 export interface FileStamp {
@@ -91,7 +91,7 @@ export class DocumentCatalog {
 
   page(filter: DocumentFilter, range: { offset: number; limit: number }): DocumentListPage {
     const where = filterClause(filter);
-    const statusCounts: DocumentStatusCounts = { draft: 0, published: 0 };
+    const statusCounts = emptyDocumentStatusCounts();
     const counted = this.db.prepare(`select status, count(*) as n from documents where ${where.sql} group by status`).all(...where.params);
     for (const raw of counted) {
       const { status, n } = parseStatusCountRow(raw);
@@ -103,7 +103,7 @@ export class DocumentCatalog {
       .map(parseMetadataRow);
     return {
       documents,
-      total: filter.status === undefined ? statusCounts.draft + statusCounts.published : statusCounts[filter.status],
+      total: filter.status === undefined ? totalDocumentStatusCounts(statusCounts) : statusCounts[filter.status],
       statusCounts,
     };
   }

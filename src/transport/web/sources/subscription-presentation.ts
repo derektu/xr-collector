@@ -25,6 +25,10 @@ export function itemCount(declarations: SourceDeclarations, type: string | null 
   return `${count}${item ? ` ${item.measureWord}${item.noun}` : ''}`;
 }
 
+export function failureLabel(declarations: SourceDeclarations, type: string, error: { code: string; message: string }): string {
+  return declarations.get(type)?.failureLabels?.[error.code] ?? error.message;
+}
+
 export function backfillPhrase(declarations: SourceDeclarations, settings: SubscriptionSettings, type: string | null | undefined): string {
   return subscriptionOf(declarations, type)?.describeSettings(settings) ?? '';
 }

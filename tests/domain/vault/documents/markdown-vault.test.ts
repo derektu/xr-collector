@@ -1,10 +1,11 @@
 // Broken, saving the same video again writes a second document or overwrites the first.
 import { everyDocument, memoryCatalogVault } from '../../../support/document-vault-stubs.js';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { MarkdownVault, parseDocument } from '../../../../src/domain/vault/documents/markdown-vault.js';
+import { DocumentFileError, listTrash, MarkdownVault, parseDocument, readEveryDocument } from '../../../../src/domain/vault/documents/markdown-vault.js';
+import { documentMetadata } from '../../../../src/shared/documents/document-hash.js';
 import type { CapturedTranscript } from '../../../../src/domain/sources/youtube/adapter.js';
 import { transcriptDocument } from '../../../support/youtube-documents.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
@@ -197,5 +198,29 @@ describe('MarkdownVault', () => {
     expect(await vault.trash.purge(saved.id, '2026-10-24T00:00:00.000Z')).toBe(true);
     expect(await vault.trash.list()).toEqual([]);
     expect(await vault.trash.deletedAt(saved.id)).toBe('2026-10-24T00:00:00.000Z');
+  });
+
+  it('projects folder listings positively to document metadata without leaking body, updatedAt or revision, and checks file IDs', async () => {
+    const { root, vault } = await makeVault();
+    const saved = await vault.add(transcriptDocument(capture));
+
+    const listed = await readEveryDocument(root, PRODUCT_SOURCES);
+    expect(listed).toEqual([documentMetadata(saved)]);
+    expect(Object.keys(listed[0]!).sort()).toEqual(Object.keys(documentMetadata(saved)).sort());
+    expect(listed[0]).not.toHaveProperty('bodyMarkdown');
+    expect(listed[0]).not.toHaveProperty('updatedAt');
+    expect(listed[0]).not.toHaveProperty('revision');
+
+    await vault.trash.put(saved.id, '2026-10-21T00:00:00.000Z');
+    const trashed = await listTrash(root, PRODUCT_SOURCES);
+    expect(trashed).toEqual([{ ...documentMetadata(saved), deletedAt: '2026-10-21T00:00:00.000Z' }]);
+    expect(trashed[0]).not.toHaveProperty('bodyMarkdown');
+    expect(trashed[0]).not.toHaveProperty('updatedAt');
+    expect(trashed[0]).not.toHaveProperty('revision');
+
+    const mismatchedPath = path.join(root, 'documents', 'youtube', 'wrongId1234.md');
+    const validText = await readFile(path.join(root, '.trash', 'youtube', `${capture.videoId}.md`), 'utf8');
+    await writeFile(mismatchedPath, validText, 'utf8');
+    await expect(readEveryDocument(root, PRODUCT_SOURCES)).rejects.toBeInstanceOf(DocumentFileError);
   });
 });

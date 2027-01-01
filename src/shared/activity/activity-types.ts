@@ -1,9 +1,12 @@
 import type { PauseReason } from '../jobs/collection-pause.js';
 import type { DocumentSourceType } from '../documents/document-types.js';
-import type { EVENT_SEVERITIES, EventType } from './event-catalog.js';
+import type { ACTIVITY_CHECK_RESULTS, EVENT_SEVERITIES, EventType } from './event-catalog.js';
 import type { CheckJobTrigger, JobOutcome, JobPhase, JobRole, JobStopKind, SkipReason } from '../jobs/job-types.js';
 
 export type EventSeverity = (typeof EVENT_SEVERITIES)[number];
+
+/** How a subscription check ended for activity summaries and grouping. */
+export type ActivityCheckResult = (typeof ACTIVITY_CHECK_RESULTS)[number];
 
 /** Fields shared by all activity events, before severity, Vault/job scope, and persisted identity are attached. */
 export interface EventPayload {
@@ -46,7 +49,7 @@ export interface EventPayload {
   /** Set on `job.completed` and `job.failed` of a subscription check. */
   check?: {
     trigger: CheckJobTrigger;
-    result: 'empty' | 'network_error' | 'other';
+    result: ActivityCheckResult;
     created: number;
     existing: number;
     failed: number;
@@ -112,7 +115,7 @@ export interface ActivityCheckSummary {
   subscriptionId: string;
   sourceTitle: string | null;
   trigger: CheckJobTrigger;
-  result: 'empty' | 'network_error' | 'other';
+  result: ActivityCheckResult;
   created: number;
   existing: number;
   failed: number;
@@ -138,7 +141,7 @@ export interface ActivitySummaryPage {
 export interface ActivityCheckDetail {
   jobId: string;
   finishedAt: string;
-  result: ActivityCheckSummary['result'];
+  result: ActivityCheckResult;
   created: number;
   existing: number;
   failed: number;

@@ -1,7 +1,8 @@
-import type { JobRole } from './job-types.js';
-
 /** Every valid trigger that starts a subscription check job. */
 export const CHECK_JOB_TRIGGERS = ['subscribe', 'resume', 'scheduled', 'manual'] as const;
+
+/** Every valid job role. */
+export const JOB_ROLES = ['item', 'check', 'add'] as const;
 
 /** Every valid job lifecycle state. */
 export const JOB_STATES = ['queued', 'running', 'completed', 'failed', 'interrupted'] as const;
@@ -9,8 +10,11 @@ export const JOB_STATES = ['queued', 'running', 'completed', 'failed', 'interrup
 /** Every valid job execution phase. */
 export const JOB_PHASES = ['resolve', 'discover', 'capture', 'save', 'index'] as const;
 
+/** Every valid job outcome. */
+export const JOB_OUTCOMES = ['created', 'existing', 'partial', 'failed', 'empty', 'skipped'] as const;
+
 /** Maps each job phase to the role whose own work runs in that phase. */
-export const JOB_PHASE_ROLES: Readonly<Record<(typeof JOB_PHASES)[number], JobRole>> = {
+export const JOB_PHASE_ROLES: Readonly<Record<(typeof JOB_PHASES)[number], (typeof JOB_ROLES)[number]>> = {
   resolve: 'add',
   discover: 'check',
   capture: 'item',

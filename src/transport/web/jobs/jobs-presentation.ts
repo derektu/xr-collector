@@ -5,9 +5,9 @@ import type {
   JobError,
   RetryCause,
 } from '../../../shared/jobs/job-types.js';
-import { displayUrl, failureLabel, retryCause, retryCauseText } from '../sources/source-presentation.js';
+import { displayUrl, retryCause, retryCauseText } from '../sources/source-presentation.js';
 import type { RetryCauseView } from '../sources/source-presentation.js';
-import { clockTime, retryAtText, targetNoun } from '../sources/subscription-presentation.js';
+import { clockTime, failureLabel, retryAtText, targetNoun } from '../sources/subscription-presentation.js';
 
 interface JobEntryIdentity {
   icon: string;

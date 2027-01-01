@@ -11,7 +11,9 @@ import { radioIndexForKey } from '../shell/app-shell.js';
 import {
   DOCUMENTS_PAGE_SIZE,
   SEARCH_DEBOUNCE_MS,
+  STATUS_BADGE_LABELS,
   STATUS_FILTERS,
+  STATUS_TRANSITIONS,
   collectedShortLabel,
   createdShortLabel,
   isNote,
@@ -239,7 +241,9 @@ export function Documents({ state, offline, scroller, onState, onOpen, onNavigat
         <a className="document-row" href={readerPath(document.id)} onClick={(event) => open(event, document.id)}>
           <span className="document-main">
             <span className="document-title">
-              {document.status === 'draft' ? <span className="draft-chip" data-testid="document-draft-chip">草稿</span> : null}{document.title}
+              {STATUS_BADGE_LABELS[document.status]
+                ? <span className="draft-chip" data-testid="document-draft-chip">{STATUS_BADGE_LABELS[document.status]}</span>
+                : null}{document.title}
             </span>
             <span className="document-excerpt">{snippet !== undefined
               ? snippetParts(snippet).map((part, index) => part.match ? <mark key={index}>{part.text}</mark> : <span key={index}>{part.text}</span>)
@@ -305,10 +309,11 @@ function DocumentActions({ document: item, onDeleted, onStatusChanged, onFailed 
   useFloatingPosition(menuOpen, moreButton, menuList, menuPlace());
   useDismiss(menuOpen, menu, () => setMenuOpen(false));
 
+  const transition = STATUS_TRANSITIONS[item.status];
+
   function changeStatus(): void {
-    const nextStatus = item.status === 'draft' ? 'published' : 'draft';
     api.readDocument(item.id)
-      .then((current) => api.setDocumentStatus(item.id, nextStatus, current.revision))
+      .then((current) => api.setDocumentStatus(item.id, transition.next, current.revision))
       .then(onStatusChanged, (error: unknown) => onFailed(errorText(error, '無法變更文件狀態。')));
   }
 
@@ -318,7 +323,7 @@ function DocumentActions({ document: item, onDeleted, onStatusChanged, onFailed 
         onClick={() => setMenuOpen((open) => !open)} data-testid="document-more"><Icon name="more" size={15} /></button>
       {menuOpen ? <div ref={menuList} className="menu" role="menu">
         <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); changeStatus(); }} data-testid="document-status-action">
-          {item.status === 'draft' ? '發布' : '改回草稿'}
+          {transition.label}
         </button>
         <button type="button" role="menuitem" className="danger" onClick={() => { setMenuOpen(false); setDeleting(true); }}>刪除</button>
       </div> : null}

@@ -1,6 +1,6 @@
 import type { DocumentSourceType, DocumentStatus } from '../documents/document-types.js';
 import type { SubscriptionSettings } from '../subscriptions/subscription-types.js';
-import type { CHECK_JOB_TRIGGERS, JOB_PHASES, JOB_STATES, JOB_STOP_KINDS, SKIP_REASONS } from './job-values.js';
+import type { CHECK_JOB_TRIGGERS, JOB_OUTCOMES, JOB_PHASES, JOB_ROLES, JOB_STATES, JOB_STOP_KINDS, SKIP_REASONS } from './job-values.js';
 
 export type RetryCause =
   | { reason: 'rate_limited' }
@@ -20,14 +20,14 @@ export interface CheckJobScope {
 
 export type JobKind = string;
 
-export type JobRole = 'item' | 'check' | 'add';
+export type JobRole = (typeof JOB_ROLES)[number];
 
 export type JobState = (typeof JOB_STATES)[number];
 
 export type JobPhase = (typeof JOB_PHASES)[number];
 
 /** `empty`: a check whose discovery found nothing to collect. */
-export type JobOutcome = 'created' | 'existing' | 'partial' | 'failed' | 'empty' | 'skipped';
+export type JobOutcome = (typeof JOB_OUTCOMES)[number];
 
 export type SkipReason = (typeof SKIP_REASONS)[number];
 

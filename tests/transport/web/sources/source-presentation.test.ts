@@ -8,10 +8,10 @@ import { youtubeDeclaration } from '../../../../src/domain/sources/youtube/share
 import {
   activeJobs,
   checkTimes,
+  collectionEntryLabel,
   collectionRow,
   currentRecognition,
   displayUrl,
-  failureLabel,
   filterPending,
   filterSources,
   initials,
@@ -27,7 +27,7 @@ import {
   timeSpan,
   typedNumber,
 } from '../../../../src/transport/web/sources/source-presentation.js';
-import { subscriptionStatusText } from '../../../../src/transport/web/sources/subscription-presentation.js';
+import { failureLabel, subscriptionStatusText } from '../../../../src/transport/web/sources/subscription-presentation.js';
 import { PRODUCT_DECLARATIONS } from '../../../support/product-sources.js';
 
 const originalZone = process.env.TZ;
@@ -139,9 +139,9 @@ describe('source presentation (T-09)', () => {
     expect(collectionRow({ kind: 'failed', ...item, title: '', maxAttempts: 3 })).toMatchObject({ title: 'youtube.com/watch?v=v1' });
     const check = { kind: 'check' as const, at, jobId: 'j', groupId: 'g', trigger: 'scheduled' as const, created: 0, failed: 0, error: null };
     expect(collectionRow(check)).toEqual({ kind: 'check', outcome: 'empty' });
-    expect(collectionRow({ ...check, created: 2 })).toEqual({ kind: 'check', outcome: 'collected', parts: [{ result: 'created', count: 2 }] });
-    expect(collectionRow({ ...check, trigger: 'manual', failed: 1 })).toEqual({ kind: 'check', outcome: 'collected', parts: [{ result: 'failed', count: 1 }] });
-    expect(collectionRow({ ...check, created: 3, failed: 2 })).toEqual({ kind: 'check', outcome: 'collected', parts: [{ result: 'created', count: 3 }, { result: 'failed', count: 2 }] });
+    expect(collectionRow({ ...check, created: 2 })).toEqual({ kind: 'check', outcome: 'collected', counts: { created: 2, failed: 0 } });
+    expect(collectionRow({ ...check, trigger: 'manual', failed: 1 })).toEqual({ kind: 'check', outcome: 'collected', counts: { created: 0, failed: 1 } });
+    expect(collectionRow({ ...check, created: 3, failed: 2 })).toEqual({ kind: 'check', outcome: 'collected', counts: { created: 3, failed: 2 } });
     const error = { code: 'network_error', message: 'unreachable' };
     expect(collectionRow({ ...check, trigger: 'subscribe', created: 1, error })).toEqual({ kind: 'check', outcome: 'error', error });
     const group = { kind: 'check-group' as const, at, firstAt: '2026-10-14T05:30:00.000Z', groupId: 'g', trigger: 'scheduled' as const, count: 12, errorCode: null, message: 'done' };
@@ -152,6 +152,18 @@ describe('source presentation (T-09)', () => {
     expect(collectionRow({ ...group, firstAt: at, result: 'network_error', count: 5, errorCode: 'network_error' }, now))
       .toMatchObject({ result: 'network_error', count: 5, span: { sameDay: true } });
     expect(collectionRow({ ...group, result: 'other', count: 1 }, now)).toMatchObject({ result: 'other', count: 1, span: null });
+    expect(collectionEntryLabel(PRODUCT_DECLARATIONS, check, 'youtube', now).title)
+      .toBe('完成檢查：沒有新影片');
+    expect(collectionEntryLabel(PRODUCT_DECLARATIONS, { ...check, created: 3, failed: 2 }, 'youtube', now).title)
+      .toBe('完成收集：新增 3 支影片・失敗 2 支影片');
+    expect(collectionEntryLabel(PRODUCT_DECLARATIONS, { ...check, error }, 'rss', now).title)
+      .toBe(`發生錯誤：${rssDeclaration.failureLabels?.network_error}`);
+    expect(collectionEntryLabel(PRODUCT_DECLARATIONS, { ...group, result: 'empty' }, 'youtube', now).title)
+      .toBe('完成檢查：沒有新影片・12 次');
+    expect(collectionEntryLabel(PRODUCT_DECLARATIONS, { ...group, result: 'network_error', count: 5, errorCode: 'network_error' }, 'youtube', now).title)
+      .toBe('發生錯誤：網路錯誤・5 次');
+    expect(collectionEntryLabel(PRODUCT_DECLARATIONS, { ...group, result: 'other', count: 1 }, 'youtube', now).title)
+      .toBe('完成收集：done');
   });
 
   it('says why work waits for a retry, in the source type\'s words for a failure it names', () => {

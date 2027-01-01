@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { appendFile, mkdir, open, readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { eventSpec, isEventSeverity, isEventType } from '../../shared/activity/event-catalog.js';
+import { ACTIVITY_CHECK_RESULTS, eventSpec, isEventSeverity, isEventType } from '../../shared/activity/event-catalog.js';
 import type { ActivityLogHealth, EventPayload, EventRecorder, JobEvent, NewJobEvent } from '../../shared/activity/activity-types.js';
+import { PAUSE_REASONS } from '../../shared/jobs/collection-pause.js';
+import { CHECK_JOB_TRIGGERS, JOB_OUTCOMES, JOB_PHASES, JOB_ROLES, JOB_STOP_KINDS, SKIP_REASONS } from '../../shared/jobs/job-values.js';
 import { errorCode, errorMessage } from '../../shared/lib/errors.js';
-import { isRecord } from '../../shared/lib/records.js';
+import { isNonNegativeInt, isOneOf, parseOneOf } from '../../shared/lib/guards.js';
+import { findUnknownKey, isRecord } from '../../shared/lib/records.js';
 import { limitText } from '../../shared/lib/text.js';
 import { SerialQueue } from '../../shared/lib/serial.js';
 import { backgroundTimers, type Timers } from '../../shared/lib/time.js';
@@ -267,6 +270,90 @@ function withinLimits(event: JobEvent): JobEvent {
   return result;
 }
 
+type OptionalPayload = Omit<EventPayload, 'eventType' | 'message'>;
+
+type ExtraFieldSetter<K extends keyof OptionalPayload> = (value: unknown, target: Pick<OptionalPayload, K>) => boolean;
+
+const parseString = (value: unknown): string | null => (typeof value === 'string' ? value : null);
+const parseNonNegativeInt = (value: unknown): number | null => (isNonNegativeInt(value) ? value : null);
+
+const CHECK_KEYS: { readonly [K in keyof NonNullable<EventPayload['check']>]-?: K } = {
+  trigger: 'trigger',
+  result: 'result',
+  created: 'created',
+  existing: 'existing',
+  failed: 'failed',
+  skipped: 'skipped',
+};
+
+function parseCheck(value: unknown): NonNullable<EventPayload['check']> | null {
+  if (!isRecord(value)) return null;
+  if (findUnknownKey(value, (key) => Object.hasOwn(CHECK_KEYS, key)) !== null) return null;
+  const { trigger, result, created, existing, failed, skipped } = value;
+  if (
+    !isOneOf(trigger, CHECK_JOB_TRIGGERS)
+    || !isOneOf(result, ACTIVITY_CHECK_RESULTS)
+    || !isNonNegativeInt(created)
+    || !isNonNegativeInt(existing)
+    || !isNonNegativeInt(failed)
+    || !isNonNegativeInt(skipped)
+  ) {
+    return null;
+  }
+  return { trigger, result, created, existing, failed, skipped };
+}
+
+function fieldSetter<K extends keyof OptionalPayload>(
+  key: K,
+  parse: (value: unknown) => NonNullable<OptionalPayload[K]> | null,
+): ExtraFieldSetter<K> {
+  return (value, target) => {
+    const parsed = parse(value);
+    if (parsed === null) return false;
+    target[key] = parsed;
+    return true;
+  };
+}
+
+const EXTRA_FIELD_SETTERS: { readonly [K in keyof OptionalPayload]-?: ExtraFieldSetter<K> } = {
+  phase: fieldSetter('phase', (value) => parseOneOf(value, JOB_PHASES)),
+  outcome: fieldSetter('outcome', (value) => parseOneOf(value, JOB_OUTCOMES)),
+  skipReason: fieldSetter('skipReason', (value) => parseOneOf(value, SKIP_REASONS)),
+  errorCode: fieldSetter('errorCode', parseString),
+  detail: fieldSetter('detail', parseString),
+  attempt: fieldSetter('attempt', parseNonNegativeInt),
+  nextAttemptAt: fieldSetter('nextAttemptAt', parseString),
+  until: fieldSetter('until', parseString),
+  level: fieldSetter('level', parseNonNegativeInt),
+  stopReason: fieldSetter('stopReason', (value) => parseOneOf(value, JOB_STOP_KINDS)),
+  documentId: fieldSetter('documentId', parseString),
+  sourceType: fieldSetter('sourceType', parseString),
+  sourceId: fieldSetter('sourceId', parseString),
+  sourceTitle: fieldSetter('sourceTitle', parseString),
+  namesSource: fieldSetter('namesSource', (value) => (value === true ? true : null)),
+  indexed: fieldSetter('indexed', (value) => (value === false ? false : null)),
+  jobRole: fieldSetter('jobRole', (value) => parseOneOf(value, JOB_ROLES)),
+  subscriptionId: fieldSetter('subscriptionId', parseString),
+  parentJobId: fieldSetter('parentJobId', parseString),
+  trigger: fieldSetter('trigger', (value) => parseOneOf(value, CHECK_JOB_TRIGGERS)),
+  retryOf: fieldSetter('retryOf', parseString),
+  pauseReason: fieldSetter('pauseReason', (value) => parseOneOf(value, PAUSE_REASONS)),
+  check: fieldSetter('check', parseCheck),
+};
+
+const EXTRA_SETTER_ENTRIES: ReadonlyArray<readonly [string, (value: unknown, target: OptionalPayload) => boolean]> =
+  Object.entries(EXTRA_FIELD_SETTERS);
+
+function parseOptionalPayload(rest: Record<string, unknown>): OptionalPayload | null {
+  if (findUnknownKey(rest, (key) => Object.hasOwn(EXTRA_FIELD_SETTERS, key)) !== null) return null;
+  const extras: OptionalPayload = {};
+  for (const [key, set] of EXTRA_SETTER_ENTRIES) {
+    if (!Object.hasOwn(rest, key)) continue;
+    if (!set(rest[key], extras)) return null;
+  }
+  return extras;
+}
+
 function parseEvent(line: string): JobEvent | null {
   try {
     const parsed: unknown = JSON.parse(line);
@@ -275,9 +362,11 @@ function parseEvent(line: string): JobEvent | null {
     if (typeof eventId !== 'string' || typeof timestamp !== 'string' || typeof eventType !== 'string'
       || typeof message !== 'string' || Number.isNaN(Date.parse(timestamp))) return null;
     if (!isEventType(eventType)) return null;
+    const extras = parseOptionalPayload(rest);
+    if (extras === null) return null;
     const spec = eventSpec(eventType);
     return {
-      ...(rest as Partial<EventPayload>),
+      ...extras,
       eventId,
       timestamp: new Date(timestamp).toISOString(),
       severity: isEventSeverity(severity) ? severity : spec.severity,
