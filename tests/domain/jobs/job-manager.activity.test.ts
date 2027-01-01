@@ -9,11 +9,10 @@ import { DEFAULT_POLICY } from '../../../src/domain/sources/youtube/settings.js'
 import { SubscriptionJobCoordinator } from '../../../src/domain/subscriptions/checks/subscription-job-coordinator.js';
 import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/storage/subscription-store.js';
 import { SubscriptionService } from '../../../src/domain/subscriptions/subscription-service.js';
-import { DocumentService } from '../../../src/domain/vault/documents/document-service.js';
 import { VaultFileWriter } from '../../../src/domain/vault/vault-files.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import type { SubscriptionRecord } from '../../../src/shared/subscriptions/subscription-types.js';
-import { EMPTY_LISTING } from '../../support/document-vault-stubs.js';
+import { EMPTY_LISTING, testDocumentService } from '../../support/document-vault-stubs.js';
 import {
   ScriptedYouTubeSource,
   TestResources,
@@ -50,7 +49,7 @@ function build(options: { records?: JobRecords; clock?: () => Date; limits?: { c
   const source = new ScriptedYouTubeSource();
   resources.onDispose(() => source.releaseAll());
   const plugin = youtubePlugin(source);
-  const documents = new DocumentService(vault, { index: async () => undefined }, { log: recordingLog() });
+  const documents = testDocumentService(vault);
   const manualTimers = createManualClock(T0);
   let sequence = 0;
   const manager = resources.track(createJobManager({
@@ -93,6 +92,8 @@ async function setupWithService() {
     resolveTarget: (url, context) => world.plugin.urlCollection.subscription.resolveTarget(url, context),
     listSubscriptionItems: (target, context) => world.plugin.urlCollection.subscription.listSubscriptionItems(target, context),
     isKnownDocument: (key) => world.documents.isKnown({ sourceType: 'youtube', sourceId: key }),
+    recentTarget: () => undefined,
+    onAutoPaused: () => undefined,
     now: clock,
   });
   coordinator.attach();

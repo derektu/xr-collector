@@ -18,7 +18,7 @@ import type { LogWriter } from '../../src/shared/log/log-types.js';
 import type { SubscribingPlugin } from '../../src/shared/sources/source-contract.js';
 import type { SourceRegistry } from '../../src/shared/sources/source-registry.js';
 import type { SubscriptionRecord, SubscriptionSettings } from '../../src/shared/subscriptions/subscription-types.js';
-import { memoryCatalogVault } from './document-vault-stubs.js';
+import { memoryCatalogVault, testDocumentService } from './document-vault-stubs.js';
 import { TestJobChanges, registerJobChanges, waitForJobSettled, type TestResources } from './job-harness.js';
 import { createdSubscription, createJobManager } from './job-manager.js';
 import { memoryJobRecords } from './job-records.js';
@@ -52,8 +52,9 @@ export function attachSubscriptionCoordinator(options: AttachCoordinatorOptions)
     resolveTarget: (url, context) => subscription.resolveTarget(url, context),
     listSubscriptionItems: (target, context) => subscription.listSubscriptionItems(target, context),
     isKnownDocument: (key) => options.documents.isKnown({ sourceType: options.type, sourceId: key }),
+    recentTarget: () => undefined,
+    onAutoPaused: options.onAutoPaused ?? (() => undefined),
     now: options.now,
-    ...(options.onAutoPaused ? { onAutoPaused: options.onAutoPaused } : {}),
   });
   coordinator.attach();
   return coordinator;
@@ -126,7 +127,7 @@ export async function createYouTubeSubscriptionWorld(
 
   const build = () => {
     const channelStore = new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube', { now });
-    const documentService = new DocumentService(documents, undefined, { log: recordingLog() });
+    const documentService = testDocumentService(documents);
     const plugin = youtubePlugin(source);
     const baseRecordEvent = vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, store);
     const recordEvent: VaultEventRecorder = options.onVaultEvent

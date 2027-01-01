@@ -6,7 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { UpdateOffer } from '../../../src/shared/api/update-types.js';
-import { UpdateService, type AppUpdater, type UpdateServiceOptions } from '../../../src/domain/updates/index.js';
+import { type AppUpdater } from '../../../src/domain/updates/index.js';
+import { UpdateService, type UpdateServiceOptions } from '../../../src/domain/updates/update-service.js';
 import { eventually } from '../../support/wait.js';
 
 const offer: UpdateOffer = { version: '0.1.2' };

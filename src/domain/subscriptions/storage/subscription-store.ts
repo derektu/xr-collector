@@ -29,7 +29,7 @@ export interface SubscriptionStore {
   add(subscription: SubscriptionRecord): Promise<SubscriptionRecord>;
   remove(id: string): Promise<boolean>;
   update(id: string, patch: SubscriptionPatch): Promise<SubscriptionRecord | null>;
-  removals?(): Promise<SubscriptionRemoval[]>;
+  removals(): Promise<SubscriptionRemoval[]>;
 }
 
 export interface JsonSubscriptionStoreOptions {

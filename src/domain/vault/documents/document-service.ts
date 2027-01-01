@@ -32,8 +32,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 export interface DocumentServiceOptions {
   log: LogWriter;
-  recordEvent?: VaultEventRecorder;
-  noteChange?: NoteChange;
+  recordEvent: VaultEventRecorder;
+  noteChange: NoteChange;
 }
 
 export interface DocumentTrashService {
@@ -60,7 +60,7 @@ export class DocumentService implements DocumentCollector {
 
   constructor(
     private readonly vault: DocumentVault,
-    private readonly search: (Pick<TranscriptSearch, 'index'> & Partial<Pick<TranscriptSearch, 'remove'>>) | undefined,
+    private readonly search: Pick<TranscriptSearch, 'index' | 'remove'>,
     private readonly options: DocumentServiceOptions,
   ) {
     this.trash = {
@@ -118,7 +118,7 @@ export class DocumentService implements DocumentCollector {
       const existing = await this.vault.getByKey({ sourceType: captured.sourceType, sourceId: captured.key });
       if (existing) return { outcome: 'existing' as const, document: existing, indexed: true as const };
       const document = await this.writeCaptured(id, captured, { explicitAt: 'now', status });
-      this.options.recordEvent?.({
+      this.options.recordEvent({
         eventType: 'document.saved',
         sourceType: document.sourceType,
         sourceId: document.sourceId,
@@ -136,7 +136,7 @@ export class DocumentService implements DocumentCollector {
           indexed: true as const,
         };
       }
-      this.options.recordEvent?.({
+      this.options.recordEvent({
         eventType: 'document.index_failed',
         sourceType: document.sourceType,
         sourceId: document.sourceId,
@@ -178,7 +178,6 @@ export class DocumentService implements DocumentCollector {
   }
 
   private async indexDocument(document: SavedDocument): Promise<Exclude<IndexOutcome, { deleted: true }>> {
-    if (!this.search) return { indexed: false, message: '搜尋服務尚未啟用。' };
     try {
       await this.search.index(document);
       this.noted(document.id);
@@ -197,21 +196,16 @@ export class DocumentService implements DocumentCollector {
       await this.vault.trash.put(id, deletedAt);
       const event = subjectOf(document);
       const deleted = { id, sourceType: document.sourceType, sourceId: document.sourceId, title: document.title, deletedAt };
-      const remove = this.search?.remove?.bind(this.search);
-      if (remove) {
-        void remove(id).catch((error: unknown) => {
-          this.options.log.write({ level: 'error', source: 'vault', message: 'Search index removal failed', error });
-          this.options.recordEvent?.({
-            eventType: 'document.index_remove_failed', ...event,
-            message: `「${document.title}」已刪除，搜尋索引稍後更新；搜尋結果已排除這份文件。`,
-          });
+      void this.search.remove(id).catch((error: unknown) => {
+        this.options.log.write({ level: 'error', source: 'vault', message: 'Search index removal failed', error });
+        this.options.recordEvent({
+          eventType: 'document.index_remove_failed', ...event,
+          message: `「${document.title}」已刪除，搜尋索引稍後更新；搜尋結果已排除這份文件。`,
         });
-      }
+      });
       this.noted(id);
-      this.options.recordEvent?.({ eventType: 'document.deleted', message: `已刪除「${document.title}」。`, ...event });
-      return remove
-        ? { deleted, indexed: true }
-        : { deleted, indexed: false, indexMessage: '搜尋服務尚未啟用；下次啟動搜尋時會排除這份文件。' };
+      this.options.recordEvent({ eventType: 'document.deleted', message: `已刪除「${document.title}」。`, ...event });
+      return { deleted, indexed: true };
     });
   }
 
@@ -227,7 +221,7 @@ export class DocumentService implements DocumentCollector {
       if (!document) throw new CollectorError('document_not_found', '垃圾桶裡沒有這份文件。');
       await this.indexChanged(document, `「${document.title}」已還原，搜尋索引更新失敗，可稍後重建索引。`);
       this.noted(id);
-      this.options.recordEvent?.({ eventType: 'document.restored', message: `已還原「${document.title}」。`, ...subjectOf(document) });
+      this.options.recordEvent({ eventType: 'document.restored', message: `已還原「${document.title}」。`, ...subjectOf(document) });
       return document;
     });
   }
@@ -236,7 +230,7 @@ export class DocumentService implements DocumentCollector {
     return this.exclusive(id, async () => {
       const purged = await this.purgeOne(id);
       if (!purged) throw new CollectorError('document_not_found', '垃圾桶裡沒有這份文件。');
-      this.options.recordEvent?.({ eventType: 'document.purged', message: `已永久刪除「${purged.title}」。`, ...subjectOf(purged) });
+      this.options.recordEvent({ eventType: 'document.purged', message: `已永久刪除「${purged.title}」。`, ...subjectOf(purged) });
       return { purged: { id, sourceType: purged.sourceType, sourceId: purged.sourceId, title: purged.title, purgedAt: purged.purgedAt } };
     });
   }
@@ -246,7 +240,7 @@ export class DocumentService implements DocumentCollector {
     for (const document of await this.vault.trash.list()) {
       if (await this.exclusive(document.id, () => this.purgeOne(document.id))) purged += 1;
     }
-    if (purged > 0) this.options.recordEvent?.({ eventType: 'trash.emptied', message: `已清空垃圾桶（${purged} 份文件）。` });
+    if (purged > 0) this.options.recordEvent({ eventType: 'trash.emptied', message: `已清空垃圾桶（${purged} 份文件）。` });
     return { purged };
   }
 
@@ -262,7 +256,7 @@ export class DocumentService implements DocumentCollector {
       });
       if (expired) purged += 1;
     }
-    if (purged > 0) this.options.recordEvent?.({ eventType: 'trash.expired', message: `已清除垃圾桶中超過 ${days} 天的 ${purged} 份文件。` });
+    if (purged > 0) this.options.recordEvent({ eventType: 'trash.expired', message: `已清除垃圾桶中超過 ${days} 天的 ${purged} 份文件。` });
     return purged;
   }
 
@@ -286,12 +280,11 @@ export class DocumentService implements DocumentCollector {
   }
 
   private async indexChanged(document: SavedDocument, failure: string): Promise<void> {
-    if (!this.search) return;
     try {
       await this.search.index(document);
     } catch (error) {
       this.options.log.write({ level: 'error', source: 'vault', message: 'Search index update failed', error });
-      this.options.recordEvent?.({ eventType: 'document.index_failed', ...subjectOf(document), message: failure });
+      this.options.recordEvent({ eventType: 'document.index_failed', ...subjectOf(document), message: failure });
     }
   }
 
@@ -335,7 +328,7 @@ export class DocumentService implements DocumentCollector {
       }, { expectedRevision: edit.revision });
       await this.indexChanged(document, `「${document.title}」已儲存，搜尋索引更新失敗，可稍後重建索引。`);
       this.noted(id);
-      if (contentChanged) this.options.recordEvent?.({ eventType: 'document.edited', message: `已儲存「${document.title}」。`, ...subjectOf(document) });
+      if (contentChanged) this.options.recordEvent({ eventType: 'document.edited', message: `已儲存「${document.title}」。`, ...subjectOf(document) });
       if (status !== undefined) this.statusChanged(document);
       return document;
     });
@@ -352,19 +345,19 @@ export class DocumentService implements DocumentCollector {
     }, { status: note.status }));
     await this.indexChanged(document, `「${document.title}」已建立，搜尋索引更新失敗，可稍後重建索引。`);
     this.noted(document.id);
-    this.options.recordEvent?.({ eventType: 'document.created', detail: document.status, message: `已建立「${document.title}」。`, ...subjectOf(document) });
+    this.options.recordEvent({ eventType: 'document.created', detail: document.status, message: `已建立「${document.title}」。`, ...subjectOf(document) });
     return document;
   }
 
   private statusChanged(document: SavedDocument): void {
-    this.options.recordEvent?.({
+    this.options.recordEvent({
       eventType: 'document.status_changed', detail: document.status, ...subjectOf(document),
       message: document.status === 'published' ? `已發布「${document.title}」。` : `已將「${document.title}」改回草稿。`,
     });
   }
 
   private noted(id: string): void {
-    this.options.noteChange?.({ kind: 'document', id });
+    this.options.noteChange({ kind: 'document', id });
   }
 
   private exclusive<T>(id: string, work: () => Promise<T>): Promise<T> {

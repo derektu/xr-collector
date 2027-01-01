@@ -1,7 +1,8 @@
 // Guards the developer, not the user: a module that imports past its layer or past another module's entries
-// is tied to it, so a change in one breaks the other.
+// is tied to it, so a change in one breaks the other; an entry that exports unused names leaks module internals.
+import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { ENTRIES, importsOf, LAYERS, moduleOf } from '../../tooling/source-structure.js';
+import { ENTRIES, exportsOf, importsOf, LAYERS, moduleOf } from '../../tooling/source-structure.js';
 import { filesUnder } from '../support/source-files.js';
 
 type Allowance = 'types' | 'values';
@@ -41,12 +42,40 @@ function pastEntryMessage(file: string, target: string): string | null {
   return null;
 }
 
+const ENTRY_FILE_NAMES = new Set(ENTRIES.map((entry) => entry.file));
+const CODE_FILE = /\.(?:ts|tsx|cts|mts|js|mjs)$/u;
+
+function isEntryFile(file: string): boolean {
+  const module = moduleOf(file);
+  if (!module || module === 'shared') return false;
+  return ENTRY_FILE_NAMES.has(file.slice(`src/${module}/`.length));
+}
+
 const files = filesUnder('src').filter((file) => /\.(?:ts|tsx|cts)$/u.test(file) && !file.endsWith('.d.ts'));
 const edges = files
   .flatMap((file) => importsOf(file))
   .filter((edge): edge is typeof edge & { target: string } => edge.target !== null && edge.target.startsWith('src/'));
 const EXTENSION = 'transport/extension';
 const extensionImports = edges.filter((edge) => moduleOf(edge.from) === EXTENSION);
+
+const entryFiles = files.filter(isEntryFile);
+const scriptEdges = ['scripts', '.claude/skills/verify/scripts']
+  .filter((directory) => existsSync(directory))
+  .flatMap((directory) => filesUnder(directory))
+  .filter((file) => CODE_FILE.test(file))
+  .flatMap((file) => importsOf(file))
+  .filter((edge): edge is typeof edge & { target: string } => edge.target !== null && edge.target.startsWith('src/'));
+
+const importedByProduct = new Map<string, Map<string, Set<string>>>();
+for (const edge of [...edges, ...scriptEdges]) {
+  let byName = importedByProduct.get(edge.target);
+  if (!byName) importedByProduct.set(edge.target, byName = new Map());
+  for (const name of edge.names) {
+    let fromFiles = byName.get(name);
+    if (!fromFiles) byName.set(name, fromFiles = new Set());
+    fromFiles.add(edge.from);
+  }
+}
 
 describe('imports that follow the layers', () => {
   it('puts every product file in a module of a layer', () => {
@@ -69,6 +98,32 @@ describe('imports that follow the layers', () => {
   it('imports another module only through its entries, each from the modules it serves', () => {
     const pastEntries = edges.flatMap((edge) => pastEntryMessage(edge.from, edge.target) ?? []);
     expect(pastEntries).toEqual([]);
+  });
+
+  it('exports only names that another product module or script imports from each module entry', () => {
+    expect(entryFiles.length).toBeGreaterThan(0);
+    const violations = entryFiles.flatMap((entry) => {
+      const entryModule = moduleOf(entry)!;
+      const { names, wildcards } = exportsOf(entry);
+      const wildcardViolations = wildcards.map(
+        (wildcard) => `${entry} uses \`${wildcard}\`; list each exported name explicitly instead of re-exporting a whole file (see docs/architecture.md)`,
+      );
+      const usedInEntry = importedByProduct.get(entry);
+      const wildcardImporters = usedInEntry?.get('*');
+      const hasExternalWildcard = wildcardImporters
+        ? [...wildcardImporters].some((importer) => moduleOf(importer) !== entryModule)
+        : false;
+      const unusedNames = hasExternalWildcard ? [] : names.flatMap((name) => {
+        const importers = usedInEntry?.get(name);
+        const hasExternal = importers
+          ? [...importers].some((importer) => moduleOf(importer) !== entryModule)
+          : false;
+        if (hasExternal) return [];
+        return `${entry} exports ${name} without any product module or script importing it; remove it from ${entry} and have tests import it from its defining file (see docs/architecture.md)`;
+      });
+      return [...wildcardViolations, ...unusedNames];
+    });
+    expect(violations).toEqual([]);
   });
 
   it('lets the browser extension take only types from shared/api besides its own files', () => {

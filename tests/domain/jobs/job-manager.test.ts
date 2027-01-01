@@ -8,10 +8,10 @@ import type { JobLimits } from '../../../src/domain/jobs/job-manager.js';
 import { JobStore } from '../../../src/domain/jobs/job-store.js';
 import { youtubePlugin } from '../../../src/domain/sources/youtube/server.js';
 import { RecentTargets } from '../../../src/domain/subscriptions/recent-targets.js';
-import { DocumentService } from '../../../src/domain/vault/documents/document-service.js';
 import type { CollectionJob } from '../../../src/shared/jobs/job-types.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import type { SubscriptionTarget } from '../../../src/shared/sources/source-contract.js';
+import { testDocumentService } from '../../support/document-vault-stubs.js';
 import { readEventFiles } from '../../support/event-files.js';
 import {
   ScriptedYouTubeSource,
@@ -54,12 +54,13 @@ function setup(options: {
   resources.onDispose(() => source.releaseAll());
   const search = {
     index: vi.fn(async () => { if (options.failIndex) throw new Error('search down'); }),
+    remove: async () => undefined,
   };
   const records = options.records ?? resources.trackStore(memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog() }));
   const store = options.store ?? records.jobs;
   let sequence = 0;
   const plugins = [youtubePlugin(source)];
-  const documents = new DocumentService(vault, search, { log: recordingLog() });
+  const documents = testDocumentService(vault, { search });
   const manager = resources.track(createJobManager({
     log: recordingLog(),
     sources: PRODUCT_SOURCES,
@@ -222,7 +223,7 @@ describe('JobManager', () => {
       vaultId: VAULT_ID,
       store: records.jobs,
       plugins: [youtubePlugin(source)],
-      documents: new DocumentService(new MemoryDocuments(), undefined, { log: recordingLog() }),
+      documents: testDocumentService(new MemoryDocuments()),
     }));
     expect(other.list().jobs).toEqual([]);
     expect(() => other.get(done.id)).toThrowError(expect.objectContaining({ code: 'job_not_found' }));

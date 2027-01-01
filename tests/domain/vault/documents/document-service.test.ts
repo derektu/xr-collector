@@ -24,10 +24,10 @@ afterEach(async () => {
   for (const step of cleanup.splice(0).reverse()) await step();
 });
 
-type SearchStub = Pick<TranscriptSearch, 'index'> & Partial<Pick<TranscriptSearch, 'remove'>>;
+type SearchStub = Pick<TranscriptSearch, 'index' | 'remove'>;
 
 interface ServiceOptions {
-  search?: SearchStub | null;
+  search?: SearchStub;
   now?: Date;
 }
 
@@ -40,9 +40,7 @@ async function createService(options: ServiceOptions = {}) {
   const events: Array<Omit<NewJobEvent, 'vaultPath' | 'jobId'>> = [];
   const changes: Change[] = [];
   const indexed: SavedDocument[] = [];
-  const search: SearchStub | undefined = options.search === null
-    ? undefined
-    : options.search ?? { index: async (document) => { indexed.push(document); }, remove: async () => undefined };
+  const search: SearchStub = options.search ?? { index: async (document) => { indexed.push(document); }, remove: async () => undefined };
   const documents = new DocumentService(vault, search, {
     log: recordingLog(),
     recordEvent: (entry) => events.push(entry),
@@ -98,6 +96,7 @@ describe('DocumentService', () => {
           indexAttempted = true;
           throw new Error('index unavailable');
         },
+        remove: async () => undefined,
       },
     });
 
@@ -146,8 +145,13 @@ describe('DocumentService', () => {
     expect(events.map(({ eventType, documentId, detail }) => [eventType, documentId, detail])).toEqual([['document.created', created.id, 'draft']]);
   });
 
-  it('saveProvided deduplicates by key without overwriting edits, saves distinct keys separately, and reports missing search', async () => {
-    const { root, documents, events } = await createService({ search: null });
+  it('saveProvided deduplicates by key without overwriting edits, saves distinct keys separately, and reports failed indexing', async () => {
+    const { root, documents, events } = await createService({
+      search: {
+        index: async () => { throw new Error('index unavailable'); },
+        remove: async () => undefined,
+      },
+    });
     const firstFile: NewDocument = {
       sourceType: 'file',
       key: 'aaaaaaaaaaaaaaaa',

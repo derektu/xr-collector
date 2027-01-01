@@ -102,8 +102,8 @@ export interface JobRunnerOptions {
   createId?: () => string;
   timers?: Timers;
   pacing?: readonly Pacing[];
-  pause?: CollectionPause;
-  connectivity?: Pick<Connectivity, 'confirm'>;
+  pause: CollectionPause;
+  connectivity: Pick<Connectivity, 'confirm'>;
 }
 
 type FinishOutcome =
@@ -145,7 +145,7 @@ export class JobRunner {
   private readonly shutdownAbort = new AbortController();
   private readonly gates = new Map<string, Pacing>();
   private readonly unsubscribePacing: Array<() => void> = [];
-  private readonly unsubscribePause: (() => void) | undefined;
+  private readonly unsubscribePause: () => void;
 
   constructor(private readonly options: JobRunnerOptions) {
     this.limits = { ...DEFAULT_JOB_LIMITS, ...options.limits };
@@ -173,7 +173,7 @@ export class JobRunner {
       const status = gate.status();
       if (status.state === 'cooldown') this.enterCooldown(gate.group, status.cooldownUntil);
     }
-    this.unsubscribePause = options.pause?.subscribe(({ paused }) => {
+    this.unsubscribePause = options.pause.subscribe(({ paused }) => {
       if (paused) this.stopWaitingSteps('收集已暫停。');
       else this.continueSteps();
     });
@@ -508,7 +508,7 @@ export class JobRunner {
     this.shutdownAbort.abort(reason);
     this.waitingStepsAbort.abort(reason);
     for (const unsubscribe of this.unsubscribePacing) unsubscribe();
-    this.unsubscribePause?.();
+    this.unsubscribePause();
     this.waits.close();
     while (this.running.size > 0) await Promise.allSettled([...this.running]);
     for (const job of [...this.jobs.values()]) {
@@ -588,7 +588,7 @@ export class JobRunner {
   }
 
   private get held(): boolean {
-    return this.holds > 0 || this.options.pause?.paused === true;
+    return this.holds > 0 || this.options.pause.paused;
   }
 
   private stopWaitingSteps(message: string): void {
@@ -662,15 +662,15 @@ export class JobRunner {
   }
 
   private async handledInterruption(job: CollectionJob, error: unknown, signal: AbortSignal): Promise<boolean> {
-    if (error instanceof CollectorError && error.code === 'network_error' && !this.options.pause?.paused && !(signal.aborted && error === signal.reason)) {
-      await this.options.connectivity?.confirm();
+    if (error instanceof CollectorError && error.code === 'network_error' && !this.options.pause.paused && !(signal.aborted && error === signal.reason)) {
+      await this.options.connectivity.confirm();
       if (this.closed) return true;
     }
     if (signal.aborted && error === signal.reason) {
       if (!this.closed) this.returnToQueue(job);
       return true;
     }
-    if (this.options.pause?.paused && error instanceof CollectorError && this.classify(job, error) === 'retry_now') {
+    if (this.options.pause.paused && error instanceof CollectorError && this.classify(job, error) === 'retry_now') {
       if (!this.closed) this.returnToQueue(job);
       return true;
     }

@@ -1,10 +1,15 @@
+import type { VaultEventRecorder } from '../../src/shared/activity/activity-types.js';
+import type { TranscriptSearch } from '../../src/shared/api/search-types.js';
 import type {
   DocumentListPage, DocumentTrash, DocumentVault, DocumentVersion, PublisherDocuments,
 } from '../../src/shared/documents/document-vault.js';
 import type { DocumentFilter, DocumentMetadata, SavedDocument } from '../../src/shared/documents/document-types.js';
 import { DocumentCatalog } from '../../src/domain/vault/documents/document-catalog.js';
+import { DocumentService } from '../../src/domain/vault/documents/document-service.js';
 import { MarkdownVault, type MarkdownVaultOptions } from '../../src/domain/vault/documents/markdown-vault.js';
 import type { VaultFiles } from '../../src/shared/vault/vault-files.js';
+import { recordingLog } from './log.js';
+import { NOOP_SEARCH } from './search.js';
 
 export async function unusedVaultWrite(): Promise<never> {
   throw new Error('this test does not change documents');
@@ -85,4 +90,19 @@ export const EMPTY_LISTING: Pick<DocumentVault, ListingMethod> = {
 export async function everyDocument(from: Pick<DocumentVault, 'page'> | { listDocuments: DocumentVault['page'] }): Promise<DocumentMetadata[]> {
   const range = { offset: 0, limit: Number.MAX_SAFE_INTEGER };
   return ('page' in from ? await from.page({}, range) : await from.listDocuments({}, range)).documents;
+}
+
+/** Builds a `DocumentService` with recording log and no-op search, event and change callbacks by default. */
+export function testDocumentService(
+  vault: DocumentVault,
+  options: {
+    search?: Pick<TranscriptSearch, 'index' | 'remove'>;
+    recordEvent?: VaultEventRecorder;
+  } = {},
+): DocumentService {
+  return new DocumentService(vault, options.search ?? NOOP_SEARCH, {
+    log: recordingLog(),
+    recordEvent: options.recordEvent ?? (() => undefined),
+    noteChange: () => undefined,
+  });
 }

@@ -2,15 +2,28 @@ import {
   assembleJobManager,
   type AssembledJobManagerOptions,
 } from '../../src/app/runtime/job-executors.js';
-import type { JobManager } from '../../src/domain/jobs/index.js';
+import type { Connectivity, JobManager } from '../../src/domain/jobs/index.js';
+import { CollectionPause } from '../../src/shared/jobs/collection-pause.js';
 import type { JobView, SubscriptionJobResult } from '../../src/shared/jobs/job-types.js';
 import { linkJobChanges } from './job-harness.js';
 
 export type { AssembledJobManagerOptions };
 
+/** A connectivity probe stub that always reports online. */
+export const ONLINE_CONNECTIVITY: Pick<Connectivity, 'confirm'> = {
+  confirm: async () => 'online',
+};
+
+export type TestJobManagerOptions = Omit<AssembledJobManagerOptions, 'pause' | 'connectivity'>
+  & Partial<Pick<AssembledJobManagerOptions, 'pause' | 'connectivity'>>;
+
 /** Assembles a `JobManager` for tests and links its store's change notifications for `waitForJobSettled`. */
-export function createJobManager(options: AssembledJobManagerOptions): JobManager {
-  const manager = assembleJobManager(options);
+export function createJobManager(options: TestJobManagerOptions): JobManager {
+  const manager = assembleJobManager({
+    ...options,
+    pause: options.pause ?? new CollectionPause(),
+    connectivity: options.connectivity ?? ONLINE_CONNECTIVITY,
+  });
   linkJobChanges(manager, options.store);
   return manager;
 }

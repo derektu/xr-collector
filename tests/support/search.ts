@@ -1,8 +1,15 @@
+import type { TranscriptSearch } from '../../src/shared/api/search-types.js';
 import { bundledResources, checkoutRoot } from '../../src/app/runtime/bundled-resources.js';
 import { SqliteSearchBackend } from '../../src/domain/search/sqlite-search-backend.js';
 import type { SearchSource } from '../../src/domain/search/managed-transcript-search.js';
 import type { SavedDocument } from '../../src/shared/documents/document-types.js';
 import { documentHash } from '../../src/shared/documents/document-hash.js';
+
+/** A no-op search indexer and remover for tests that do not exercise search. */
+export const NOOP_SEARCH: Pick<TranscriptSearch, 'index' | 'remove'> = {
+  index: async () => undefined,
+  remove: async () => undefined,
+};
 
 /** The checkout's search lexicon, as the development App finds it. */
 export const bundledLexicon = bundledResources({ packaged: false, checkout: checkoutRoot() }, { env: {} }).searchLexicon;

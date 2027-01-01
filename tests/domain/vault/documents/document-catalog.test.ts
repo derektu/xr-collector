@@ -8,10 +8,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { transcriptDocument } from '../../../support/youtube-documents.js';
 import { ManagedTranscriptSearch, type SearchBackend } from '../../../../src/domain/search/managed-transcript-search.js';
 import { catalogFile } from '../../../../src/domain/vault/documents/catalog-file.js';
-import { DocumentService } from '../../../../src/domain/vault/documents/document-service.js';
 import { DocumentCatalog } from '../../../../src/domain/vault/documents/document-catalog.js';
 import { MarkdownVault } from '../../../../src/domain/vault/documents/markdown-vault.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
+import { testDocumentService } from '../../../support/document-vault-stubs.js';
 import { video } from '../../../support/exchange-fixtures.js';
 import { recordingLog } from '../../../support/log.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
@@ -167,7 +167,7 @@ describe('the document catalog while the App writes', () => {
     const root = await temporary();
     const clock = { now: new Date('2026-10-01T00:00:00.000Z') };
     const { vault, reads } = await vaultWithCatalog(root, clock);
-    const documents = new DocumentService(vault, undefined, { log: recordingLog() });
+    const documents = testDocumentService(vault);
     await documents.save(transcriptDocument(video('aaaaaaaaaa1', { channelId: 'UC-a' })));
     let note = '';
     const steps: Array<{ write: string; act: () => Promise<unknown>; titles: string[]; drafts: number; channel: number }> = [
@@ -246,7 +246,7 @@ describe('the document catalog ordering, filters and excerpts', () => {
     const root = await temporary();
     const clock = { now: new Date('2026-10-01T00:00:00.000Z') };
     const { vault } = await vaultWithCatalog(root, clock);
-    const documents = new DocumentService(vault, undefined, { log: recordingLog() });
+    const documents = testDocumentService(vault);
 
     const ids = Array.from({ length: 12 }, (_, index) => `page${String(index).padStart(7, '0')}`);
     for (let index = 0; index < ids.length; index += 1) {
@@ -282,7 +282,7 @@ describe('the document catalog ordering, filters and excerpts', () => {
     const root = await temporary();
     const clock = { now: new Date('2026-10-01T00:00:00.000Z') };
     const { vault } = await vaultWithCatalog(root, clock);
-    const documents = new DocumentService(vault, undefined, { log: recordingLog() });
+    const documents = testDocumentService(vault);
 
     await vault.add(transcriptDocument(video('samename001', { channelId: 'UC-a', channelTitle: '同名頻道' })), { status: 'published' });
     clock.now = new Date('2026-10-02T00:00:00.000Z');

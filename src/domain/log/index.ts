@@ -1,5 +1,6 @@
 /**
- * The device log of XR Collector (record format in `src/shared/log/log-types.ts`).
+ * Opens the device log of XR Collector writing into `folder`, normally `<profile>/logs` (record format in
+ * `src/shared/log/log-types.ts`). The folder is created on the first file write.
  *
  * `write` stamps the record with the time from `now`, prints it to `output` (the process console unless another is
  * given; `warn` and `error` records go to stderr) and appends it as one JSON line to `<folder>/collector.jsonl`, all
@@ -12,7 +13,4 @@
  * answers newest first. Lines that are not records are skipped, and a file that cannot be read counts as empty.
  * `flushed` resolves once every record written so far is in the file or has failed to be written.
  */
-export type { CollectorLog, CollectorLogOptions, LogOutput } from './collector-log.js';
-
-/** Opens the log writing into `folder`, normally `<profile>/logs`. The folder is created on the first file write. */
 export { openCollectorLog } from './collector-log.js';

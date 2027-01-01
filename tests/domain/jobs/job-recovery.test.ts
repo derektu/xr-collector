@@ -8,7 +8,7 @@ import type { JobLimits, JobManager, RetryPolicy } from '../../../src/domain/job
 import { MAX_UNCLEAN_STOPS, resumeInterrupted, type RecoverySettlement } from '../../../src/domain/jobs/job-recovery.js';
 import type { JobStore } from '../../../src/domain/jobs/job-store.js';
 import { youtubePlugin } from '../../../src/domain/sources/youtube/server.js';
-import { DocumentService } from '../../../src/domain/vault/documents/document-service.js';
+import { testDocumentService } from '../../support/document-vault-stubs.js';
 import { CollectionPause } from '../../../src/shared/jobs/collection-pause.js';
 import type { CollectionJob } from '../../../src/shared/jobs/job-types.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
@@ -85,10 +85,11 @@ async function world(options: {
       index: async () => {
         if (hangIndex) await new Promise<void>((resolve) => { indexReleasers.push(resolve); });
       },
+      remove: async () => undefined,
     };
     const timerClock = createManualClock(clock.now);
     const plugins = [youtubePlugin(source)];
-    const documents = new DocumentService(vault, search, { log: recordingLog() });
+    const documents = testDocumentService(vault, { search });
     const manager = resources.track(createJobManager({
       log: recordingLog(),
       sources: PRODUCT_SOURCES,

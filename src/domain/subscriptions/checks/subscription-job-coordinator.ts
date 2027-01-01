@@ -58,8 +58,8 @@ export interface SubscriptionJobCoordinatorOptions {
   resolveTarget: (url: string, context: RequestContext) => Promise<SubscriptionTarget>;
   listSubscriptionItems: (target: SubscriptionTarget, context: RequestContext) => AsyncIterable<ListedItem>;
   isKnownDocument: (key: string) => Promise<boolean>;
-  recentTarget?: (url: string) => SubscriptionTarget | undefined;
-  onAutoPaused?: (subscription: SubscriptionRecord) => void | Promise<void>;
+  recentTarget: (url: string) => SubscriptionTarget | undefined;
+  onAutoPaused: (subscription: SubscriptionRecord) => void | Promise<void>;
   now?: () => Date;
 }
 
@@ -105,7 +105,7 @@ export class SubscriptionJobCoordinator implements SubscriptionCoordinator {
       throw new CollectorError('invalid_subscription', this.collection.prompts.subscriptionInputHint);
     }
     const accepted = settings ?? this.subscription.defaults;
-    const target = this.options.recentTarget?.(input.url) ?? null;
+    const target = this.options.recentTarget(input.url) ?? null;
     return this.options.jobs.submitJob(this.addRequest(kind, input.url, accepted, target));
   }
 
@@ -184,7 +184,7 @@ export class SubscriptionJobCoordinator implements SubscriptionCoordinator {
       errorCode: paused.error.code,
       ...subscriptionSubject(this.type, id, record.title),
     });
-    try { await this.options.onAutoPaused?.(record); }
+    try { await this.options.onAutoPaused(record); }
     catch (error) { this.options.log.write({ level: 'warn', source: 'subscriptions', message: 'Unable to send auto-pause notification', error }); }
   }
 

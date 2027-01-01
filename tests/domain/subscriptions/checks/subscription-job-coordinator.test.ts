@@ -5,13 +5,12 @@ import { ChangeFeed } from '../../../../src/app/runtime/change-feed.js';
 import { openJobRecords } from '../../../../src/app/runtime/job-records.js';
 import { vaultEventRecorder } from '../../../../src/domain/activity/vault-events.js';
 import { JsonSubscriptionStore, type SubscriptionPatch, type SubscriptionStore } from '../../../../src/domain/subscriptions/storage/subscription-store.js';
-import { DocumentService } from '../../../../src/domain/vault/documents/document-service.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
 import type { ChangeBatch } from '../../../../src/shared/api/changes.js';
 import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
 import { AUTO_PAUSE_AFTER_MS, AUTO_PAUSE_FAILURES } from '../../../../src/shared/subscriptions/subscription-limits.js';
 import type { SubscriptionRecord } from '../../../../src/shared/subscriptions/subscription-types.js';
-import { memoryCatalogVault } from '../../../support/document-vault-stubs.js';
+import { memoryCatalogVault, testDocumentService } from '../../../support/document-vault-stubs.js';
 import { createFakePlugin, FAKE, FAKE_DEFAULTS, FakeSource } from '../../../support/fake-source-plugin.js';
 import { TestResources, waitForJobSettled } from '../../../support/job-harness.js';
 import { createdSubscription, createJobManager } from '../../../support/job-manager.js';
@@ -43,7 +42,7 @@ function wrapStore(inner: SubscriptionStore, hook: StoreHook): SubscriptionStore
     add: (record) => inner.add(record),
     update: (id, patch) => inner.update(id, patch),
     remove: (id) => inner.remove(id),
-    ...(inner.removals ? { removals: () => inner.removals!() } : {}),
+    removals: () => inner.removals(),
     async updateWith(change) {
       let captured = new Map<string, SubscriptionPatch>();
       const proceed = () => inner.updateWith((records) => {
@@ -80,7 +79,7 @@ async function createWorld(options: {
         ? await openJobRecords(jobsDir, SOURCES, { log: recordingLog(), now, ...(options.noteChange ? { noteChange: options.noteChange } : {}) })
         : memoryJobRecords(SOURCES, { log: recordingLog(), now, ...(options.noteChange ? { noteChange: options.noteChange } : {}) }),
     );
-    const documents = new DocumentService(memoryCatalogVault(new VaultFileWriter(root, SOURCES), { now }), undefined, { log: recordingLog() });
+    const documents = testDocumentService(memoryCatalogVault(new VaultFileWriter(root, SOURCES), { now }));
     const baseStore = new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake', { now });
     const store = options.storeHook ? wrapStore(baseStore, options.storeHook) : baseStore;
     const recordEvent = vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, records.jobs);

@@ -26,11 +26,11 @@ export interface ScheduledRunner {
 
 export interface SchedulerOptions {
   log: LogWriter;
+  recordEvent: VaultEventRecorder;
+  pause: CollectionPause;
   now?: () => Date;
   pollIntervalMs?: number;
   setTimer?: (poll: () => Promise<void>, ms: number) => () => void;
-  recordEvent?: VaultEventRecorder;
-  pause?: CollectionPause;
 }
 
 export interface UpdateSchedule {
@@ -58,13 +58,13 @@ export class CollectionScheduler {
 
   async start(): Promise<void> {
     await this.ensureLoaded();
-    this.unsubscribePause ??= this.options.pause?.subscribe(({ reason, inForce, paused }) => {
-      this.options.recordEvent?.({
+    this.unsubscribePause ??= this.options.pause.subscribe(({ reason, inForce, paused }) => {
+      this.options.recordEvent({
         severity: 'info', eventType: inForce ? 'collection.paused' : 'collection.resumed', pauseReason: reason,
         message: inForce ? PAUSE_MESSAGES[reason].paused : PAUSE_MESSAGES[reason].resumed,
       });
       if (!paused) void this.checkNow().catch(this.reportScheduleError);
-    }) ?? null;
+    });
     this.cancelTimer ??= (this.options.setTimer ?? intervalTimer)(
       () => this.checkNow().catch(this.reportScheduleError), this.pollIntervalMs);
     void this.checkNow().catch(this.reportScheduleError);
@@ -115,7 +115,7 @@ export class CollectionScheduler {
         if (next.enabled) for (const runner of this.runners) await runner.planChecks({ overdue: true });
         await this.store.save(next);
         this.schedule = next;
-        this.options.recordEvent?.({
+        this.options.recordEvent({
           eventType: 'schedule.updated', message: next.enabled ? '已開啟自動檢查。' : '已關閉自動檢查。',
         });
       }
@@ -147,7 +147,7 @@ export class CollectionScheduler {
   }
 
   checkNow(): Promise<void> {
-    if (this.suspended || this.options.pause?.paused) return Promise.resolve();
+    if (this.suspended || this.options.pause.paused) return Promise.resolve();
     if (this.checking) return this.checking;
     const operation = this.runDueChecks();
     this.checking = operation;
@@ -177,13 +177,13 @@ export class CollectionScheduler {
     if (!(await this.ensureLoaded()).enabled) return;
     const count = due.reduce((sum, entry) => sum + entry.ids.length, 0);
     if (count === 0) return;
-    this.options.recordEvent?.({
+    this.options.recordEvent({
       eventType: 'schedule.dispatched', message: `定時檢查開始：${count} 個訂閱到了檢查時間。`,
     });
     for (const { runner, ids } of due) {
       await runner.startRun({ trigger: 'scheduled', subscriptionIds: ids }).catch((error: unknown) => {
         this.reportScheduleError(error);
-        this.options.recordEvent?.({
+        this.options.recordEvent({
           eventType: 'schedule.failed',
           message: error instanceof CollectorError ? `定時檢查無法派工：${error.message}` : '定時檢查無法派工。',
           ...(error instanceof CollectorError ? { errorCode: error.code } : {}),

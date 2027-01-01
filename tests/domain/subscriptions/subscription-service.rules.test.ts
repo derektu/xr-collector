@@ -5,12 +5,11 @@ import { vaultEventRecorder } from '../../../src/domain/activity/vault-events.js
 import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/storage/subscription-store.js';
 import { SubscriptionService } from '../../../src/domain/subscriptions/subscription-service.js';
 import { SubscriptionServices } from '../../../src/domain/subscriptions/subscription-services.js';
-import { DocumentService } from '../../../src/domain/vault/documents/document-service.js';
 import { VaultFileWriter } from '../../../src/domain/vault/vault-files.js';
 import type { JobView } from '../../../src/shared/jobs/job-types.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import type { SubscriptionRecord } from '../../../src/shared/subscriptions/subscription-types.js';
-import { memoryCatalogVault } from '../../support/document-vault-stubs.js';
+import { memoryCatalogVault, testDocumentService } from '../../support/document-vault-stubs.js';
 import { createFakePlugin, FAKE, FAKE2, FakeSource } from '../../support/fake-source-plugin.js';
 import { TestResources, waitForJobSettled } from '../../support/job-harness.js';
 import { createdSubscription, createJobManager } from '../../support/job-manager.js';
@@ -57,7 +56,7 @@ async function createWorld(options: {
         : memoryJobRecords(SOURCES, { log: recordingLog(), now }),
     );
     const store = records.jobs;
-    const documents = new DocumentService(memoryCatalogVault(new VaultFileWriter(root, SOURCES), { now }), undefined, { log: recordingLog() });
+    const documents = testDocumentService(memoryCatalogVault(new VaultFileWriter(root, SOURCES), { now }));
     const stores = {
       fake: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake', { now }),
       fake2: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake2', { now }),

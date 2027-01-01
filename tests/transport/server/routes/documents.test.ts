@@ -6,7 +6,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { stringify } from 'yaml';
 import { DocumentCatalog } from '../../../../src/domain/vault/documents/document-catalog.js';
-import { DocumentService } from '../../../../src/domain/vault/documents/document-service.js';
+import type { DocumentService } from '../../../../src/domain/vault/documents/document-service.js';
 import { MarkdownVault } from '../../../../src/domain/vault/documents/markdown-vault.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
 import type { SearchResponse, SearchStatus, TranscriptSearch } from '../../../../src/shared/api/search-types.js';
@@ -22,7 +22,7 @@ import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
 import type { SubscriptionRecord } from '../../../../src/shared/subscriptions/subscription-types.js';
 import type { DocumentServiceView, DocumentTrashView } from '../../../../src/transport/server/routes/documents.js';
 import { createTestHttpApp, serviceStub } from '../../../support/api-routes.js';
-import { recordingLog } from '../../../support/log.js';
+import { testDocumentService } from '../../../support/document-vault-stubs.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
 import { subscriptionCollection, subscriptionRegistry } from '../../../support/subscription-collection.js';
 
@@ -564,7 +564,7 @@ describe('Vault catalog scan responsiveness', () => {
     void vault.rescan();
     const app = await createTestHttpApp({
       sources: PRODUCT_SOURCES,
-      vault: { documents: new DocumentService(vault, undefined, { log: recordingLog() }) },
+      vault: { documents: testDocumentService(vault) },
     });
     cleanups.push(() => app.close());
 

@@ -14,7 +14,7 @@ lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](buildin
 | 基礎設施與排程引擎只定義具體的執行器契約與單向事件，不持有來源 plugin 或收集器實作；`src/domain/jobs/**` 不匯入 `src/shared/subscriptions/`、`DocumentCollector` 或來源 plugin 契約，`src/domain/vault/**` 僅允許 `exchange/` 匯入 `subscription-exchange.ts`，`src/domain/vault/documents/**`（`catalog-file.ts` 讀寫本機 SQLite 目錄快取除外）與 `src/domain/subscriptions/storage/**` 只經 `src/domain/vault/vault-files.ts` 寫檔。範例：`JobRunner`／`JobExecutor`（`src/domain/jobs/`）、`ItemCapturer`（`src/domain/sources/item-capture.ts`） | lint（`eslint.config.ts` 的 `no-restricted-imports`）；review |
 | 依使用角色拆分服務並最小化公開介面，不把面向使用者／HTTP route 的操作與面向背景工作／事件記帳的協調混在同一類別。需要拆分或收斂的訊號：options 裡某群依賴只被少數方法使用、跨生命週期欄位混放，或同一類別同時承接同步互動與背景結案。範例：`SubscriptionService` 與 `SubscriptionJobCoordinator`（`src/domain/subscriptions/`） | review |
 | 路由與上層不手抄重複介面，直接以 `Pick` 明列實作型別中實際呼叫的方法窄出視圖，避免未來新增方法自動外露；公開方法必須有正式呼叫端。範例：`src/transport/server/routes/subscriptions.ts` 的 `SubscriptionServiceView` | review |
-| `src/` 的模組層級 `export`（函式、常數、類別、型別）須有非測試檔的引用；只給測試使用的資料建構工具放 `tests/support/` | review |
+| `src/` 的模組層級 `export`（函式、常數、類別、型別）須有非測試檔的引用；只給測試使用的資料建構工具放 `tests/support/` | 模組入口由 `tests/tooling/import-layers.test.ts` 強制；其餘由 review |
 | 依功能分子目錄的例子：`src/transport/web/sources/`、`scripts/package/`。子目錄之間直接 import 檔案，不為子目錄加 `index.ts` 轉出 | review |
 
 ### 測試注入邊界
