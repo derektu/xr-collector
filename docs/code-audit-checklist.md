@@ -49,12 +49,12 @@
   - **橫切邊界散落而非集中**：驗證專用控制通道隔離、Agent／Extension 授權檢查是否靠各呼叫端各自記得處理而非收斂在單一出口；畫面能力、HTTP API、[Agent Skill](../skills/xr-collector-agent/SKILL.md) 與事件目錄之間是否出現結構性不對稱。
 - **去哪裡找**：`src/shared/sources/`、`src/app/plugins/`、`src/domain/sources/`、核心協調器中針對特定來源類型的分支、`src/transport/server/`、`src/desktop/electron/` 與 `skills/xr-collector-agent/SKILL.md`。
 
-### 6. 測試維護性與規則升級評估
+### 6. 產品側測試入口與規則升級評估
 
 - **看什麼壞味道**：
-  - **測試與內部實作耦合或維護死路徑**：測試大量依賴內部呼叫順序或只斷言替身呼叫次數而非公開契約行為，使模組內部重構時測試大面積脆裂；測試在驗證正式環境根本走不到的退路；相同輸入、相同觀察點、相同失敗原因的重複測試樣板散落多處；或僅供測試使用的資料建構工具放在 `src/` 內而非 `tests/support/`。
+  - **產品碼裡的測試專用入口**：僅供測試使用的資料建構工具、重設函式、透傳注入參數或條件分支留在 `src/` 內而非收斂於 `tests/support/`。測試本體、驗證流程與外圍腳本的維護性由 [非產品程式與測試巡檢清單](test-audit-checklist.md) 負責，本面向不重複盤點。
   - **重複壞味道未升級為自動防線**：對本輪盤點出的每類結構壞味道，對照五層防線——(1) API 與型別 → (2) lint 與結構測試 → (3) 執行期測試 → (4) 文件 → (5) 人工審查——評估能否將整類壞味道機械化擋下。提案升級時明列違規正例、合法反例、適用範圍，以及報錯時應指引的修正方式與文件位置。
-- **去哪裡找**：`tests/` 的大型整合與元件測試、`tests/support/`、`tests/tooling/`、`tooling/eslint/` 與 `eslint.config.ts`。
+- **去哪裡找**：`src/` 的公開入口與選項型別、`tests/support/`、`tests/tooling/`、`tooling/eslint/` 與 `eslint.config.ts`。
 
 ## 不要報什麼
 

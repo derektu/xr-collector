@@ -92,7 +92,7 @@ fi
    - 重複邏輯、單一事實來源與信任邊界集中度
    - React 元件結構與狀態管理
    - 擴充摩擦力與橫切一致（散彈槍式修改演練）
-   - 測試維護性與規則升級評估
+   - 產品側測試入口與規則升級評估
 
    可由單一審查者循序逐面向檢查，或以多個唯讀子代理依面向平行分工；每個面向都允許跨目錄追蹤同一概念的定義、實作與呼叫端。針對死公開面（面向 1）與擴充演練（面向 5），可在記憶體中使用 TypeScript API 唯讀查詢跨檔引用（查死匯出時優先針對 `export` 函式、常數與型別，避免經介面呼叫的類別成員產生誤報，並區分「全無引用／僅檔內／僅測試／透過入口或動態使用」）或於記憶體中模擬新增一個設定／狀態／聯集成員後跑 `tsconfig.node.json` 與 `tsconfig.web.json` 檢查，取得客觀的編譯器漏報清單（不寫入 repo）。
 2. **近期深讀、全倉對照**：
@@ -156,5 +156,13 @@ fi
    git push origin "$AUDIT_TAG"
    ```
 4. **留言摘要並關閉巡檢 issue**：在 `code-audit` issue 留言摘要開出的後續重構票號、維持現狀決議與基準 tag，確認 tag 已推送後再關閉該 issue。
+5. **順手檢視非產品程式增量**：查詢最新 `audit/test/*` 標籤至 `"$END_SHA"` 的非產品程式提交與行數變動，供使用者決定是否順道安排一次 `test-audit`：
+   ```sh
+   TEST_TAG=$(git tag -l 'audit/test/*' --sort=-refname | head -n 1)
+   if [ -n "$TEST_TAG" ]; then
+     echo "latest test-audit tag: $TEST_TAG ($(git rev-list --count "$TEST_TAG".."$END_SHA" -- tests .claude/skills/verify scripts tooling .github/workflows) commits)"
+     git diff --shortstat "$TEST_TAG".."$END_SHA" -- tests .claude/skills/verify scripts tooling .github/workflows
+   fi
+   ```
 
 若本輪巡檢沒有需要修改清單或新增規則，整個巡檢結案不需要任何 commit 或 PR。
