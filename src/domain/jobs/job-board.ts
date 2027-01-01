@@ -1,4 +1,5 @@
 import { jobKey, jobView, roleView, type RoleView } from '../../shared/jobs/job-role.js';
+import { isActiveJobState } from '../../shared/jobs/job-values.js';
 import { workStatus } from '../../shared/jobs/work-status.js';
 import type { SourceDeclarations } from '../../shared/sources/source-registry.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
@@ -6,7 +7,6 @@ import type {
   ActiveJobOverviewEntry, CollectionJob, FailedJobOverviewEntry, JobError, JobOverview, JobPage, JobSummary, JobView, WorkStatus,
 } from '../../shared/jobs/job-types.js';
 import type { JobListQuery } from '../../shared/api/api-routes.js';
-import { ACTIVE } from './check-items.js';
 
 export const FAILED_RETENTION_MS = 7 * 86_400_000;
 
@@ -22,7 +22,7 @@ type Live = <T extends JobView>(job: T) => T;
 export function jobPage(stored: readonly CollectionJob[], query: JobListQuery, live: Live): JobPage {
   const limit = query.limit ?? 20;
   let jobs = stored.filter((job) => job.parentId === null);
-  if (query.state === 'active') jobs = jobs.filter((job) => ACTIVE.has(job.state));
+  if (query.state === 'active') jobs = jobs.filter((job) => isActiveJobState(job.state));
   if (query.cursor) {
     const index = jobs.findIndex((job) => job.id === query.cursor);
     if (index < 0) throw new CollectorError('invalid_request', '分頁位置已失效，請重新讀取第一頁。');
@@ -38,7 +38,7 @@ export function jobSummary(stored: readonly CollectionJob[], since: string): Job
   const summary: JobSummary = { active: 0, completed: 0, failed: 0, since: bound };
   for (const job of stored) {
     if (job.parentId !== null) continue;
-    if (ACTIVE.has(job.state)) summary.active += 1;
+    if (isActiveJobState(job.state)) summary.active += 1;
     else if (!job.finishedAt || job.finishedAt < bound) continue;
     else if (job.state === 'completed') summary.completed += 1;
     else if (job.state === 'failed' && !job.retriedBy && !job.dismissedAt) summary.failed += 1;
@@ -51,7 +51,7 @@ export async function jobOverview(jobs: readonly JobView[], context: JobBoardCon
   const queued: Array<{ entry: ActiveJobOverviewEntry; position: number }> = [];
   for (const job of jobs) {
     const view = roleView(context.sources, job);
-    if (!view || job.parentId !== null || (job.state !== 'queued' && job.state !== 'running')) continue;
+    if (!view || job.parentId !== null || !isActiveJobState(job.state)) continue;
     const status = workStatus(context.sources, job);
     const entry = activeEntryOf(job, view, status);
     if (status.state === 'queued') queued.push({ entry, position: context.queueJoinOrder(job) ?? Number.MAX_SAFE_INTEGER });

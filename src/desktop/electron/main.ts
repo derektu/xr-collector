@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import type { EventType } from '../../shared/activity/event-catalog.js';
+import type { DeviceEvent } from '../../shared/activity/activity-types.js';
 import path from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, net, Notification, powerMonitor, shell } from 'electron';
 import { CollectionPause } from '../../shared/jobs/collection-pause.js';
@@ -139,15 +139,15 @@ app.whenReady().then(async () => {
     installFailed: (error) => { void reopenAfterFailedInstall(error); },
   });
   lifecycle.setUpdater(updater);
-  const startupUpdateEvents: Array<{ severity: 'info' | 'warning' | 'error'; type: EventType; message: string; code?: string }> = [];
+  const startupUpdateEvents: DeviceEvent[] = [];
   updateService = await UpdateService.open({
     updater,
     currentVersion: app.getVersion(),
     target: buildInfo.target,
     directory: path.join(app.getPath('userData'), 'updates'),
-    event: (severity, type, message, code) => {
-      if (lifecycle.runtime) lifecycle.runtime.recordDeviceEvent(severity, type, message, code);
-      else startupUpdateEvents.push({ severity, type, message, ...(code ? { code } : {}) });
+    event: (event) => {
+      if (lifecycle.runtime) lifecycle.runtime.recordDeviceEvent(event);
+      else startupUpdateEvents.push(event);
     },
     restartToInstall: () => lifecycle.requestInstallAfterQuit(),
   });
@@ -186,7 +186,7 @@ app.whenReady().then(async () => {
       validationControl ? (notification) => validationNotifications.push(notification) : undefined),
   });
   lifecycle.setRuntime(startedRuntime);
-  for (const event of startupUpdateEvents) startedRuntime.recordDeviceEvent(event.severity, event.type, event.message, event.code);
+  for (const event of startupUpdateEvents) startedRuntime.recordDeviceEvent(event);
   mainWindow.runtimeStarted();
   await mainWindow.open(startedAtLogin);
   closeHint = new CloseHintRecord(path.join(app.getPath('userData'), 'tray.json'), log);

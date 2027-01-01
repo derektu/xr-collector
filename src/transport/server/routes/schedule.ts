@@ -1,15 +1,12 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { CollectionScheduler } from '../../../domain/subscriptions/index.js';
 import { API_ROUTES } from '../../../shared/api/api-routes.js';
-import { CollectorError } from '../../../shared/lib/collector-error.js';
-import { findUnknownKey, isRecord } from '../../../shared/lib/records.js';
 import type { CollectionSchedule, CollectionScheduleView } from '../../../shared/subscriptions/subscription-types.js';
 import { serve } from '../api-route.js';
 import type { NetworkGuard } from './network.js';
+import { requestedEnabled } from './query-params.js';
 
 export type ScheduleManagement = Pick<CollectionScheduler, 'getSchedule' | 'updateSchedule' | 'runNow'>;
-
-const SCHEDULE_FIELDS = new Set(['enabled']);
 
 export function registerScheduleRoutes(app: FastifyInstance, schedule: ScheduleManagement, network: NetworkGuard): void {
   const scheduleView = (value: CollectionSchedule): CollectionScheduleView => ({ ...value, connectivity: network.status() });
@@ -18,13 +15,7 @@ export function registerScheduleRoutes(app: FastifyInstance, schedule: ScheduleM
   }));
 
   serve(app, API_ROUTES.setSchedule, async (request: FastifyRequest<{ Body: unknown }>) => {
-    const body = request.body;
-    if (!isRecord(body)) {
-      throw new CollectorError('invalid_request', '自動檢查設定必須是 JSON 物件。');
-    }
-    const unknown = findUnknownKey(body, SCHEDULE_FIELDS);
-    if (unknown !== null) throw new CollectorError('invalid_request', `不支援的設定欄位：${unknown || '""'}`);
-    if (typeof body.enabled !== 'boolean') throw new CollectorError('invalid_request', '自動檢查開關必須是 true 或 false。');
-    return { schedule: scheduleView(await schedule.updateSchedule({ enabled: body.enabled })) };
+    const enabled = requestedEnabled(request.body, '自動檢查開關必須是 true 或 false。');
+    return { schedule: scheduleView(await schedule.updateSchedule({ enabled })) };
   });
 }

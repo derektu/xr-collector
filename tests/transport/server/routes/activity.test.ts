@@ -117,11 +117,11 @@ describe('activity and job routes (A-T8, A-T10)', () => {
       const response = await app.inject({ method: 'GET', url: `/api/activity?${q}`, headers });
       expect([response.statusCode, response.json().error.code], q).toEqual([400, 'invalid_request']);
     }
-    for (const q of ['=1', '=1&bogus=2', 'limit=0', 'severity=fatal', 'unknown=1']) {
+    for (const q of ['=1', '=1&bogus=2', 'limit=0', 'severity=fatal', 'unknown=1', 'cursor=', `cursor=${'a'.repeat(501)}`]) {
       const response = await app.inject({ method: 'GET', url: `/api/activity/groups/any?${q}`, headers });
       expect([response.statusCode, response.json().error.code], q).toEqual([400, 'invalid_request']);
     }
-    for (const q of ['since=today', 'since=2026-10-15']) {
+    for (const q of ['since=today', 'since=2026-10-15', 'unknown=1', '=1']) {
       const response = await app.inject({ method: 'GET', url: `/api/jobs/summary?${q}`, headers });
       expect([response.statusCode, response.json().error.code], q).toEqual([400, 'invalid_request']);
     }

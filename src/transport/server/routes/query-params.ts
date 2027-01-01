@@ -1,9 +1,12 @@
 import type { DocumentStatusChange } from '../../../shared/api/api-routes.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
-import { isRecord } from '../../../shared/lib/records.js';
+import { findUnknownKey, isRecord } from '../../../shared/lib/records.js';
 import type { DocumentContentEdit, DocumentFilter, DocumentStatus, NewNote } from '../../../shared/documents/document-types.js';
 import { parseDocumentStatus } from '../../../shared/documents/document-status.js';
 import type { SourceRegistry } from '../../../shared/sources/source-registry.js';
+
+const MAX_CURSOR_LENGTH = 500;
+const ENABLED_FIELDS = new Set(['enabled']);
 
 export function singleValues(query: Record<string, unknown>): Record<string, string | undefined> {
   const values: Record<string, string | undefined> = {};
@@ -14,6 +17,38 @@ export function singleValues(query: Record<string, unknown>): Record<string, str
     values[key] = value;
   }
   return values;
+}
+
+export function allowedQuery(
+  query: Record<string, unknown>,
+  allowed: ReadonlySet<string> | ((key: string) => boolean),
+): Record<string, string | undefined> {
+  const values = singleValues(query);
+  const unknown = findUnknownKey(values, allowed);
+  if (unknown !== null) throw new CollectorError('invalid_request', `不支援的查詢參數：${unknown || '""'}`);
+  return values;
+}
+
+export function optionalCursor(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  if (value === '' || value.length > MAX_CURSOR_LENGTH) {
+    throw new CollectorError('invalid_request', '分頁位置無效。');
+  }
+  return value;
+}
+
+export function optionalInstant(value: string | undefined, name: string): string | undefined {
+  if (value === undefined) return undefined;
+  if (!isInstant(value)) throw new CollectorError('invalid_request', `${name} 必須是帶時區的 ISO 時間。`);
+  return value;
+}
+
+export function requestedEnabled(body: unknown, message = '請只提供 enabled，值必須是布林值。'): boolean {
+  if (!isRecord(body)) throw new CollectorError('invalid_request', message);
+  const unknown = findUnknownKey(body, ENABLED_FIELDS);
+  if (unknown !== null) throw new CollectorError('invalid_request', `不支援的設定欄位：${unknown || '""'}`);
+  if (typeof body.enabled !== 'boolean') throw new CollectorError('invalid_request', message);
+  return body.enabled;
 }
 
 export function pagination(query: { offset?: string | undefined; limit?: string | undefined }): { offset: number; limit: number } {
@@ -31,7 +66,7 @@ export function pagination(query: { offset?: string | undefined; limit?: string 
   return { offset: parse(query.offset, 0, 0, 1_000_000), limit: parse(query.limit, 50, 1, 100) };
 }
 
-export function isInstant(value: string): boolean {
+function isInstant(value: string): boolean {
   return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/u.test(value) && !Number.isNaN(Date.parse(value));
 }
 

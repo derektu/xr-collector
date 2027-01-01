@@ -371,9 +371,7 @@ export async function checkPackageContent(reader: PackageReader, sources: Source
     const bytes = await reader.read(file);
     let document;
     try { document = parseDocument(sources, bytes.toString('utf8')); } catch { invalid(`匯出檔中的文件格式無效：${file}`); }
-    if (document.id !== documentId(key) || document.sourceType !== key.sourceType || document.sourceId !== key.sourceId
-      || typeof document.title !== 'string' || (document.publisher !== null && typeof document.publisher.name !== 'string')
-      || typeof document.collectedAt !== 'string' || (document.sourceUrl !== null && typeof document.sourceUrl !== 'string')) {
+    if (document.id !== documentId(key) || document.sourceType !== key.sourceType || document.sourceId !== key.sourceId) {
       invalid(`匯出檔中的文件格式無效：${file}`);
     }
   }

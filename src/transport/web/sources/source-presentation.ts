@@ -7,6 +7,7 @@ import type {
   Subscription,
 } from '../../../shared/subscriptions/subscription-types.js';
 import type { JobError, JobView, RetryCause } from '../../../shared/jobs/job-types.js';
+import { isActiveJobState } from '../../../shared/jobs/job-values.js';
 import { localClock, localDate, localMonthDay, sameLocalDay } from '../../../shared/lib/date-format.js';
 import type { RecognitionAction, UrlRecognition } from '../../../shared/sources/source-info-types.js';
 import type { SourceDeclarations } from '../../../shared/sources/source-registry.js';
@@ -124,7 +125,7 @@ export function sourceRouteForPath(pathname: string): { type: string; id: string
 }
 
 export function activeJobs(jobs: JobView[]): JobView[] {
-  return jobs.filter((job) => job.parentId === null && (job.state === 'queued' || job.state === 'running'));
+  return jobs.filter((job) => job.parentId === null && isActiveJobState(job.state));
 }
 
 export function initials(title: string): string {

@@ -7,8 +7,11 @@ import type { SourceTypeDeclaration } from '../../../domain/sources/index.js';
 import { serve } from '../api-route.js';
 import { ownedAddress, requiredUrl } from './addresses.js';
 import type { NetworkGuard } from './network.js';
-import { isInstant, pagination, requestedStatus, singleValues } from './query-params.js';
+import { allowedQuery, optionalCursor, optionalInstant, pagination, requestedStatus } from './query-params.js';
 import type { SubscriptionRegistry } from './subscriptions.js';
+
+const JOB_LIST_PARAMETERS = new Set(['state', 'limit', 'cursor']);
+const JOB_SUMMARY_PARAMETERS = new Set(['since']);
 
 export type CollectionJobs = Pick<JobManager, 'submitItem' | 'get' | 'list' | 'summary' | 'retry' | 'overview' | 'dismiss'>;
 
@@ -44,21 +47,19 @@ export function registerJobRoutes(app: FastifyInstance, options: JobRouteOptions
   });
 
   serve(app, API_ROUTES.jobs, async (request: FastifyRequest<{ Querystring: Record<string, unknown> }>) => {
-    const query = singleValues(request.query);
-    const { state, cursor } = query;
+    const query = allowedQuery(request.query, JOB_LIST_PARAMETERS);
+    const { state } = query;
     if (state !== undefined && state !== 'active' && state !== 'all') {
       throw new CollectorError('invalid_request', 'state 只能是 active 或 all。');
     }
-    if (cursor !== undefined && cursor.length === 0) {
-      throw new CollectorError('invalid_request', '分頁位置無效。');
-    }
+    const cursor = optionalCursor(query.cursor);
     const { limit } = pagination({ limit: query.limit ?? '20' });
     return jobs.list({ ...(state ? { state } : {}), limit, ...(cursor ? { cursor } : {}) });
   });
 
   serve(app, API_ROUTES.jobSummary, async (request: FastifyRequest<{ Querystring: Record<string, unknown> }>) => {
-    const { since } = singleValues(request.query);
-    if (since !== undefined && !isInstant(since)) throw new CollectorError('invalid_request', 'since 必須是 ISO 時間。');
+    const query = allowedQuery(request.query, JOB_SUMMARY_PARAMETERS);
+    const since = optionalInstant(query.since, 'since');
     return { summary: jobs.summary(since ?? new Date(Date.now() - 86_400_000).toISOString()) };
   });
 

@@ -15,7 +15,7 @@ import type {
   VaultSetupStatus,
   TransferStatus,
 } from '../../shared/vault/vault-types.js';
-import type { ActivityAccess } from '../../shared/activity/activity-types.js';
+import type { ActivityAccess, DeviceEvent, DeviceEventRecorder } from '../../shared/activity/activity-types.js';
 import { loadBuildInfo, type UpdateAccess } from '../../domain/updates/index.js';
 import { ChangeFeed } from './change-feed.js';
 import { CollectionPause } from '../../shared/jobs/collection-pause.js';
@@ -35,7 +35,6 @@ import {
 } from '../../domain/sources/index.js';
 import type { CollectionScheduler, SubscriptionServices } from '../../domain/subscriptions/index.js';
 import { NotificationCenter, type SystemNotificationAdapter } from '../../domain/notifications/index.js';
-import type { EventType } from '../../shared/activity/event-catalog.js';
 import type { CollectorRuntimeState, CollectorRuntimeStatus, NotificationAccess } from '../../shared/api/device-types.js';
 import type { LogReader, LogWriter } from '../../shared/log/log-types.js';
 
@@ -142,8 +141,8 @@ export class CollectorRuntime<L extends RuntimeListeners = RuntimeListeners> {
   /** Null while no Vault is in use. */
   transferStatus(): TransferStatus | null { return this.state.transferStatus(); }
 
-  recordDeviceEvent(severity: 'info' | 'warning' | 'error', eventType: EventType, message: string, errorCode?: string): void {
-    recordDeviceEvent(this.records, severity, eventType, message, errorCode);
+  recordDeviceEvent(event: DeviceEvent): void {
+    recordDeviceEvent(this.records, event);
   }
 
   static async start<L extends RuntimeListeners>(options: CollectorRuntimeOptions, listen: StartListeners<L>): Promise<CollectorRuntime<L>> {
@@ -158,9 +157,10 @@ export class CollectorRuntime<L extends RuntimeListeners = RuntimeListeners> {
     const log = options.log;
     const changes = new ChangeFeed({ log });
     const records = options.workspace ? await openJobRecords(path.join(options.profilePath, 'jobs'), sources, { log, noteChange: changes.note }) : null;
-    const deviceEvent = (severity: 'info' | 'warning' | 'error', eventType: EventType, message: string, errorCode?: string) =>
-      recordDeviceEvent(records, severity, eventType, message, errorCode);
-    if (options.startedAtLogin) deviceEvent('info', 'device.login_startup_launched', 'XR Collector 由電腦登入自動啟動，並在背景執行。');
+    const deviceEvent: DeviceEventRecorder = (event) => recordDeviceEvent(records, event);
+    if (options.startedAtLogin) {
+      deviceEvent({ eventType: 'device.login_startup_launched', message: 'XR Collector 由電腦登入自動啟動，並在背景執行。' });
+    }
     const pause = options.pause ?? new CollectionPause();
     const connectivity = new Connectivity({ ...options.connectivity, pause });
     const notifications = await NotificationCenter.open(options.profilePath, log, options.systemNotifications);
@@ -185,13 +185,19 @@ export class CollectorRuntime<L extends RuntimeListeners = RuntimeListeners> {
       update: async (enabled) => {
         try {
           const status = await startupService.update(enabled);
-          deviceEvent('info', enabled ? 'device.login_startup_enabled' : 'device.login_startup_disabled',
-            enabled ? '已開啟登入電腦時自動啟動。' : '已關閉登入電腦時自動啟動。');
+          deviceEvent({
+            eventType: enabled ? 'device.login_startup_enabled' : 'device.login_startup_disabled',
+            message: enabled ? '已開啟登入電腦時自動啟動。' : '已關閉登入電腦時自動啟動。',
+          });
           return status;
         } catch (error) {
           const code = error instanceof CollectorError ? error.code : 'login_startup_failed';
-          deviceEvent(code === 'login_startup_requires_approval' ? 'warning' : 'error',
-            'device.login_startup_failed', errorText(error, '登入自啟設定失敗。'), code);
+          deviceEvent({
+            eventType: 'device.login_startup_failed',
+            message: errorText(error, '登入自啟設定失敗。'),
+            errorCode: code,
+            ...(code === 'login_startup_requires_approval' ? { severity: 'warning' } : {}),
+          });
           throw error;
         }
       },
@@ -488,8 +494,8 @@ function forwarding<T extends object>(target: () => T): T {
   });
 }
 
-function recordDeviceEvent(records: JobRecords | null, severity: 'info' | 'warning' | 'error', eventType: EventType, message: string, errorCode?: string): void {
-  records?.activity.event({ severity, eventType, message, vaultPath: null, jobId: null, ...(errorCode ? { errorCode } : {}) });
+function recordDeviceEvent(records: JobRecords | null, event: DeviceEvent): void {
+  records?.activity.event({ ...event, vaultPath: null, jobId: null });
 }
 
 interface Opening {

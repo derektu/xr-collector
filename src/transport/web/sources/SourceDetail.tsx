@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { errorText } from '../../../shared/lib/errors.js';
 import { settingsErrors } from '../../../shared/sources/collection-settings.js';
 import type {
@@ -6,9 +6,10 @@ import type {
   SubscriptionDetail as Detail,
 } from '../../../shared/subscriptions/subscription-types.js';
 import type { SourceTypeInfo } from '../../../shared/sources/source-info-types.js';
+import type { SourceDeclarations } from '../../../shared/sources/source-registry.js';
 import { api } from '../api/api-client.js';
 import { ApiError } from '../api/api-error.js';
-import { useUnmountSignal } from '../infra/lifecycle.js';
+import { useController } from '../infra/lifecycle.js';
 import { useLiveRead } from '../infra/use-changes.js';
 import { CollectionSettingsFields } from './CollectionSettingsFields.js';
 import { ConfirmApplySettings } from './ConfirmApplySettings.js';
@@ -27,16 +28,12 @@ import {
 } from './source-presentation.js';
 import { subscriptionStatusData, subscriptionStatusText, subscriptionStatusTone } from './subscription-presentation.js';
 import { useSourceDeclarations } from './source-declarations.js';
+import type { SettingsDraft } from './settings-form.js';
 import {
-  confirmSentSettings,
-  confirmSettings,
-  editSettingsForm,
-  hasUnsavedSettings,
-  openSettingsForm,
-  unsentSettingsPatch,
-  type SettingsDraft,
-  type SettingsForm,
-} from './settings-form.js';
+  SubscriptionSettingsControl,
+  type SettingsSaveState,
+  type SubscriptionSettingsSnapshot,
+} from './subscription-settings-control.js';
 
 type State = { kind: 'loading' } | { kind: 'ready'; detail: Detail } | { kind: 'missing' } | { kind: 'error'; message: string };
 
@@ -45,15 +42,39 @@ function readState({ value, error }: { value: Detail | null; error: unknown }): 
   if (error) return { kind: 'error', message: errorText(error, '無法讀取這個訂閱。') };
   return value ? { kind: 'ready', detail: value } : { kind: 'loading' };
 }
-type Saving = { kind: 'idle' } | { kind: 'saving' } | { kind: 'saved' } | { kind: 'error'; message: string };
 
-type SaveSession = {
-  confirmed: SettingsDraft;
-  shown: SettingsDraft;
-  inFlight: number;
-  savedInBatch: boolean;
-  queue: Promise<void>;
-};
+function useSubscriptionSettings(
+  loaded: Detail['subscription'] | null,
+  declarations: SourceDeclarations,
+  onSaved: () => void,
+): {
+  snapshot: SubscriptionSettingsSnapshot;
+  edit: (patch: SettingsDraft) => void;
+  commit: () => void;
+} {
+  const [control] = useState(() => new SubscriptionSettingsControl({
+    fields: (sourceType) => declarations.subscription(sourceType)?.fields ?? [],
+    parsePatch: (sourceType, draft) => declarations.subscription(sourceType)?.parseSettingsPatch(draft, { allowEmpty: true }) ?? null,
+    save: (sourceType, subscriptionId, patch) => api.updateSubscriptionSettings(sourceType, subscriptionId, patch),
+    onSaved,
+  }));
+  useController({
+    start: () => control.mount(),
+    close: () => control.unmount(),
+  }, []);
+  useController({
+    start: () => {
+      if (loaded) control.open(loaded.type, loaded.id, loaded.settings);
+    },
+    close: () => undefined,
+  }, [loaded?.type, loaded?.id]);
+  const snapshot = useSyncExternalStore(control.subscribe, control.snapshot);
+  return {
+    snapshot,
+    edit: (patch) => control.edit(patch),
+    commit: () => control.commit(),
+  };
+}
 
 export function SourceDetail({ type, id, sourceTypes, schedule, onBack, onOpenDocument, onOpenActivityGroup, onNotice, onRemoved }: {
   type: string;
@@ -71,17 +92,12 @@ export function SourceDetail({ type, id, sourceTypes, schedule, onBack, onOpenDo
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [applying, setApplying] = useState(false);
-  const [saving, setSaving] = useState<Saving>({ kind: 'idle' });
-  const [form, setForm] = useState<SettingsForm | null>(null);
   const [reload, setReload] = useState(0);
-  const sessionRef = useRef<SaveSession | null>(null);
-  const untilUnmount = useUnmountSignal();
 
   const read = useLiveRead(['subscriptions'], (signal) => api.subscriptionDetail(type, id, signal), [type, id, reload]);
   const state = readState(read);
-  if (state.kind === 'ready' && form?.subscriptionId !== state.detail.subscription.id) {
-    setForm(openSettingsForm(state.detail.subscription.id, state.detail.subscription.settings));
-  }
+  const loaded = state.kind === 'ready' ? state.detail.subscription : null;
+  const settings = useSubscriptionSettings(loaded, declarations, () => setReload((value) => value + 1));
 
   const back = <button type="button" className="back-link" onClick={onBack}><Icon name="back" size={15} />訂閱</button>;
   if (state.kind === 'loading') return <>{back}<p className="loading" role="status">正在讀取…</p></>;
@@ -109,94 +125,13 @@ export function SourceDetail({ type, id, sourceTypes, schedule, onBack, onOpenDo
     }
   }
 
-  const settingsForm = form ?? openSettingsForm(source.id, source.settings);
-  const typedKeys = fields.filter((field) => field.input === 'number').map((field) => field.key);
-
-  function ensureSession(): SaveSession {
-    if (sessionRef.current) return sessionRef.current;
-    const session: SaveSession = {
-      confirmed: settingsForm.confirmed,
-      shown: settingsForm.shown,
-      inFlight: 0,
-      savedInBatch: false,
-      queue: Promise.resolve(),
-    };
-    sessionRef.current = session;
-    return session;
-  }
-
-  function editSettings(patch: SettingsDraft): void {
-    const session = ensureSession();
-    const next = editSettingsForm(
-      { subscriptionId: source.id, confirmed: session.confirmed, shown: session.shown },
-      patch,
-    );
-    session.shown = next.shown;
-    setForm(next);
-    const typed = Object.keys(patch).some((key) => typedKeys.includes(key));
-    if (typed) {
-      if (session.inFlight === 0) setSaving({ kind: 'idle' });
-    } else {
-      commitSettings(next);
-    }
-  }
-
-  function commitSettings(current?: SettingsForm): void {
-    const session = ensureSession();
-    const target = current ? current.shown : session.shown;
-    if (settingsErrors(fields, target).length > 0) return;
-    if (session.inFlight === 0 && Object.keys(unsentSettingsPatch(session.confirmed, target)).length === 0) {
-      setSaving((previous) => previous.kind === 'error' ? { kind: 'idle' } : previous);
-      return;
-    }
-    const declaration = declarations.subscription(source.type);
-    if (!declaration) return;
-    const signal = untilUnmount();
-    if (session.inFlight === 0) session.savedInBatch = false;
-    session.inFlight += 1;
-    setSaving({ kind: 'saving' });
-    const send = async () => {
-      let outcome: 'saved' | 'unchanged' | 'error' = 'unchanged';
-      let failureMessage = '';
-      try {
-        const draft = unsentSettingsPatch(session.confirmed, target);
-        if (Object.keys(draft).length > 0) {
-          const patch = declaration.parseSettingsPatch(draft, { allowEmpty: true });
-          const updated = await api.updateSubscriptionSettings(source.type, source.id, patch);
-          session.confirmed = confirmSentSettings(session.confirmed, patch, updated.settings);
-          session.savedInBatch = true;
-          outcome = 'saved';
-        }
-      } catch (error) {
-        outcome = 'error';
-        failureMessage = errorText(error, '無法儲存，請稍後再試。');
-      } finally {
-        session.inFlight -= 1;
-      }
-      if (signal.aborted) return;
-      if (outcome === 'saved') {
-        const confirmed = session.confirmed;
-        setForm((latest) => latest ? confirmSettings(latest, confirmed) : latest);
-      }
-      if (session.inFlight === 0) {
-        const savedInBatch = session.savedInBatch;
-        session.savedInBatch = false;
-        if (outcome === 'error') {
-          setSaving({ kind: 'error', message: failureMessage });
-        } else if (savedInBatch && Object.keys(unsentSettingsPatch(session.confirmed, session.shown)).length === 0) {
-          setSaving({ kind: 'saved' });
-        } else {
-          setSaving({ kind: 'idle' });
-        }
-      }
-      if (outcome !== 'unchanged') setReload((value) => value + 1);
-    };
-    session.queue = session.queue.then(send);
-  }
-
-  const unsaved = hasUnsavedSettings(settingsForm);
-  const showSaved = saving.kind === 'saved' && !unsaved;
-  const canApplyAll = settingsErrors(fields, settingsForm.shown).length === 0
+  const currentKey = `${source.type}:${source.id}`;
+  const activeSettings = settings.snapshot.subscriptionKey === currentKey;
+  const shownSettings = activeSettings ? settings.snapshot.shown : source.settings;
+  const saving: SettingsSaveState = activeSettings ? settings.snapshot.saving : { kind: 'idle' };
+  const unsaved = activeSettings ? settings.snapshot.unsaved : false;
+  const showSaved = activeSettings ? settings.snapshot.showSaved : false;
+  const canApplyAll = settingsErrors(fields, shownSettings).length === 0
     && saving.kind !== 'saving'
     && saving.kind !== 'error'
     && !unsaved;
@@ -249,8 +184,8 @@ export function SourceDetail({ type, id, sourceTypes, schedule, onBack, onOpenDo
           data-testid="apply-settings">套用到所有 {source.kindLabel}</button>
       </div>
       <div className="panel-body">
-        <CollectionSettingsFields idPrefix="detail-settings" type={source.type} fields={fields} value={settingsForm.shown}
-          onChange={editSettings} onCommitNumber={() => commitSettings()} />
+        <CollectionSettingsFields idPrefix="detail-settings" type={source.type} fields={fields} value={shownSettings}
+          onChange={settings.edit} onCommitNumber={settings.commit} />
         {saving.kind === 'error' ? <p className="add-problem" role="alert">{saving.message}</p> : null}
         <p className="next-check" data-testid="detail-next-check">下次檢查 {nextCheckLabel(source, schedule?.enabled ?? null, today)}</p>
       </div>

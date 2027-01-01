@@ -62,6 +62,14 @@ export interface VaultEvent extends EventPayload {
   severity?: EventSeverity;
 }
 
+/** An event of the device itself that belongs to no Vault or job; a missing `severity` uses the catalog default. */
+export interface DeviceEvent {
+  eventType: EventType;
+  message: string;
+  severity?: EventSeverity;
+  errorCode?: string;
+}
+
 /**
  * An event as its emitter gives it. The activity log assigns `eventId` and `timestamp`; a missing
  * `severity` is the catalog's default for the kind.
@@ -87,6 +95,9 @@ export interface EventRecorder {
 
 /** Records an event of the Vault it was made for. */
 export type VaultEventRecorder = (event: VaultEvent) => void;
+
+/** Records a device-level event that belongs to no Vault or job. */
+export type DeviceEventRecorder = (event: DeviceEvent) => void;
 
 /** Filters of an activity query; every filter given must match. */
 export interface ActivityQuery {

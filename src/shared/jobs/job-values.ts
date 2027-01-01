@@ -7,6 +7,19 @@ export const JOB_ROLES = ['item', 'check', 'add'] as const;
 /** Every valid job lifecycle state. */
 export const JOB_STATES = ['queued', 'running', 'completed', 'failed', 'interrupted'] as const;
 
+const ACTIVE_JOB_STATES: Readonly<Record<(typeof JOB_STATES)[number], boolean>> = {
+  queued: true,
+  running: true,
+  completed: false,
+  failed: false,
+  interrupted: false,
+};
+
+/** Whether a job in `state` is queued or running. */
+export function isActiveJobState(state: (typeof JOB_STATES)[number]): boolean {
+  return ACTIVE_JOB_STATES[state];
+}
+
 /** Every valid job execution phase. */
 export const JOB_PHASES = ['resolve', 'discover', 'capture', 'save', 'index'] as const;
 
