@@ -2,10 +2,11 @@ import { createHash } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { parse } from 'yaml';
+import { documentMetadata } from '../../../shared/documents/document-hash.js';
 import { documentId } from '../../../shared/documents/document-id.js';
 import { storedDocumentStatus } from '../../../shared/documents/document-status.js';
 import type {
-  ContentExtent, DocumentKey, DocumentMetadata, DocumentRecord, DocumentStatus, SavedDocument, TrashedDocument,
+  ContentExtent, DocumentKey, DocumentMetadata, DocumentRecord, DocumentStatus, SavedDocument, TrashedDocument, TrashedDocumentMetadata,
 } from '../../../shared/documents/document-types.js';
 import type { NewDocument } from '../../../shared/documents/document-vault.js';
 import { CollectorError } from '../../../shared/lib/collector-error.js';
@@ -189,12 +190,14 @@ export function parseTrashedDocument(sources: SourceRegistry, content: string): 
   return { ...toDocumentRecord(sources, metadata, body.trim()), deletedAt };
 }
 
-function metadataOf<T extends DocumentMetadata & { bodyMarkdown: string; updatedAt: string; revision?: string }>(
-  document: T,
-): Omit<T, 'bodyMarkdown' | 'contentExtent' | 'updatedAt' | 'revision'> & { contentExtent: null } {
-  const { bodyMarkdown: _body, contentExtent: _extent, updatedAt: _updated, revision: _revision, ...rest } = document;
-  // External: V8 keeps a whole file's text alive while a substring sliced from it lives: https://crbug.com/v8/2869
-  return structuredClone({ ...rest, contentExtent: null });
+function parseDocumentMetadataFile(sources: SourceRegistry, content: string): DocumentMetadata {
+  const { metadata, body } = parseFrontmatter(sources, content);
+  return documentMetadata(toDocumentRecord(sources, metadata, body.trim()));
+}
+
+export function parseTrashedDocumentMetadata(sources: SourceRegistry, content: string): TrashedDocumentMetadata {
+  const document = parseTrashedDocument(sources, content);
+  return { ...documentMetadata(document), deletedAt: document.deletedAt };
 }
 
 export async function listFolder(
@@ -219,11 +222,11 @@ export async function listFolder(
   return listed;
 }
 
-export async function readFolder<T extends DocumentMetadata & { bodyMarkdown: string; updatedAt: string; revision?: string }>(
+export async function readFolder<T extends DocumentMetadata>(
   root: string, sources: SourceRegistry, top: string, keyOf: (relative: string) => DocumentKey | null, parseContent: (content: string) => T,
-): Promise<Array<Omit<T, 'bodyMarkdown' | 'contentExtent' | 'updatedAt' | 'revision'> & { contentExtent: null }>> {
+): Promise<T[]> {
   const listed = await listFolder(root, sources, top, keyOf);
-  const documents: Array<Omit<T, 'bodyMarkdown' | 'contentExtent' | 'updatedAt' | 'revision'> & { contentExtent: null }> = [];
+  const documents: T[] = [];
   for (let start = 0; start < listed.length; start += READ_CONCURRENCY) {
     const batch = await Promise.all(listed.slice(start, start + READ_CONCURRENCY).map(async ({ relative, key }) => {
       let document: T | null;
@@ -235,14 +238,15 @@ export async function readFolder<T extends DocumentMetadata & { bodyMarkdown: st
       if (document && document.id !== documentId(key)) throw new DocumentFileError(relative);
       return document;
     }));
-    for (const document of batch) if (document) documents.push(metadataOf(document));
+    // External: V8 keeps a whole file's text alive while a substring sliced from it lives: https://crbug.com/v8/2869
+    for (const document of batch) if (document) documents.push(structuredClone(document));
   }
   return documents;
 }
 
 export async function readEveryDocument(root: string, sources: SourceRegistry): Promise<DocumentMetadata[]> {
   const documents = await readFolder(root, sources, 'documents', (relative) => documentKeyFromPath(sources, relative),
-    (content) => parseDocument(sources, content));
+    (content) => parseDocumentMetadataFile(sources, content));
   return documents.sort((left, right) => right.collectedAt.localeCompare(left.collectedAt) || left.id.localeCompare(right.id));
 }
 

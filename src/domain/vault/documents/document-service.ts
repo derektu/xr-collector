@@ -30,6 +30,11 @@ import { NOTE_SOURCE_TYPE } from '../../../shared/documents/note.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+const STATUS_CHANGED_MESSAGES: Readonly<Record<DocumentStatus, (title: string) => string>> = {
+  published: (title) => `已發布「${title}」。`,
+  draft: (title) => `已將「${title}」改回草稿。`,
+};
+
 export interface DocumentServiceOptions {
   log: LogWriter;
   recordEvent: VaultEventRecorder;
@@ -352,7 +357,7 @@ export class DocumentService implements DocumentCollector {
   private statusChanged(document: SavedDocument): void {
     this.options.recordEvent({
       eventType: 'document.status_changed', detail: document.status, ...subjectOf(document),
-      message: document.status === 'published' ? `已發布「${document.title}」。` : `已將「${document.title}」改回草稿。`,
+      message: STATUS_CHANGED_MESSAGES[document.status](document.title),
     });
   }
 

@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import { errorCode } from '../../shared/lib/errors.js';
-import { isOneOf } from '../../shared/lib/guards.js';
+import { isNonNegativeInt, parseOneOf } from '../../shared/lib/guards.js';
 import { replaceFile, writeTextFile } from '../../shared/lib/json-file.js';
 import { isRecord } from '../../shared/lib/records.js';
 import { SerialQueue } from '../../shared/lib/serial.js';
@@ -265,14 +265,6 @@ function belongsTo(job: CollectionJob, vaultPath: string, vaultId: string): bool
   return job.vaultPath === vaultPath && job.vaultId === vaultId;
 }
 
-function oneOf<T extends string>(value: unknown, allowed: readonly T[]): T | null {
-  return isOneOf(value, allowed) ? value : null;
-}
-
-function isNonNegativeInt(value: unknown): value is number {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 0;
-}
-
 function parseNullableString(value: unknown): string | null | undefined {
   if (value === null) return null;
   return typeof value === 'string' ? value : undefined;
@@ -306,7 +298,7 @@ function parseJobWait(value: unknown): JobWait | null {
 function parseJobRecovery(value: unknown): JobRecovery | null {
   if (!isRecord(value) || !isNonNegativeInt(value.resumedCount) || !isNonNegativeInt(value.uncleanStops)) return null;
   const lastResumedAt = parseNullableString(value.lastResumedAt);
-  const lastStop = oneOf(value.lastStop, JOB_STOP_KINDS);
+  const lastStop = parseOneOf(value.lastStop, JOB_STOP_KINDS);
   if (typeof value.lastInterruptedAt !== 'string' || lastResumedAt === undefined || lastStop === null) return null;
   return {
     resumedCount: value.resumedCount,
@@ -329,7 +321,7 @@ function parseJobProgress(value: unknown): JobProgress | null {
 
 function parseCheckJobScope(value: unknown): CheckJobScope | null {
   if (!isRecord(value)) return null;
-  const trigger = oneOf(value.trigger, CHECK_JOB_TRIGGERS);
+  const trigger = parseOneOf(value.trigger, CHECK_JOB_TRIGGERS);
   return trigger ? { trigger } : null;
 }
 
@@ -369,14 +361,14 @@ function parseJobItem(value: unknown): JobItem | null {
   if (!isRecord(value)) return null;
   if (typeof value.sourceId !== 'string' || typeof value.title !== 'string' || typeof value.url !== 'string') return null;
   const jobId = parseNullableString(value.jobId);
-  const state = oneOf(value.state, JOB_STATES);
+  const state = parseOneOf(value.state, JOB_STATES);
   const error = parseNullable(value.error, parseJobError);
   const retry = parseNullable(value.retry, parseJobRetry);
   const wait = parseNullable(value.wait, parseJobWait);
   if (jobId === undefined || state === null || error === undefined || retry === undefined || wait === undefined) return null;
   const base = { sourceId: value.sourceId, title: value.title, url: value.url, jobId, state, error, retry, wait };
   if (value.outcome === 'skipped') {
-    const skipReason = oneOf(value.skipReason, SKIP_REASONS);
+    const skipReason = parseOneOf(value.skipReason, SKIP_REASONS);
     return skipReason ? { ...base, outcome: 'skipped', skipReason } : null;
   }
   if ((value.outcome === null || value.outcome === 'created' || value.outcome === 'existing') && !('skipReason' in value)) {
@@ -404,7 +396,7 @@ function parseJobResult(value: unknown): JobResult | null {
       return outcome === 'failed' ? { kind: 'failed', outcome: 'failed' } : null;
     case 'skipped': {
       if (outcome !== 'skipped') return null;
-      const skipReason = oneOf(value.skipReason, SKIP_REASONS);
+      const skipReason = parseOneOf(value.skipReason, SKIP_REASONS);
       return skipReason ? { kind: 'skipped', outcome: 'skipped', skipReason } : null;
     }
     case 'item': {
@@ -457,8 +449,8 @@ function parseStoredJob(value: unknown): CollectionJob | null {
   ) {
     return null;
   }
-  const state = oneOf(value.state, JOB_STATES);
-  const phase = parseNullable(value.phase, (entry) => oneOf(entry, JOB_PHASES));
+  const state = parseOneOf(value.state, JOB_STATES);
+  const phase = parseNullable(value.phase, (entry) => parseOneOf(entry, JOB_PHASES));
   const parentId = parseNullableString(value.parentId);
   const source = parseJobSource(value.source);
   const startedAt = parseNullableString(value.startedAt);

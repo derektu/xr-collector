@@ -7,7 +7,7 @@ import { errorCode } from '../../../shared/lib/errors.js';
 import type { SourceRegistry } from '../../../shared/sources/source-registry.js';
 import type { VaultFiles } from '../../../shared/vault/vault-files.js';
 import {
-  DocumentFileError, editedFile, parseDocument, parseTrashedDocument, readFolder, readOptional,
+  DocumentFileError, editedFile, parseDocument, parseTrashedDocument, parseTrashedDocumentMetadata, readFolder, readOptional,
 } from './document-file.js';
 import { TRASH_FOLDER, documentKeyFromId, documentKeyFromTrashPath, documentPath, trashPath } from './document-paths.js';
 import { PurgedLedger } from './purged-documents.js';
@@ -117,7 +117,7 @@ export class MarkdownTrash implements DocumentTrash {
 
 export async function listTrash(root: string, sources: SourceRegistry): Promise<TrashedDocumentMetadata[]> {
   const documents = await readFolder(root, sources, TRASH_FOLDER, (relative) => documentKeyFromTrashPath(sources, relative),
-    (content) => parseTrashedDocument(sources, content));
+    (content) => parseTrashedDocumentMetadata(sources, content));
   const inTrash = await Promise.all(documents.map(async (document) => !(await outsideTrash(root, document))));
   return documents.filter((_document, index) => inTrash[index]).sort((left, right) => right.deletedAt.localeCompare(left.deletedAt) || left.id.localeCompare(right.id));
 }

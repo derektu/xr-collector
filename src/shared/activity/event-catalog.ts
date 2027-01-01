@@ -3,6 +3,8 @@ import type { EventSeverity } from './activity-types.js';
 
 export const EVENT_SEVERITIES = ['debug', 'info', 'warning', 'error'] as const;
 
+export const ACTIVITY_CHECK_RESULTS = ['empty', 'network_error', 'other'] as const;
+
 /** Whether `value` is a recognized activity event severity. */
 export function isEventSeverity(value: unknown): value is EventSeverity {
   return isOneOf(value, EVENT_SEVERITIES);

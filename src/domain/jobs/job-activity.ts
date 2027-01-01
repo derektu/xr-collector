@@ -1,4 +1,4 @@
-import type { NewJobEvent, VaultEvent } from '../../shared/activity/activity-types.js';
+import type { ActivityCheckResult, NewJobEvent, VaultEvent } from '../../shared/activity/activity-types.js';
 import type {
   CollectionJob, CompletedJobResult, FailedJobResult, JobError, JobPhase, JobRole, JobStopKind, SkipReason, SkippedJobResult,
 } from '../../shared/jobs/job-types.js';
@@ -84,7 +84,7 @@ export function startedEvent(role: JobRole | null, parentId: string | null, firs
 export function settledEvent(settled: SettledJob): JobEventEntry {
   const { job, role, words, detail } = settled;
   const progress = job.progress ?? { total: 0, done: 0, created: 0, existing: 0, failed: 0, skipped: 0 };
-  const checkResult: 'empty' | 'network_error' | 'other' = settled.state === 'failed' && settled.error?.code === 'network_error'
+  const checkResult: ActivityCheckResult = settled.state === 'failed' && settled.error?.code === 'network_error'
     ? 'network_error'
     : settled.state === 'completed' && settled.result.kind !== 'skipped'
       && progress.created === 0 && progress.failed === 0 && progress.skipped === 0

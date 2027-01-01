@@ -2,7 +2,6 @@ import { useState, type ReactNode } from 'react';
 import { errorText } from '../../../shared/lib/errors.js';
 import { EVENT_SEVERITIES } from '../../../shared/activity/event-catalog.js';
 import type {
-  ActivityGroupPage,
   ActivityLogHealth,
   ActivitySummaryEntry,
   EventSeverity,
@@ -13,6 +12,7 @@ import type { Subscription } from '../../../shared/subscriptions/subscription-ty
 import {
   activityQuery,
   activityStateSearch,
+  checkTitle,
   diagnosticsText,
   eventLevel,
   eventText,
@@ -31,7 +31,6 @@ import {
   type ActivityViewState,
 } from './activity-presentation.js';
 import { api } from '../api/api-client.js';
-import type { SourceDeclarations } from '../../../shared/sources/source-registry.js';
 import { openInApp } from '../shell/history-navigation.js';
 import { Icon, SourceIcon } from '../shell/icons.js';
 import { useChangeRead, useChanges } from '../infra/use-changes.js';
@@ -40,8 +39,7 @@ import { ActivityGroupPages, type GroupPagesState } from './activity-group-pages
 import { readerPath } from '../documents/document-presentation.js';
 import { jobTitle } from '../jobs/job-presentation.js';
 import { isOneOf } from '../../../shared/lib/guards.js';
-import { failureLabel, sourcePath, sourceRouteForPath } from '../sources/source-presentation.js';
-import { itemCount, itemNoun } from '../sources/subscription-presentation.js';
+import { sourcePath, sourceRouteForPath } from '../sources/source-presentation.js';
 import { useSourceDeclarations } from '../sources/source-declarations.js';
 
 const LOG_PAGE = 50;
@@ -210,7 +208,10 @@ export function Activity({ search, onState, onOpenDocument, onOpenSource, onRetu
             : <li key={entry.groupId} className={`summary-row level-${eventLevel(entry)}`} data-testid="summary-check"
               data-group={entry.groupId} data-result={entry.result} data-count={entry.count} data-severity={entry.severity}>
               <Icon name={entry.severity === 'error' ? 'failed' : 'jobs'} size={16} />
-              <span><strong>{summaryCheckTitle(declarations, entry)}</strong><small>{summaryRange(entry.firstFinishedAt, entry.lastFinishedAt)}{entry.sourceTitle ? ` · ${entry.sourceTitle}` : ''}</small></span>
+              <span><strong>{checkTitle(declarations, {
+                sourceType: entry.sourceType, result: entry.result, count: entry.count, counts: entry,
+                failed: entry.severity === 'error', errorCode: entry.errorCode, message: entry.message,
+              })}</strong><small>{summaryRange(entry.firstFinishedAt, entry.lastFinishedAt)}{entry.sourceTitle ? ` · ${entry.sourceTitle}` : ''}</small></span>
               <button type="button" className="inline-link" onClick={() => change({ group: entry.groupId, returnTo: '/activity' })}>查看細節</button>
             </li>)}</ol>
           : <ol className="log-rows">{log.events.map((event) => {
@@ -256,21 +257,6 @@ function EventLink({ event, text, fallback, onOpenDocument, onOpenSource }: { ev
   return <>{fallback}</>;
 }
 
-function summaryCheckTitle(declarations: SourceDeclarations, entry: Extract<ActivitySummaryEntry, { kind: 'check' }>): string {
-  const base = entry.result === 'empty' ? `完成檢查：沒有新${itemNoun(declarations, entry.sourceType)}`
-    : entry.result === 'network_error' ? '發生錯誤：網路錯誤'
-      : entry.severity === 'error' ? `發生錯誤：${entry.errorCode ? failureLabel(declarations, entry.sourceType, { code: entry.errorCode, message: entry.message }) : entry.message}`
-        : entry.created || entry.existing || entry.failed || entry.skipped
-          ? `完成收集：${[
-            ...(entry.created ? [`新增 ${itemCount(declarations, entry.sourceType, entry.created)}`] : []),
-            ...(entry.existing ? [`已存在 ${itemCount(declarations, entry.sourceType, entry.existing)}`] : []),
-            ...(entry.failed ? [`失敗 ${itemCount(declarations, entry.sourceType, entry.failed)}`] : []),
-            ...(entry.skipped ? [`略過 ${itemCount(declarations, entry.sourceType, entry.skipped)}`] : []),
-          ].join('・')}`
-          : '完成收集';
-  return `${base}${entry.count > 1 ? `・${entry.count} 次` : ''}`;
-}
-
 function ActivityGroup({ groupId, returnTo, state, onState, onReturn }: {
   groupId: string;
   returnTo: string | null;
@@ -290,7 +276,10 @@ function ActivityGroup({ groupId, returnTo, state, onState, onReturn }: {
     {error ? <p className="load-error" role="alert">{error}</p> : null}
     {!page ? (error ? null : <p className="loading">正在讀取…</p>) : <>
       <section className="activity-context" data-testid="activity-group-context"
-        data-group={page.group.groupId} data-count={page.group.count} data-loaded={page.checks.length}><strong>{summaryCheckTitle(declarations, page.group)}</strong>
+        data-group={page.group.groupId} data-count={page.group.count} data-loaded={page.checks.length}><strong>{checkTitle(declarations, {
+          sourceType: page.group.sourceType, result: page.group.result, count: page.group.count, counts: page.group,
+          failed: page.group.severity === 'error', errorCode: page.group.errorCode, message: page.group.message,
+        })}</strong>
         <span>{page.group.sourceTitle ? `${page.group.sourceTitle} · ` : ''}{summaryRange(page.group.firstFinishedAt, page.group.lastFinishedAt)} · 完整事件</span></section>
       <section className="activity-card"><div className="log-toolbar"><h2>每次收集</h2><span className="panel-spacer" />
         <label className="source-select"><span className="visually-hidden">最低等級</span><select value={state.minLevel}
@@ -300,7 +289,10 @@ function ActivityGroup({ groupId, returnTo, state, onState, onReturn }: {
           ? `共 ${page.group.count} 次收集` : `已顯示 ${page.checks.length} 次，共 ${page.group.count} 次收集`}</span></div>
         {page.checks.map((check, index) => <details key={check.jobId} open={index === 0} className="check-detail" data-testid="activity-group-check"
           data-job={check.jobId} data-result={check.result} data-events={check.events.length}>
-          <summary>{logTime(check.finishedAt)}　{checkResultTitle(declarations, check, page.group.sourceType)}</summary>
+          <summary>{logTime(check.finishedAt)}　{checkTitle(declarations, {
+            sourceType: page.group.sourceType, result: check.result, counts: check,
+            failed: check.errorCode !== null, errorCode: check.errorCode, message: check.message,
+          })}</summary>
           {check.events.length === 0 ? <p className="job-empty activity-detail-empty">這次收集沒有符合等級的事件。</p> : <ol className="log-rows">{[...check.events].reverse().map((event) => {
             const level = eventLevel(event);
             const type = event.sourceType ? declarations.get(event.sourceType) : undefined;
@@ -314,19 +306,6 @@ function ActivityGroup({ groupId, returnTo, state, onState, onReturn }: {
       </section>
     </>}
   </>;
-}
-
-function checkResultTitle(declarations: SourceDeclarations, check: ActivityGroupPage['checks'][number], sourceType: string): string {
-  if (check.result === 'network_error') return '發生錯誤：網路錯誤';
-  if (check.result === 'empty') return `完成檢查：沒有新${itemNoun(declarations, sourceType)}`;
-  if (check.errorCode) return `發生錯誤：${failureLabel(declarations, sourceType, { code: check.errorCode, message: check.message })}`;
-  const parts = [
-    ...(check.created ? [`新增 ${itemCount(declarations, sourceType, check.created)}`] : []),
-    ...(check.existing ? [`已存在 ${itemCount(declarations, sourceType, check.existing)}`] : []),
-    ...(check.failed ? [`失敗 ${itemCount(declarations, sourceType, check.failed)}`] : []),
-    ...(check.skipped ? [`略過 ${itemCount(declarations, sourceType, check.skipped)}`] : []),
-  ];
-  return parts.length ? `完成收集：${parts.join('・')}` : '完成收集';
 }
 
 function useActivityGroupPages(groupId: string, minLevel: EventSeverity): GroupPagesState & { older: () => Promise<void> } {

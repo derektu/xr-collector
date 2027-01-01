@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
-import type { DocumentStatus, DocumentStatusCounts, SavedDocument } from '../../shared/documents/document-types.js';
+import type { DocumentStatus, SavedDocument } from '../../shared/documents/document-types.js';
 import type { SearchHit, SearchQuery, SearchResponse } from '../../shared/api/search-types.js';
 import { NO_PUBLISHER_ID, type DocumentVersion } from '../../shared/documents/document-vault.js';
 import { documentHash, documentMetadata } from '../../shared/documents/document-hash.js';
 import { parseDocumentMetadata, parseVersionRow } from '../../shared/documents/document-metadata.js';
-import { DOCUMENT_STATUSES } from '../../shared/documents/document-status.js';
+import { DOCUMENT_STATUSES, emptyDocumentStatusCounts } from '../../shared/documents/document-status.js';
 import { requireSqlRow, sqlNumber, sqlOneOf, sqlString } from '../../shared/lib/sqlite-rows.js';
 import { FRAGMENT_PREFIX, fragmentGroupExpression, fragmentTokens, planFragmentQuery } from './fragment-query.js';
 import {
@@ -109,7 +109,7 @@ export class SearchIndex {
     const { rows, fragments, marked } = this.match(query);
     const excluded = new Set(excludeIds);
     const matched = rows.filter(({ id }) => !excluded.has(id)).slice(0, MAX_TOTAL_HITS);
-    const statusCounts: DocumentStatusCounts = { draft: 0, published: 0 };
+    const statusCounts = emptyDocumentStatusCounts();
     for (const row of matched) statusCounts[row.status] += 1;
     const ordered = query.status ? matched.filter((row) => row.status === query.status) : matched;
     const limit = query.limit ?? 50;
