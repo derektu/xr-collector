@@ -1,6 +1,5 @@
-import type { CheckJobResult, CollectionJob, JobItem, JobProgress, JobState, JobView, SkippedJobResult } from '../../shared/jobs/job-types.js';
-
-export const ACTIVE: ReadonlySet<JobState> = new Set(['queued', 'running']);
+import type { CheckJobResult, CollectionJob, JobItem, JobProgress, JobView, SkippedJobResult } from '../../shared/jobs/job-types.js';
+import { isActiveJobState } from '../../shared/jobs/job-values.js';
 
 export interface CheckItemsHost {
   unfinished(id: string): CollectionJob | undefined;
@@ -49,7 +48,7 @@ export class CheckItems {
 
   completeIfDone(check: CollectionJob): void {
     const items = check.items ?? [];
-    if (items.some((item) => ACTIVE.has(item.state))) return;
+    if (items.some((item) => isActiveJobState(item.state))) return;
     this.host.complete(check, checkResult(items));
   }
 
@@ -102,7 +101,7 @@ function settledItem(item: JobItem, child: CollectionJob): JobItem {
 function progressOf(items: JobItem[]): JobProgress {
   const progress: JobProgress = { total: items.length, done: 0, created: 0, existing: 0, failed: 0, skipped: 0 };
   for (const item of items) {
-    if (ACTIVE.has(item.state)) continue;
+    if (isActiveJobState(item.state)) continue;
     progress.done += 1;
     if (item.state === 'completed' && item.outcome) progress[item.outcome] += 1;
     else progress.failed += 1;

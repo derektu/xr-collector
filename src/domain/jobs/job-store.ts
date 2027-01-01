@@ -9,6 +9,7 @@ import { SerialQueue } from '../../shared/lib/serial.js';
 import { inOwnStep, jobEventSubject } from '../../shared/jobs/job-role.js';
 import {
   CHECK_JOB_TRIGGERS,
+  isActiveJobState,
   JOB_PHASES,
   JOB_STATES,
   JOB_STOP_KINDS,
@@ -88,7 +89,7 @@ export class JobStore {
         log.write({ level: 'error', source: 'jobs', message: `Collection jobs file is unreadable; moved it to ${corrupt} and started with no job history` });
       }
     }
-    const stopped = [...store.jobs.values()].filter((job) => job.state === 'queued' || job.state === 'running');
+    const stopped = [...store.jobs.values()].filter((job) => isActiveJobState(job.state));
     for (const job of stopped) {
       store.interrupt(job, '服務在工作完成前停止；已保存的內容保留。', { stop: 'crash', unclean: inOwnStep(sources, job) });
     }
@@ -164,7 +165,7 @@ export class JobStore {
       finishedAt: timestamp,
       updatedAt: timestamp,
       error: { code: 'interrupted', message },
-      items: job.items?.map((item) => item.state === 'queued' || item.state === 'running'
+      items: job.items?.map((item) => isActiveJobState(item.state)
         ? { ...item, state: 'interrupted' } : item) ?? null,
     };
     this.jobs.set(job.id, interrupted);

@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { chmod, cp, mkdir, readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { CollectorError } from '../../shared/lib/collector-error.js';
-import type { EventType } from '../../shared/activity/event-catalog.js';
+import type { DeviceEventRecorder } from '../../shared/activity/activity-types.js';
 import type { ExtensionConnection, ExtensionKeyPrefix, ExtensionStatus } from '../../shared/api/device-types.js';
 import { errorCode, errorMessage } from '../../shared/lib/errors.js';
 import { readJsonFile, writeJsonFile } from '../../shared/lib/json-file.js';
@@ -29,7 +29,7 @@ export interface ExtensionConnectionOptions {
   /** Where the App keeps the extension for browsers to load. */
   folder: string;
   agent: Pick<AgentConnectionAccess, 'status'>;
-  event?: (severity: 'info' | 'warning' | 'error', type: EventType, message: string, code?: string) => void;
+  event?: DeviceEventRecorder;
 }
 
 const KEY_PREFIX: ExtensionKeyPrefix = 'xr-extension-';
@@ -61,7 +61,11 @@ class ExtensionConnectionService implements ExtensionConnectionAccess {
       if (!await holdsPackage(folder, packageFolder)) await copyPackage(packageFolder, folder);
       this.placed = true;
     } catch (error) {
-      this.options.event?.('warning', 'device.extension_install_failed', `無法把 Extension 放進 ${folder}：${errorMessage(error)}`, 'extension_install_failed');
+      this.options.event?.({
+        eventType: 'device.extension_install_failed',
+        message: `無法把 Extension 放進 ${folder}：${errorMessage(error)}`,
+        errorCode: 'extension_install_failed',
+      });
     }
   }
 
@@ -89,7 +93,7 @@ class ExtensionConnectionService implements ExtensionConnectionAccess {
       const token = newKey();
       await this.save(token);
       this.token = token;
-      this.options.event?.('warning', 'device.extension_key_reset', 'Extension 金鑰已重設，既有連線資料已失效。');
+      this.options.event?.({ eventType: 'device.extension_key_reset', message: 'Extension 金鑰已重設，既有連線資料已失效。' });
       return this.connection();
     });
   }
@@ -126,7 +130,7 @@ export async function openExtensionConnection(options: ExtensionConnectionOption
     await service.open();
   } catch {
     service.fail();
-    options.event?.('error', 'device.extension_unavailable', SETTINGS_FAILED, 'extension_settings_failed');
+    options.event?.({ eventType: 'device.extension_unavailable', message: SETTINGS_FAILED, errorCode: 'extension_settings_failed' });
   }
   await service.place();
   return service;

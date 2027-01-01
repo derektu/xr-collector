@@ -31,7 +31,7 @@ async function open(options: Partial<UpdateServiceOptions> = {}) {
   const updater = (options.updater ?? new FakeUpdater()) as FakeUpdater;
   const service = await UpdateService.open({
     updater, currentVersion: '0.1.1', target: 'darwin-arm64', directory, restartToInstall: () => undefined,
-    event: (_severity, type, message) => events.push(`${type}: ${message}`), ...options,
+    event: ({ eventType, message }) => events.push(`${eventType}: ${message}`), ...options,
   });
   return { service, updater, directory, events };
 }

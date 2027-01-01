@@ -13,7 +13,7 @@ import type { SubscriptionService } from '../../../domain/subscriptions/index.js
 import { serve } from '../api-route.js';
 import { ownedAddress, requestedIntent, requiredUrl } from './addresses.js';
 import type { NetworkGuard } from './network.js';
-import { singleValues } from './query-params.js';
+import { allowedQuery, singleValues } from './query-params.js';
 import type { ScheduleManagement } from './schedule.js';
 
 export type SubscriptionServiceView = Pick<
@@ -155,9 +155,7 @@ export function registerSubscriptionRoutes(app: FastifyInstance, options: Subscr
   });
 
   serve(app, API_ROUTES.subscriptions, async (request: FastifyRequest<{ Querystring: Record<string, unknown> }>) => {
-    const query = singleValues(request.query);
-    const unknown = findUnknownKey(query, (key) => key === 'type');
-    if (unknown !== null) throw new CollectorError('invalid_request', `不支援的查詢參數：${unknown || '""'}`);
+    const query = allowedQuery(request.query, (key) => key === 'type');
     if (query.type !== undefined && !subscriptions.of(query.type)) {
       throw new CollectorError('invalid_request', '不支援的 type。');
     }

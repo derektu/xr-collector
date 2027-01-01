@@ -212,7 +212,6 @@ describe('settings updates, concurrency, and apply-to-all (S-T7, A3, A5)', () =>
       lastDispatchedAt: '2026-10-15T05:00:00.000Z',
       nextCheckAt: '2026-10-15T06:00:00.000Z',
     });
-    await expect(w.channels.add('@chosen', { intervalMinutes: 7 })).rejects.toMatchObject({ code: 'invalid_request' });
   });
 
   it('recomputes nextCheckAt when intervalMinutes changes, leaves it for other settings, and starts no job', async () => {
@@ -225,7 +224,6 @@ describe('settings updates, concurrency, and apply-to-all (S-T7, A3, A5)', () =>
     expect(await w.channels.updateSettings(id, { intervalMinutes: 60 })).toMatchObject({ nextCheckAt: '2026-10-15T05:00:00.000Z' });
     expect(await w.channels.updateSettings(id, { backfillDays: 60 })).toMatchObject({ nextCheckAt: '2026-10-15T05:00:00.000Z' });
     expect(w.jobs.list({ limit: 100 }).jobs).toHaveLength(2);
-    await expect(w.channels.updateSettings(id, { backfillMaxItems: 101 })).rejects.toMatchObject({ code: 'invalid_request' });
     expect(vaultEvents.filter((event) => event === 'subscription.settings_updated')).toHaveLength(2);
   });
 

@@ -11,6 +11,7 @@ import type { Pacing } from '../../../domain/pacing/index.js';
 import type { UpdateAccess } from '../../../domain/updates/index.js';
 import { serve } from '../api-route.js';
 import type { NetworkGuard } from './network.js';
+import { requestedEnabled } from './query-params.js';
 
 export interface DeviceRouteOptions {
   sources: SourceRegistry;
@@ -40,13 +41,9 @@ export function registerDeviceRoutes(app: FastifyInstance, options: DeviceRouteO
   const loginStartup = options.loginStartup ?? unavailableLoginStartup;
   serve(app, API_ROUTES.buildInfo, async () => ({ buildInfo }));
   serve(app, API_ROUTES.notifications, async () => ({ notifications: await notifications.read() }));
-  serve(app, API_ROUTES.setNotifications, async (request: FastifyRequest<{ Body: unknown }>) => {
-    const body = request.body;
-    if (!isRecord(body) || typeof body.enabled !== 'boolean' || findUnknownKey(body, (key) => key === 'enabled') !== null) {
-      throw new CollectorError('invalid_request', '系統通知設定必須提供 enabled。');
-    }
-    return { notifications: await notifications.update(body.enabled) };
-  });
+  serve(app, API_ROUTES.setNotifications, async (request: FastifyRequest<{ Body: unknown }>) => ({
+    notifications: await notifications.update(requestedEnabled(request.body, '系統通知設定必須提供 enabled。')),
+  }));
 
   const unavailableUpdate = (): DeviceUpdateStatus => ({
     phase: 'idle', currentVersion: buildInfo.version, target: buildInfo.target, installerAvailable: false,
@@ -64,13 +61,9 @@ export function registerDeviceRoutes(app: FastifyInstance, options: DeviceRouteO
   serve(app, API_ROUTES.cancelUpdate, async () => ({ update: await updates.cancel() }));
 
   serve(app, API_ROUTES.loginStartup, async () => ({ loginStartup: await loginStartup.status() }));
-  serve(app, API_ROUTES.setLoginStartup, async (request: FastifyRequest<{ Body: unknown }>) => {
-    const body = request.body;
-    if (!isRecord(body) || typeof body.enabled !== 'boolean' || findUnknownKey(body, (field) => field === 'enabled') !== null) {
-      throw new CollectorError('invalid_request', '請只提供 enabled，值必須是布林值。');
-    }
-    return { loginStartup: await loginStartup.update(body.enabled) };
-  });
+  serve(app, API_ROUTES.setLoginStartup, async (request: FastifyRequest<{ Body: unknown }>) => ({
+    loginStartup: await loginStartup.update(requestedEnabled(request.body)),
+  }));
 
   serve(app, API_ROUTES.pacing, async () => ({
     groups: (options.pacing ?? []).map((gate) => ({ group: gate.group, label: options.sources.pacingLabel(gate.group), ...gate.status() })),

@@ -142,7 +142,7 @@ describe('HTTP app', () => {
     expect([notAUrl.statusCode, notAUrl.json().error.code]).toEqual([400, 'invalid_url']);
     const playlist = await app.inject({ method: 'POST', url: '/api/submissions', payload: { url: 'https://www.youtube.com/playlist?list=PL123' } });
     expect([playlist.statusCode, playlist.json().error.code]).toEqual([400, 'unsupported_url']);
-    for (const query of ['state=done', 'cursor=', 'cursor=a&cursor=b', 'state=all&offset=1&offset=2']) {
+    for (const query of ['state=done', 'cursor=', `cursor=${'a'.repeat(501)}`, 'cursor=a&cursor=b', 'unknown=1', '=1', 'state=all&offset=1']) {
       const response = await app.inject({ method: 'GET', url: `/api/jobs?${query}` });
       expect([response.statusCode, response.json().error.code], query).toEqual([400, 'invalid_request']);
     }

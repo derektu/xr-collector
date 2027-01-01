@@ -1,5 +1,6 @@
 import { useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
 import type { DocumentContentEdit, SavedDocument, TrashedDocument } from '../../../shared/documents/document-types.js';
+import { isActiveJobState } from '../../../shared/jobs/job-values.js';
 import { errorText } from '../../../shared/lib/errors.js';
 import { api } from '../api/api-client.js';
 import { ApiError } from '../api/api-error.js';
@@ -111,7 +112,7 @@ export function Reader({ id, initial, backLabel, guard, leaving, onBack, onTrash
     const url = sourceUrlOfDocumentId(declarations, owner);
     const type = owner.slice(0, Math.max(0, owner.indexOf(':')));
     const item = declarations.get(type)?.item;
-    const awaitRecollectOutcome = (jobId: string) => readUntil(changeHub, () => api.getJob(jobId), (job) => job.state !== 'queued' && job.state !== 'running',
+    const awaitRecollectOutcome = (jobId: string) => readUntil(changeHub, () => api.getJob(jobId), (job) => !isActiveJobState(job.state),
       (change) => change.kind === 'job' && change.id === jobId, unmounted).then((job) => {
       if (job.state === 'completed' && (job.result?.outcome === 'created' || job.result?.outcome === 'existing')) finish({ kind: 'idle' });
       else finish({ kind: 'failed', message: job.error?.message ?? `這${item?.measureWord ?? '份'}${item?.noun ?? '文件'}沒有收集回來，請到記錄頁查看原因。` });

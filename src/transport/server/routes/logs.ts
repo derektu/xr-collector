@@ -5,13 +5,13 @@ import { findUnknownKey, isRecord } from '../../../shared/lib/records.js';
 import { isLogLevel } from '../../../shared/log/log-fields.js';
 import type { LogLevel, LogQuery, LogReader, LogWriter } from '../../../shared/log/log-types.js';
 import { serve } from '../api-route.js';
-import { isInstant, pagination, singleValues } from './query-params.js';
+import { allowedQuery, optionalCursor, optionalInstant, pagination } from './query-params.js';
 
 const LOG_PARAMETERS = new Set(['level', 'since', 'until', 'limit', 'cursor']);
 const PAGE_LOG_FIELDS = new Set(['level', 'message', 'stack']);
 
 export function registerLogRoutes(app: FastifyInstance, log: LogReader): void {
-  serve(app, API_ROUTES.logs, async (request: FastifyRequest<{ Querystring: Record<string, unknown> }>) => log.read(logQuery(singleValues(request.query))));
+  serve(app, API_ROUTES.logs, async (request: FastifyRequest<{ Querystring: Record<string, unknown> }>) => log.read(logQuery(allowedQuery(request.query, LOG_PARAMETERS))));
 }
 
 export function registerPageLogRoute(app: FastifyInstance, log: LogWriter): void {
@@ -37,22 +37,16 @@ function levels(value: string | undefined): LogLevel[] | undefined {
 }
 
 function logQuery(query: Record<string, string | undefined>): LogQuery {
-  const unknown = findUnknownKey(query, LOG_PARAMETERS);
-  if (unknown !== null) throw new CollectorError('invalid_request', `不支援的查詢參數：${unknown || '""'}`);
   const level = levels(query.level);
-  for (const key of ['since', 'until'] as const) {
-    const value = query[key];
-    if (value !== undefined && !isInstant(value)) throw new CollectorError('invalid_request', `${key} 必須是帶時區的 ISO 時間。`);
-  }
-  if (query.cursor !== undefined && (query.cursor === '' || query.cursor.length > 500)) {
-    throw new CollectorError('invalid_request', '分頁位置無效。');
-  }
+  const since = optionalInstant(query.since, 'since');
+  const until = optionalInstant(query.until, 'until');
+  const cursor = optionalCursor(query.cursor);
   const { limit } = pagination({ limit: query.limit ?? '50' });
   return {
     ...(level ? { level } : {}),
-    ...(query.since ? { since: query.since } : {}),
-    ...(query.until ? { until: query.until } : {}),
-    ...(query.cursor ? { cursor: query.cursor } : {}),
+    ...(since ? { since } : {}),
+    ...(until ? { until } : {}),
+    ...(cursor ? { cursor } : {}),
     limit,
   };
 }

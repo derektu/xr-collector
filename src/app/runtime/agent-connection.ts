@@ -5,7 +5,7 @@ import { buffer } from 'node:stream/consumers';
 import yazl from 'yazl';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import type { AgentConnection, AgentConnectionStatus, AgentPortSetting } from '../../shared/api/device-types.js';
-import type { EventType } from '../../shared/activity/event-catalog.js';
+import type { DeviceEventRecorder } from '../../shared/activity/activity-types.js';
 import { errorCode } from '../../shared/lib/errors.js';
 import { readJsonFile, writeJsonFile } from '../../shared/lib/json-file.js';
 import { isRecord } from '../../shared/lib/records.js';
@@ -47,7 +47,6 @@ export interface OpenedAgentConnection {
   listener: AgentListenerControl | null;
 }
 
-type AgentEvent = (severity: 'info' | 'warning' | 'error', type: EventType, message: string, code?: string) => void;
 interface SavedAgentSettings { schemaVersion: 1; token: string; port: AgentPortSetting }
 
 class AgentConnectionService implements AgentConnectionHandle, AgentListenerControl {
@@ -59,7 +58,7 @@ class AgentConnectionService implements AgentConnectionHandle, AgentListenerCont
   private readonly writes = new SerialQueue();
 
   constructor(private readonly settingsFile: string, private readonly skillPath: string, private readonly autoStartPort: number,
-    private readonly event?: AgentEvent) {}
+    private readonly event?: DeviceEventRecorder) {}
 
   async open(): Promise<void> {
     let saved: SavedAgentSettings | null = null;
@@ -91,7 +90,7 @@ class AgentConnectionService implements AgentConnectionHandle, AgentListenerCont
     this.unavailableMessage = this.activeConfigured.mode === 'fixed'
       ? `指定的連線埠 ${this.activeConfigured.port} 無法使用。XR Collector 其他功能仍可使用，請修改連線設定後重新啟動。`
       : 'AI 助理連線無法啟動。XR Collector 其他功能仍可使用。';
-    this.event?.('error', 'device.agent_connection_unavailable', this.unavailableMessage, code);
+    this.event?.({ eventType: 'device.agent_connection_unavailable', message: this.unavailableMessage, errorCode: code });
   }
 
   status(): AgentConnectionStatus {
@@ -124,8 +123,11 @@ class AgentConnectionService implements AgentConnectionHandle, AgentListenerCont
       if (!this.token) throw new CollectorError('agent_connection_unavailable', this.unavailableMessage);
       await this.save({ schemaVersion: 1, token: this.token, port: validated });
       this.configured = clonePort(validated);
-      this.event?.('info', 'device.agent_connection_configured', validated.mode === 'auto'
-        ? 'AI 助理連線已設為自動選擇連線埠，下次啟動套用。' : `AI 助理連線已指定連線埠 ${validated.port}，下次啟動套用。`);
+      this.event?.({
+        eventType: 'device.agent_connection_configured',
+        message: validated.mode === 'auto'
+          ? 'AI 助理連線已設為自動選擇連線埠，下次啟動套用。' : `AI 助理連線已指定連線埠 ${validated.port}，下次啟動套用。`,
+      });
       return this.status();
     });
   }
@@ -134,7 +136,7 @@ class AgentConnectionService implements AgentConnectionHandle, AgentListenerCont
     const next = randomBytes(32).toString('hex');
     await this.save({ schemaVersion: 1, token: next, port: this.configured });
     this.token = next;
-    this.event?.('warning', 'device.agent_connection_key_reset', 'AI 助理連線金鑰已重設，既有連線資料已失效。');
+    this.event?.({ eventType: 'device.agent_connection_key_reset', message: 'AI 助理連線金鑰已重設，既有連線資料已失效。' });
     return this.connection();
   }); }
   authorize(header: string | undefined): boolean { return matchesBearerToken(header, this.token); }
@@ -152,7 +154,7 @@ class AgentConnectionService implements AgentConnectionHandle, AgentListenerCont
 
 export interface AgentSettingsOptions {
   preferredPort: number; settingsFile: string; skillPath: string;
-  event?: AgentEvent;
+  event?: DeviceEventRecorder;
 }
 
 export async function openAgentConnection(options: AgentSettingsOptions): Promise<OpenedAgentConnection> {
@@ -163,7 +165,7 @@ export async function openAgentConnection(options: AgentSettingsOptions): Promis
   } catch {
     const message = 'AI 助理連線設定無法讀取或保存。XR Collector 其他功能仍可使用。';
     service.fail(message);
-    options.event?.('error', 'device.agent_connection_unavailable', message, 'agent_settings_failed');
+    options.event?.({ eventType: 'device.agent_connection_unavailable', message, errorCode: 'agent_settings_failed' });
     return { access: service, listener: null };
   }
 }

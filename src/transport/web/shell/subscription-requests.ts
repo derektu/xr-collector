@@ -1,4 +1,5 @@
 import type { JobView } from '../../../shared/jobs/job-types.js';
+import { isActiveJobState } from '../../../shared/jobs/job-values.js';
 import { isRecord } from '../../../shared/lib/records.js';
 
 interface SentJob { id: string; kind: string }
@@ -26,7 +27,7 @@ export function trackSubscriptionRequests(): SubscriptionRequests {
       const left = [...pending].filter((id) => !current.has(id));
       for (const id of left) pending.delete(id);
       await Promise.all(left.map((id) => getJob(id).then((job) => {
-        if (job.state === 'queued' || job.state === 'running') pending.add(id);
+        if (isActiveJobState(job.state)) pending.add(id);
         else if (job.state === 'failed') failed(job);
       }).catch(() => undefined)));
     },

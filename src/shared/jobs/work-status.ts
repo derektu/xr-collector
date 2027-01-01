@@ -2,12 +2,13 @@ import { assertNever } from '../lib/guards.js';
 import type { SourceDeclarations } from '../sources/source-registry.js';
 import { roleView } from './job-role.js';
 import type { JobView, WorkStatus } from './job-types.js';
+import { isActiveJobState } from './job-values.js';
 
 export function workStatus(sources: SourceDeclarations, job: JobView): WorkStatus {
   if (!job.startedAt) return { state: 'queued' };
   const own = retryOf(job);
   if (own) return own;
-  const unfinished = (job.items ?? []).filter((item) => item.state === 'queued' || item.state === 'running');
+  const unfinished = (job.items ?? []).filter((item) => isActiveJobState(item.state));
   const retries = unfinished.map(retryOf).filter((retry) => retry !== null);
   if (retries.length === unfinished.length && isNonEmpty(retries)) return earliest(retries, (retry) => retry.at);
   const view = roleView(sources, job);
