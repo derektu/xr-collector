@@ -137,12 +137,12 @@ export interface DeletedDocumentSummary {
 
 /**
  * Result of moving a document to the trash. `indexed: true` means search already excludes the
- * document and its index entry is removed in the background; `indexed: false` means no search
- * service runs, carrying `indexMessage`, and the next search start leaves the document out.
+ * document and its index entry is removed in the background.
  */
-export type DocumentDeletion =
-  | { deleted: DeletedDocumentSummary; indexed: true }
-  | { deleted: DeletedDocumentSummary; indexed: false; indexMessage: string };
+export interface DocumentDeletion {
+  deleted: DeletedDocumentSummary;
+  indexed: true;
+}
 
 /** A document in the trash; `deletedAt` is when it was deleted. */
 export interface TrashedDocumentMetadata extends DocumentMetadata {

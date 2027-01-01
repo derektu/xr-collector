@@ -15,9 +15,9 @@ import type {
 import { YOUTUBE_PACING, youtubePlugin } from '../../../src/domain/sources/youtube/server.js';
 import { DEFAULT_POLICY } from '../../../src/domain/sources/youtube/settings.js';
 import type { YouTubeVideoRef } from '../../../src/domain/sources/youtube/url.js';
-import { DocumentService } from '../../../src/domain/vault/documents/document-service.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import type { SubscriptionTarget } from '../../../src/shared/sources/source-contract.js';
+import { testDocumentService } from '../../support/document-vault-stubs.js';
 import { readEventFiles } from '../../support/event-files.js';
 import { HeldCaptures } from '../../support/held-captures.js';
 import { TestResources, createManualClock, subscribeYouTube, waitForJobSettled, watchUrl } from '../../support/job-harness.js';
@@ -119,7 +119,7 @@ async function world(options: { disk?: boolean; waitMs?: number } = {}) {
     const source = new GatedSource(gate);
     resources.onDispose(() => source.releaseHeld());
     const plugins = [youtubePlugin(source)];
-    const documents = new DocumentService(vault, { index: async () => undefined }, { log: recordingLog() });
+    const documents = testDocumentService(vault);
     const manager = resources.track(createJobManager({
       log: recordingLog(),
       sources: PRODUCT_SOURCES,

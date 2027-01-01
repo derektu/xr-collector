@@ -1,7 +1,7 @@
 // Broken, an import between two Vaults loses or brings back documents and subscriptions, drops local content instead of
 // moving it into the trash, previews counts it does not apply, or a failed import leaves the Vault half changed without a backup.
 import { existsSync, writeFileSync } from 'node:fs';
-import { everyDocument, memoryCatalogVault } from '../../support/document-vault-stubs.js';
+import { everyDocument, memoryCatalogVault, testDocumentService } from '../../support/document-vault-stubs.js';
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -10,7 +10,6 @@ import { parse, stringify } from 'yaml';
 import type { Change } from '../../../src/shared/api/changes.js';
 import { JsonScheduleStore } from '../../../src/domain/subscriptions/storage/schedule-store.js';
 import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/storage/subscription-store.js';
-import { DocumentService } from '../../../src/domain/vault/documents/document-service.js';
 import type { MarkdownVault } from '../../../src/domain/vault/documents/markdown-vault.js';
 import { PURGED_FILE } from '../../../src/domain/vault/documents/purged-documents.js';
 import { readVaultId, VAULT_MARKER } from '../../../src/domain/vault/vault-directory.js';
@@ -72,19 +71,19 @@ async function modify(root: string, id: string, text: string, when: string) {
 }
 async function setStatus(root: string, id: string, status: 'draft' | 'published', when: string) {
   await withVault(root, async (vault) => {
-    const documents = new DocumentService(vault, undefined, { log: recordingLog() });
+    const documents = testDocumentService(vault);
     const current = await documents.read(`youtube:${id}`);
     await documents.setStatus(`youtube:${id}`, status, current.revision);
   }, when);
 }
 async function remove(root: string, id: string, when: string) {
-  await withVault(root, (vault) => new DocumentService(vault, undefined, { log: recordingLog() }).delete(`youtube:${id}`), when);
+  await withVault(root, (vault) => testDocumentService(vault).delete(`youtube:${id}`), when);
 }
 async function purge(root: string, id: string, when: string) {
-  await withVault(root, (vault) => new DocumentService(vault, undefined, { log: recordingLog() }).trash.purge(`youtube:${id}`), when);
+  await withVault(root, (vault) => testDocumentService(vault).trash.purge(`youtube:${id}`), when);
 }
 async function createNote(root: string, note: NewNote): Promise<SavedDocument> {
-  return withVault(root, (vault) => new DocumentService(vault, undefined, { log: recordingLog() }).createNote(note));
+  return withVault(root, (vault) => testDocumentService(vault).createNote(note));
 }
 const store = (root: string, when?: string) => new JsonSubscriptionStore(files(root), 'youtube', when ? { now: () => new Date(when) } : {});
 const pauseCollection = (root: string) => new JsonScheduleStore(files(root)).save({ enabled: false });

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { SourceEntry } from '../../../src/shared/sources/source-contract.js';
 import { SOURCE_DECLARATIONS } from '../../../src/app/plugins/declarations.js';
-import { serverSources, SOURCES } from '../../../src/app/plugins/index.js';
+import { serverSources, SOURCES } from '../../../src/app/plugins/server-sources.js';
 import { SOURCE_ICONS } from '../../../src/transport/web/plugins.js';
 import { fakeDefinition } from '../../support/fake-source-plugin.js';
 

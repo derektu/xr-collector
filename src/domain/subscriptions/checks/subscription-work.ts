@@ -12,37 +12,22 @@ const STOP_REASONS: ReadonlySet<SkipReason> = new Set(['subscription_paused', 's
 const NOT_SOURCE_FAILURES: ReadonlySet<string> = new Set([INTERRUPTED_REPEATEDLY, 'jobs_write_failed']);
 
 export interface CandidateSelection {
-  /** Keys of every candidate, collected or not, newest first. */
   candidates: string[];
-  /** Items to collect, newest first. */
   items: ListedItem[];
-  /** The start of the range; a capture skips an item whose exact publish time is earlier. */
   publishedNotBefore: string;
 }
 
 export interface CheckPlan {
   target: SubscriptionTarget;
-  /** The status the documents of the items this check queues are saved with. */
   documentStatus: DocumentStatus;
-  /**
-   * `listing` yields newest first; read it only as far as the check needs. `hasDocument` is true for
-   * an item collected or deleted in the Vault.
-   */
   select(listing: AsyncIterable<ListedItem>, hasDocument: (key: string) => Promise<boolean>): Promise<CandidateSelection>;
 }
 
-/** Reported once the item jobs the check queued are recorded. */
 export interface CheckReport {
-  /** Keys of every candidate the listing gave, collected or not. */
   candidates: ReadonlySet<string>;
   collecting: ReadonlySet<string>;
 }
 
-/**
- * `counted` is false when the job's own work says nothing about the subscription's listing:
- * a check a pause or removal stopped while its items finished, or a check that gave up after
- * repeated interruptions or job write failures.
- */
 export type CheckEnd =
   | { at: string; ok: true; counted: boolean }
   | { at: string; ok: false; error: JobError; failureClass: FailureClass; counted: boolean };

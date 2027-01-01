@@ -13,7 +13,7 @@ import type { SavedDocument } from '../../../../src/shared/documents/document-ty
 import { CollectorError } from '../../../../src/shared/lib/collector-error.js';
 import type { Timers } from '../../../../src/shared/lib/time.js';
 import type { SubscriptionRecord } from '../../../../src/shared/subscriptions/subscription-types.js';
-import { everyDocument, memoryCatalogVault } from '../../../support/document-vault-stubs.js';
+import { everyDocument, memoryCatalogVault, testDocumentService } from '../../../support/document-vault-stubs.js';
 import { ScriptedYouTubeSource, TestResources, waitForJobSettled, watchUrl } from '../../../support/job-harness.js';
 import { createJobManager } from '../../../support/job-manager.js';
 import { memoryJobRecords } from '../../../support/job-records.js';
@@ -68,10 +68,11 @@ async function trashWorld() {
       indexed.delete(id);
     },
   };
-  const events: Parameters<NonNullable<DocumentServiceOptions['recordEvent']>>[0][] = [];
+  const events: Parameters<DocumentServiceOptions['recordEvent']>[0][] = [];
   const documents = new DocumentService(vault, search, {
     log: recordingLog(),
     recordEvent: (entry) => events.push({ ...entry, severity: entry.severity ?? eventSpec(entry.eventType)!.severity }),
+    noteChange: () => undefined,
   });
 
   return {
@@ -201,14 +202,6 @@ describe('deleting moves the document into the trash, and restoring brings it ba
     expect(w.indexed.has(`youtube:${a}`)).toBe(true);
     open();
     await eventually(() => expect(w.indexed.has(`youtube:${a}`)).toBe(false));
-  });
-
-  it('reports no search exclusion when no search service runs', async () => {
-    const root = await resources.tempDir('xr-deletion-nosearch-');
-    const vault = resources.trackStore(memoryCatalogVault(new VaultFileWriter(root, PRODUCT_SOURCES)));
-    await vault.add(transcriptDocument(captured(vid('alpha'))));
-    const result = await new DocumentService(vault, undefined, { log: recordingLog() }).delete(`youtube:${vid('alpha')}`);
-    expect(result).toMatchObject({ indexed: false, indexMessage: expect.stringContaining('搜尋服務尚未啟用') });
   });
 });
 
@@ -452,17 +445,19 @@ describe('shared per-document exclusive lock between DocumentService and Documen
       return originalPut(id, deletedAt);
     });
 
-    const documents = new DocumentService(vault, {
-      index: async (doc) => {
-        if (doc.id === `youtube:${a}`) {
-          trace.push('restore:index-start');
-          indexEntered.resolve();
-          await indexGate.promise;
-          trace.push('restore:index-end');
-        }
+    const documents = testDocumentService(vault, {
+      search: {
+        index: async (doc) => {
+          if (doc.id === `youtube:${a}`) {
+            trace.push('restore:index-start');
+            indexEntered.resolve();
+            await indexGate.promise;
+            trace.push('restore:index-end');
+          }
+        },
+        remove: async () => undefined,
       },
-      remove: async () => undefined,
-    }, { log: recordingLog() });
+    });
 
     await documents.delete(`youtube:${a}`);
     clock.now = new Date(clock.now.getTime() + 1000);
@@ -515,7 +510,7 @@ describe('shared per-document exclusive lock between DocumentService and Documen
       trace.push('save:forget');
     });
 
-    const documents = new DocumentService(vault, { index: async () => undefined, remove: async () => undefined }, { log: recordingLog() });
+    const documents = testDocumentService(vault);
     await documents.delete(`youtube:${a}`);
     clock.now = new Date(T0.getTime() + 31 * DAY);
 

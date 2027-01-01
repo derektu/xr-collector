@@ -81,7 +81,7 @@ function createStubScheduler(options: {
     log,
     pollIntervalMs: DAY_POLL,
     ...(options.now ? { now: () => options.now! } : {}),
-    ...(options.pause ? { pause: options.pause } : {}),
+    pause: options.pause ?? new CollectionPause(),
     recordEvent: (entry) => events.push({ ...entry, severity: entry.severity ?? eventSpec(entry.eventType)!.severity }),
   }));
   return { scheduler, store, log, events, eventTypes: () => events.map((entry) => entry.eventType) };
@@ -100,7 +100,7 @@ async function realWorld(schedule: StoredSchedule = { enabled: true }, pause?: C
   scheduler = resources.track(new CollectionScheduler([w.channels], scheduleStore, {
     log: recordingLog(), now: w.now, pollIntervalMs: DAY_POLL,
     recordEvent: (entry) => events.push({ ...entry, severity: entry.severity ?? eventSpec(entry.eventType)!.severity }),
-    ...(pause ? { pause } : {}),
+    pause: pause ?? new CollectionPause(),
   }));
   const runs = vi.spyOn(w.channels, 'startRun');
   const idle = async () => {

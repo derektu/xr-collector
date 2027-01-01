@@ -3,7 +3,7 @@ import { appendFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { openCollectorLog, type LogOutput } from '../../../src/domain/log/index.js';
+import { openCollectorLog, type LogOutput } from '../../../src/domain/log/collector-log.js';
 import type { LogInput, LogRecord } from '../../../src/shared/log/log-types.js';
 
 const roots: string[] = [];

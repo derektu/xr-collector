@@ -1,12 +1,13 @@
 // Broken, a source type other than YouTube fails to collect, subscribe, pace, delete or resume.
-import { everyDocument, memoryCatalogVault } from '../../support/document-vault-stubs.js';
+import { everyDocument, memoryCatalogVault, testDocumentService } from '../../support/document-vault-stubs.js';
 import { existsSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
-import { DocumentService } from '../../../src/domain/vault/documents/document-service.js';
+import type { DocumentService } from '../../../src/domain/vault/documents/document-service.js';
+import { CollectionPause } from '../../../src/shared/jobs/collection-pause.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import type { JobView } from '../../../src/shared/jobs/job-types.js';
 import type { SubscriptionRecord } from '../../../src/shared/subscriptions/subscription-types.js';
@@ -84,7 +85,7 @@ async function world(options: { retry?: { maxAttempts: number; delaysMs: number[
     const store = records.jobs;
     const vault = memoryCatalogVault(new VaultFileWriter(root, SOURCES), { now });
     const recordEvent = vaultEventRecorder({ vaultPath: root, vaultId: 'vault-id' }, store);
-    const documents: DocumentService = new DocumentService(vault, search, { log: recordingLog(), recordEvent });
+    const documents: DocumentService = testDocumentService(vault, { search, recordEvent });
     const stores = { fake: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake', { now }), fake2: new JsonSubscriptionStore(new VaultFileWriter(root, SOURCES), 'fake2', { now }) };
     const jobs: JobManager = createJobManager({
       log: recordingLog(),
@@ -107,6 +108,8 @@ async function world(options: { retry?: { maxAttempts: number; delaysMs: number[
         resolveTarget: (url, context) => plugin.urlCollection.subscription.resolveTarget(url, context),
         listSubscriptionItems: (target, context) => plugin.urlCollection.subscription.listSubscriptionItems(target, context),
         isKnownDocument: (key) => documents.isKnown({ sourceType: type, sourceId: key }),
+        recentTarget: () => undefined,
+        onAutoPaused: () => undefined,
         now,
       });
       coordinator.attach();
@@ -123,7 +126,13 @@ async function world(options: { retry?: { maxAttempts: number; delaysMs: number[
       });
     };
     const services = { fake: service('fake'), fake2: service('fake2') };
-    scheduler = new CollectionScheduler([services.fake, services.fake2], schedule, { log: recordingLog(), now, pollIntervalMs: 24 * 60 * MINUTE });
+    scheduler = new CollectionScheduler([services.fake, services.fake2], schedule, {
+      log: recordingLog(),
+      recordEvent,
+      pause: new CollectionPause(),
+      now,
+      pollIntervalMs: 24 * 60 * MINUTE,
+    });
     return { records, store, vault, documents, stores, jobs, services, scheduler };
   };
   let current = await build();
@@ -348,7 +357,7 @@ describe('subscriptions of a type the core does not name (P-T2)', () => {
       log,
       sources: SOURCES,
       vaultPath: w.root, vaultId: 'vault-id', store: reopened, plugins: [createFakePlugin(FAKE, remaining)],
-      documents: new DocumentService(memoryCatalogVault(new VaultFileWriter(w.root, SOURCES)), undefined, { log: recordingLog() }),
+      documents: testDocumentService(memoryCatalogVault(new VaultFileWriter(w.root, SOURCES))),
     });
     await manager.resume();
     await eventually(() => expect(manager.isBusy()).toBe(false));
@@ -446,7 +455,7 @@ describe('exchanging a Vault that holds several source types (P-T2)', () => {
     expect(await items(b.vault)).toEqual(await items(a.vault));
 
     await memoryCatalogVault(new VaultFileWriter(b.vault, SOURCES), { now: () => new Date(at(1)) }).add(document('fake', 'b-only'));
-    await new DocumentService(memoryCatalogVault(new VaultFileWriter(b.vault, SOURCES), { now: () => new Date(at(1)) }), undefined, { log: recordingLog() }).delete('fake2:shared-2');
+    await testDocumentService(memoryCatalogVault(new VaultFileWriter(b.vault, SOURCES), { now: () => new Date(at(1)) })).delete('fake2:shared-2');
     await new JsonSubscriptionStore(new VaultFileWriter(b.vault, SOURCES), 'fake2', { now: () => new Date(at(1)) }).add(feed('fake2', 'b-feed'));
     const file = await exportFrom(b, 'b-1');
     const replacing = await machine('A-replace', root);

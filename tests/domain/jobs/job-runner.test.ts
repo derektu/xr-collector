@@ -3,9 +3,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { JobExecutor } from '../../../src/domain/jobs/job-executor.js';
 import { JobRunner, type JobLimits, type JobSettlement, type RetryPolicy } from '../../../src/domain/jobs/job-runner.js';
 import type { JobStore } from '../../../src/domain/jobs/job-store.js';
+import { CollectionPause } from '../../../src/shared/jobs/collection-pause.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import { HeldCaptures } from '../../support/held-captures.js';
 import { TestResources, createManualClock, linkJobChanges, waitForJobSettled } from '../../support/job-harness.js';
+import { ONLINE_CONNECTIVITY } from '../../support/job-manager.js';
 import { memoryJobRecords } from '../../support/job-records.js';
 import { recordingLog } from '../../support/log.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';
@@ -113,6 +115,8 @@ function makeRunner(options: {
     now: clock.now,
     createId: () => `job-${++seq}`,
     timers: clock.timers,
+    pause: new CollectionPause(),
+    connectivity: ONLINE_CONNECTIVITY,
     ...(options.limits ? { limits: options.limits } : {}),
     ...(options.retry ? { retry: options.retry } : {}),
   }));

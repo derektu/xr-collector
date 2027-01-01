@@ -8,6 +8,7 @@ import type { CheckFailures, SubscriptionRecord, SubscriptionSettings } from '..
 import type { JobManager } from '../../src/domain/jobs/job-manager.js';
 import { SubscriptionJobCoordinator } from '../../src/domain/subscriptions/checks/subscription-job-coordinator.js';
 import { applySubscriptionPatch, type SubscriptionPatch, type SubscriptionStore } from '../../src/domain/subscriptions/storage/subscription-store.js';
+import type { SubscriptionRemoval } from '../../src/domain/subscriptions/storage/subscription-files.js';
 import { recordingLog } from './log.js';
 import { PRODUCT_SOURCES } from './product-sources.js';
 
@@ -103,6 +104,10 @@ class MemorySubscriptionStore implements SubscriptionStore {
   async remove(id: string): Promise<boolean> {
     return this.recorder.subscriptions.delete(key(this.type, id));
   }
+
+  async removals(): Promise<SubscriptionRemoval[]> {
+    return [];
+  }
 }
 
 /**
@@ -149,7 +154,8 @@ export class SubscriptionRecorder {
         resolveTarget: (url, context) => subscription.resolveTarget(url, context),
         listSubscriptionItems: (target, context) => subscription.listSubscriptionItems(target, context),
         isKnownDocument: (itemKey) => options.documents.isKnown({ sourceType: plugin.id, sourceId: itemKey }),
-        ...(options.recentTarget ? { recentTarget: (url) => options.recentTarget!(plugin.id, url) } : {}),
+        recentTarget: (url) => options.recentTarget?.(plugin.id, url),
+        onAutoPaused: () => undefined,
         ...(options.now ? { now: options.now } : {}),
       });
       coordinator.attach();

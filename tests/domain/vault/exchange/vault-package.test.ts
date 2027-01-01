@@ -1,5 +1,5 @@
 // Broken, an export leaves out Vault files or replaces an existing file, or an import accepts a damaged or unsafe file and writes part of it.
-import { memoryCatalogVault } from '../../../support/document-vault-stubs.js';
+import { memoryCatalogVault, testDocumentService } from '../../../support/document-vault-stubs.js';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -8,7 +8,6 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import yauzl from 'yauzl';
 import { JsonScheduleStore } from '../../../../src/domain/subscriptions/storage/schedule-store.js';
 import { JsonSubscriptionStore } from '../../../../src/domain/subscriptions/storage/subscription-store.js';
-import { DocumentService } from '../../../../src/domain/vault/documents/document-service.js';
 import { PURGED_FILE } from '../../../../src/domain/vault/documents/purged-documents.js';
 import { FORMAT_VERSION } from '../../../../src/domain/vault/vault-directory.js';
 import { MANIFEST, registeredFiles, writePackage } from '../../../../src/domain/vault/exchange/vault-package.js';
@@ -43,7 +42,7 @@ async function seed(root: string): Promise<string> {
     await vault.add(transcriptDocument(capture));
     await vault.add(transcriptDocument({ ...capture, videoId: 'abcdefghijk', sourceUrl: 'https://www.youtube.com/watch?v=abcdefghijk', title: '第二份' }));
     await vault.add(transcriptDocument({ ...capture, videoId: deletedId, sourceUrl: `https://www.youtube.com/watch?v=${deletedId}`, title: '已刪除' }));
-    const documents = new DocumentService(vault, undefined, { log: recordingLog() });
+    const documents = testDocumentService(vault);
     const { deleted } = await documents.delete(`youtube:${deletedId}`);
     await documents.trash.setRetentionDays(7);
     await new JsonSubscriptionStore(new VaultFileWriter(root, PRODUCT_SOURCES), 'youtube').add({

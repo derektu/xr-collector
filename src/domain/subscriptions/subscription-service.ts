@@ -109,7 +109,7 @@ export class SubscriptionService {
   }
 
   async listRemovals(): Promise<SubscriptionRemoval[]> {
-    return await this.store.removals?.() ?? [];
+    return this.store.removals();
   }
 
   async itemFailures(id: string): Promise<readonly ItemFailureEntry[]> {

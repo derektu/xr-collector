@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
+import ts from 'typescript';
 
 /**
  * The layers, from the bottom up: each is a folder directly under `src`, and each folder under a layer is
@@ -33,30 +34,23 @@ export function moduleOf(file: string): string | null {
   return parts.length > 3 ? `${parts[1]}/${parts[2]}` : null;
 }
 
-interface SourceImport {
+export interface SourceImport {
   from: string;
   target: string | null;
   typeOnly: boolean;
   reExport: boolean;
+  names: readonly string[];
 }
 
-function withoutComments(text: string): string {
-  return text.replace(/\/\*[\s\S]*?\*\//gu, '').replace(/(^|[^:\\])\/\/[^\n]*/gu, '$1');
-}
-
-const STATIC = /(?:^|[;\s])(import|export)\s+(type\s+)?(?:([\w*${}\s,]*?)\s*from\s*)?['"]([^'"\n]+)['"]/gu;
-const DYNAMIC = /(typeof\s+)?\bimport\(\s*['"]([^'"\n]+)['"]\s*\)/gu;
-
-function namesOnlyTypes(clause: string): boolean {
-  const named = /^\{([\s\S]*)\}$/u.exec(clause.trim());
-  if (!named) return false;
-  const specifiers = named[1]!.split(',').map((specifier) => specifier.trim()).filter(Boolean);
-  return specifiers.length > 0 && specifiers.every((specifier) => /^type\s/u.test(specifier));
+export interface ModuleExports {
+  names: readonly string[];
+  wildcards: readonly string[];
 }
 
 function resolve(root: string, from: string, specifier: string): string | null {
   if (!specifier.startsWith('.')) return null;
-  const base = path.posix.normalize(path.posix.join(path.posix.dirname(from), specifier));
+  let base = path.posix.normalize(path.posix.join(path.posix.dirname(from), specifier));
+  if (base.startsWith('dist/node/')) base = `src/${base.slice('dist/node/'.length)}`;
   const stem = base.replace(/\.(?:js|jsx|cjs|mjs)$/u, '');
   const candidates = [base, `${stem}.ts`, `${stem}.tsx`, `${stem}.cts`, `${stem}/index.ts`, `${stem}/index.tsx`];
   return candidates.find((file) => {
@@ -65,18 +59,102 @@ function resolve(root: string, from: string, specifier: string): string | null {
   }) ?? base;
 }
 
+function leftmostIdentifier(name: ts.EntityName): string {
+  let current = name;
+  while (ts.isQualifiedName(current)) current = current.left;
+  return current.text;
+}
+
+function collectBindingNames(binding: ts.BindingName, out: string[]): void {
+  if (ts.isIdentifier(binding)) {
+    out.push(binding.text);
+    return;
+  }
+  for (const element of binding.elements) {
+    if (ts.isBindingElement(element)) collectBindingNames(element.name, out);
+  }
+}
+
 /** The imports and re-exports of a repo path `file`, read from under `root`. */
 export function importsOf(file: string, root = '.'): SourceImport[] {
-  const text = withoutComments(readFileSync(path.join(root, file), 'utf8'));
+  const sourceFile = ts.createSourceFile(file, readFileSync(path.join(root, file), 'utf8'), ts.ScriptTarget.Latest, true);
   const found: SourceImport[] = [];
-  for (const match of text.matchAll(STATIC)) {
-    const specifier = match[4]!;
-    const typeOnly = match[2] !== undefined || (match[3] !== undefined && namesOnlyTypes(match[3]));
-    found.push({ from: file, target: resolve(root, file, specifier), typeOnly, reExport: match[1] === 'export' });
-  }
-  for (const match of text.matchAll(DYNAMIC)) {
-    const specifier = match[2]!;
-    found.push({ from: file, target: resolve(root, file, specifier), typeOnly: match[1] !== undefined, reExport: false });
-  }
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+      const clause = node.importClause;
+      const bindings = clause?.namedBindings;
+      const names: string[] = [];
+      if (clause?.name) names.push('default');
+      if (bindings) {
+        if (ts.isNamedImports(bindings)) {
+          for (const element of bindings.elements) names.push((element.propertyName ?? element.name).text);
+        } else {
+          names.push('*');
+        }
+      }
+      const typeOnly = Boolean(
+        clause?.isTypeOnly
+        || (!clause?.name && bindings && ts.isNamedImports(bindings) && bindings.elements.length > 0
+          && bindings.elements.every((element) => element.isTypeOnly)),
+      );
+      found.push({ from: file, target: resolve(root, file, node.moduleSpecifier.text), typeOnly, reExport: false, names });
+    } else if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
+      const clause = node.exportClause;
+      const names = clause && ts.isNamedExports(clause)
+        ? clause.elements.map((element) => (element.propertyName ?? element.name).text)
+        : ['*'];
+      const typeOnly = Boolean(
+        node.isTypeOnly
+        || (clause && ts.isNamedExports(clause) && clause.elements.length > 0
+          && clause.elements.every((element) => element.isTypeOnly)),
+      );
+      found.push({ from: file, target: resolve(root, file, node.moduleSpecifier.text), typeOnly, reExport: true, names });
+    } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument) && ts.isStringLiteral(node.argument.literal)) {
+      const names = node.qualifier ? [leftmostIdentifier(node.qualifier)] : ['*'];
+      found.push({ from: file, target: resolve(root, file, node.argument.literal.text), typeOnly: true, reExport: false, names });
+    } else if (
+      ts.isCallExpression(node)
+      && node.expression.kind === ts.SyntaxKind.ImportKeyword
+      && node.arguments[0]
+      && ts.isStringLiteral(node.arguments[0])
+    ) {
+      found.push({ from: file, target: resolve(root, file, node.arguments[0].text), typeOnly: false, reExport: false, names: ['*'] });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
   return found;
+}
+
+/** The top-level named exports and wildcard re-exports (`export *` / `export * as X`) of `file`. */
+export function exportsOf(file: string, root = '.'): ModuleExports {
+  const sourceFile = ts.createSourceFile(file, readFileSync(path.join(root, file), 'utf8'), ts.ScriptTarget.Latest, true);
+  const names: string[] = [];
+  const wildcards: string[] = [];
+  for (const statement of sourceFile.statements) {
+    if (ts.isExportDeclaration(statement)) {
+      const clause = statement.exportClause;
+      if (clause && ts.isNamedExports(clause)) {
+        for (const element of clause.elements) names.push(element.name.text);
+      } else if (clause && ts.isNamespaceExport(clause)) {
+        wildcards.push(`export * as ${clause.name.text}`);
+      } else {
+        wildcards.push('export *');
+      }
+      continue;
+    }
+    if (!ts.canHaveModifiers(statement) || !ts.getModifiers(statement)?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)) {
+      continue;
+    }
+    if (ts.isVariableStatement(statement)) {
+      for (const declaration of statement.declarationList.declarations) collectBindingNames(declaration.name, names);
+    } else if (
+      (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement) || ts.isInterfaceDeclaration(statement)
+        || ts.isTypeAliasDeclaration(statement) || ts.isEnumDeclaration(statement))
+      && statement.name
+    ) {
+      names.push(statement.name.text);
+    }
+  }
+  return { names, wildcards };
 }
