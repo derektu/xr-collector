@@ -29,7 +29,7 @@ describe('CI workflows', () => {
   });
 
   it('reports Classify changes without path filters and runs Verify (Linux) unless Markdown-only', () => {
-    expect(ci.on.pull_request).toEqual({ branches: ['main'] });
+    expect(ci.on.pull_request).toEqual({ branches: ['main', 'feature/**'] });
     const [classifierId, classifier] = Object.entries(ci.jobs).find(([, job]) => job.name === 'Classify changes') ?? [];
     expect(classifierId).toBeDefined();
     expect(classifier?.if).toBeUndefined();
