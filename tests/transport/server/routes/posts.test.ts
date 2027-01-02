@@ -80,7 +80,7 @@ describe('POST /api/posts', () => {
       [{ author: SENT }, 'author'], [{ author: { name: ' ', handle: null } }, 'author.name'], [{ author: { name: '河' } }, 'author.handle'],
       [{ author: { name: '河', handle: `${SENT} x` } }, 'author.handle'],
       [{ publishedAt: SENT }, 'publishedAt'], [{ publishedAt: '2026-12-20' }, 'publishedAt'], [{ title: 5 }, 'title'], [{ status: SENT }, 'status'], [{ complete: SENT }, 'complete'],
-      [{ parts: [] }, 'parts'], [{ parts: [{ text: ' \n' }] }, 'parts'], [{ parts: [SENT] }, 'parts[0]'], [{ replyTo: `javascript:${SENT}` }, 'replyTo'],
+      [{ parts: [] }, 'parts'], [{ parts: [], quote: { author: '山友', url: null, text: ' ' } }, 'parts'], [{ parts: [{ text: ' \n' }] }, 'parts'], [{ parts: [SENT] }, 'parts[0]'], [{ replyTo: `javascript:${SENT}` }, 'replyTo'],
       [part({ text: 1 }), 'parts[1].text'], [part({ images: SENT }), 'parts[1].images'], [part({ images: [`data:${SENT}`] }), 'parts[1].images[0]'],
       [part({ videos: [null] }), 'parts[1].videos[0]'], [part({ links: [{ url: SENT, title: null }] }), 'parts[1].links[0].url'],
       [part({ links: [{ url: 'https://example.com' }] }), 'parts[1].links[0].title'],
@@ -93,6 +93,12 @@ describe('POST /api/posts', () => {
       expect(message).not.toContain(SENT);
     }
     expect(await readdir(root)).toEqual([]);
+  });
+
+  it('accepts a share that shows only the address of the quoted post', async () => {
+    const { send } = await app();
+    const quote = { author: null, url: 'https://www.threads.com/@hill/post/DEaBc_-9999', text: '' };
+    expect((await send({ ...post, parts: [{ text: '' }], quote })).json()).toMatchObject({ outcome: 'created', document: { bodyMarkdown: `> 引用的貼文 · [原貼文](${quote.url})` } });
   });
 
   it('accepts a long article over the default request limit', async () => {

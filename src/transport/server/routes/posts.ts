@@ -31,7 +31,7 @@ function requestedPost(body: Record<string, unknown>): ProvidedPost {
   const author = record(body.author, 'author');
   const parts = list(body.parts, 'parts').map((part, index) => content(part, `parts[${index}]`));
   const quote = nullable(body.quote, 'quote', quotedPost);
-  if (!quote && !parts.some(hasContent)) throw invalid('parts', '沒有可以保存的內容');
+  if (!parts.some(hasContent) && !(quote && (quote.url || hasContent(quote)))) throw invalid('parts', '沒有可以保存的內容');
   if (typeof body.complete !== 'boolean') throw invalid('complete', '必須是布林值');
   return {
     id: text(body.id, 'id'),
