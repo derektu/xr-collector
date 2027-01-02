@@ -61,7 +61,7 @@ Electron 載入的是同一套 HTTP 畫面與 API，多數產品行為不依賴�
 
 路徑、檔案權限與 rename、程序與 lock、隨附 runtime、Electron、簽章、打包與更新屬於平台相依。某個平台跑得慢不是不跑的理由，要查出慢的原因。
 
-`scripts/ci/code-change.mjs` 依跨平台高風險目錄與設定檔辨識需要 Windows 實機驗證的改動：`src/desktop/`、`scripts/package/`、`scripts/runtime/`、`scripts/lib/`、`.claude/skills/verify/`（排除 `.md`／`.txt`）與根目錄的 `package.json`、`package-lock.json`、`.nvmrc`、`electron-builder*`。`npm run verify` 在全部步驟通過後掃描相對 `origin/main` 與工作樹的改動，命中時於終端印出 `[cross-platform]` 提醒與命中檔案清單（不改變 exit code）。自動偵測僅為提醒機制，是否需要雙平台驗證仍以上表「平台」判準為準；一般產品檔的跨平台回歸由 Windows nightly 兜底。
+`scripts/ci/code-change.mjs` 依跨平台高風險目錄與設定檔辨識需要 Windows 實機驗證的改動：`src/desktop/`、`scripts/package/`、`scripts/runtime/`、`scripts/lib/`、`.claude/skills/verify/`（排除 `.md`／`.txt`）與根目錄的 `package.json`、`package-lock.json`、`.nvmrc`、`electron-builder*`。`npm run verify` 在全部步驟通過後掃描相對 `origin/main` 與工作樹的改動，命中時於終端印出 `[cross-platform]` 提醒與命中檔案清單（不改變 exit code）。自動偵測為提醒機制，是否需要雙平台驗證以上表「平台」判準為準：命中時原則上須於交付／merge 前在 Windows 實機以正式入口驗證並附證據；唯有確認屬純 Mac 專屬且不影響 Windows 時可免跑，並須於報告說明理由（影響不確定時一律視為須雙平台驗證）。一般產品檔的跨平台回歸由 Windows nightly 兜底。
 
 開發主力是 Mac，Windows 由 VM 或另一台機器補驗。需要 Windows 而那台機器無法使用時（例如 VM 沒開），暫停並通知使用者，由使用者決定補驗，或只完成 Mac 並把 Windows 標為待補；不自行啟動或關閉 VM。
 
@@ -103,7 +103,7 @@ SSH 登入的 Windows session 0 可以完成開發版與打包版的背景模式
 node .claude/skills/verify/scripts/verify.mjs flows run --jobs 3 --issue <issue> --label merge
 ```
 
-開發中的快速回合依功能地圖挑相關的流程跑。只改 Markdown 的修改不跑這兩部分。
+開發中的快速回合依功能地圖挑相關的流程跑。只改未被 `tests/` 引用的 `docs/**/*.md` 時，不跑 `Verify (Linux)` 也不跑本機全部回歸流程；只改其他 Markdown（包含 `AGENTS.md`、`README.md`、`skills/xr-collector-agent/SKILL.md`、`.claude/skills/verify/features/*.md` 或被測試引用的 `docs/*.md`）時，照常跑 `npm run verify` 與 CI 的 `Verify (Linux)`，不需跑本機全部回歸流程（詳見上方 [自動檢查](#自動檢查)）。
 
 **nightly 與發布前**：平日排程的 Windows nightly 由本機 Windows 主機執行 `scripts/ci/run-local-nightly.mjs`，Mac 的完整驗證與打包由本機開發機執行。
 
