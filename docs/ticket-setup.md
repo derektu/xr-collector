@@ -33,7 +33,7 @@ node scripts/dev.mjs stop
 
 ## commit 之後
 
-1. rebase 到最新的 main，跑 [merge 門檻](project-validation.md#門檻)。只改 Markdown 時依該節例外決定是否執行。
+1. rebase 到最新的 main，跑 [merge 門檻](project-validation.md#門檻)。只改 Markdown 時依該節的兩種例外執行（未受測試引用的 `docs/**/*.md` 兩者皆免；其他 Markdown 仍跑 `npm run verify` 與 CI `Verify (Linux)`，免跑本機全部回歸流程）。
 2. commit、push、開 PR（帶 `Closes #<票號>`），等 CI 通過後 rebase merge。commit 訊息與 PR 描述寫系統現在的樣子。GitHub 因 main 已前進（別張票先 merge）而擋下 merge 時，rebase 到最新的 main，依第 1 步重跑 merge 門檻，push，等 CI 再次通過後 merge，不需停下來回報。
 3. 用 `node scripts/dev.mjs stop` 停掉 dev instance，開過 App 就關掉 App。把 `.local/ticket-artifacts/<issue>/` 複製到主 checkout 的同一路徑，不覆寫已有的檔案；主 checkout 是 `git worktree list` 的第一行。
 4. 回到最新的 main：worktree 用 `git fetch origin && git checkout --detach origin/main`，主 checkout 用 `git checkout main && git pull --ff-only`。之後刪除本機與遠端的 ticket branch。

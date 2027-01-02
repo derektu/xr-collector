@@ -104,7 +104,7 @@ export function formatCrossPlatformReminder(files, maxListed = DEFAULT_MAX_LISTE
     ...shown.map((file) => `  - ${file}`),
   ];
   if (remaining > 0) lines.push(`  ... and ${remaining} more`);
-  lines.push('[cross-platform] Verify on a real Windows machine through the official entry points before delivery/merge (check VPN/intranet access with the user if needed). See AGENTS.md and docs/project-validation.md.');
+  lines.push('[cross-platform] Verify on a real Windows machine through the official entry points before delivery/merge unless confirmed Mac-only with no Windows impact (state the reason in the report; check VPN/intranet access with the user if needed). See AGENTS.md and docs/project-validation.md.');
   return lines.join('\n');
 }
 
