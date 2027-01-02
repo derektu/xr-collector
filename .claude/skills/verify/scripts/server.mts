@@ -57,6 +57,7 @@ import { youtubePlugin, YOUTUBE_PACING } from '../../../../src/domain/sources/yo
 import { createRssPlugin, RSS_PACING } from '../../../../src/domain/sources/rss/server.js';
 import { createFilePlugin } from '../../../../src/domain/sources/file/server.js';
 import { createNotePlugin } from '../../../../src/domain/sources/note/server.js';
+import { socialEntries } from '../../../../src/domain/sources/social/server.js';
 import { createWebPlugin, WEB_PACING } from '../../../../src/domain/sources/web/server.js';
 import { createVaultDirectory } from '../../../../src/domain/vault/vault-directory.js';
 import { VaultSelection } from '../../../../src/domain/vault/vault-selection.js';
@@ -319,7 +320,8 @@ async function syntheticSources() {
     },
   };
   const runtime = { profilePath, env: process.env, program, gate: (group: string) => gates.get(group)! } satisfies PluginRuntime;
-  const plugins = [youtubePlugin(youtubeSource(capture, channels)), createNotePlugin(), createFilePlugin(runtime), createWebPlugin(runtime), createRssPlugin(runtime)];
+  const plugins = [youtubePlugin(youtubeSource(capture, channels)), createNotePlugin(), createFilePlugin(runtime),
+    ...Object.values(socialEntries).map((entry) => entry.create(runtime)), createWebPlugin(runtime), createRssPlugin(runtime)];
   return { registry: sourceRegistry(plugins), plugins, pacing: [...gates.values()] };
 }
 

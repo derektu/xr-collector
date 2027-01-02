@@ -165,7 +165,7 @@ describe('source types and URL recognition HTTP routes', () => {
     const response = await app.inject('/api/source-types');
     expect(response.statusCode).toBe(200);
     const { sourceTypes } = response.json();
-    expect(sourceTypes.map((type: { id: string }) => type.id)).toEqual(['youtube', 'note', 'file', 'web', 'rss']);
+    expect(sourceTypes.map((type: { id: string }) => type.id)).toEqual(['youtube', 'note', 'file', 'x', 'threads', 'facebook', 'web', 'rss']);
     const [youtube] = sourceTypes;
     expect(youtube).toMatchObject({
       label: 'YouTube',

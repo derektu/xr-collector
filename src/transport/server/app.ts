@@ -9,7 +9,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import type { LoginStartupAccess } from '../../shared/api/login-startup.js';
 import { loadBuildInfo, type UpdateAccess } from '../../domain/updates/index.js';
 import type { SourceRegistry } from '../../shared/sources/source-registry.js';
-import { sourceTypeDeclarations, type ItemPreviewer, type ProvidedFileCapturer, type ProvidedHtmlCapturer } from '../../domain/sources/index.js';
+import { sourceTypeDeclarations, type ItemPreviewer, type ProvidedFileCapturer, type ProvidedHtmlCapturer, type ProvidedPostCapturer } from '../../domain/sources/index.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import type { CollectorRuntimeStatus, NotificationAccess } from '../../shared/api/device-types.js';
 import type { ActivityAccess } from '../../shared/activity/activity-types.js';
@@ -31,6 +31,7 @@ import { registerJobRoutes, type CollectionJobs } from './routes/jobs.js';
 import { registerLogRoutes, registerPageLogRoute } from './routes/logs.js';
 import { networkGuard, type ConnectivityAccess } from './routes/network.js';
 import { registerPageRoutes } from './routes/pages.js';
+import { registerPostRoutes } from './routes/posts.js';
 import { registerScheduleRoutes, type ScheduleManagement } from './routes/schedule.js';
 import { registerSubscriptionRoutes, type SubscriptionRegistry } from './routes/subscriptions.js';
 import { registerVaultSetupRoutes } from './routes/vault-setup.js';
@@ -44,6 +45,7 @@ export interface HttpVaultServices {
   previewItem: ItemPreviewer;
   providedFile: ProvidedFileCapturer | null;
   providedHtml: ProvidedHtmlCapturer;
+  providedPost: ProvidedPostCapturer;
   transfer: VaultOperations;
   subscriptions: SubscriptionRegistry;
   schedule: ScheduleManagement;
@@ -222,6 +224,7 @@ export async function createHttpApp(options: HttpAppOptions): Promise<FastifyIns
     });
     registerJobRoutes(app, { jobs: vault.jobs, sources, recognizers, network, subscriptions: vault.subscriptions });
     registerPageRoutes(app, { recognizers, network, documents: vault.documents, jobs: vault.jobs, providedHtml: vault.providedHtml });
+    registerPostRoutes(app, { documents: vault.documents, providedPost: vault.providedPost });
     if (vault.providedFile) {
       await registerFileRoutes(app, { documents: vault.documents, providedFile: vault.providedFile, closing });
     }

@@ -26,7 +26,7 @@ describe('shared guards and closed value parsers', () => {
 
     for (const extent of CONTENT_EXTENTS) expect(isContentExtent(extent)).toBe(true);
     expect(isContentExtent(null)).toBe(false);
-    expect(isContentExtent('partial')).toBe(false);
+    expect(isContentExtent('unknown')).toBe(false);
 
     for (const kind of CHANGE_KINDS) expect(isChangeKind(kind)).toBe(true);
     expect(isChangeKind('bogus')).toBe(false);

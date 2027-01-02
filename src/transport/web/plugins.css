@@ -1,5 +1,5 @@
-[data-theme="duskblue"] { --badge-youtube-bg:#2a1e2a; --badge-youtube-fg:#ff7a7a; --badge-rss-bg:#2e2418; --badge-rss-fg:#ffa94d; --badge-note-bg:#1e2a2a; --badge-note-fg:#6fd3c4; --badge-file-bg:#1b2a3a; --badge-file-fg:#8fb8e0; --badge-web-bg:#1b2636; --badge-web-fg:#7fb0f5; }
-[data-theme="silverblue"] { --badge-youtube-bg:#fbe5e5; --badge-youtube-fg:#c62828; --badge-rss-bg:#fdebd8; --badge-rss-fg:#c25e00; --badge-note-bg:#dcf3ef; --badge-note-fg:#00796b; --badge-file-bg:#e1ecf7; --badge-file-fg:#2d6aa3; --badge-web-bg:#e2ecfa; --badge-web-fg:#1f5cb8; }
+[data-theme="duskblue"] { --badge-youtube-bg:#2a1e2a; --badge-youtube-fg:#ff7a7a; --badge-rss-bg:#2e2418; --badge-rss-fg:#ffa94d; --badge-note-bg:#1e2a2a; --badge-note-fg:#6fd3c4; --badge-file-bg:#1b2a3a; --badge-file-fg:#8fb8e0; --badge-x-bg:#2a2d33; --badge-x-fg:#d5dae1; --badge-threads-bg:#2b2135; --badge-threads-fg:#c9a2f2; --badge-facebook-bg:#1c2442; --badge-facebook-fg:#8ea6ff; --badge-web-bg:#1b2636; --badge-web-fg:#7fb0f5; }
+[data-theme="silverblue"] { --badge-youtube-bg:#fbe5e5; --badge-youtube-fg:#c62828; --badge-rss-bg:#fdebd8; --badge-rss-fg:#c25e00; --badge-note-bg:#dcf3ef; --badge-note-fg:#00796b; --badge-file-bg:#e1ecf7; --badge-file-fg:#2d6aa3; --badge-x-bg:#e6e8eb; --badge-x-fg:#2f363d; --badge-threads-bg:#f0e6fa; --badge-threads-fg:#7b3fb5; --badge-facebook-bg:#e5e9fd; --badge-facebook-fg:#3b51c5; --badge-web-bg:#e2ecfa; --badge-web-fg:#1f5cb8; }
 .type-badge.type-youtube { color:var(--badge-youtube-fg); background:var(--badge-youtube-bg); }
 .log-type.type-youtube { color:var(--badge-youtube-fg); }
 .type-badge.type-rss { color:var(--badge-rss-fg); background:var(--badge-rss-bg); }
@@ -10,3 +10,9 @@
 .log-type.type-web { color:var(--badge-web-fg); }
 .type-badge.type-file { color:var(--badge-file-fg); background:var(--badge-file-bg); }
 .log-type.type-file { color:var(--badge-file-fg); }
+.type-badge.type-x { color:var(--badge-x-fg); background:var(--badge-x-bg); }
+.log-type.type-x { color:var(--badge-x-fg); }
+.type-badge.type-threads { color:var(--badge-threads-fg); background:var(--badge-threads-bg); }
+.log-type.type-threads { color:var(--badge-threads-fg); }
+.type-badge.type-facebook { color:var(--badge-facebook-fg); background:var(--badge-facebook-bg); }
+.log-type.type-facebook { color:var(--badge-facebook-fg); }

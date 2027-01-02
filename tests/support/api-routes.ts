@@ -127,6 +127,7 @@ function defaultVaultServices(overrides: Partial<HttpVaultServices> = {}): HttpV
     previewItem: async () => null,
     providedFile: null,
     providedHtml: async () => null,
+    providedPost: () => null,
     transfer: serviceStub({
       enterWrite: () => () => undefined,
       status: () => ({ state: 'idle', message: '', vaultPath: '/test-vault', relocationUnavailable: null }),

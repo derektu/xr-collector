@@ -24,6 +24,11 @@ describe('the product\'s source list', () => {
     expect(catchAll).toEqual([capable.at(-1)!.id]);
   });
 
+  it.each(['https://x.com/a/status/1', 'https://www.threads.com/@a/post/b', 'https://www.facebook.com/a/posts/1'])('leaves the pasted address %s to the types that own every web address', (address) => {
+    const owners = SOURCE_DECLARATIONS.filter((declaration) => declaration.urlCollection?.owns(address, new URL(address)));
+    expect(owners.map((declaration) => declaration.id)).toEqual(['web', 'rss']);
+  });
+
   it('refuses a declared type without a server entry, and a server entry without a declaration', () => {
     const declarations = [fakeDefinition('fake', 'fake-net'), fakeDefinition('fake2', 'fake2-net')];
     expect(serverSources(declarations, { fake: entry('fake'), fake2: entry('fake2') }).map((source) => source.definition.id)).toEqual(['fake', 'fake2']);

@@ -842,7 +842,7 @@ describe('CollectorRuntime Vault setup', () => {
     cleanups.push(() => full.close());
     expect(withWorkspaceVault).not.toBeNull();
     expect(Object.keys(withWorkspaceVault ?? {}).sort()).toEqual([
-      'activity', 'documents', 'jobs', 'pacing', 'previewItem', 'providedFile', 'providedHtml', 'schedule', 'search', 'subscriptions', 'transfer',
+      'activity', 'documents', 'jobs', 'pacing', 'previewItem', 'providedFile', 'providedHtml', 'providedPost', 'schedule', 'search', 'subscriptions', 'transfer',
     ]);
     expect(withWorkspaceVault?.providedFile).not.toBeNull();
     const capturedWeb = await withWorkspaceVault!.providedHtml('web', {

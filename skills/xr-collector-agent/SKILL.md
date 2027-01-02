@@ -79,6 +79,14 @@ Content-Type: application/json
 ```
 
 ```http
+POST /api/posts
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{"platform":"x","id":"1900000000000000001","url":"https://x.com/example/status/1900000000000000001","author":{"name":"範例作者","handle":"example"},"publishedAt":"2026-12-20T03:00:00.000Z","title":null,"parts":[{"text":"第一則\n換行","images":["https://img.example.com/1.jpg"]},{"text":"接著發的第二則"}],"quote":null,"replyTo":null,"complete":true,"status":"published"}
+```
+
+```http
 POST /api/files?fileName=report.pdf&status=published
 Authorization: Bearer <token>
 Content-Type: application/octet-stream
@@ -116,10 +124,10 @@ Content-Type: application/json
 
 ## 操作與判讀
 
-- 文件欄位不分類型：`id`（穩定 ID，例如 `youtube:<videoId>`、`rss:<key>`、`web:<key>`、`file:<16 位十六進位>`、`note:<16 位十六進位>`）、`sourceType`、`sourceId`、`sourceUrl`（筆記與檔案為 null）、`title`、`publisher`（`id`、`name`；舊文件的 `id` 可能是 null；筆記與檔案沒有發布者，整個欄位是 null）、`publishedAt`（未知為 null）、`collectedAt`、`status`（`draft` 草稿或 `published` 正式；Vault 中沒有寫狀態的文件是 `published`）、`contentExtent`（列表、搜尋命中與垃圾桶清單為 null；單份讀取為 `full` 完整內容或 `summary` 只有摘要，例如 RSS feed 只提供摘要的文章）、`details`（類型專屬細節，無細節時為 null：YouTube 為 `languageCode`、`languageName`、`subtitleKind`；本機匯入檔案為 `fileName`、`originalFormat`、`sizeBytes`）。`GET /api/documents/:id`（以及建立筆記、編輯與變更狀態回傳的 `document`）另有 `updatedAt`（App 最後修改這份文件的時間，沒有修改過時等於 `collectedAt`）與 `revision`（單份文件檔以 UTF-8 讀出之完整內容的 SHA-256 64 位小寫十六進位雜湊，編輯與變更狀態時帶回去，與 `XR-Revision`／`GET /api/changes` 的變動批次編號不同；列表與垃圾桶不含 `revision`）。
-- 文件篩選使用穩定 ID：`sourceType`（`youtube`、`note`、`file`、`web` 或 `rss`）與 `publisherId`（YouTube 是頻道 ID，RSS 是訂閱 ID，網頁是網域；沒有發布者 ID 的舊文件用 `none`），`publisherId` 必須搭配 `sourceType`；`status`（`draft` 或 `published`，不給為全部，其他值回 400 `invalid_request`）。browse 與 search 接受相同篩選，回應的 `statusCounts`（`draft`、`published`）是套用狀態以外所有條件（含搜尋詞）時各狀態的篇數，`total` 是套用狀態篩選後的篇數。頻道名稱只是顯示文字，`channel` 參數回 400 `invalid_request`。`GET /api/documents/sources` 回傳 `sources.total` 與 `sources.groups`：每種類型的 `count` 及 `publishers`（`id`、`name`、`count`、`subscribed`、`removed`）；筆記與檔案沒有發布者，`publishers` 是空陣列。`subscribed: false` 表示頻道不在訂閱清單，包括已移除訂閱及只以單支影片收集的頻道，`null` 表示無頻道 ID；`removed: true` 表示該頻道的訂閱已移除、文件保留，名稱取自移除紀錄。這份統計直接讀 Vault，不受搜尋索引狀態影響。
+- 文件欄位不分類型：`id`（穩定 ID，例如 `youtube:<videoId>`、`rss:<key>`、`web:<key>`、`file:<16 位十六進位>`、`note:<16 位十六進位>`、`x:<貼文編號>`、`threads:<貼文編號>`、`facebook:<貼文編號>`）、`sourceType`、`sourceId`、`sourceUrl`（筆記與檔案為 null）、`title`、`publisher`（`id`、`name`；舊文件的 `id` 可能是 null；筆記與檔案沒有發布者，整個欄位是 null）、`publishedAt`（未知為 null）、`collectedAt`、`status`（`draft` 草稿或 `published` 正式；Vault 中沒有寫狀態的文件是 `published`）、`contentExtent`（列表、搜尋命中與垃圾桶清單為 null；單份讀取為 `full` 完整內容、`summary` 只有摘要（例如 RSS feed 只提供摘要的文章），或 `partial` 內文不完整（收集社群貼文時有一部分沒有讀到））、`details`（類型專屬細節，無細節時為 null：YouTube 為 `languageCode`、`languageName`、`subtitleKind`；本機匯入檔案為 `fileName`、`originalFormat`、`sizeBytes`）。`GET /api/documents/:id`（以及建立筆記、編輯與變更狀態回傳的 `document`）另有 `updatedAt`（App 最後修改這份文件的時間，沒有修改過時等於 `collectedAt`）與 `revision`（單份文件檔以 UTF-8 讀出之完整內容的 SHA-256 64 位小寫十六進位雜湊，編輯與變更狀態時帶回去，與 `XR-Revision`／`GET /api/changes` 的變動批次編號不同；列表與垃圾桶不含 `revision`）。
+- 文件篩選使用穩定 ID：`sourceType`（`youtube`、`note`、`file`、`x`、`threads`、`facebook`、`web` 或 `rss`）與 `publisherId`（YouTube 是頻道 ID，RSS 是訂閱 ID，網頁是網域，社群貼文是小寫的作者帳號；沒有發布者 ID 的舊文件用 `none`），`publisherId` 必須搭配 `sourceType`；`status`（`draft` 或 `published`，不給為全部，其他值回 400 `invalid_request`）。browse 與 search 接受相同篩選，回應的 `statusCounts`（`draft`、`published`）是套用狀態以外所有條件（含搜尋詞）時各狀態的篇數，`total` 是套用狀態篩選後的篇數。頻道名稱只是顯示文字，`channel` 參數回 400 `invalid_request`。`GET /api/documents/sources` 回傳 `sources.total` 與 `sources.groups`：每種類型的 `count` 及 `publishers`（`id`、`name`、`count`、`subscribed`、`removed`）；筆記與檔案沒有發布者，`publishers` 是空陣列。`subscribed: false` 表示頻道不在訂閱清單，包括已移除訂閱及只以單支影片收集的頻道，`null` 表示無頻道 ID；`removed: true` 表示該頻道的訂閱已移除、文件保留，名稱取自移除紀錄。這份統計直接讀 Vault，不受搜尋索引狀態影響。
 - Browse 回傳 `documents`、`total`、`statusCounts`、`offset`、`limit`、`nextOffset`；每份文件附 `excerpt`（正文開頭的純文字，不是摘要）。把下一頁的 `offset` query 設為 `nextOffset`，直到回傳 null。依收集時間新到舊、同時間依 ID 排序；收集中翻頁可能遇到移動的結果，跨頁以 ID 去重。
-- Search 使用 `q` query，支援上述篩選、`publishedFrom`／`publishedTo`（YYYY-MM-DD）、`offset`、`limit`；`offset` 必須是 `limit` 的整數倍。`q` 與 UI、文件 title、publisher name、body 共用完整 NFKC、ASCII 小寫、依詞組判斷的簡轉繁、常見繁體異體（含臺／台）與 Unicode 空白正規化；不轉換地區用詞，也不擴張公司或概念別名。中文使用 COCT 詞界，多詞為 AND；詞內片段可命中較長詞，但每個片段必須在 title、publisher name 或 body 的其中一個欄位連續出現，不能用不同位置或不同欄位的散字拼成；引號內文字整段連續。英文字在字母與數字交界處切開（`8point3` 與 `8 point 3` 相同），英文查詢依下表比對；排序先放完全相符，再放前綴相符，最後放拼錯、拆字與併字的結果，同一級內依相關度（標題、發布者、正文的權重為 3：2：1）。回傳 `hits`、`total`（精確命中數，最多計到 10000）、`statusCounts`（只計命中的前 10000 筆）、`offset`、`limit`；欄位與摘要顯示原文。`hits[].snippet` 是命中附近的片段，命中詞以 `<mark>`／`</mark>` 標出（拼錯命中時標出文件裡的整個字），引用時去掉標記。列表可瀏覽全部文件。空結果只表示此條件目前沒有命中。
+- Search 使用 `q` query，支援上述篩選、`publishedFrom`／`publishedTo`（YYYY-MM-DD）、`offset`、`limit`；`offset` 必須是 `limit` 的整數倍。`q` 與 UI、文件 title、publisher name、body 共用完整 NFKC、ASCII 小寫、依詞組判斷的簡轉繁、常見繁體異體（含臺／台）與 Unicode 空白正規化；不轉換地區用詞，也不擴張公司或概念別名。中文使用 COCT 詞界，多詞為 AND；詞內片段可命中較長詞，但每個片段必須在 title、publisher name 或 body 的其中一個欄位連續出現，不能用不同位置或不同欄位的散字拼成；引號內文字整段連續。英文字在字母與數字交界處切開（`8point3` 與 `8 point 3` 相同），英文查詢依下表比對；排序先放完全相符，再放前綴相符，最後放拼錯、拆字與併字的結果，同一級內依相關度（標題、發布者、正文的權重為 3：2：1）。回傳 `hits`、`total`（精確命中數，最多計到 10000）、`statusCounts`（只計命中的前 10000 筆）、`offset`、`limit`；欄位與摘要顯示原文。`hits[].snippet` 是命中附近的片段，連結與圖片只留文字、不含網址（需要網址時讀單份文件），命中詞以 `<mark>`／`</mark>` 標出（拼錯命中時標出文件裡的整個字），引用時去掉標記。列表可瀏覽全部文件。空結果只表示此條件目前沒有命中。
 
   | 規則 | 例子 |
   | --- | --- |
@@ -226,9 +234,33 @@ Content-Type: application/json
 - 已知限制：需要 JavaScript 才顯示內容或需要登入的網頁抓不到正文；付費牆只露出開頭的文章存下看得到的部分；同一篇文章已經由 RSS 訂閱收過，再以網址加入時另存一份網頁文件；少數列表式的頁面會擷取到另一段內容，正文後的「相關文章」清單與以 CSS 隱藏的文字可能一起存進文件，回答前以 `sourceUrl` 核對有疑慮的內容。
 - 所有網頁請求經過同一條 `web` 請求通道（`GET /api/pacing` 的 `group` 為 `web`），相鄰請求間隨機等待 1–3 秒，不冷卻。
 
+### 社群貼文
+
+`POST /api/posts` 把讀好的一份 X、Threads 或 Facebook 貼文存成文件，不連網，也不建立工作。只在使用者要求時送出，內容照原頁面的字，不摘要、不改寫；讀不到的部分不猜，以 `complete: false` 標示。除了標示可省略的欄位，其餘都要帶，沒有值時是 null：
+
+| 欄位 | 內容 |
+| --- | --- |
+| `platform` | `x`、`threads` 或 `facebook` |
+| `id` | 平台的貼文編號：X 是數字；Threads 是網址 `/post/` 後的代碼；Facebook 是網址中的貼文、影片或相片編號（數字或 `pfbid…`） |
+| `url` | 貼文網址，主機必須屬於該平台 |
+| `author` | `name`（顯示名稱）與 `handle`（帳號，可以帶開頭的 `@`；未知為 null） |
+| `publishedAt` | 帶時區的 ISO 時間；未知為 null，不以目前時間代替 |
+| `title` | 長文章自己的標題，一般貼文為 null；`parts` 不重複它 |
+| `parts` | 依序的內容，至少一項。同一位作者連續發的幾則各是一項，長文章在圖片處分項。每項有 `text`（純文字，保留換行與完整網址，可以是空字串），以及可省略的 `images`（圖片網址）、`videos`（影片網址，平台沒有提供時用那一則貼文的網址）、`links`（`url` 與 `title`，例如連結卡片；`title` 可以是 null） |
+| `quote` | 引用或分享的貼文，沒有時為 null：`author`（名稱）與 `url` 可以是 null，其餘與 `parts` 的一項相同 |
+| `replyTo` | 這則貼文回覆的對象的網址，不是回覆時為 null；不送對方的內文 |
+| `complete` | 內文（包括引用）是否全部讀到 |
+| `status` | 可省略，`published`（預設）或 `draft` |
+
+- 回應 200，與一般網頁的 `POST /api/pages` 相同：`{"outcome":"created","document":{...},"indexed":true}`；搜尋索引未更新時是 `indexed: false` 並附 `indexMessage`，文件仍已保存。
+- 同一平台的同一個 `id` 是同一份文件（`<platform>:<id>`）：再送一次回 `outcome: "existing"`，內容與狀態都不變。已刪除（垃圾桶或已清除）的貼文再送一次會重新收集。
+- 欄位缺少、型別不對、平台不支援、編號或網址不屬於該平台、網址不是 http(s)，或沒有任何文字、圖片、影片、連結與引用時，回 400 `invalid_request`，訊息只寫出欄位的位置（例如 `parts[1].images[0]`），不保存。超過 8 MB 回 413。
+- 文件：`type` 是 `Post`，`publisher.name` 是作者名稱，`publisher.id` 是小寫的帳號；標題是 `title`，沒有時取內文第一行（最多 80 字），沒有文字時是「某某的貼文」；`contentExtent` 是 `full`，或 `complete: false` 時的 `partial`。正文的排列見 `bodyMarkdown`：回覆對象的連結、各項內容與它的圖片、影片、連結，最後是引用。
+- 只有網址、沒有貼文內容時不要用這個 API。`POST /api/items` 與 `POST /api/pages` 把這三個網站的網址當成一般網頁處理，文件類型是 `web`。
+
 ## 訂閱清單與網址辨識
 
-- `GET /api/source-types` 回傳 `sourceTypes`：每種類型的 `id`（`youtube`、`note`、`web`、`rss`；`note` 是使用者寫的筆記，`kinds` 與 `settings` 是空陣列，不能收集或訂閱，以 `POST /api/documents` 建立）、`label`、`icon`、`kinds`（`id`、`label`、`capability`：`single` 單篇收集或 `subscription` 訂閱、`itemNoun`）、`requiresLogin` 與每個訂閱的收集設定欄位 `settings`：每欄有 `input`、`key`、`label`、`default`；`input` 為 `choice` 的欄位以 `options`（`value`、`label`）列出可用值，為 `number` 的欄位接受 `min` 到 `max` 的整數，`unit` 是數字的單位（例如 `天`、`支影片`）。
+- `GET /api/source-types` 回傳 `sourceTypes`：每種類型的 `id`（`youtube`、`note`、`file`、`x`、`threads`、`facebook`、`web`、`rss`；不從網址收集的類型 `kinds` 與 `settings` 是空陣列：`note` 是使用者寫的筆記，以 `POST /api/documents` 建立，`file` 是本機檔案，以 `POST /api/files` 加入，`x`、`threads`、`facebook` 是社群貼文，以 `POST /api/posts` 保存）、`label`、`icon`、`kinds`（`id`、`label`、`capability`：`single` 單篇收集或 `subscription` 訂閱、`itemNoun`）、`requiresLogin` 與每個訂閱的收集設定欄位 `settings`：每欄有 `input`、`key`、`label`、`default`；`input` 為 `choice` 的欄位以 `options`（`value`、`label`）列出可用值，為 `number` 的欄位接受 `min` 到 `max` 的整數，`unit` 是數字的單位（例如 `天`、`支影片`）。
 - 使用者貼上網址而不確定要做什麼時，先呼叫 `POST /api/url-recognitions` `{"url":"...","intent":"collect"}`。`intent` 是使用者的意圖：`collect`（加入一次）只交給能收集單篇的類型，`subscribe`（訂閱）只交給能訂閱的類型；不帶時與 `collect` 相同。同一個網站網址，`collect` 辨識為網頁、`subscribe` 辨識為 RSS 訂閱。缺少或空白的 `url`、不是這兩個值的 `intent` 回 400 `invalid_request`；其他情況一律回 200 的 `recognition`。沒有 scheme 的 YouTube 網址（`youtube.com/watch?v=…`、`youtu.be/…`、`www.youtube.com/@…`）視為 https://，`recognition.url` 是補上 scheme 後的網址；其他沒有 scheme、但形如網域加路徑的字串（`example.com/blog`）同樣補上 https://；其餘為 `unsupported`。`recognition` 共用 `status` 與 `url`，其餘欄位依 `status`（`ready` 再依 `capability`）出現：
   - `status: "ready"`、`capability: "single"`（單篇）：含 `sourceType`、`kind`（`video` 或 `page`）、`kindLabel`、`target`（`id`、`title`、`url`）、`actions` 與 `alternative`。影片不連線查詢，`title` 為 null；網頁會讀一次頁面，`title` 是網頁標題，`target.url` 是 canonical 網址。`alternative` 是同一網址用另一個意圖時可做的事，沒有時為 null；網頁宣告了 RSS feed 時是 `{"intent":"subscribe","sourceType":"rss","kind":"feed","kindLabel":"RSS"}`：可照常收集這一頁，使用者想訂閱整個網站時，以 `intent: "subscribe"` 再辨識一次。
   - `status: "ready"`、`capability: "subscription"`（訂閱）：含 `sourceType`、`kind`（`channel` 或 `feed`）、`kindLabel`、`target`、`subscription`（既有訂閱為 `{"id","enabled","settings"}`，未訂閱為 null）、`settings`（新訂閱的預設設定）、`autoCollection`（自動檢查總開關）與 `actions`。頻道與 feed 會同步解析（最多約 60 秒）。以 `collect` 辨識 YouTube 頻道或 RSS feed 網址時，結果是這個訂閱分支（動作為 `subscribe`），向使用者確認要改為訂閱再送出。
@@ -312,7 +344,7 @@ Collector 在資料變動時發布變動，每一批有一個 revision，格式�
 
 ## 瀏覽器擴充功能
 
-XR Collector 隨附 Chrome 與 Edge 共用的 Extension（Manifest V3，extension ID 固定為 `idbkhhmpekinoomhidobcjhcfcaihmaf`）。Extension 連到 Agent listener，用自己的 Extension 金鑰；這把金鑰與 Agent 金鑰分開，只能呼叫標明給 Extension 用的 route（`GET /api/extension/check`、`POST /api/pages`、`POST /api/documents/:id/open`），其他 route 一律回 401 `unauthorized`。
+XR Collector 隨附 Chrome 與 Edge 共用的 Extension（Manifest V3，extension ID 固定為 `idbkhhmpekinoomhidobcjhcfcaihmaf`）。Extension 連到 Agent listener，用自己的 Extension 金鑰；這把金鑰與 Agent 金鑰分開，只能呼叫標明給 Extension 用的 route（`GET /api/extension/check`、`POST /api/pages`、`POST /api/posts`、`POST /api/documents/:id/open`），其他 route 一律回 401 `unauthorized`。
 
 - **安裝**：App 啟動時把解開的 Extension 放進自己的資料夾，路徑是 `GET /api/device/extension` 的 `folder`（null 表示放不進去，原因見 `device.extension_install_failed` 事件）。使用者在瀏覽器載入這個資料夾：Chrome 在 `chrome://extensions` 開啟右上角「開發人員模式」、按「載入未封裝項目」；Edge 在 `edge://extensions` 開啟左側「開發人員模式」、按「載入解壓縮」。這是系統的隱藏資料夾，選資料夾時貼上路徑：Mac 先按 ⌘⇧G，Windows 貼在「資料夾」欄。
 - **更新**：App 啟動時，資料夾裡的 Extension 檔案與 App 隨附的不同就覆蓋；使用者重開瀏覽器，或在擴充功能頁按該 Extension 的「重新載入」後生效。
@@ -358,6 +390,7 @@ XR Collector 隨附 Chrome 與 Edge 共用的 Extension（Manifest V3，extensio
 | `POST /api/submissions` | `{"url":"...","status":"draft"}`，依網址收集單篇或新增訂閱；`status` 選填，只用於單篇；202 回傳 `job`、`deduplicated` |
 | `POST /api/items` | `{"url":"...","status":"draft"}`，只接受單篇網址，`status` 選填；202 回傳 `job`、`deduplicated` |
 | `POST /api/pages` | `{"url":"...","html":"...","title":"...","status":"published"}`，請求上限 10 MB，Extension 金鑰也能呼叫；一般網頁同步擷取並回傳 `outcome`（`created`／`existing`）、`document`、`indexed`（`false` 時附 `indexMessage`）；其他類型（例如 YouTube 影片）建立背景工作回傳 `outcome: "queued"`、`job`、`deduplicated` |
+| `POST /api/posts` | 保存一份社群貼文，欄位見「社群貼文」，請求上限 8 MB，Extension 金鑰也能呼叫；回傳 `outcome`（`created`／`existing`）、`document`、`indexed`（`false` 時附 `indexMessage`） |
 | `POST /api/files` | `Content-Type: application/octet-stream` 上傳檔案位元組，搭配 query `fileName`（必填）與 `status`（選填，預設 `published`，上限 50 MB）；非 `application/octet-stream` 回 415。離線同步擷取檔案內容並存為知識庫文件，回傳 `outcome`（`created`／`existing`）、`document`、`indexed`（`false` 時附 `indexMessage`）與選填 `warnings` |
 | `GET /api/changes` | query `after`、`wait`、`kind`、`id`；回傳 `revision`、`reset`、`batches`，見「等待變動」 |
 | `GET /api/events` | Server-Sent Events：`hello`、`change`，見「等待變動」 |

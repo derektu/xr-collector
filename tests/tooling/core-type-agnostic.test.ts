@@ -14,7 +14,7 @@ const PLUGIN_FILE = /^src\/domain\/sources\/[^/]+\//u;
 const ASSEMBLY = new Set([
   'src/transport/web/plugins.tsx', 'src/transport/web/plugins.css', 'src/domain/sources/declarations.ts', 'src/domain/sources/server-entries.ts',
 ]);
-const GENERIC_WORD_IDS: ReadonlySet<string> = new Set([NOTE_SOURCE_TYPE, 'file', 'web']);
+const GENERIC_WORD_IDS: ReadonlySet<string> = new Set([NOTE_SOURCE_TYPE, 'file', 'web', 'x', 'threads']);
 const EXTERNAL_TOOL_PATTERNS = ['yt-?dlp'] as const;
 
 function escapeRegExp(text: string): string {

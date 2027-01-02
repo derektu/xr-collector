@@ -3,4 +3,5 @@ export { addressOwner, forIntent, recognizeUrl, sourceTypeDeclarations, sourceTy
 export { ItemCapturer } from './item-capture.js';
 export { itemPreviewer, type ItemPreviewer } from './item-preview.js';
 export { providedFileCapturer, type ProvidedFileCapturer } from './provided-file.js';
+export { providedPostCapturer, type ProvidedPostCapturer } from './provided-post.js';
 export { providedHtmlCapturer, type ProvidedHtmlCapturer } from './provided-html.js';

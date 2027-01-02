@@ -6,7 +6,7 @@ import { SOURCE_DECLARATIONS } from './declarations.js';
 import { subscriptionFileExchange } from '../../domain/subscriptions/index.js';
 import {
   createFilePlugin, createNotePlugin, createRssPlugin, createWebPlugin, createYouTubePlugin,
-  fileDefinition, noteDefinition, rssDefinition, webDefinition, youtubeDefinition,
+  fileDefinition, noteDefinition, rssDefinition, socialEntries, webDefinition, youtubeDefinition,
 } from '../../domain/sources/server-entries.js';
 import type { LogWriter } from '../../shared/log/log-types.js';
 import type { WorkerSpawner } from '../../shared/lib/worker-process-types.js';
@@ -15,6 +15,7 @@ const SERVER_ENTRIES: Readonly<Record<string, SourceEntry>> = {
   youtube: { definition: youtubeDefinition, create: createYouTubePlugin },
   note: { definition: noteDefinition, create: createNotePlugin },
   file: { definition: fileDefinition, create: createFilePlugin },
+  ...socialEntries,
   web: { definition: webDefinition, create: createWebPlugin },
   rss: { definition: rssDefinition, create: createRssPlugin },
 };

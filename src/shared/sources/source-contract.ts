@@ -1,5 +1,6 @@
 import type { ContentExtent, DocumentMetadata, DocumentSourceType } from '../documents/document-types.js';
 import type { WorkerSpawner } from '../lib/worker-process-types.js';
+import type { ProvidedPost } from './post-types.js';
 import type { SourceKindInfo, SourceSettingField } from './source-info-types.js';
 import type { SourceSettings } from '../subscriptions/subscription-types.js';
 
@@ -155,12 +156,15 @@ export interface SourceDeclarationBase {
   documentDetailLine?(document: DocumentMetadata): string | null;
   /** Words for the type's own failure codes, whichever way of getting documents reports them. */
   failureLabels?: Readonly<Record<string, string>>;
+  /** What the add menu calls this type's subscriptions while it has none: the menu lists it as not supported yet. */
+  plannedSubscriptionLabel?: string;
 }
 
 /**
  * A source type: what its documents are, and the ways it gets them. Every type declares its documents;
- * `urlCollection` and `fileImport` are the ways a plugin declares. Notes are the built-in type without
- * either: the core creates notes itself, and the type declares only what a note document is.
+ * `urlCollection` and `fileImport` are the ways a plugin declares; a plugin that takes posts a client read
+ * adds `capturePost`. Notes are the built-in type without any: the core creates notes itself, and the type
+ * declares only what a note document is.
  */
 export interface SourcePluginDeclaration<S extends SourceSettings = SourceSettings> extends SourceDeclarationBase {
   urlCollection?: UrlCollectionDeclaration<S>;
@@ -298,6 +302,8 @@ export interface UrlCollectionPlugin<
 export interface SourcePlugin<S extends SourceSettings = SourceSettings> extends SourceDefinitionBase {
   urlCollection?: UrlCollectionPlugin<S>;
   fileImport?: FileImportPlugin;
+  /** Turns a post a client read from a page into a document; throws `invalid_request` naming the field that is not this type's. */
+  capturePost?(post: ProvidedPost): CapturedItem;
 }
 
 /** A plugin of a type that imports local files. */

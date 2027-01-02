@@ -50,6 +50,7 @@ describe('the Extension key on the Agent listener', () => {
       API_ROUTES.extensionCheck.path,
       API_ROUTES.openDocument.path,
       API_ROUTES.submitPage.path,
+      API_ROUTES.submitPost.path,
     ]);
   });
 

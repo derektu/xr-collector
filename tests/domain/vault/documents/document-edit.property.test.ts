@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { parseDocument as parseYamlDocument, stringify } from 'yaml';
 import { editDocumentText, editFrontmatter, type DocumentEdit } from '../../../../src/domain/vault/documents/document-edit.js';
 import { documentRevision, parseDocument, parseTrashedDocument, serializeDocument } from '../../../../src/domain/vault/documents/document-file.js';
+import { CONTENT_EXTENTS } from '../../../../src/shared/documents/document-metadata.js';
 import type { ContentExtent, DocumentStatus } from '../../../../src/shared/documents/document-types.js';
 import type { NewDocument } from '../../../../src/shared/documents/document-vault.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
@@ -176,7 +177,7 @@ describe('document-file serializeDocument, parseDocument and trash round-trip', 
     publishedAt: fc.option(timestampArb, { nil: null }),
     collectedAt: timestampArb,
     status: statusArb,
-    contentExtent: fc.constantFrom<ContentExtent>('full', 'summary'),
+    contentExtent: fc.constantFrom<ContentExtent>(...CONTENT_EXTENTS),
     languageCode: fc.constantFrom('zh-Hant', 'en', 'ja'),
     languageName: fc.option(fc.constantFrom('Chinese (Traditional)', 'English', 'Japanese'), { nil: null }),
     subtitleKind: fc.constantFrom<'manual' | 'automatic'>('manual', 'automatic'),

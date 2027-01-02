@@ -16,6 +16,15 @@ const LEAD_LENGTH = 60;
 const CHUNK_LENGTH = 2000;
 const MOST_MARKS = 20;
 
+// External: full-width brackets turn into ASCII ones under NFKC, so ［註］（說明） looks like a link once
+// normalized. Only an address with a scheme, a path or ASCII characters alone counts as a destination.
+const INLINE_LINK = new RegExp([
+  String.raw`(?:(?:!?\[){1,2}((?:\\.|[^[\]\\])*))?(?<!(?<!\\)(?:\\\\)*\\)\]\(`,
+  String.raw`(?:<[^<>\n]*>|(?=(?:[a-z][a-z\d+.-]*:\/\/|[./#?]|[!-'*-~]+[\s)]))(?:\\.|[^\s()\\]|\((?:\\.|[^\s()\\])*\))*)`,
+  String.raw`(?:\s+(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'))?\s*\)`,
+].join(''), 'giu');
+const AUTOLINK = /<https?:\/\/[^\s<>]*>/iuy;
+
 const graphemes = new Intl.Segmenter('und', { granularity: 'grapheme' });
 
 export function searchSnippet(
@@ -28,25 +37,30 @@ export function searchSnippet(
     ...matches.fragments.map((fragment) => new RegExp(escapeRegExp(fragment), 'gu')),
     ...matches.terms.map(termPattern),
   ];
-  const first = find(normalizedBody, patterns)[0];
+  const body = withoutDestinations(bodyMarkdown);
+  const first = find(withoutDestinations(normalizedBody), patterns)[0];
   if (first) {
     const overlap = LEAD_LENGTH + Math.max(0, ...matches.fragments.map((fragment) => fragment.length));
     const nearby = Math.max(0, Math.floor(first.start / CHUNK_LENGTH) - 1) * CHUNK_LENGTH;
     for (const from of [nearby, 0]) {
-      for (let start = from; start < bodyMarkdown.length; start += CHUNK_LENGTH) {
+      for (let start = from; start < body.length; start += CHUNK_LENGTH) {
         let end = start + CHUNK_LENGTH + overlap;
-        while (end < bodyMarkdown.length) {
-          const ch = bodyMarkdown[end];
+        while (end < body.length) {
+          const ch = body[end];
           if (ch === undefined || !/\p{White_Space}/u.test(ch)) break;
           end += 1;
         }
-        end = Math.min(bodyMarkdown.length, end + overlap);
-        const marks = marksIn(bodyMarkdown, start, end, patterns, normalizer);
-        if (marks.length > 0) return cropAround(bodyMarkdown, marks);
+        end = Math.min(body.length, end + overlap);
+        const marks = marksIn(body, start, end, patterns, normalizer);
+        if (marks.length > 0) return cropAround(body, marks);
       }
     }
   }
-  return cropAround(bodyMarkdown, []);
+  return cropAround(body, []);
+}
+
+function withoutDestinations(markdown: string): string {
+  return markdown.replace(INLINE_LINK, (_link, label: string | undefined) => label ?? '');
 }
 
 function marksIn(original: string, start: number, end: number, patterns: RegExp[], normalizer: Normalizer): Range[] {
@@ -97,10 +111,10 @@ function escapeRegExp(text: string): string {
 function cropAround(original: string, marks: Range[]): string {
   const focus = marks[0] ?? { start: 0, end: 0 };
   const wanted = Math.max(0, focus.start - LEAD_LENGTH);
-  let start = characterStart(original, wanted);
-  const end = characterEnd(original, Math.min(original.length, Math.max(wanted + SNIPPET_LENGTH, focus.end)));
+  let start = cropStart(original, wanted, focus);
+  const end = cropEnd(original, Math.min(original.length, Math.max(wanted + SNIPPET_LENGTH, start + SNIPPET_LENGTH, focus.end)), focus);
   if (end - start < SNIPPET_LENGTH) {
-    start = characterStart(original, Math.max(0, end - SNIPPET_LENGTH));
+    start = cropStart(original, Math.max(0, end - SNIPPET_LENGTH), focus);
   }
 
   let snippet = start > 0 ? '…' : '';
@@ -116,6 +130,25 @@ function cropAround(original: string, marks: Range[]): string {
   snippet += original.slice(cursor, end);
   if (end < original.length) snippet += '…';
   return snippet;
+}
+
+function cropStart(text: string, index: number, focus: Range): number {
+  const link = autolinkAround(text, index);
+  if (!link) return characterStart(text, index);
+  return link.end <= focus.start ? link.end : link.start;
+}
+
+function cropEnd(text: string, index: number, focus: Range): number {
+  const link = autolinkAround(text, index);
+  if (!link) return characterEnd(text, index);
+  return link.start >= focus.end && link.start > 0 ? link.start : link.end;
+}
+
+function autolinkAround(text: string, index: number): Range | null {
+  if (index <= 0) return null;
+  AUTOLINK.lastIndex = Math.max(0, text.lastIndexOf('<', index - 1));
+  const start = AUTOLINK.lastIndex;
+  return AUTOLINK.test(text) && index < AUTOLINK.lastIndex ? { start, end: AUTOLINK.lastIndex } : null;
 }
 
 function characterStart(text: string, index: number): number {

@@ -130,7 +130,8 @@ lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](buildin
 | `src/shared/lib/errors.ts` | Browser-safe | `errorCode`（安全取錯誤碼）、`errorMessage`（日誌用訊息）、`errorText`（UI 預設退回文案） |
 | `src/shared/lib/serial.ts` | Browser-safe | `SerialQueue`（FIFO 單線非同步寫入鏈，含 `idle()`）與 `throwFirstRejection`（`Promise.allSettled` 重拋首錯） |
 | `src/shared/lib/date-format.ts` | Browser-safe | 本地日期時間原語：`pad2`、`localDate`、`localMonthDay`、`localClock`、`localDateTime`、`sameLocalDay` |
-| `src/shared/lib/url.ts` | Browser-safe | `isHttpUrl`、`resolveUrl`（去除空白後解析相對網址並可限協定）與 `trimUrlsToPath`（文字中的每個網址只留 origin 與 pathname） |
+| `src/shared/lib/url.ts` | Browser-safe | `isHttpUrl`、`resolveUrl`（去除空白後解析相對網址並可限協定）、`mapUrls`（找出文字中的每個網址，分別轉換網址與其餘文字）與 `trimUrlsToPath`（文字中的每個網址只留 origin 與 pathname） |
+| `src/shared/documents/document-text.ts` | Browser-safe | `sanitizeTitle`（單行標題）、`escapeMarkdownText`（純文字轉成顯示原字的 Markdown）與 `markdownToPlainText`（還原成純文字） |
 | `src/shared/lib/canonical-json.ts` | Browser-safe | `canonicalJson`：依 key 排序產生穩定 JSON 字串 |
 | `src/shared/lib/collector-error.ts` | Browser-safe | `CollectorError` 與核心錯誤碼型別 `CoreErrorCode`／`CollectorErrorCode` |
 | `src/shared/lib/text.ts` | Browser-safe | `limitText`：依字元數截斷文字，保留開頭或結尾 |

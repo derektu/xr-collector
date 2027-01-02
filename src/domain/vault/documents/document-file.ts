@@ -3,6 +3,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { parse } from 'yaml';
 import { documentId } from '../../../shared/documents/document-id.js';
+import { isContentExtent } from '../../../shared/documents/document-metadata.js';
 import { storedDocumentStatus } from '../../../shared/documents/document-status.js';
 import type {
   ContentExtent, DocumentKey, DocumentMetadata, DocumentRecord, DocumentStatus, SavedDocument, TrashedDocument,
@@ -88,7 +89,7 @@ function parseFrontmatter(sources: SourceRegistry, content: string): { metadata:
         collectedAt: collector.collected_at,
         updatedAt: optionalString(collector.updated_at),
         deletedAt: optionalString(collector.deleted_at),
-        contentExtent: collector.content_extent === 'summary' ? 'summary' : 'full',
+        contentExtent: isContentExtent(collector.content_extent) ? collector.content_extent : 'full',
         raw: collector,
       },
     },
