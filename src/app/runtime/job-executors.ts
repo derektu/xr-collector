@@ -9,7 +9,7 @@ import { roleOf } from '../../shared/jobs/job-role.js';
 import type { SourcePlugin, UrlCollectingPlugin } from '../../shared/sources/source-contract.js';
 import { collectsByUrl, type SourceRegistry } from '../../shared/sources/source-registry.js';
 
-export type AssembledJobManagerOptions = Omit<JobManagerOptions, 'hasDocument'> & {
+export type AssembledJobManagerOptions = Omit<JobManagerOptions, 'executors' | 'hasDocument'> & {
   plugins: readonly SourcePlugin[];
   documents: DocumentCollector;
 };

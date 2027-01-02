@@ -15,9 +15,9 @@ recorder.event({ ...subject, eventType: 'document.archived' });
 
 // The desktop emitters that record device events name catalog kinds too.
 declare const update: NonNullable<UpdateServiceOptions['event']>;
-update({ eventType: 'device.update_ready', message: '' });
+update('info', 'device.update_ready', '');
 // @ts-expect-error A device event left out of the catalog.
-update({ eventType: 'device.update_postponed', message: '' });
+update('info', 'device.update_postponed', '');
 
 // A reader that branches on a kind can only name one that exists.
 declare const event: JobEvent;

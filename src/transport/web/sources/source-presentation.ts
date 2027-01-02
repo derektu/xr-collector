@@ -1,4 +1,3 @@
-import type { ActivityCheckResult } from '../../../shared/activity/activity-types.js';
 import type {
   CollectionSchedule,
   PendingSubscription,
@@ -11,8 +10,7 @@ import { isActiveJobState } from '../../../shared/jobs/job-values.js';
 import { localClock, localDate, localMonthDay, sameLocalDay } from '../../../shared/lib/date-format.js';
 import type { RecognitionAction, UrlRecognition } from '../../../shared/sources/source-info-types.js';
 import type { SourceDeclarations } from '../../../shared/sources/source-registry.js';
-import { checkTitle, type CollectionCounts } from '../activity/activity-presentation.js';
-import { failureLabel } from './subscription-presentation.js';
+import { itemCount, itemNoun } from './subscription-presentation.js';
 
 export type ShortTime =
   | { day: 'today' | 'yesterday'; time: string }
@@ -137,6 +135,10 @@ export function displayUrl(url: string): string {
   return url.replace(/^https?:\/\/(www\.)?/u, '').replace(/\/videos\/?$/u, '');
 }
 
+export function failureLabel(declarations: SourceDeclarations, type: string, error: { code: string; message: string }): string {
+  return declarations.get(type)?.failureLabels?.[error.code] ?? error.message;
+}
+
 export type RetryCauseView =
   | { reason: 'rate_limited'; source: string }
   | { reason: 'failed'; error: JobError; attempt: number; maxAttempts: number };
@@ -162,8 +164,8 @@ export type CollectionRow =
   | { kind: 'skipped'; title: string; skippedBy: 'limit'; attempts: number }
   | { kind: 'check'; outcome: 'error'; error: JobError }
   | { kind: 'check'; outcome: 'empty' }
-  | { kind: 'check'; outcome: 'collected'; counts: CollectionCounts }
-  | { kind: 'check-group'; result: ActivityCheckResult; message: string; count: number; span: TimeSpan | null };
+  | { kind: 'check'; outcome: 'collected'; parts: Array<{ result: 'created' | 'failed'; count: number }> }
+  | { kind: 'check-group'; result: 'empty' | 'network_error' | 'other'; message: string; count: number; span: TimeSpan | null };
 
 export function collectionRow(entry: SubscriptionCollectionEntry, now: Date = new Date()): CollectionRow {
   switch (entry.kind) {
@@ -178,10 +180,13 @@ export function collectionRow(entry: SubscriptionCollectionEntry, now: Date = ne
     case 'check':
       if (entry.error) return { kind: 'check', outcome: 'error', error: entry.error };
       if (entry.created === 0 && entry.failed === 0) return { kind: 'check', outcome: 'empty' };
-      return { kind: 'check', outcome: 'collected', counts: { created: entry.created, failed: entry.failed } };
+      return { kind: 'check', outcome: 'collected', parts: [
+        ...(entry.created > 0 ? [{ result: 'created' as const, count: entry.created }] : []),
+        ...(entry.failed > 0 ? [{ result: 'failed' as const, count: entry.failed }] : []),
+      ] };
     case 'check-group': return {
       kind: 'check-group',
-      result: entry.result,
+      result: entry.result === 'empty' || entry.result === 'network_error' ? entry.result : 'other',
       message: entry.message,
       count: entry.count,
       span: entry.count > 1 ? timeSpan(entry.firstAt, entry.at, now) : null,
@@ -195,25 +200,20 @@ export function collectionEntryLabel(declarations: SourceDeclarations, entry: Su
     case 'collected': return { title: row.title, detail: '' };
     case 'failed': return { title: row.title, detail: `${row.reason}・已試 ${row.attempts}/${row.maxAttempts} 次` };
     case 'skipped': return { title: row.title, detail: row.skippedBy === 'failure' ? `已略過・${row.reason}` : `已略過・已試 ${row.attempts} 次` };
-    case 'check':
-      switch (row.outcome) {
-        case 'error':
-          return {
-            title: checkTitle(declarations, {
-              sourceType: type, result: 'other', failed: true, errorCode: row.error.code, message: row.error.message,
-            }),
-            detail: '',
-          };
-        case 'empty':
-          return { title: checkTitle(declarations, { sourceType: type, result: 'empty', message: '' }), detail: '' };
-        case 'collected':
-          return { title: checkTitle(declarations, { sourceType: type, result: 'other', counts: row.counts, message: '' }), detail: '' };
-      }
-    case 'check-group':
+    case 'check': {
+      if (row.outcome === 'error') return { title: `發生錯誤：${failureLabel(declarations, type, row.error)}`, detail: '' };
+      if (row.outcome === 'empty') return { title: `完成檢查：沒有新${itemNoun(declarations, type)}`, detail: '' };
+      const parts = row.parts.map((part) => `${part.result === 'created' ? '新增' : '失敗'} ${itemCount(declarations, type, part.count)}`);
+      return { title: `完成收集：${parts.join('・')}`, detail: '' };
+    }
+    case 'check-group': {
+      const result = row.result === 'empty' ? `完成檢查：沒有新${itemNoun(declarations, type)}`
+        : row.result === 'network_error' ? '發生錯誤：網路錯誤' : `完成收集：${row.message}`;
       return {
-        title: checkTitle(declarations, { sourceType: type, result: row.result, count: row.count, message: row.message }),
+        title: `${result}${row.count > 1 ? `・${row.count} 次` : ''}`,
         detail: row.span ? timeSpanText(row.span) : '',
       };
+    }
   }
 }
 

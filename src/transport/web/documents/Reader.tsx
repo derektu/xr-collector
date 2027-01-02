@@ -7,7 +7,7 @@ import { ApiError } from '../api/api-error.js';
 import { ConfirmDeleteDocument } from './ConfirmDeleteDocument.js';
 import { ConfirmPurge } from './ConfirmPurge.js';
 import {
-  NEW_NOTE_PATH, STATUS_BADGE_LABELS, STATUS_TRANSITIONS, collectedLabel, createdLabel, deletedLabel, isNote, publishedLabel, sourceLabel, sourceUrlOfDocumentId, subtitleLabel,
+  NEW_NOTE_PATH, collectedLabel, createdLabel, deletedLabel, isNote, publishedLabel, sourceLabel, sourceUrlOfDocumentId, subtitleLabel,
 } from './document-presentation.js';
 import { leaveButtons, readerSaveButtons, type EditSituation, type SaveButton } from './save-actions.js';
 import { openInApp } from '../shell/history-navigation.js';
@@ -232,7 +232,7 @@ export function Reader({ id, initial, backLabel, guard, leaving, onBack, onTrash
   function changeStatus(document: SavedDocument): void {
     setStatusChange({ kind: 'running' });
     const unmounted = untilUnmount();
-    api.setDocumentStatus(document.id, STATUS_TRANSITIONS[document.status].next, document.revision).then((changed) => {
+    api.setDocumentStatus(document.id, document.status === 'draft' ? 'published' : 'draft', document.revision).then((changed) => {
       if (unmounted.aborted) return;
       setState({ kind: 'ready', document: changed });
       setBase(changed);
@@ -250,7 +250,6 @@ export function Reader({ id, initial, backLabel, guard, leaving, onBack, onTrash
   const blankTitle = (titleDraft ?? base?.title ?? '').trim() === '';
   const saveBar = situation ? readerSaveButtons(situation) : null;
   const leaveChoices = situation ? leaveButtons(situation) : null;
-  const statusTransition = state.kind === 'ready' ? STATUS_TRANSITIONS[state.document.status] : null;
   const running = saving.kind === 'running' ? saving.button : null;
   const titleInputField = <textarea ref={titleInput} className="reader-title-input" aria-label="標題" placeholder="標題" rows={1} spellCheck={false}
     value={titleDraft ?? base?.title ?? ''} onChange={(event) => editTitle(event.target.value)}
@@ -267,8 +266,8 @@ export function Reader({ id, initial, backLabel, guard, leaving, onBack, onTrash
           disabled={running !== null || blankTitle} onClick={() => save(button)} data-testid={`reader-${button.id}`} data-status={button.status}>
           {running === button ? button.runningLabel : button.label}</button>)}
       </> : null}
-      {state.kind === 'ready' && !saveBar && statusTransition ? <button type="button" className={statusTransition.primary ? 'button primary' : 'button'} disabled={statusChange.kind === 'running'}
-        onClick={() => changeStatus(state.document)} data-testid="reader-status">{statusTransition.label}</button> : null}
+      {state.kind === 'ready' && !saveBar ? <button type="button" className={state.document.status === 'draft' ? 'button primary' : 'button'} disabled={statusChange.kind === 'running'}
+        onClick={() => changeStatus(state.document)} data-testid="reader-status">{state.document.status === 'draft' ? '發布' : '改回草稿'}</button> : null}
       {state.kind === 'ready' && !saveBar && state.document.sourceUrl !== null ? <a className="button" href={state.document.sourceUrl} target="_blank" rel="noopener noreferrer"
         data-testid="reader-source-link">
         <Icon name="external" size={15} />{declarations.get(state.document.sourceType)?.item.openOriginalLabel ?? '開啟原始內容'}
@@ -356,9 +355,7 @@ function ReaderMeta({ document }: { document: SavedDocument | TrashedDocument })
   const subtitle = subtitleLabel(declarations, document);
   const published = publishedLabel(document.publishedAt);
   return <p className="reader-meta">
-    {STATUS_BADGE_LABELS[document.status]
-      ? <span className="draft-chip" data-testid="reader-draft-chip">{STATUS_BADGE_LABELS[document.status]}</span>
-      : null}
+    {document.status === 'draft' ? <span className="draft-chip" data-testid="reader-draft-chip">草稿</span> : null}
     {isNote(document) ? <span>{createdLabel(document.collectedAt)}</span> : <>
       {published ? <span>{published}</span> : null}
       <span>{collectedLabel(document.collectedAt)}</span>

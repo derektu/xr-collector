@@ -1,12 +1,9 @@
 import type { PauseReason } from '../jobs/collection-pause.js';
 import type { DocumentSourceType } from '../documents/document-types.js';
-import type { ACTIVITY_CHECK_RESULTS, EVENT_SEVERITIES, EventType } from './event-catalog.js';
+import type { EVENT_SEVERITIES, EventType } from './event-catalog.js';
 import type { CheckJobTrigger, JobOutcome, JobPhase, JobRole, JobStopKind, SkipReason } from '../jobs/job-types.js';
 
 export type EventSeverity = (typeof EVENT_SEVERITIES)[number];
-
-/** How a subscription check ended for activity summaries and grouping. */
-export type ActivityCheckResult = (typeof ACTIVITY_CHECK_RESULTS)[number];
 
 /** Fields shared by all activity events, before severity, Vault/job scope, and persisted identity are attached. */
 export interface EventPayload {
@@ -49,7 +46,7 @@ export interface EventPayload {
   /** Set on `job.completed` and `job.failed` of a subscription check. */
   check?: {
     trigger: CheckJobTrigger;
-    result: ActivityCheckResult;
+    result: 'empty' | 'network_error' | 'other';
     created: number;
     existing: number;
     failed: number;
@@ -60,14 +57,6 @@ export interface EventPayload {
 /** An event of one Vault that belongs to no job, as its emitter gives it; the Vault's recorder adds the Vault. */
 export interface VaultEvent extends EventPayload {
   severity?: EventSeverity;
-}
-
-/** An event of the device itself that belongs to no Vault or job; a missing `severity` uses the catalog default. */
-export interface DeviceEvent {
-  eventType: EventType;
-  message: string;
-  severity?: EventSeverity;
-  errorCode?: string;
 }
 
 /**
@@ -96,9 +85,6 @@ export interface EventRecorder {
 /** Records an event of the Vault it was made for. */
 export type VaultEventRecorder = (event: VaultEvent) => void;
 
-/** Records a device-level event that belongs to no Vault or job. */
-export type DeviceEventRecorder = (event: DeviceEvent) => void;
-
 /** Filters of an activity query; every filter given must match. */
 export interface ActivityQuery {
   /** Undefined means `raw`. */
@@ -126,7 +112,7 @@ export interface ActivityCheckSummary {
   subscriptionId: string;
   sourceTitle: string | null;
   trigger: CheckJobTrigger;
-  result: ActivityCheckResult;
+  result: 'empty' | 'network_error' | 'other';
   created: number;
   existing: number;
   failed: number;
@@ -152,7 +138,7 @@ export interface ActivitySummaryPage {
 export interface ActivityCheckDetail {
   jobId: string;
   finishedAt: string;
-  result: ActivityCheckResult;
+  result: ActivityCheckSummary['result'];
   created: number;
   existing: number;
   failed: number;

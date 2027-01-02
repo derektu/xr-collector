@@ -26,7 +26,6 @@ import { transcriptDocument } from '../../support/youtube-documents.js';
 import { bundledLexicon } from '../../support/search.js';
 import { channel, cleanUp, exportFile, fileOf, importFile, machine, open, seed, settings, temp, video, type Machine, type OpenOverrides } from '../../support/exchange-fixtures.js';
 import { manifestOf, packageOf, tampered, zipEntries } from '../../support/package-fixtures.js';
-import { waitForJobSettled } from '../../support/job-harness.js';
 import { eventually } from '../../support/wait.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';
 import { recordingLog } from '../../support/log.js';
@@ -552,7 +551,7 @@ it('starts no new collection step while an import applies, then goes on, and a q
       release();
       await workspace.operations.finished();
       expect(workspace.operations.status().state).toBe('completed');
-      await Promise.all(runs.map((run) => waitForJobSettled(workspace.jobs, run.job.id)));
+      await Promise.all(runs.map((run) => workspace.jobs.whenSettled(run.job.id)));
       expect(listed).toEqual(['UC123']);
     } finally {
       release();

@@ -1,4 +1,4 @@
-import { alignByCodePoints, hasHan, iterQueryParts } from './query-parts.js';
+import { QUERY_PARTS } from './fragment-query.js';
 import type { SearchLexicon } from './search-lexicon.js';
 
 export interface QueryTerm {
@@ -50,15 +50,16 @@ export function queryTerms(rawNormalized: string, lexicon: SearchLexicon, expand
     terms.push(term);
   };
 
-  for (const part of iterQueryParts(rawNormalized, lexicon)) {
-    if (part.kind === 'quoted') {
-      const text = wordTokens(part.folded, lexicon).join(' ');
+  for (const [, quoted, bare] of rawNormalized.matchAll(QUERY_PARTS)) {
+    if (quoted !== undefined) {
+      const foldedQuoted = lexicon.normalizer.foldText(quoted);
+      const text = wordTokens(foldedQuoted, lexicon).join(' ');
       if (!text) continue;
-      if (hasHan(part.folded)) {
-        const expanded = expandAliases ? lexicon.aliases.expandFragment(part.raw, part.folded) : [part.folded];
+      if (hasHan(foldedQuoted)) {
+        const expanded = expandAliases ? lexicon.aliases.expandFragment(quoted, foldedQuoted) : [foldedQuoted];
         const altTokenStrings = new Set<string>([text]);
         for (const alt of expanded) {
-          if (alt === part.folded) continue;
+          if (alt === foldedQuoted) continue;
           const tokenized = wordTokens(alt, lexicon).join(' ');
           if (tokenized) altTokenStrings.add(tokenized);
         }
@@ -69,33 +70,45 @@ export function queryTerms(rawNormalized: string, lexicon: SearchLexicon, expand
       continue;
     }
 
-    for (const { raw: rawSlice, folded: word } of part.words) {
+    if (bare === undefined) continue;
+    const rawChars = [...bare];
+    const foldedBare = lexicon.normalizer.foldText(bare);
+    let charCursor = 0;
+    for (const { word } of lexicon.cut(foldedBare)) {
+      const len = [...word].length;
+      const rawSlice = rawChars.slice(charCursor, charCursor + len).join('');
+      charCursor += len;
       if (!/[\p{L}\p{N}]/u.test(word)) continue;
 
       const split = splitLettersFromDigits(word);
       if (SPLIT_WORD.test(split)) {
         terms.push({ text: split, phrase: true });
       } else {
-        const subParts = [...split.matchAll(/[\p{L}\p{N}]+|[^\p{L}\p{N}]+/gu)].map((match) => match[0]);
-        for (const { raw: rawSubSlice, folded: subPart } of alignByCodePoints(splitLettersFromDigits(rawSlice), subParts)) {
-          if (!/[\p{L}\p{N}]/u.test(subPart)) continue;
-          if (hasHan(subPart)) {
+        const rawSplitChars = [...splitLettersFromDigits(rawSlice)];
+        let subCursor = 0;
+        for (const match of split.matchAll(/[\p{L}\p{N}]+|[^\p{L}\p{N}]+/gu)) {
+          const part = match[0];
+          const partLen = [...part].length;
+          const rawSubSlice = rawSplitChars.slice(subCursor, subCursor + partLen).join('');
+          subCursor += partLen;
+          if (!/[\p{L}\p{N}]/u.test(part)) continue;
+          if (hasHan(part)) {
             let alternatives: string[] | undefined;
             if (expandAliases) {
-              const expanded = lexicon.aliases.expandFragment(rawSubSlice, subPart);
+              const expanded = lexicon.aliases.expandFragment(rawSubSlice, part);
               if (expanded.length > 1) {
-                const tokenized = new Set<string>([subPart]);
+                const tokenized = new Set<string>([part]);
                 for (const alt of expanded) {
-                  if (alt === subPart) continue;
+                  if (alt === part) continue;
                   const altText = wordTokens(alt, lexicon).join(' ');
                   if (altText) tokenized.add(altText);
                 }
                 if (tokenized.size > 1) alternatives = [...tokenized];
               }
             }
-            pushHanTerm(alternatives ? { text: subPart, phrase: false, alternatives } : { text: subPart, phrase: false });
+            pushHanTerm(alternatives ? { text: part, phrase: false, alternatives } : { text: part, phrase: false });
           } else {
-            terms.push({ text: subPart, phrase: false });
+            terms.push({ text: part, phrase: false });
           }
         }
       }
@@ -214,6 +227,10 @@ function allOf(first: string, rest: string | null): string {
 
 function quote(text: string): string {
   return `"${text.replaceAll('"', '""')}"`;
+}
+
+function hasHan(text: string): boolean {
+  return /\p{Script=Han}/u.test(text);
 }
 
 function prefixWithinDistance(typed: string, candidate: string, limit: number): boolean {

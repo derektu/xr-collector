@@ -208,6 +208,11 @@ export class JobManager {
     return this.runner.isBusy();
   }
 
+  /** Resolves when the job finishes, fails or is interrupted. */
+  whenSettled(id: string): Promise<JobView> {
+    return this.runner.whenSettled(id);
+  }
+
   /** Called once when the Vault opens, before the scheduler starts. */
   resume(): Promise<void> {
     return this.runner.resume();

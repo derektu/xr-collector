@@ -20,7 +20,7 @@ import type { SubscriptionTarget } from '../../../src/shared/sources/source-cont
 import { testDocumentService } from '../../support/document-vault-stubs.js';
 import { readEventFiles } from '../../support/event-files.js';
 import { HeldCaptures } from '../../support/held-captures.js';
-import { TestResources, createManualClock, subscribeYouTube, waitForJobSettled, watchUrl } from '../../support/job-harness.js';
+import { TestResources, createManualClock, subscribeYouTube, watchUrl } from '../../support/job-harness.js';
 import { createJobManager } from '../../support/job-manager.js';
 import { memoryJobRecords } from '../../support/job-records.js';
 import { recordingLog } from '../../support/log.js';
@@ -170,7 +170,7 @@ describe('jobs during a YouTube cooldown (P-T5)', () => {
 
     w.advance(1);
     for (const id of [first.job.id, queued.job.id, late.job.id]) {
-      const done = await waitForJobSettled(p.manager, id);
+      const done = await p.manager.whenSettled(id);
       expect(done).toMatchObject({ state: 'completed', result: { outcome: 'created' } });
       expect(done.wait).toBeNull();
       expect(done.retry).toBeNull();
@@ -187,7 +187,7 @@ describe('jobs during a YouTube cooldown (P-T5)', () => {
     expect(p.manager.get(after.job.id).wait).toBeNull();
     await p.source.holds.count(1);
     p.source.releaseHeld();
-    await waitForJobSettled(p.manager, after.job.id);
+    await p.manager.whenSettled(after.job.id);
 
     const events = await w.events();
     expect(events.find((event) => event.eventType === 'youtube.rate_limited')).toMatchObject({
@@ -208,7 +208,7 @@ describe('jobs during a YouTube cooldown (P-T5)', () => {
     const until = new Date(T0 + 5 * MINUTE).toISOString();
     await eventually(() => expect(p.manager.get(accepted.job.id).items![0]).toMatchObject({ state: 'queued', wait: { reason: 'rate_limited', until } }));
     w.advance(5 * MINUTE);
-    const done = await waitForJobSettled(p.manager, accepted.job.id);
+    const done = await p.manager.whenSettled(accepted.job.id);
     expect(done).toMatchObject({ state: 'completed', progress: { created: 1 } });
     expect(done.items![0]!.wait).toBeNull();
     expect(w.subs.get('youtube', channel.id)?.failures).toBeUndefined();
@@ -223,7 +223,7 @@ describe('jobs during a YouTube cooldown (P-T5)', () => {
     const check = await w.subs.submitCheck('youtube', channel, 'manual');
     await eventually(() => expect(p.manager.get(check.job.id)).toMatchObject({ state: 'queued', wait: { reason: 'rate_limited' } }));
     w.advance(5 * MINUTE);
-    expect(await waitForJobSettled(p.manager, check.job.id)).toMatchObject({ state: 'completed', result: { outcome: 'empty' } });
+    expect(await p.manager.whenSettled(check.job.id)).toMatchObject({ state: 'completed', result: { outcome: 'empty' } });
   });
 
   it('holds and closes at once during a cooldown', async () => {
@@ -253,7 +253,7 @@ describe('jobs during a YouTube cooldown (P-T5)', () => {
     expect(p.manager.get(first.job.id).retry).toBeNull();
     release();
     await w.advanceUntil(60_000, () => p.manager.get(first.job.id).state === 'completed');
-    expect(await waitForJobSettled(p.manager, first.job.id)).toMatchObject({ state: 'completed' });
+    expect(await p.manager.whenSettled(first.job.id)).toMatchObject({ state: 'completed' });
   });
 });
 
@@ -286,7 +286,7 @@ describe('cooldown across restarts (P-T6)', () => {
       expect(second.gate.status().state).toBe('idle');
       await second.manager.resume();
     }
-    const done = await waitForJobSettled(second.manager, job.job.id);
+    const done = await second.manager.whenSettled(job.job.id);
     expect(done).toMatchObject({ state: 'completed' });
     expect(done.wait).toBeNull();
   });

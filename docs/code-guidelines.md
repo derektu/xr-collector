@@ -1,6 +1,6 @@
 # 程式規範
 
-本 repo 的程式規則。每條標出由什麼強制；標 review 的由人工審查把關。定期全倉程式碼巡檢的人工檢視面向見 [程式碼巡檢清單](code-audit-checklist.md)。
+本 repo 的程式規則。每條標出由什麼強制；標 review 的由人工審查把關。
 
 lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](building.md#測試)；例外與基準線規則見 [既有違規的基準線](#既有違規的基準線)。
 
@@ -125,7 +125,7 @@ lint 規則在 `eslint.config.ts`，執行的指令見 [建置與發布](buildin
 
 | 檔案 | 環境 | 用途 |
 | --- | --- | --- |
-| `src/shared/lib/guards.ts` | Browser-safe | `isOneOf(value, allowed)`（封閉字串聯集型別守衛）、`parseOneOf(value, allowed)`（回傳合法成員或 `null`）、`isNonNegativeInt(value)`（非負安全整數守衛）與 `assertNever(value)`（窮舉分支防呆斷言） |
+| `src/shared/lib/guards.ts` | Browser-safe | `isOneOf(value, allowed)`（封閉字串聯集型別守衛）與 `assertNever(value)`（窮舉分支防呆斷言） |
 | `src/shared/lib/records.ts` | Browser-safe | `isRecord(value)`（判斷非 `null`、非陣列的純物件）與 `findUnknownKey(record, allowed)`（找出第一個不在允許集合或述詞內的自有鍵，包含空字串鍵；全部合法時回傳 `null`） |
 | `src/shared/lib/errors.ts` | Browser-safe | `errorCode`（安全取錯誤碼）、`errorMessage`（日誌用訊息）、`errorText`（UI 預設退回文案） |
 | `src/shared/lib/serial.ts` | Browser-safe | `SerialQueue`（FIFO 單線非同步寫入鏈，含 `idle()`）與 `throwFirstRejection`（`Promise.allSettled` 重拋首錯） |

@@ -3,9 +3,7 @@ import { trimSearchQueryWhitespace } from '../../../shared/api/search-query.js';
 import { localDate, localDateTime, localMonthDay, pad2 } from '../../../shared/lib/date-format.js';
 import type { SourceDeclarations } from '../../../shared/sources/source-registry.js';
 import type { DocumentFilter, DocumentMetadata, DocumentSources, DocumentSourceType, DocumentStatus, DocumentStatusCounts } from '../../../shared/documents/document-types.js';
-import {
-  DOCUMENT_STATUSES, DOCUMENT_STATUS_LABELS, parseDocumentStatus, totalDocumentStatusCounts,
-} from '../../../shared/documents/document-status.js';
+import { parseDocumentStatus } from '../../../shared/documents/document-status.js';
 import { NOTE_SOURCE_TYPE } from '../../../shared/documents/note.js';
 
 export const DOCUMENTS_PAGE_SIZE = 20;
@@ -71,27 +69,12 @@ export function sourceFilter(source: DocumentSourceChoice | null): DocumentFilte
 
 export const STATUS_FILTERS: ReadonlyArray<{ status: DocumentStatus | null; label: string }> = [
   { status: null, label: '全部' },
-  ...DOCUMENT_STATUSES.map((status) => ({ status, label: DOCUMENT_STATUS_LABELS[status] })),
+  { status: 'published', label: '正式' },
+  { status: 'draft', label: '草稿' },
 ];
 
-export const STATUS_BADGE_LABELS: Readonly<Record<DocumentStatus, string | null>> = {
-  published: null,
-  draft: DOCUMENT_STATUS_LABELS.draft,
-};
-
-interface DocumentStatusTransition {
-  next: DocumentStatus;
-  label: string;
-  primary: boolean;
-}
-
-export const STATUS_TRANSITIONS: Readonly<Record<DocumentStatus, DocumentStatusTransition>> = {
-  draft: { next: 'published', label: '發布', primary: true },
-  published: { next: 'draft', label: '改回草稿', primary: false },
-};
-
 export function statusFilterCount(counts: DocumentStatusCounts, status: DocumentStatus | null): number {
-  return status ? counts[status] : totalDocumentStatusCounts(counts);
+  return status ? counts[status] : counts.draft + counts.published;
 }
 
 export interface SourceOption {

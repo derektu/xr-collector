@@ -138,10 +138,12 @@ export class SubscriptionService {
   }
 
   async add(inputUrl: string, settings: Partial<SubscriptionSettings> = {}): Promise<JobSubmission> {
+    this.subscription.parseSettingsPatch(settings, { allowEmpty: true });
     return this.coordinator.submitAdd(inputUrl, applySettingsPatch(this.subscription.defaults, settings));
   }
 
   async updateSettings(id: string, patch: Partial<SubscriptionSettings>): Promise<SubscriptionBase> {
+    this.subscription.parseSettingsPatch(patch, { allowEmpty: true });
     const now = this.now();
     const [record] = await this.store.updateWith((records) => {
       const current = records.find((candidate) => candidate.id === id);

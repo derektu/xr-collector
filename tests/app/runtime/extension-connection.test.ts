@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentConnectionStatus } from '../../../src/shared/api/device-types.js';
-import type { ExtensionConnectionOptions } from '../../../src/app/runtime/extension-connection.js';
 
 const writeHook = vi.hoisted(() => ({ current: null as ((filePath: string, value: unknown, options?: { mode?: number }) => Promise<void>) | null }));
 vi.mock('../../../src/shared/lib/json-file.js', async (original) => {
@@ -38,11 +37,11 @@ async function setup(version = '1.0.0') {
     restartRequired: false,
     message: 'AI 助理可從本機連線。',
   };
-  const options: ExtensionConnectionOptions = {
+  const options = {
     settingsFile: path.join(root, 'profile', 'extension-settings.json'), packageFolder,
     folder: path.join(root, 'profile', 'extension'),
     agent: { status: () => agentStatus },
-    event: (event) => { events.push(event.eventType); },
+    event: (_severity: string, type: string) => { events.push(type); },
   };
   return {
     root, options, events, open: () => openExtensionConnection(options),

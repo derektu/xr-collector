@@ -5,7 +5,6 @@ import {
 import type { Connectivity, JobManager } from '../../src/domain/jobs/index.js';
 import { CollectionPause } from '../../src/shared/jobs/collection-pause.js';
 import type { JobView, SubscriptionJobResult } from '../../src/shared/jobs/job-types.js';
-import { linkJobChanges } from './job-harness.js';
 
 export type { AssembledJobManagerOptions };
 
@@ -17,15 +16,13 @@ export const ONLINE_CONNECTIVITY: Pick<Connectivity, 'confirm'> = {
 export type TestJobManagerOptions = Omit<AssembledJobManagerOptions, 'pause' | 'connectivity'>
   & Partial<Pick<AssembledJobManagerOptions, 'pause' | 'connectivity'>>;
 
-/** Assembles a `JobManager` for tests and links its store's change notifications for `waitForJobSettled`. */
+/** Assembles a `JobManager` for tests with default online connectivity and pause handle. */
 export function createJobManager(options: TestJobManagerOptions): JobManager {
-  const manager = assembleJobManager({
+  return assembleJobManager({
     ...options,
     pause: options.pause ?? new CollectionPause(),
     connectivity: options.connectivity ?? ONLINE_CONNECTIVITY,
   });
-  linkJobChanges(manager, options.store);
-  return manager;
 }
 
 /** Narrows a settled subscription-add job's result to its `created` branch. */

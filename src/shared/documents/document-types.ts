@@ -1,5 +1,4 @@
 import type { CONTENT_EXTENTS } from './document-metadata.js';
-import type { DOCUMENT_STATUSES } from './document-status.js';
 
 export type DocumentSourceType = string;
 
@@ -20,9 +19,12 @@ export interface DocumentPublisher {
  */
 export type ContentExtent = (typeof CONTENT_EXTENTS)[number];
 
-export type DocumentStatus = (typeof DOCUMENT_STATUSES)[number];
+export type DocumentStatus = 'draft' | 'published';
 
-export type DocumentStatusCounts = Record<DocumentStatus, number>;
+export interface DocumentStatusCounts {
+  draft: number;
+  published: number;
+}
 
 export interface DocumentMetadata {
   id: string;

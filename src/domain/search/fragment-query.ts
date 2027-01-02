@@ -1,4 +1,3 @@
-import { hasHan, iterQueryParts } from './query-parts.js';
 import type { SearchLexicon } from './search-lexicon.js';
 
 export interface FragmentQueryPlan {
@@ -7,6 +6,8 @@ export interface FragmentQueryPlan {
   latinQuery: string;
   hasHan: boolean;
 }
+
+export const QUERY_PARTS = /"([^"]*)"|([^"\s]+)/gu;
 
 const CODE_WIDTH = 5;
 const END_OF_FIELD = 'z'.repeat(CODE_WIDTH);
@@ -24,18 +25,26 @@ export function planFragmentQuery(rawQuery: string, lexicon: SearchLexicon): Fra
     if (!groupMap.has(key)) groupMap.set(key, variants);
   };
 
-  for (const part of iterQueryParts(rawNormalized, lexicon)) {
-    if (part.kind === 'quoted') {
-      if (hasHan(part.folded)) addFragment(part.raw, part.folded);
-      else if (part.folded) latinTerms.push(`"${part.folded}"`);
+  for (const [, quoted, bare] of rawNormalized.matchAll(QUERY_PARTS)) {
+    if (quoted !== undefined) {
+      const foldedQuoted = lexicon.normalizer.foldText(quoted);
+      if (hasHan(foldedQuoted)) addFragment(quoted, foldedQuoted);
+      else if (foldedQuoted) latinTerms.push(`"${foldedQuoted}"`);
       continue;
     }
+    if (bare === undefined) continue;
+    const rawChars = [...bare];
+    const foldedBare = lexicon.normalizer.foldText(bare);
+    let charCursor = 0;
     let unknownRaw = '';
     let unknownFolded = '';
-    for (const { raw, folded } of part.words) {
-      if (isSingleHan(folded)) {
-        unknownRaw += raw;
-        unknownFolded += folded;
+    for (const { word } of lexicon.cut(foldedBare)) {
+      const len = [...word].length;
+      const rawSlice = rawChars.slice(charCursor, charCursor + len).join('');
+      charCursor += len;
+      if (isSingleHan(word)) {
+        unknownRaw += rawSlice;
+        unknownFolded += word;
         continue;
       }
       if (unknownFolded) {
@@ -43,8 +52,8 @@ export function planFragmentQuery(rawQuery: string, lexicon: SearchLexicon): Fra
         unknownRaw = '';
         unknownFolded = '';
       }
-      if (hasHan(folded)) addFragment(raw, folded);
-      else if (/[\p{L}\p{N}]/u.test(folded)) latinTerms.push(folded);
+      if (hasHan(word)) addFragment(rawSlice, word);
+      else if (/[\p{L}\p{N}]/u.test(word)) latinTerms.push(word);
     }
     if (unknownFolded) addFragment(unknownRaw, unknownFolded);
   }
@@ -89,6 +98,10 @@ function encodeCodePoint(character: string): string {
     value = Math.floor(value / 26);
   }
   return code;
+}
+
+function hasHan(value: string): boolean {
+  return /\p{Script=Han}/u.test(value);
 }
 
 function isSingleHan(value: string): boolean {

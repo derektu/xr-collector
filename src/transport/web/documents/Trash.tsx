@@ -4,7 +4,7 @@ import type { TrashedDocumentMetadata } from '../../../shared/documents/document
 import { errorText } from '../../../shared/lib/errors.js';
 import { api } from '../api/api-client.js';
 import { ConfirmPurge } from './ConfirmPurge.js';
-import { STATUS_BADGE_LABELS, deletedShortLabel, readerPath, sourceTag } from './document-presentation.js';
+import { deletedShortLabel, readerPath, sourceTag } from './document-presentation.js';
 import { useDismiss } from '../infra/dismiss.js';
 import { menuPlace, useFloatingPosition } from '../infra/floating-position.js';
 import { openInApp } from '../shell/history-navigation.js';
@@ -65,9 +65,7 @@ function TrashList({ documents, onOpen, onChanged, onNotice }: {
       <a className="document-row" href={readerPath(document.id)} onClick={(event) => onOpen(event, document.id)}>
         <span className="document-main">
           <span className="document-title">
-            {STATUS_BADGE_LABELS[document.status]
-              ? <span className="draft-chip" data-testid="trash-draft-chip">{STATUS_BADGE_LABELS[document.status]}</span>
-              : null}{document.title}
+            {document.status === 'draft' ? <span className="draft-chip" data-testid="trash-draft-chip">草稿</span> : null}{document.title}
           </span>
           <span className="document-excerpt">{sourceTag(declarations, document)} · {deletedShortLabel(document.deletedAt)}</span>
         </span>

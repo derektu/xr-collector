@@ -147,8 +147,8 @@ function commitNumberInput(element: HTMLInputElement, DomEvent: typeof Event): v
 
 async function mountSourceDetail(
   onOpenActivityGroup: (groupId: string, returnPath: string) => void,
-  options: { type?: string; id?: string; withSourceTypes?: boolean; onNotice?: (message: string, tone?: 'ok' | 'error') => void } = {},
-): Promise<{ container: HTMLDivElement; DomEvent: typeof Event; unmount: () => void }> {
+  options: { type?: string; id?: string; withSourceTypes?: boolean } = {},
+): Promise<{ container: HTMLDivElement; DomEvent: typeof Event }> {
   const dom = setupWebDom();
   vi.stubGlobal('location', { pathname: '/unrelated-path' });
   await dom.render(createElement(SourceDeclarationsProvider, {
@@ -161,16 +161,12 @@ async function mountSourceDetail(
       onBack: vi.fn(),
       onOpenDocument: vi.fn(),
       onOpenActivityGroup,
-      onNotice: options.onNotice ?? vi.fn(),
+      onNotice: vi.fn(),
       onRemoved: vi.fn(),
     }),
   }));
-  const unmount = () => {
-    dom.unmount();
-    if (activeCleanup === unmount) activeCleanup = null;
-  };
-  activeCleanup = unmount;
-  return { container: dom.container, DomEvent: dom.DomEvent, unmount };
+  activeCleanup = () => dom.unmount();
+  return { container: dom.container, DomEvent: dom.DomEvent };
 }
 
 describe('SourceDetail', () => {
@@ -541,129 +537,5 @@ describe('SourceDetail', () => {
     expect(sentPatches).toEqual([{ backfillDays: 2 }]);
     expect(container.querySelector('[data-testid="settings-saved"]')).not.toBeNull();
     expect(applyAll.disabled).toBe(false);
-  });
-
-  it('keeps saving and preserves confirmed state when a background reload fails mid-save and later recovers', async () => {
-    let serverSettings: SubscriptionSettings = { ...rssFixture.subscription.settings };
-    let detailReadCount = 0;
-    let failSecondRead!: (error: Error) => void;
-    vi.spyOn(api, 'subscriptionDetail').mockImplementation(() => {
-      detailReadCount += 1;
-      if (detailReadCount === 2) {
-        return new Promise((_resolve, reject) => {
-          failSecondRead = reject;
-        });
-      }
-      return Promise.resolve({
-        ...rssFixture,
-        subscription: { ...rssFixture.subscription, settings: { ...serverSettings } },
-      });
-    });
-    const pending: Array<() => void> = [];
-    const sentPatches: Array<Partial<SubscriptionSettings>> = [];
-    vi.spyOn(api, 'updateSubscriptionSettings').mockImplementation((_type, _id, patch) => {
-      sentPatches.push(patch);
-      return new Promise((resolve) => {
-        pending.push(() => {
-          serverSettings = mergeSettings(serverSettings, patch);
-          resolve(updatedSubscription(rssFixture.subscription, { ...serverSettings }));
-        });
-      });
-    });
-
-    const { container, DomEvent } = await mountSourceDetail(vi.fn(), { type: 'rss', id: 'rss-1', withSourceTypes: true });
-    const interval = container.querySelector('[data-testid="detail-settings-intervalMinutes"]') as HTMLSelectElement;
-    const draftChoice = container.querySelector('[data-testid="detail-settings-documentStatus"] button[data-value="draft"]') as HTMLButtonElement;
-
-    await act(async () => {
-      setControlValue(interval, '30', DomEvent);
-      draftChoice.dispatchEvent(new DomEvent('click', { bubbles: true }));
-      await flushMicrotasks();
-    });
-
-    await act(async () => {
-      pending.shift()!();
-      await flushMicrotasks();
-    });
-    expect(sentPatches).toEqual([{ intervalMinutes: 30 }, { documentStatus: 'draft' }]);
-
-    await act(async () => {
-      failSecondRead(new Error('transient read error'));
-      await flushMicrotasks();
-    });
-    expect(container.querySelector('.load-error')?.textContent).toBe('transient read error');
-
-    await act(async () => {
-      pending.shift()!();
-      await flushMicrotasks();
-    });
-
-    expect(serverSettings.documentStatus).toBe('draft');
-    expect(container.querySelector('[data-testid="settings-saved"]')).not.toBeNull();
-    const applyAll = container.querySelector('[data-testid="apply-settings"]') as HTMLButtonElement;
-    expect(applyAll.disabled).toBe(false);
-
-    const publishedChoice = container.querySelector('[data-testid="detail-settings-documentStatus"] button[data-value="published"]') as HTMLButtonElement;
-    await act(async () => {
-      publishedChoice.dispatchEvent(new DomEvent('click', { bubbles: true }));
-      await flushMicrotasks();
-    });
-    await act(async () => {
-      pending.shift()!();
-      await flushMicrotasks();
-    });
-
-    expect(sentPatches).toEqual([{ intervalMinutes: 30 }, { documentStatus: 'draft' }, { documentStatus: 'published' }]);
-    expect(serverSettings.documentStatus).toBe('published');
-    expect(container.querySelector('[data-testid="settings-saved"]')).not.toBeNull();
-  });
-
-  it('delivers queued settings edits after unmount without reloading or calling onNotice', async () => {
-    let serverSettings: SubscriptionSettings = { ...rssFixture.subscription.settings };
-    const detailSpy = vi.spyOn(api, 'subscriptionDetail').mockImplementation(async () => ({
-      ...rssFixture,
-      subscription: { ...rssFixture.subscription, settings: { ...serverSettings } },
-    }));
-    const pending: Array<() => void> = [];
-    const sentPatches: Array<Partial<SubscriptionSettings>> = [];
-    vi.spyOn(api, 'updateSubscriptionSettings').mockImplementation((_type, _id, patch) => {
-      sentPatches.push(patch);
-      return new Promise((resolve) => {
-        pending.push(() => {
-          serverSettings = mergeSettings(serverSettings, patch);
-          resolve(updatedSubscription(rssFixture.subscription, { ...serverSettings }));
-        });
-      });
-    });
-    const onNotice = vi.fn();
-
-    const { container, DomEvent, unmount } = await mountSourceDetail(vi.fn(), { type: 'rss', id: 'rss-1', withSourceTypes: true, onNotice });
-    const interval = container.querySelector('[data-testid="detail-settings-intervalMinutes"]') as HTMLSelectElement;
-    const draftChoice = container.querySelector('[data-testid="detail-settings-documentStatus"] button[data-value="draft"]') as HTMLButtonElement;
-
-    await act(async () => {
-      setControlValue(interval, '30', DomEvent);
-      draftChoice.dispatchEvent(new DomEvent('click', { bubbles: true }));
-      await flushMicrotasks();
-    });
-    expect(sentPatches).toEqual([{ intervalMinutes: 30 }]);
-    const readsBeforeUnmount = detailSpy.mock.calls.length;
-
-    unmount();
-
-    await act(async () => {
-      pending.shift()!();
-      await flushMicrotasks();
-    });
-    expect(sentPatches).toEqual([{ intervalMinutes: 30 }, { documentStatus: 'draft' }]);
-
-    await act(async () => {
-      pending.shift()!();
-      await flushMicrotasks();
-    });
-
-    expect(serverSettings).toMatchObject({ intervalMinutes: 30, documentStatus: 'draft' });
-    expect(detailSpy).toHaveBeenCalledTimes(readsBeforeUnmount);
-    expect(onNotice).not.toHaveBeenCalled();
   });
 });

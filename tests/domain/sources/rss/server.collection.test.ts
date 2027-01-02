@@ -20,7 +20,6 @@ import type { VaultWorkspace } from '../../../../src/app/runtime/vault-workspace
 import { atom, page, rss2, type SyntheticArticle, SyntheticFeeds } from '../../../support/synthetic-feeds.js';
 import { youtubePlugins } from '../../../support/youtube-sources.js';
 import { cleanUp, exportFile, importFile, machine, open, seed, temp, type Machine } from '../../../support/exchange-fixtures.js';
-import { waitForJobSettled } from '../../../support/job-harness.js';
 import { eventually } from '../../../support/wait.js';
 import { VaultFileWriter } from '../../../../src/domain/vault/vault-files.js';
 import { PRODUCT_SOURCES } from '../../../support/product-sources.js';
@@ -63,9 +62,9 @@ async function rssDocuments(vault: string): Promise<Array<{ front: Frontmatter; 
 
 async function subscribe(workspace: VaultWorkspace, url: string) {
   const service = workspace.subscriptions.of('rss')!;
-  const added = await waitForJobSettled(workspace.jobs, (await service.add(url)).job.id);
+  const added = await workspace.jobs.whenSettled((await service.add(url)).job.id);
   expect(added).toMatchObject({ state: 'completed', result: { outcome: 'created' } });
-  return waitForJobSettled(workspace.jobs, createdSubscription(added).followUpJobId);
+  return workspace.jobs.whenSettled(createdSubscription(added).followUpJobId);
 }
 
 describe('subscribing to a feed through the core (R11-T5)', () => {
@@ -115,11 +114,11 @@ describe('subscribing to a feed through the core (R11-T5)', () => {
 
     feeds.set('/feed.atom', { body: atom('【合成】Atom 站', [{ title: '【合成】定時新文', guid: 'n1', link: '/n/1', publishedAt: ago(0.5), content: '<p>新</p>' }, ...BLOG.slice(0, 2)], feeds.url('/')) });
     const [scheduled] = await service.startRun({ trigger: 'scheduled', subscriptionIds: [id] });
-    expect(await waitForJobSettled(workspace.jobs, scheduled!.job.id)).toMatchObject({ scope: { trigger: 'scheduled' }, progress: { created: 1 } });
+    expect(await workspace.jobs.whenSettled(scheduled!.job.id)).toMatchObject({ scope: { trigger: 'scheduled' }, progress: { created: 1 } });
 
     feeds.set('/feed.atom', { body: atom('【合成】Atom 站', [{ title: '【合成】立即新文', guid: 'n2', link: '/n/2', publishedAt: ago(0.1), summary: '<p>摘</p>' }, { title: '【合成】定時新文', guid: 'n1', link: '/n/1', publishedAt: ago(0.5), content: '<p>新</p>' }, ...BLOG.slice(0, 2)], feeds.url('/')) });
     const [manual] = await service.startRun({ trigger: 'manual', subscriptionIds: [id] });
-    expect(await waitForJobSettled(workspace.jobs, manual!.job.id)).toMatchObject({ scope: { trigger: 'manual' }, progress: { created: 1 } });
+    expect(await workspace.jobs.whenSettled(manual!.job.id)).toMatchObject({ scope: { trigger: 'manual' }, progress: { created: 1 } });
     expect((await rssDocuments(a.vault)).map((document) => document.front.title).sort())
       .toEqual(['【合成】全文文章', '【合成】只有摘要', '【合成】定時新文', '【合成】立即新文']);
 
@@ -139,11 +138,11 @@ describe('subscribing to a feed through the core (R11-T5)', () => {
 
     feeds.set('/feed.xml', { status: 410, body: 'gone' });
     const [failed] = await service.startRun({ trigger: 'manual', subscriptionIds: [id] });
-    expect(await waitForJobSettled(workspace.jobs, failed!.job.id)).toMatchObject({ state: 'failed', error: { code: 'feed_not_found' } });
+    expect(await workspace.jobs.whenSettled(failed!.job.id)).toMatchObject({ state: 'failed', error: { code: 'feed_not_found' } });
 
     feeds.set('/feed.xml', { body: rss2('【合成】站', [{ title: '【合成】恢復後', guid: 'back', publishedAt: ago(0.2), summary: '回來了' }, ...BLOG.slice(0, 1)]) });
     const [next] = await service.startRun({ trigger: 'manual', subscriptionIds: [id] });
-    expect(await waitForJobSettled(workspace.jobs, next!.job.id)).toMatchObject({ state: 'completed', progress: { created: 1 } });
+    expect(await workspace.jobs.whenSettled(next!.job.id)).toMatchObject({ state: 'completed', progress: { created: 1 } });
   });
 });
 
@@ -171,7 +170,7 @@ describe('a site that limits requests', () => {
     feeds.set('/a.xml', { status: 429, body: 'slow down' });
     feeds.set('/b.xml', { body: rss2('【合成】B 站', [{ title: '【合成】B 新文章', guid: 'b-new', publishedAt: ago(0.2), summary: '新' }, ...BLOG.slice(1, 2)]) });
     const [checkA, checkB] = await service.startRun({ trigger: 'manual', subscriptionIds: [idA, idB] });
-    const [endedA, endedB] = await Promise.all([waitForJobSettled(workspace.jobs, checkA!.job.id), waitForJobSettled(workspace.jobs, checkB!.job.id)]);
+    const [endedA, endedB] = await Promise.all([workspace.jobs.whenSettled(checkA!.job.id), workspace.jobs.whenSettled(checkB!.job.id)]);
     expect(endedA).toMatchObject({ state: 'failed', error: { code: 'rate_limited' } });
     expect(endedA.retry).toBeNull();
     expect(endedB).toMatchObject({ state: 'completed', progress: { created: 1 } });
@@ -187,7 +186,7 @@ describe('a site that limits requests', () => {
 
     feeds.set('/a.xml', { body: rss2('【合成】A 站', BLOG.slice(0, 1)) });
     const [next] = await service.startRun({ trigger: 'manual', subscriptionIds: [idA] });
-    expect(await waitForJobSettled(workspace.jobs, next!.job.id)).toMatchObject({ state: 'completed' });
+    expect(await workspace.jobs.whenSettled(next!.job.id)).toMatchObject({ state: 'completed' });
     expect((await stored(idA)).checkFailures).toBeNull();
   });
   it('counts an article whose capture meets a limit once per check and skips it after three checks, without failing the checks', async () => {
@@ -233,7 +232,7 @@ describe('a site that limits requests', () => {
     limited = true;
     for (const attempts of [1, 2, 3]) {
       const [check] = await service.startRun({ trigger: 'manual', subscriptionIds: [id] });
-      const ended = await waitForJobSettled(workspace.jobs, check!.job.id);
+      const ended = await workspace.jobs.whenSettled(check!.job.id);
       expect(ended).toMatchObject({ state: 'completed', result: { outcome: 'partial' }, progress: { total: 1, failed: 1 } });
       expect(ended.items![0]).toMatchObject({ state: 'failed', error: { code: 'rate_limited' } });
       expect(ended.items![0]!.retry).toBeNull();
@@ -244,7 +243,7 @@ describe('a site that limits requests', () => {
     expect(reads).toBe(6);
 
     const [after] = await service.startRun({ trigger: 'manual', subscriptionIds: [id] });
-    expect(await waitForJobSettled(workspace.jobs, after!.job.id)).toMatchObject({ state: 'completed', result: { outcome: 'empty' } });
+    expect(await workspace.jobs.whenSettled(after!.job.id)).toMatchObject({ state: 'completed', result: { outcome: 'empty' } });
     expect(reads).toBe(7);
 
     const record = await stored();
@@ -331,8 +330,8 @@ describe('exchanging a Vault with YouTube and RSS (R11-T7)', () => {
     const secondRecords = await openJobRecords(jobsDir, PRODUCT_SOURCES, { log: recordingLog() });
     const restarted = await open(a, { jobStore: secondRecords.jobs, plugins: plugins() });
     await restarted.jobs.resume();
-    const settledUpper = await waitForJobSettled(restarted.jobs, upper.job.id);
-    const settledLower = await waitForJobSettled(restarted.jobs, lower.job.id);
+    const settledUpper = await restarted.jobs.whenSettled(upper.job.id);
+    const settledLower = await restarted.jobs.whenSettled(lower.job.id);
     expect(settledUpper.state).toBe('failed');
     expect(settledLower.state).toBe('failed');
     const overview = await restarted.jobs.overview();

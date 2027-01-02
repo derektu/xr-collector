@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { VaultEvent } from '../../shared/activity/activity-types.js';
 import type { CollectionPause } from '../../shared/jobs/collection-pause.js';
-import { jobEventSubject, jobKey, jobView, roleOf } from '../../shared/jobs/job-role.js';
+import { jobEventSubject, jobKey, jobView, roleOf, type RoleJob } from '../../shared/jobs/job-role.js';
 import type {
   CollectionJob,
   CompletedJobResult,
@@ -95,6 +95,7 @@ export interface JobRunnerOptions {
   vaultId: string;
   store: JobStore;
   sources: SourceRegistry;
+  executors?: ReadonlyMap<string, JobExecutor>;
   log: LogWriter;
   limits?: Partial<JobLimits>;
   retry?: Partial<RetryPolicy>;
@@ -126,7 +127,7 @@ export class JobRunner {
   private readonly waits: JobWaits;
   private readonly nowFn: () => Date;
   private readonly createId: () => string;
-  private readonly executors = new Map<string, JobExecutor>();
+  private readonly executors: Map<string, JobExecutor>;
   private readonly beforeSettleListeners = new Set<JobSettlingListener>();
   private readonly jobs = new Map<string, CollectionJob>();
   private readonly staged = new Map<string, StagedJob>();
@@ -137,6 +138,7 @@ export class JobRunner {
   private runningDiscovery = 0;
   private runningCapture = 0;
   private readonly running = new Set<Promise<void>>();
+  private readonly settleWaiters = new Map<string, Array<(job: JobView) => void>>();
   private readonly stoppedRunning = new Map<string, SkipReason>();
   private closeState: { message: string; stop: JobStopKind } | null = null;
   private resuming = false;
@@ -152,6 +154,7 @@ export class JobRunner {
     this.retryPolicy = { ...DEFAULT_RETRY_POLICY, ...options.retry };
     this.nowFn = options.now ?? (() => new Date());
     this.createId = options.createId ?? (() => randomUUID());
+    this.executors = new Map(options.executors);
     this.waits = new JobWaits({
       now: this.nowFn,
       timers: options.timers ?? systemTimers,
@@ -329,10 +332,10 @@ export class JobRunner {
       id: request.source.id,
       url: request.source.url,
       title: request.source.title,
-      publisher: null,
+      publisher: request.source.publisher ?? null,
     };
     const scope = request.scope ?? null;
-    const key = jobKey(this.options.sources, {
+    const key = this.keyOf({
       kind: request.kind,
       source,
       parentId: request.parentId,
@@ -468,6 +471,16 @@ export class JobRunner {
     return this.jobs.size > 0 || this.settling.size > 0;
   }
 
+  /** Resolves when the job finishes, fails or is interrupted. */
+  whenSettled(id: string): Promise<JobView> {
+    if (!this.jobs.has(id) && !this.settling.has(id)) return Promise.resolve(this.get(id));
+    return new Promise((resolve) => {
+      const waiters = this.settleWaiters.get(id) ?? [];
+      waiters.push(resolve);
+      this.settleWaiters.set(id, waiters);
+    });
+  }
+
   /** Called once when the Vault opens, before the scheduler starts. */
   async resume(): Promise<void> {
     if (this.closed) return;
@@ -514,6 +527,7 @@ export class JobRunner {
     for (const job of [...this.jobs.values()]) {
       this.options.store.interrupt(job, message, { stop });
       this.release(job);
+      this.notifySettled(this.requireStored(job.id));
     }
     this.queue.clear();
     await this.options.store.flush().catch((error: unknown) => this.options.log.write({ level: 'error', source: 'jobs', message: 'Interrupted jobs are not written', error }));
@@ -523,6 +537,10 @@ export class JobRunner {
     return this.executors.get(job.kind)?.classifyFailure(job, error)
       ?? this.options.sources.urlCollectionDefinition(job.source.type)?.classifyFailure(error)
       ?? 'skip';
+  }
+
+  private keyOf(job: RoleJob): string {
+    return this.executors.get(job.kind)?.dedupeKey?.(job) ?? jobKey(this.options.sources, job);
   }
 
   private onPacing(group: string, event: PacingEvent): void {
@@ -605,7 +623,7 @@ export class JobRunner {
     const startsOver = this.executors.get(stored.kind)?.lane !== 'capture';
     const job = resumedRecord(stored, startsOver, this.nowFn().toISOString());
     this.jobs.set(job.id, job);
-    this.keys.take(job.id, jobKey(this.options.sources, job));
+    this.keys.take(job.id, this.keyOf(job));
     const waits = this.waits.unexpiredWaitsOf(job);
     const group = this.groupOf(job);
     if (job.wait) {
@@ -907,6 +925,7 @@ export class JobRunner {
     this.release(job);
     const settled = this.requireStored(job.id);
     this.checkItems.settled(settled);
+    this.notifySettled(settled);
   }
 
   private leaveActive(job: CollectionJob): void {
@@ -919,6 +938,12 @@ export class JobRunner {
     this.leaveActive(job);
     this.stoppedRunning.delete(job.id);
     this.keys.release(job.id);
+  }
+
+  private notifySettled(job: CollectionJob): void {
+    const waiters = this.settleWaiters.get(job.id) ?? [];
+    this.settleWaiters.delete(job.id);
+    for (const resolve of waiters) resolve(jobView(job));
   }
 
   private update(job: CollectionJob, patch: Partial<CollectionJob>): void {
