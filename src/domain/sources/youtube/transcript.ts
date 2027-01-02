@@ -1,3 +1,5 @@
+import { escapeMarkdownText } from '../../../shared/documents/document-text.js';
+
 const PARAGRAPH_TARGET_LENGTH = 180;
 const PARAGRAPH_MAX_LENGTH = 360;
 const SENTENCE_END = /[。！？.!?][」』”’）)]?$/u;
@@ -26,10 +28,4 @@ export function formatTranscriptSegments(segments: string[]): string {
 
   if (paragraph) paragraphs.push(paragraph);
   return paragraphs.map(escapeMarkdownText).join('\n\n');
-}
-
-export function escapeMarkdownText(text: string): string {
-  return text
-    .replace(/[\\`*_[\]<>~|]/gu, (character) => `\\${character}`)
-    .replace(/^(\s*)([#+-]|\d+[.)])(?=\s|$)/u, (_match, space: string, marker: string) => `${space}${marker.replace(/([#+\-.)])$/u, '\\$1')}`);
 }

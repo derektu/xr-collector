@@ -29,6 +29,8 @@ describe('url helpers', () => {
     ['leaves trailing punctuation and parentheses in the text', '(see https://a.test/p?x=1).', '(see https://a.test/p).'],
     ['keeps a closing parenthesis inside the path', 'https://a.test/wiki/Foo_(bar)?x=1', 'https://a.test/wiki/Foo_(bar)'],
     ['stops at full-width punctuation and text', '（https://a.test/p?x=1）下載失敗。https://b.test/?y=2。', '（https://a.test/p）下載失敗。https://b.test/。'],
+    ['drops a query that ends in its own parenthesis', 'https://a.test/p?k=(SECRET)', 'https://a.test/p'],
+    ['drops user info after an underscore', '_https://user:pass@a.test/p', '_https://a.test/p'],
     ['matches the scheme in any case', 'HTTPS://user@A.TEST/P?X=1', 'HTTPS://A.TEST/P'],
     ['keeps a long run of trailing punctuation as text', `https://a.test/p?x=1${'.'.repeat(50_000)}`, `https://a.test/p${'.'.repeat(50_000)}`],
     ['drops query and fragment after a non-ASCII path', 'GET https://example.test/報告/2026?token=SECRET#top failed', 'GET https://example.test/報告/2026 failed'],

@@ -35,24 +35,16 @@ export const DOCUMENT_ADD_ITEMS: readonly AddMenuItem<DocumentAddChoice>[] = [
   { id: 'note', label: '寫筆記', dialogTitle: '寫筆記', mode: 'note', needsNetwork: false },
 ];
 
-export const PLANNED_SUBSCRIPTION_TYPES: readonly { type: string; label: string }[] = [
-  { type: 'x', label: 'X 帳號' },
-  { type: 'facebook', label: 'Facebook 粉專' },
-];
-
 function kindItem({ kind, mode }: SubscriptionKind): AddMenuItem {
   return { id: mode, label: kind.label, dialogTitle: `訂閱 ${kind.label}`, mode, needsNetwork: true };
 }
 
 export function subscriptionAddItems(declarations: SourceDeclarations): AddMenuItem[] {
-  const kinds = subscriptionKinds(declarations);
-  const planned = new Set(PLANNED_SUBSCRIPTION_TYPES.map((entry) => entry.type));
+  const offered = subscriptionKinds(declarations);
   return [
-    ...kinds.filter(({ declaration }) => !planned.has(declaration.id)).map(kindItem),
-    ...PLANNED_SUBSCRIPTION_TYPES.flatMap(({ type, label }) => {
-      const offered = kinds.filter(({ declaration }) => declaration.id === type);
-      return offered.length > 0 ? offered.map(kindItem) : [{ id: type, label, dialogTitle: `訂閱 ${label}`, mode: null, needsNetwork: true }];
-    }),
+    ...offered.map(kindItem),
+    ...declarations.list.flatMap(({ id, plannedSubscriptionLabel: label }) => label !== undefined && !offered.some(({ declaration }) => declaration.id === id)
+      ? [{ id, label, dialogTitle: `訂閱 ${label}`, mode: null, needsNetwork: true }] : []),
   ];
 }
 

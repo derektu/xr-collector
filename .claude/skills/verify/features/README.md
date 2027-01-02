@@ -11,6 +11,7 @@
 | 文件、閱讀與搜尋 | [documents-reader-search.md](documents-reader-search.md) | Web |
 | RSS | [rss.md](rss.md) | Web |
 | 收集網頁 | [web-pages.md](web-pages.md) | Web |
+| 社群貼文 | [social-posts.md](social-posts.md) | Web；保存入口是 API |
 | 加入本機檔案 | [file-import.md](file-import.md) | Web；打包後原生子程序需 Electron |
 | 開始使用 | [onboarding.md](onboarding.md) | Web；原生選擇器需 Electron |
 | Vault 建立、開啟、匯出與匯入 | [vault-transfer.md](vault-transfer.md) | Web；原生對話框需 Electron |

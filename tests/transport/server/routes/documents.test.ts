@@ -118,7 +118,7 @@ describe('document read, list and source routes', () => {
     for (const query of [
       'channel=%E5%90%8C%E5%90%8D%E9%A0%BB%E9%81%93',
       'publisherId=UC-a',
-      'sourceType=x',
+      'sourceType=unknown',
       'sourceType=youtube&publisherId=',
       `sourceType=youtube&publisherId=${tooLongPublisher}`,
       'status=trash',
@@ -233,7 +233,7 @@ describe('search HTTP routes', () => {
       `q=${'a'.repeat(501)}`,
       'q=x&channel=%E6%B8%AC%E8%A9%A6%E9%A0%BB%E9%81%93',
       'q=x&publisherId=UC-a',
-      'q=x&sourceType=x',
+      'q=x&sourceType=unknown',
       'q=x&status=all',
       'q=x&offset=5&limit=20',
       'q=x&sourceType=youtube&sourceType=youtube',

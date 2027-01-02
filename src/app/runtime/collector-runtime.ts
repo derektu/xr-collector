@@ -30,8 +30,8 @@ import { DeviceVaults, type DocumentService, type VaultOperations } from '../../
 import { VaultWorkspace, type VaultServiceOptions, type WorkspaceServices } from './vault-workspace.js';
 import type { Pacing } from '../../domain/pacing/index.js';
 import {
-  itemPreviewer, providedFileCapturer, providedHtmlCapturer,
-  type ItemPreviewer, type ProvidedFileCapturer, type ProvidedHtmlCapturer,
+  itemPreviewer, providedFileCapturer, providedHtmlCapturer, providedPostCapturer,
+  type ItemPreviewer, type ProvidedFileCapturer, type ProvidedHtmlCapturer, type ProvidedPostCapturer,
 } from '../../domain/sources/index.js';
 import type { CollectionScheduler, SubscriptionServices } from '../../domain/subscriptions/index.js';
 import { NotificationCenter, type SystemNotificationAdapter } from '../../domain/notifications/index.js';
@@ -69,6 +69,7 @@ export interface VaultServices {
   previewItem: ItemPreviewer;
   providedFile: ProvidedFileCapturer | null;
   providedHtml: ProvidedHtmlCapturer;
+  providedPost: ProvidedPostCapturer;
   transfer: VaultOperations;
   subscriptions: SubscriptionServices;
   schedule: CollectionScheduler;
@@ -223,6 +224,7 @@ export class CollectorRuntime<L extends RuntimeListeners = RuntimeListeners> {
         previewItem: itemPreviewer(options.workspace.plugins),
         providedFile,
         providedHtml: providedHtmlCapturer(options.workspace.plugins),
+        providedPost: providedPostCapturer(options.workspace.plugins),
         transfer: forwarding(() => current().operations),
         subscriptions: forwarding(() => current().subscriptions),
         schedule: forwarding(() => current().schedule),

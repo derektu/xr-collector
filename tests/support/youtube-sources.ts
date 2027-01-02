@@ -4,6 +4,7 @@ import type { VaultServiceOptions, WorkspaceOptions } from '../../src/app/runtim
 import { createFilePlugin } from '../../src/domain/sources/file/server.js';
 import { createNotePlugin } from '../../src/domain/sources/note/server.js';
 import { rssPlugin } from '../../src/domain/sources/rss/server.js';
+import { socialEntries } from '../../src/domain/sources/social/server.js';
 import { webPlugin } from '../../src/domain/sources/web/server.js';
 import { youtubePlugin } from '../../src/domain/sources/youtube/server.js';
 
@@ -31,13 +32,14 @@ export function youtubePlugins(capture: YouTubeCapture = unusedCapture, channelS
 export function productPlugins(capture?: YouTubeCapture, channelSource?: YouTubeChannelSource): SourcePlugin[] {
   const pages = webPlugin(async () => { throw new Error('page fetcher not provided'); });
   const feeds = rssPlugin(async () => { throw new Error('feed fetcher not provided'); });
-  const files = createFilePlugin({
+  const offline = {
     profilePath: '',
     env: {},
     program: () => '',
     gate: () => { throw new Error('gate not provided'); },
-  });
-  return [...youtubePlugins(capture, channelSource), createNotePlugin(), files, pages, feeds];
+  };
+  return [...youtubePlugins(capture, channelSource), createNotePlugin(), createFilePlugin(offline),
+    ...Object.values(socialEntries).map((entry) => entry.create(offline)), pages, feeds];
 }
 
 type YouTubeOptions<O extends { plugins: readonly SourcePlugin[] }> = Omit<O, 'plugins'> & { plugins?: O['plugins'] } & YouTubeTestSources;

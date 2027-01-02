@@ -41,6 +41,7 @@ import type {
 } from '../documents/document-types.js';
 import type { TrashRetentionDays } from '../documents/trash-retention.js';
 import type { SearchResponse, SearchStatusReport } from './search-types.js';
+import type { ProvidedPost } from '../sources/post-types.js';
 import type { RecognitionIntent, SourceTypeInfo, UrlRecognition } from '../sources/source-info-types.js';
 import type { LogPage, PageLogEntry } from '../log/log-types.js';
 
@@ -110,7 +111,7 @@ export interface SubscriptionKey { type: string; id: string }
 export interface DocumentStatusChange { status: DocumentStatus; revision: string }
 /** A note to create; `status` is `draft` when left out. */
 export interface NoteRequest { title: string; bodyMarkdown: string; status?: DocumentStatus }
-const DOCUMENT_EDIT_LIMIT = 8 * 1024 * 1024;
+const DOCUMENT_TEXT_LIMIT = 8 * 1024 * 1024;
 const PAGE_HTML_LIMIT = 10 * 1024 * 1024;
 const FILE_UPLOAD_BODY_LIMIT = MAX_FILE_BYTES + 1024 * 1024;
 export type PageDocumentStatus = DocumentStatus;
@@ -120,6 +121,9 @@ export type PageSubmissionResponse =
   | { outcome: 'created'; document: SavedDocument; indexed: false; indexMessage: string }
   | { outcome: 'existing'; document: SavedDocument; indexed: true }
   | { outcome: 'queued'; job: JobView; deduplicated: boolean };
+/** A social post a client read from a page; `platform` is the source type it is saved as. */
+export interface PostSubmissionRequest extends ProvidedPost { platform: string; status?: DocumentStatus }
+export type PostSubmissionResponse = Exclude<PageSubmissionResponse, { outcome: 'queued' }>;
 export interface FileUploadQuery { fileName: string; status?: DocumentStatus }
 export type FileSubmissionResponse =
   | { outcome: 'created'; document: SavedDocument; indexed: true; warnings?: string[] }
@@ -193,10 +197,10 @@ export const API_ROUTES = {
 
   documents: json<DocumentPage, undefined, DocumentQuery>()({ method: 'GET', path: '/api/documents' }),
   documentSources: json<{ sources: DocumentSources }>()({ method: 'GET', path: '/api/documents/sources' }),
-  createNote: json<{ document: SavedDocument }, NoteRequest>()({ method: 'POST', path: '/api/documents', status: 201, bodyLimit: DOCUMENT_EDIT_LIMIT }),
+  createNote: json<{ document: SavedDocument }, NoteRequest>()({ method: 'POST', path: '/api/documents', status: 201, bodyLimit: DOCUMENT_TEXT_LIMIT }),
   document: json<{ document: SavedDocument }>()({ method: 'GET', path: '/api/documents/:id' }),
   deleteDocument: json<DocumentDeletion>()({ method: 'DELETE', path: '/api/documents/:id' }),
-  updateDocument: json<{ document: SavedDocument }, DocumentContentEdit>()({ method: 'PATCH', path: '/api/documents/:id', bodyLimit: DOCUMENT_EDIT_LIMIT }),
+  updateDocument: json<{ document: SavedDocument }, DocumentContentEdit>()({ method: 'PATCH', path: '/api/documents/:id', bodyLimit: DOCUMENT_TEXT_LIMIT }),
   setDocumentStatus: json<{ document: SavedDocument }, DocumentStatusChange>()({ method: 'PUT', path: '/api/documents/:id/status' }),
   openDocument: json<DocumentOpenResponse>()({ method: 'POST', path: '/api/documents/:id/open', extension: true }),
   trash: json<{ documents: TrashedDocumentMetadata[] }>()({ method: 'GET', path: '/api/trash' }),
@@ -213,6 +217,7 @@ export const API_ROUTES = {
   submitAddress: json<JobSubmission, ItemRequest>()({ method: 'POST', path: '/api/submissions', status: 202 }),
   collectItem: json<JobSubmission, ItemRequest>()({ method: 'POST', path: '/api/items', status: 202 }),
   submitPage: json<PageSubmissionResponse, PageSubmissionRequest>()({ method: 'POST', path: '/api/pages', bodyLimit: PAGE_HTML_LIMIT, extension: true }),
+  submitPost: json<PostSubmissionResponse, PostSubmissionRequest>()({ method: 'POST', path: '/api/posts', bodyLimit: DOCUMENT_TEXT_LIMIT, extension: true }),
   submitFile: json<FileSubmissionResponse, undefined, FileUploadQuery>()({ method: 'POST', path: '/api/files', bodyLimit: FILE_UPLOAD_BODY_LIMIT }),
   jobs: json<JobPage, undefined, JobListQuery>()({ method: 'GET', path: '/api/jobs', access: 'device-data' }),
   jobSummary: json<{ summary: JobSummary }, undefined, { since?: string }>()({ method: 'GET', path: '/api/jobs/summary', access: 'device-data' }),

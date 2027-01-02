@@ -13,7 +13,7 @@ App Shell 負責側欄的頂層頁面（訂閱、文件、工作、記錄，垃�
 `src/transport/web/adding/add-menu.ts` 定義兩個選單：
 
 - 文件頁的 `DOCUMENT_ADD_ITEMS`（網址、檔案、寫筆記）：每一項加入一份之後不會更新的文件。
-- 訂閱頁的 `subscriptionAddItems(declarations)`：先列出已登錄類型的各訂閱種類（YouTube 頻道、RSS），再列出 `PLANNED_SUBSCRIPTION_TYPES`（X 帳號、Facebook 粉專）。登錄了相同 ID 的類型時，它的訂閱種類取代該項的位置。
+- 訂閱頁的 `subscriptionAddItems(declarations)`：先列出已登錄類型的各訂閱種類（YouTube 頻道、RSS），再列出宣告了 `plannedSubscriptionLabel` 而還沒有訂閱種類的類型（X 帳號、Facebook 粉專），標為尚未支援。
 
 每一項有 `label`、開啟的對話框標題 `dialogTitle` 與 `mode`。`mode` 是 `url` 或 `<類型>-<種類>`，由 `src/transport/web/adding/AddContent.tsx` 顯示成對應的對話框，標題取自 `addDialogTitles(declarations)`。`mode` 為 null 的項目標為「尚未支援」，點選後開啟只有「目前還不支援＿＿。」的小對話框。
 

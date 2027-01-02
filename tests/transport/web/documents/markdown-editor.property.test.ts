@@ -1,14 +1,19 @@
-// Broken, the real Milkdown editor drifts across round-trips, throws on valid Markdown or toolbar sequences, or turns an ordered list into an invalid numbered task list.
+// Broken, the real Milkdown editor drifts across round-trips, throws on valid Markdown or toolbar sequences, turns an ordered list into an invalid numbered task list,
+// or a collected post or transcript shows formatting, lost line breaks or broken addresses instead of the words its author wrote.
 import { Editor, defaultValueCtx, parserCtx, rootCtx, serializerCtx } from '@milkdown/kit/core';
 import { history } from '@milkdown/kit/plugin/history';
 import { commonmark } from '@milkdown/kit/preset/commonmark';
 import { gfm } from '@milkdown/kit/preset/gfm';
 import * as fc from 'fast-check';
 import { parseHTML } from 'linkedom';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import remarkGfm from 'remark-gfm';
 import remarkParse from 'remark-parse';
 import { unified } from 'unified';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { escapeMarkdownText } from '../../../../src/shared/documents/document-text.js';
+import { MarkdownBody } from '../../../../src/transport/web/documents/MarkdownBody.js';
 import { createMarkdownEditor, type EditorAction, type EditorReport, type MarkdownEditor } from '../../../../src/transport/web/documents/markdown-editor.js';
 import { propertyOptions } from '../../../support/property.js';
 import { eventually, flushMicrotasks } from '../../../support/wait.js';
@@ -118,6 +123,20 @@ function semanticSummary(markdown: string) {
   return { blockKinds: (tree.children ?? []).map((child) => child.type), tokens, links };
 }
 
+const plainTextArb = fc.array(fc.oneof(
+  fc.constantFrom(
+    '#', '##', '#標籤', '>', '-', '--', '---', '===', '=', '+', '1.', '2)', '*', '**', '***', '_', '__', '~~', '~~~', '|', ':-', '-:', '| - |', '`', '```', '\\', '!', '[', ']', '[x]', '[a]: b', '(', ')',
+    '<b>', '<br />', '</div>', '<!-- -->', '&', '&amp;', '&#35;', '@someone', 'a_b@example.com', 'www.example.com/a_b', ':smile:',
+    'https://example.com/a_b*c?x=1&y=2&copy;=3#z', 'https://example.com/wiki/A_(b)', 'HTTP://example.com/~a', '（https://example.com/路徑）', 'ftp://example.com/a_b',
+  ),
+  fc.constantFrom(' ', ' ', '\n', '\n', '\n\n', '\n  ', '    ', '\t', '\r\n', '　'),
+  fc.constantFrom('字', '今天', '，', 'word', '🧵', '5'),
+), { minLength: 1, maxLength: 14 }).map((pieces) => pieces.join(''));
+
+function shownWords(text: string): string {
+  return text.replace(/[ \t\r]*\n[ \t]*/gu, '\n').replace(/\n{2,}/gu, '\n\n').replace(/^[ \t\n]+|[ \t\n]+$/gu, '');
+}
+
 const ALL_ACTIONS: readonly EditorAction[] = [
   'bold', 'italic', 'strike', 'h1', 'h2', 'h3', 'paragraph', 'code', 'bullet', 'ordered', 'task', 'undo', 'redo',
 ];
@@ -126,6 +145,7 @@ describe('real Milkdown round-trip and toolbar contracts in Node + linkedom', ()
   let host: LinkedomHost;
   let roundTripEditor: Editor;
   let roundTrip: (markdown: string) => string;
+  let editorText: (markdown: string) => string;
 
   async function withMountedEditor(
     initial: string,
@@ -162,6 +182,10 @@ describe('real Milkdown round-trip and toolbar contracts in Node + linkedom', ()
       const doc = context.get(parserCtx)(markdown);
       return context.get(serializerCtx)(doc);
     });
+    editorText = (markdown: string) => roundTripEditor.action((context) => {
+      const doc = context.get(parserCtx)(markdown);
+      return doc.textBetween(0, doc.content.size, '\n\n', '\n');
+    });
   });
 
   afterEach(async () => {
@@ -180,6 +204,18 @@ describe('real Milkdown round-trip and toolbar contracts in Node + linkedom', ()
         expect(roundTrip(firstGeneral)).toBe(firstGeneral);
       }),
       propertyOptions(30),
+    );
+  });
+
+  it('shows plain text written as Markdown with its own words, line breaks and blank lines, in the editor and in the read-only view', async () => {
+    await fc.assert(
+      fc.property(plainTextArb, (text) => {
+        const markdown = escapeMarkdownText(text);
+        expect(shownWords(editorText(markdown))).toBe(shownWords(text));
+        const page = parseHTML(`<body>${renderToStaticMarkup(createElement(MarkdownBody, { markdown })).replace(/<br\/>\n/gu, '\n')}</body>`).document;
+        expect(shownWords([...page.querySelectorAll('body > *')].map((block) => block.textContent).join('\n\n'))).toBe(shownWords(text));
+      }),
+      propertyOptions(200),
     );
   });
 
