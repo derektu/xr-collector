@@ -1,11 +1,8 @@
-/** Every valid reason collection is paused. */
-export const PAUSE_REASONS = ['sleep', 'offline'] as const;
-
 /**
  * Why collection is paused. `sleep`: the system is suspending or asleep, dark wakes included.
  * `offline`: the device has no network, as `Connectivity` confirmed it.
  */
-export type PauseReason = (typeof PAUSE_REASONS)[number];
+export type PauseReason = 'sleep' | 'offline';
 
 /** `paused`: whether collection is paused after this change. */
 export interface PauseChange {

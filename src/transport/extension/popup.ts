@@ -70,22 +70,6 @@ type View =
 const STORAGE_KEY = 'connection';
 const STATUS_STORAGE_KEY = 'documentStatus';
 
-const STATUS_OPTIONS_TABLE: {
-  readonly [K in PageDocumentStatus]: { readonly value: K; readonly label: string; readonly badge: string | null; readonly selectable: boolean };
-} = {
-  published: { value: 'published', label: '正式', badge: null, selectable: true },
-  draft: { value: 'draft', label: '草稿', badge: '草稿', selectable: true },
-};
-
-const STATUS_OPTIONS: ReadonlyArray<{ readonly value: PageDocumentStatus; readonly label: string; readonly badge: string | null; readonly selectable: boolean }> =
-  Object.values(STATUS_OPTIONS_TABLE);
-
-const SELECTABLE_STATUS_OPTIONS = STATUS_OPTIONS.filter((option) => option.selectable);
-
-function parseSavedStatus(value: unknown): PageDocumentStatus | null {
-  return SELECTABLE_STATUS_OPTIONS.find((option) => option.value === value)?.value ?? null;
-}
-
 function samePageUrl(a: string, b: string): boolean {
   try {
     const left = new URL(a);
@@ -153,8 +137,8 @@ export function mountPopup(options: PopupOptions): Promise<void> {
     return button('settings', '連線設定', () => show({ state: 'settings' }), { spacer: true, disabled });
   }
 
-  function pageCard(title: string, url: string, badge: string | null = null): HTMLElement {
-    const titleChildren: (Node | string)[] = badge ? [element('span', { className: 'draft-chip' }, badge), title] : [title];
+  function pageCard(title: string, url: string, draft = false): HTMLElement {
+    const titleChildren: (Node | string)[] = draft ? [element('span', { className: 'draft-chip' }, '草稿'), title] : [title];
     return element('div', { className: 'popup-page' },
       element('div', { className: 'popup-page-title' }, ...titleChildren),
       element('div', { className: 'popup-page-url' }, url),
@@ -162,10 +146,14 @@ export function mountPopup(options: PopupOptions): Promise<void> {
   }
 
   function statusOption(current: PageDocumentStatus, disabled: boolean, onSelect: (status: PageDocumentStatus) => void): HTMLElement {
+    const choices: Array<{ value: PageDocumentStatus; label: string }> = [
+      { value: 'published', label: '正式' },
+      { value: 'draft', label: '草稿' },
+    ];
     return element('div', { className: 'popup-option' },
       element('span', {}, '存成'),
       element('div', { className: 'segmented', attrs: { role: 'radiogroup', 'aria-label': '存成' } },
-        ...SELECTABLE_STATUS_OPTIONS.map(({ value, label }) => element('button', {
+        ...choices.map(({ value, label }) => element('button', {
           type: 'button',
           className: current === value ? 'active' : '',
           disabled,
@@ -247,7 +235,7 @@ export function mountPopup(options: PopupOptions): Promise<void> {
       case 'saved':
         return [
           header({ text: '已保存', tone: 'ready' }),
-          pageCard(view.document.title, view.document.sourceUrl || view.page.url, STATUS_OPTIONS_TABLE[view.document.status].badge),
+          pageCard(view.document.title, view.document.sourceUrl || view.page.url, view.document.status === 'draft'),
           ...!view.indexed ? [element('p', {}, view.indexMessage)] : [],
           ...view.openError ? [element('p', { className: 'popup-problem', attrs: { role: 'alert' } }, view.openError)] : [],
           actions(
@@ -258,7 +246,7 @@ export function mountPopup(options: PopupOptions): Promise<void> {
       case 'existing':
         return [
           header({ text: '已存在', tone: 'info' }),
-          pageCard(view.document.title, view.document.sourceUrl || view.page.url, STATUS_OPTIONS_TABLE[view.document.status].badge),
+          pageCard(view.document.title, view.document.sourceUrl || view.page.url, view.document.status === 'draft'),
           ...view.openError ? [element('p', { className: 'popup-problem', attrs: { role: 'alert' } }, view.openError)] : [],
           actions(
             button('open', '在 App 開啟', () => void openInApp(view), { primary: true, disabled: Boolean(view.opening) }),
@@ -307,7 +295,7 @@ export function mountPopup(options: PopupOptions): Promise<void> {
   async function savedStatus(): Promise<PageDocumentStatus> {
     try {
       const stored = (await chromeApi.storage.local.get(STATUS_STORAGE_KEY))[STATUS_STORAGE_KEY];
-      return parseSavedStatus(stored) ?? 'published';
+      return stored === 'draft' ? 'draft' : 'published';
     } catch {
       return 'published';
     }

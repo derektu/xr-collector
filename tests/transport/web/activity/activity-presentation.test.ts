@@ -6,7 +6,6 @@ import type { ActivitySummaryEntry, JobEvent } from '../../../../src/shared/acti
 import {
   activityQuery,
   activityStateSearch,
-  checkTitle,
   diagnostics,
   eventLevel,
   eventLine,
@@ -178,27 +177,5 @@ describe('activity presentation', () => {
     expect(severityAtLeast('info')).toEqual(['info', 'warning', 'error']);
     expect(severityAtLeast('warning')).toEqual(['warning', 'error']);
     expect(severityAtLeast('error')).toEqual(['error']);
-  });
-
-  it('formats collection counts in created, existing, skipped, failed order and builds titles for every check result', () => {
-    expect(checkTitle(PRODUCT_DECLARATIONS, { sourceType: 'youtube', result: 'empty', count: 3, message: '' }))
-      .toBe('完成檢查：沒有新影片・3 次');
-    expect(checkTitle(PRODUCT_DECLARATIONS, { sourceType: 'youtube', result: 'network_error', count: 2, message: 'down' }))
-      .toBe('發生錯誤：網路錯誤・2 次');
-    expect(checkTitle(PRODUCT_DECLARATIONS, {
-      sourceType: 'youtube', result: 'other', counts: { created: 1, existing: 2, skipped: 3, failed: 4 }, message: '',
-    })).toBe('完成收集：新增 1 支影片・已存在 2 支影片・略過 3 支影片・失敗 4 支影片');
-    expect(checkTitle(PRODUCT_DECLARATIONS, {
-      sourceType: 'youtube', result: 'other', counts: { created: 0, existing: 0, skipped: 0, failed: 0 }, message: '',
-    })).toBe('完成收集');
-    expect(checkTitle(PRODUCT_DECLARATIONS, {
-      sourceType: 'rss', result: 'other', failed: true, errorCode: 'network_error', message: 'raw',
-    })).toBe(`發生錯誤：${PRODUCT_DECLARATIONS.get('rss')?.failureLabels?.network_error}`);
-    expect(checkTitle(PRODUCT_DECLARATIONS, {
-      sourceType: 'rss', result: 'other', failed: true, errorCode: null, message: '自訂錯誤',
-    })).toBe('發生錯誤：自訂錯誤');
-    expect(checkTitle(PRODUCT_DECLARATIONS, {
-      sourceType: 'youtube', result: 'other', count: 2, message: '自訂摘要',
-    })).toBe('完成收集：自訂摘要・2 次');
   });
 });

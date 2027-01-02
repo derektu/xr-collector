@@ -105,14 +105,32 @@ export class SubscriptionJobCoordinator implements SubscriptionCoordinator {
       throw new CollectorError('invalid_subscription', this.collection.prompts.subscriptionInputHint);
     }
     const accepted = settings ?? this.subscription.defaults;
-    const target = this.options.recentTarget(input.url) ?? null;
-    return this.options.jobs.submitJob(this.addRequest(kind, input.url, accepted, target));
+    const target = this.options.recentTarget(input.url);
+    return this.options.jobs.submitJob({
+      kind,
+      type: this.type,
+      source: { id: null, url: input.url, title: target?.title ?? null },
+      parentId: null,
+      scope: { trigger: 'subscribe' },
+      checkpoint: {
+        kind: 'add',
+        settings: { ...accepted },
+        target: target ? { id: target.id, title: target.title, url: target.url } : null,
+      },
+    });
   }
 
-  submitCheck(subscription: SubscriptionTarget, trigger: CheckJobTrigger): Promise<JobSubmission> {
+  submitCheck(subscription: SubscriptionTarget, trigger: CheckJobTrigger, retryOf?: string): Promise<JobSubmission> {
     const kind = this.options.sources.jobKind(this.type, 'check');
     if (!kind) throw new Error(`Source type ${this.type} has no check jobs`);
-    return this.options.jobs.submitJob(this.checkRequest(kind, subscription, trigger));
+    return this.options.jobs.submitJob({
+      kind,
+      type: this.type,
+      source: { id: subscription.id, url: subscription.url, title: subscription.title },
+      parentId: null,
+      scope: { trigger },
+      ...(retryOf !== undefined ? { retryOf } : {}),
+    });
   }
 
   async dispatchChecks(selected: readonly SubscriptionRecord[], trigger: DispatchTrigger): Promise<JobSubmission[]> {
@@ -192,36 +210,6 @@ export class SubscriptionJobCoordinator implements SubscriptionCoordinator {
     return stoppedReason(await this.options.store.get(id));
   }
 
-  private addRequest(
-    kind: string,
-    url: string,
-    settings: SubscriptionSettings,
-    target: SubscriptionTarget | null,
-  ): EnqueueJobRequest {
-    return {
-      kind,
-      type: this.type,
-      source: { id: null, url, title: target?.title ?? null },
-      parentId: null,
-      scope: { trigger: 'subscribe' },
-      checkpoint: {
-        kind: 'add',
-        settings: { ...settings },
-        target: target ? { id: target.id, title: target.title, url: target.url } : null,
-      },
-    };
-  }
-
-  private checkRequest(kind: string, subscription: SubscriptionTarget, trigger: CheckJobTrigger): EnqueueJobRequest {
-    return {
-      kind,
-      type: this.type,
-      source: { id: subscription.id, url: subscription.url, title: subscription.title },
-      parentId: null,
-      scope: { trigger },
-    };
-  }
-
   private createAddExecutor(addKind: string): JobExecutor {
     return {
       lane: 'discovery',
@@ -244,7 +232,12 @@ export class SubscriptionJobCoordinator implements SubscriptionCoordinator {
       retry: (job, enqueue) => {
         const settings = job.checkpoint?.kind === 'add' ? job.checkpoint.settings : { ...this.subscription.defaults };
         return enqueue({
-          ...this.addRequest(addKind, job.source.url, settings, null),
+          kind: addKind,
+          type: this.type,
+          source: { id: null, url: job.source.url, title: null },
+          parentId: null,
+          scope: { trigger: 'subscribe' },
+          checkpoint: { kind: 'add', settings: { ...settings }, target: null },
           retryOf: job.id,
         });
       },
@@ -262,7 +255,11 @@ export class SubscriptionJobCoordinator implements SubscriptionCoordinator {
         const record = requireCheckable(this.options.sources, this.type, await this.options.store.get(job.source.id));
         const now = this.now();
         const submission = enqueue({
-          ...this.checkRequest(checkKind, record, 'manual'),
+          kind: checkKind,
+          type: this.type,
+          source: { id: record.id, url: record.url, title: record.title },
+          parentId: null,
+          scope: { trigger: 'manual' },
           retryOf: job.id,
         });
         onCommitted(async () => {

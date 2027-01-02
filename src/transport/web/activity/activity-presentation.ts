@@ -1,11 +1,11 @@
 import { EVENT_SEVERITIES, type EventType } from '../../../shared/activity/event-catalog.js';
 import { localClock, localMonthDay, pad2 } from '../../../shared/lib/date-format.js';
 import type { SourceDeclarations } from '../../../shared/sources/source-registry.js';
-import type { ActivityCheckResult, ActivityQuery, ActivitySummaryEntry, EventSeverity, JobEvent } from '../../../shared/activity/activity-types.js';
+import type { ActivityQuery, ActivitySummaryEntry, EventSeverity, JobEvent } from '../../../shared/activity/activity-types.js';
 import type { JobError, JobPhase, JobState, JobView } from '../../../shared/jobs/job-types.js';
 import { jobKind, jobKindLabel, jobTitle } from '../jobs/job-presentation.js';
 import { isOneOf } from '../../../shared/lib/guards.js';
-import { failureLabel, itemCount, itemNoun } from '../sources/subscription-presentation.js';
+import { itemCount, itemNoun } from '../sources/subscription-presentation.js';
 
 export const RECORD_TYPES = ['all', 'documents'] as const;
 export const RANGES = ['today', '7d', '30d'] as const;
@@ -140,69 +140,16 @@ export function eventLine(event: LineEvent): EventLine {
   return { line: 'message', source: event.namesSource ? null : source, message: event.message };
 }
 
-export interface CollectionCounts {
-  created?: number;
-  existing?: number;
-  skipped?: number;
-  failed?: number;
-}
-
-function collectionCountsText(
-  declarations: SourceDeclarations,
-  sourceType: string | undefined,
-  counts: CollectionCounts,
-): string {
-  const parts = [
-    ...(counts.created ? [`新增 ${itemCount(declarations, sourceType, counts.created)}`] : []),
-    ...(counts.existing ? [`已存在 ${itemCount(declarations, sourceType, counts.existing)}`] : []),
-    ...(counts.skipped ? [`略過 ${itemCount(declarations, sourceType, counts.skipped)}`] : []),
-    ...(counts.failed ? [`失敗 ${itemCount(declarations, sourceType, counts.failed)}`] : []),
-  ];
-  return parts.join('・');
-}
-
-interface CheckTitleInput {
-  sourceType: string;
-  result: ActivityCheckResult;
-  count?: number;
-  counts?: CollectionCounts;
-  failed?: boolean;
-  errorCode?: string | null;
-  message: string;
-}
-
-export function checkTitle(declarations: SourceDeclarations, input: CheckTitleInput): string {
-  const base = checkBaseTitle(declarations, input);
-  return input.count !== undefined && input.count > 1 ? `${base}・${input.count} 次` : base;
-}
-
-function checkBaseTitle(declarations: SourceDeclarations, input: CheckTitleInput): string {
-  switch (input.result) {
-    case 'empty':
-      return `完成檢查：沒有新${itemNoun(declarations, input.sourceType)}`;
-    case 'network_error':
-      return '發生錯誤：網路錯誤';
-    case 'other': {
-      if (input.failed) {
-        const label = input.errorCode
-          ? failureLabel(declarations, input.sourceType, { code: input.errorCode, message: input.message })
-          : input.message;
-        return `發生錯誤：${label}`;
-      }
-      if (input.counts) {
-        const summary = collectionCountsText(declarations, input.sourceType, input.counts);
-        return summary ? `完成收集：${summary}` : '完成收集';
-      }
-      return input.message ? `完成收集：${input.message}` : '完成收集';
-    }
-  }
-}
-
 function collectedText(declarations: SourceDeclarations, sourceType: string | undefined, result: Collected): string {
   if (result.result === 'stored') return result.indexed ? '。' : '，搜尋更新失敗。';
   if (result.result === 'nothing_new') return `，沒有新${itemNoun(declarations, sourceType) || '項目'}。`;
-  const summary = collectionCountsText(declarations, sourceType, result);
-  return summary ? `：${summary}。` : '。';
+  const parts = [
+    ...(result.created ? [`新增 ${itemCount(declarations, sourceType, result.created)}`] : []),
+    ...(result.existing ? [`已存在 ${itemCount(declarations, sourceType, result.existing)}`] : []),
+    ...(result.skipped ? [`略過 ${itemCount(declarations, sourceType, result.skipped)}`] : []),
+    ...(result.failed ? [`失敗 ${itemCount(declarations, sourceType, result.failed)}`] : []),
+  ];
+  return parts.length ? `：${parts.join('・')}。` : '。';
 }
 
 export function eventText(declarations: SourceDeclarations, event: LineEvent & Pick<JobEvent, 'sourceType'>): string {

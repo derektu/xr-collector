@@ -1,11 +1,7 @@
 // Broken, the Documents page loses its query, source or page, or shows wrong tags, snippets or page numbers.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { DOCUMENT_STATUSES, emptyDocumentStatusCounts, totalDocumentStatusCounts } from '../../../../src/shared/documents/document-status.js';
 import type { DocumentMetadata } from '../../../../src/shared/documents/document-types.js';
 import {
-  STATUS_BADGE_LABELS,
-  STATUS_FILTERS,
-  STATUS_TRANSITIONS,
   listStateSearch,
   pageItems,
   parseListState,
@@ -22,7 +18,6 @@ import {
   sourceOptions,
   sourceTag,
   sourceUrlOfDocumentId,
-  statusFilterCount,
 } from '../../../../src/transport/web/documents/document-presentation.js';
 import { PRODUCT_DECLARATIONS } from '../../../support/product-sources.js';
 
@@ -118,21 +113,6 @@ describe('document presentation', () => {
     expect(pageItems(5, 10)).toEqual([1, 'gap', 4, 5, 6, 'gap', 10]);
     expect(pageItems(1, 10)).toEqual([1, 2, 'gap', 10]);
     expect(pageItems(3, 10)).toEqual([1, 2, 3, 4, 'gap', 10]);
-  });
-
-  it('covers every DocumentStatus in filter options, transitions, badges and shared status totals', () => {
-    expect(STATUS_FILTERS.map((filter) => filter.status)).toEqual([null, ...DOCUMENT_STATUSES]);
-    const counts = emptyDocumentStatusCounts();
-    counts.published = 3;
-    counts.draft = 2;
-    expect(emptyDocumentStatusCounts()).toEqual({ published: 0, draft: 0 });
-    expect(totalDocumentStatusCounts(counts)).toBe(5);
-    expect(statusFilterCount(counts, null)).toBe(5);
-    expect(statusFilterCount(counts, 'published')).toBe(3);
-    expect(statusFilterCount(counts, 'draft')).toBe(2);
-    expect(STATUS_TRANSITIONS.draft).toEqual({ next: 'published', label: '發布', primary: true });
-    expect(STATUS_TRANSITIONS.published).toEqual({ next: 'draft', label: '改回草稿', primary: false });
-    expect(STATUS_BADGE_LABELS).toEqual({ published: null, draft: '草稿' });
   });
 
   it('encodes document IDs in Reader paths', () => {

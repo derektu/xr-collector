@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { Pacing, PacingEvent } from '../../../src/domain/pacing/pacing-gate.js';
 import type { PacingStatus } from '../../../src/shared/jobs/job-types.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
-import { TestResources, waitForJobSettled } from '../../support/job-harness.js';
+import { TestResources } from '../../support/job-harness.js';
 import { createdSubscription } from '../../support/job-manager.js';
 import { createYouTubeSubscriptionWorld } from '../../support/subscription-harness.js';
 import { stoppedTimers } from '../../support/timers.js';
@@ -55,7 +55,7 @@ describe('live subscription status from JobManager (N75-T5)', () => {
     const alpha = w.source.addChannel('alpha');
     const videos = w.source.publish(alpha, 'a', w.clock.now, [1, 2, 3]);
     w.source.holdCaptures = true;
-    const added = await waitForJobSettled(w.jobs, (await w.channels.add('@alpha')).job.id);
+    const added = await w.jobs.whenSettled((await w.channels.add('@alpha')).job.id);
     await w.source.holds.count(3);
     expect((await w.channels.listSubscriptions())[0]).toMatchObject({
       id: alpha,
@@ -70,7 +70,7 @@ describe('live subscription status from JobManager (N75-T5)', () => {
     await eventually(async () => expect(await w.status(alpha)).toEqual({ state: 'downloading', done: 1, total: 3 }));
     w.source.release(videos[1]!);
     w.source.release(videos[2]!);
-    await waitForJobSettled(w.jobs, createdSubscription(added).followUpJobId);
+    await w.jobs.whenSettled(createdSubscription(added).followUpJobId);
     expect((await w.channels.listSubscriptions())[0]).toMatchObject({
       status: 'tracking',
       activeJob: null,
@@ -93,7 +93,7 @@ describe('live subscription status from JobManager (N75-T5)', () => {
     expect(await w.status(alpha)).toEqual({ state: 'checking' });
     expect(await w.status(beta)).toEqual({ state: 'queued' });
     release();
-    await Promise.all(submissions.map(({ job }) => waitForJobSettled(w.jobs, job.id)));
+    await Promise.all(submissions.map(({ job }) => w.jobs.whenSettled(job.id)));
   });
 
   it('shows queued while a YouTube cooldown holds a check that has not started', async () => {
@@ -111,7 +111,7 @@ describe('live subscription status from JobManager (N75-T5)', () => {
     const alpha = w.source.addChannel('alpha');
     const [failing, fine] = w.source.publish(alpha, 'a', w.clock.now, [1, 2]);
     w.source.failures.set(failing!, new CollectorError('network_error', '無法連線到 YouTube。'));
-    const added = await waitForJobSettled(w.jobs, (await w.channels.add('@alpha')).job.id);
+    const added = await w.jobs.whenSettled((await w.channels.add('@alpha')).job.id);
     const check = createdSubscription(added).followUpJobId;
     await eventually(() => expect(w.jobs.get(check).items?.find((item) => item.sourceId === fine)?.state).toBe('completed'));
     await eventually(() => expect(w.jobs.get(check).items?.find((item) => item.sourceId === failing)?.retry?.nextAttemptAt).toBeTruthy());
@@ -131,8 +131,8 @@ describe('live subscription status from JobManager (N75-T5)', () => {
     const alphaVideos = w.source.publish(alpha, 'a', w.clock.now, [1, 2]);
     const betaVideos = w.source.publish(beta, 'b', w.clock.now, [1]);
     w.source.holdCaptures = true;
-    const first = await waitForJobSettled(w.jobs, (await w.channels.add('@alpha')).job.id);
-    const second = await waitForJobSettled(w.jobs, (await w.channels.add('@beta')).job.id);
+    const first = await w.jobs.whenSettled((await w.channels.add('@alpha')).job.id);
+    const second = await w.jobs.whenSettled((await w.channels.add('@beta')).job.id);
     const betaCheck = createdSubscription(second).followUpJobId;
     await eventually(() => expect(w.jobs.get(betaCheck).items).toHaveLength(1));
     expect(w.source.holds.running()).toEqual([alphaVideos[0]]);
@@ -148,8 +148,8 @@ describe('live subscription status from JobManager (N75-T5)', () => {
     w.source.release(alphaVideos[1]!);
     await w.source.holds.reach([betaVideos[0]!]);
     w.source.release(betaVideos[0]!);
-    await waitForJobSettled(w.jobs, createdSubscription(first).followUpJobId);
-    await waitForJobSettled(w.jobs, betaCheck);
+    await w.jobs.whenSettled(createdSubscription(first).followUpJobId);
+    await w.jobs.whenSettled(betaCheck);
   });
 
   it('keeps the previous error across a later interrupted job and clears lastError while paused', async () => {
@@ -158,7 +158,7 @@ describe('live subscription status from JobManager (N75-T5)', () => {
     await w.subscribe('alpha');
 
     w.source.discoveryFailure = new CollectorError('network_error', '無法連線到 YouTube。');
-    await waitForJobSettled(w.jobs, (await w.channels.startRun({ trigger: 'manual', subscriptionIds: [id] }))[0]!.job.id);
+    await w.jobs.whenSettled((await w.channels.startRun({ trigger: 'manual', subscriptionIds: [id] }))[0]!.job.id);
 
     const release = await w.jobs.hold();
     const [interrupted] = await w.channels.startRun({ trigger: 'manual', subscriptionIds: [id] });

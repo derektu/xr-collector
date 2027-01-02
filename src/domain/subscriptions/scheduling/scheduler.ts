@@ -105,6 +105,9 @@ export class CollectionScheduler {
   }
 
   async updateSchedule(input: UpdateSchedule): Promise<CollectionSchedule> {
+    if (typeof input.enabled !== 'boolean') {
+      throw new CollectorError('invalid_request', '自動檢查開關必須是 true 或 false。');
+    }
     return this.updates.run(async () => {
       const current = await this.ensureLoaded();
       if (current.enabled !== input.enabled) {

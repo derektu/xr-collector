@@ -21,7 +21,6 @@ import {
   listedVideos,
   subscribeYouTube,
   videoId,
-  waitForJobSettled,
   watchUrl,
   type ManualTimerEntry,
 } from '../../support/job-harness.js';
@@ -175,7 +174,7 @@ describe('video jobs across restarts (R-T2)', () => {
     await g1.source.holds.started(videoId(1, 'r'));
 
     const g2 = await w.crash(g1);
-    const [a, b] = await Promise.all([waitForJobSettled(g2.manager, first.job.id), waitForJobSettled(g2.manager, second.job.id)]);
+    const [a, b] = await Promise.all([g2.manager.whenSettled(first.job.id), g2.manager.whenSettled(second.job.id)]);
 
     expect(a).toMatchObject({ state: 'completed', result: { outcome: 'created' }, recovery: { uncleanStops: 1 } });
     expect(b).toMatchObject({ state: 'completed', result: { outcome: 'created' }, recovery: { uncleanStops: 0 } });
@@ -197,7 +196,7 @@ describe('video jobs across restarts (R-T2)', () => {
     await g1.source.holds.started(videoId(4, 'r'));
 
     const g2 = await w.crash(g1);
-    expect(await waitForJobSettled(g2.manager, accepted.job.id)).toMatchObject({ state: 'completed', result: { outcome: 'created' } });
+    expect(await g2.manager.whenSettled(accepted.job.id)).toMatchObject({ state: 'completed', result: { outcome: 'created' } });
     expect(w.vault.documents.get(videoId(4, 'r'))?.status).toBe('draft');
   });
 
@@ -210,7 +209,7 @@ describe('video jobs across restarts (R-T2)', () => {
 
     w.setIndexHangs(false);
     const g2 = await w.crash(g1);
-    const done = await waitForJobSettled(g2.manager, accepted.job.id);
+    const done = await g2.manager.whenSettled(accepted.job.id);
 
     expect(done).toMatchObject({ state: 'completed', result: { outcome: 'created', documentId: `youtube:${videoId(3, 'r')}`, indexed: true } });
     expect(done.result).not.toHaveProperty('saved');
@@ -232,7 +231,7 @@ describe('subscription requests across restarts start over (R-T3)', () => {
     await eventually(() => expect(w.script.resolves + w.subs.subscriptions.size).toBe(afterSubscribe ? 2 : 1));
 
     const g2 = await w.crash(g1);
-    const done = await waitForJobSettled(g2.manager, adding.job.id);
+    const done = await g2.manager.whenSettled(adding.job.id);
 
     expect(done).toMatchObject({ state: 'completed', result: { outcome } });
     if (outcome === 'existing') expect(done.result).not.toHaveProperty('followUpJobId');
@@ -250,8 +249,8 @@ describe('subscription requests across restarts start over (R-T3)', () => {
     expect(g1.store.get(adding.job.id)?.checkpoint).toEqual({ kind: 'add', settings: chosen, target: null });
 
     const g2 = await w.crash(g1);
-    const done = await waitForJobSettled(g2.manager, adding.job.id);
-    const followUp = await waitForJobSettled(g2.manager, createdSubscription(done).followUpJobId);
+    const done = await g2.manager.whenSettled(adding.job.id);
+    const followUp = await g2.manager.whenSettled(createdSubscription(done).followUpJobId);
 
     expect(onlySubscription(w.subs).settings).toEqual(chosen);
     expect(followUp.scope).toEqual({ trigger: 'subscribe' });
@@ -271,8 +270,8 @@ describe('checks across restarts start over (R-T4)', () => {
     await g1.source.holds.started(videoId(1, 'c'));
 
     const g2 = await w.crash(g1);
-    const done = await waitForJobSettled(g2.manager, accepted.job.id);
-    await Promise.all(g1.manager.get(accepted.job.id).items!.map((item) => waitForJobSettled(g2.manager, item.jobId!)));
+    const done = await g2.manager.whenSettled(accepted.job.id);
+    await Promise.all(g1.manager.get(accepted.job.id).items!.map((item) => g2.manager.whenSettled(item.jobId!)));
 
     expect(done).toMatchObject({ state: 'completed', recovery: { resumedCount: 1 } });
     expect(w.script.discoveries).toBe(2);
@@ -295,12 +294,12 @@ describe('checks across restarts start over (R-T4)', () => {
 
     w.script.channelVideos.set(subscribed.id, []);
     const g2 = await w.crash(g1, (source) => { source.holdAllCaptures = true; });
-    await waitForJobSettled(g2.manager, accepted.job.id);
+    await g2.manager.whenSettled(accepted.job.id);
     await g2.source.holds.started(videoId(0, 'o'));
 
     w.subs.stopSubscription('youtube', subscribed.id, 'subscription_removed');
     g2.source.release(videoId(0, 'o'));
-    const items = await Promise.all(itemIds.map((id) => waitForJobSettled(g2.manager, id)));
+    const items = await Promise.all(itemIds.map((id) => g2.manager.whenSettled(id)));
 
     expect(items.map((item) => item.result)).toEqual([
       { kind: 'skipped', outcome: 'skipped', skipReason: 'subscription_removed' },
@@ -322,7 +321,7 @@ describe('checks across restarts start over (R-T4)', () => {
     w.script.channelVideos.set(subscribed.id, [...listedVideos(6, 'e'), ...videos]);
     w.clock.now = new Date(T0.getTime() + 3 * 24 * 60 * 60_000);
     const g2 = await w.crash(g1);
-    const done = await waitForJobSettled(g2.manager, accepted.job.id);
+    const done = await g2.manager.whenSettled(accepted.job.id);
 
     expect(done).toMatchObject({ state: 'completed', progress: { total: 5, created: 5 }, scope: { trigger: 'manual' } });
     expect(done.items!.map((item) => item.sourceId)).toEqual(listedVideos(5, 'e').map((video) => video.id));
@@ -378,7 +377,7 @@ describe('subscriptions that stopped before a restart (R-T5)', () => {
     w.subs.stopSubscription('youtube', subscribed.id, reason);
     g2.source.release(videoId(0, 'q'));
 
-    const ended = await Promise.all(restored.map((id) => waitForJobSettled(g2.manager, id)));
+    const ended = await Promise.all(restored.map((id) => g2.manager.whenSettled(id)));
     expect(ended.filter((job) => job.result?.outcome === 'skipped' && job.result.skipReason === reason)).toHaveLength(3 - saves);
     expect(w.vault.saves).toBe(saves);
   });
@@ -403,7 +402,7 @@ describe('system sleep and Vault holds (#97)', () => {
     expect(w.script.captures).toEqual([id]);
 
     pause.set('sleep', false);
-    const done = await waitForJobSettled(g.manager, accepted.job.id);
+    const done = await g.manager.whenSettled(accepted.job.id);
     expect(done).toMatchObject({ state: 'completed', result: { outcome: 'created' } });
     expect(done.retry).toBeNull();
     expect(w.script.captures).toEqual([id, id]);
@@ -427,7 +426,7 @@ describe('system sleep and Vault holds (#97)', () => {
     expect([g.manager.get(first.job.id).state, g.manager.get(second.job.id).state]).toEqual(['queued', 'queued']);
 
     pause.set('sleep', false);
-    const [doneFirst, doneSecond] = await Promise.all([waitForJobSettled(g.manager, first.job.id), waitForJobSettled(g.manager, second.job.id)]);
+    const [doneFirst, doneSecond] = await Promise.all([g.manager.whenSettled(first.job.id), g.manager.whenSettled(second.job.id)]);
     expect([doneFirst.state, doneSecond.state]).toEqual(['completed', 'completed']);
     expect(doneFirst.retry).toMatchObject({ attempts: 1 });
     expect(w.script.captures.sort()).toEqual([retried, retried, queued].sort());
@@ -445,7 +444,7 @@ describe('system sleep and Vault holds (#97)', () => {
     await g.quiet();
     expect(w.script.captures).toEqual([]);
     pause.set('sleep', false);
-    expect(await waitForJobSettled(g.manager, first.job.id)).toMatchObject({ state: 'completed' });
+    expect(await g.manager.whenSettled(first.job.id)).toMatchObject({ state: 'completed' });
 
     const releaseSecond = await g.manager.hold();
     pause.set('sleep', true);
@@ -454,7 +453,7 @@ describe('system sleep and Vault holds (#97)', () => {
     await g.quiet();
     expect(w.script.captures).toEqual([videoId(8, 's')]);
     releaseSecond();
-    expect(await waitForJobSettled(g.manager, second.job.id)).toMatchObject({ state: 'completed' });
+    expect(await g.manager.whenSettled(second.job.id)).toMatchObject({ state: 'completed' });
   });
 });
 
@@ -485,7 +484,7 @@ describe('lost network (#128)', () => {
 
     net.state.online = true;
     expect(await net.connectivity.check()).toBe('online');
-    const done = await waitForJobSettled(g.manager, accepted.job.id);
+    const done = await g.manager.whenSettled(accepted.job.id);
     expect(done).toMatchObject({ state: 'completed', result: { outcome: 'created' } });
     expect(done.retry).toBeNull();
     expect(w.script.captures).toEqual([id, id]);
@@ -509,7 +508,7 @@ describe('lost network (#128)', () => {
 
     net.state.online = true;
     expect(await net.connectivity.check()).toBe('online');
-    const done = await waitForJobSettled(g.manager, accepted.job.id);
+    const done = await g.manager.whenSettled(accepted.job.id);
     expect(done).toMatchObject({ state: 'completed', result: { outcome: 'empty' } });
     expect(w.subs.checkEndWrites('youtube', subscribed.id)).toEqual([
       { type: 'youtube', id: subscribed.id, at: done.finishedAt, checkFailures: null },
@@ -528,7 +527,7 @@ describe('lost network (#128)', () => {
     expect(net.pause.paused).toBe(false);
     expect((await w.events()).map((event) => event.eventType)).toContain('job.retry_scheduled');
     g.fireTimers();
-    expect(await waitForJobSettled(g.manager, accepted.job.id)).toMatchObject({ state: 'completed', retry: { attempts: 1, nextAttemptAt: null } });
+    expect(await g.manager.whenSettled(accepted.job.id)).toMatchObject({ state: 'completed', retry: { attempts: 1, nextAttemptAt: null } });
   });
 });
 
@@ -543,12 +542,12 @@ describe('automatic retries across restarts (R-T6, R-T7)', () => {
     const discovering = await w.subs.submitCheck('youtube', subscribed, 'manual');
     await eventually(() => expect(g.manager.get(discovering.job.id).retry?.nextAttemptAt).toBeTruthy());
     g.fireTimers();
-    expect(await waitForJobSettled(g.manager, discovering.job.id)).toMatchObject({ state: 'completed', retry: { attempts: 1 } });
+    expect(await g.manager.whenSettled(discovering.job.id)).toMatchObject({ state: 'completed', retry: { attempts: 1 } });
 
     const adding = await w.subs.submitAdd('youtube', 'https://www.youtube.com/@flakyadd');
     await eventually(() => expect(g.manager.get(adding.job.id).retry?.nextAttemptAt).toBeTruthy());
     g.fireTimers();
-    expect(await waitForJobSettled(g.manager, adding.job.id)).toMatchObject({ state: 'completed', result: { outcome: 'created' }, retry: { attempts: 1 } });
+    expect(await g.manager.whenSettled(adding.job.id)).toMatchObject({ state: 'completed', result: { outcome: 'created' }, retry: { attempts: 1 } });
   });
 
   it('backs off, frees the slot while waiting, and keeps the attempt count and remaining wait across a restart', async () => {
@@ -559,7 +558,7 @@ describe('automatic retries across restarts (R-T6, R-T7)', () => {
     await eventually(() => expect(g1.manager.get(failing.job.id).retry?.attempts).toBe(1));
     expect(g1.timers.map((timer) => timer.ms)).toEqual([30_000]);
     const other = await g1.manager.submitItem('youtube', watchUrl(videoId(7, 'r')));
-    expect(await waitForJobSettled(g1.manager, other.job.id)).toMatchObject({ state: 'completed' });
+    expect(await g1.manager.whenSettled(other.job.id)).toMatchObject({ state: 'completed' });
     g1.fireTimers();
     await eventually(() => expect(g1.manager.get(failing.job.id).retry?.attempts).toBe(2));
     expect(g1.timers.map((timer) => timer.ms)).toEqual([120_000]);
@@ -577,7 +576,7 @@ describe('automatic retries across restarts (R-T6, R-T7)', () => {
     expect(events.find((event) => event.jobId === failing.job.id && event.eventType === 'job.interrupted'))
       .toMatchObject({ severity: 'debug' });
     g2.fireTimers();
-    const done = await waitForJobSettled(g2.manager, failing.job.id);
+    const done = await g2.manager.whenSettled(failing.job.id);
 
     expect(done).toMatchObject({
       state: 'failed',
@@ -608,7 +607,7 @@ describe('repeated unclean stops (R-T8)', () => {
       error: { code: 'interrupted_repeatedly' },
       recovery: { uncleanStops: 3 },
     });
-    expect(await waitForJobSettled(g.manager, queued.job.id)).toMatchObject({ state: 'completed', recovery: { uncleanStops: 0, resumedCount: 3 } });
+    expect(await g.manager.whenSettled(queued.job.id)).toMatchObject({ state: 'completed', recovery: { uncleanStops: 0, resumedCount: 3 } });
   });
 
   it('does not count clean shutdowns', async () => {
@@ -621,7 +620,7 @@ describe('repeated unclean stops (R-T8)', () => {
     w.clock.now = new Date('2026-10-15T06:05:00.000Z');
     g = await w.restart(g);
 
-    expect(await waitForJobSettled(g.manager, accepted.job.id)).toMatchObject({
+    expect(await g.manager.whenSettled(accepted.job.id)).toMatchObject({
       state: 'completed',
       recovery: { resumedCount: 4, uncleanStops: 0 },
       retry: { attempts: 1 },
@@ -640,7 +639,8 @@ describe('interrupted work in its subscription\'s activity (#255)', () => {
     const itemId = g1.manager.get(check.job.id).items![0]!.jobId!;
 
     const g2 = await w.crash(g1);
-    await waitForJobSettled(g2.manager, check.job.id);
+    await g2.manager.whenSettled(check.job.id);
+    await g2.records.jobs.flush();
     await g2.records.activity.flush();
     await rm(path.join(w.directory!, 'jobs.json'));
     const reopened = resources.trackStore(await openJobRecords(w.directory!, PRODUCT_SOURCES, { log: recordingLog(), now: () => w.clock.now }));

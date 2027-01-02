@@ -5,7 +5,6 @@ import { CollectorError } from '../../shared/lib/collector-error.js';
 import { isRecord } from '../../shared/lib/records.js';
 import type {
   ActivityCheckDetail,
-  ActivityCheckResult,
   ActivityCheckSummary,
   ActivityGroupPage,
   ActivityLogHealth,
@@ -267,19 +266,9 @@ function runSummary(run: CheckRun): ActivityCheckSummary {
   };
 }
 
-function isFoldableCheckResult(result: ActivityCheckResult): boolean {
-  switch (result) {
-    case 'empty':
-    case 'network_error':
-      return true;
-    case 'other':
-      return false;
-  }
-}
-
 function isUneventfulScheduledCheck(event: JobEvent): boolean {
   const check = event.check;
-  return check !== undefined && check.trigger === 'scheduled' && isFoldableCheckResult(check.result)
+  return check !== undefined && check.trigger === 'scheduled' && (check.result === 'empty' || check.result === 'network_error')
     && check.created === 0 && check.failed === 0 && check.skipped === 0;
 }
 

@@ -6,7 +6,7 @@ import type { JobStore } from '../../../src/domain/jobs/job-store.js';
 import { CollectionPause } from '../../../src/shared/jobs/collection-pause.js';
 import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import { HeldCaptures } from '../../support/held-captures.js';
-import { TestResources, createManualClock, linkJobChanges, waitForJobSettled } from '../../support/job-harness.js';
+import { TestResources, createManualClock } from '../../support/job-harness.js';
 import { ONLINE_CONNECTIVITY } from '../../support/job-manager.js';
 import { memoryJobRecords } from '../../support/job-records.js';
 import { recordingLog } from '../../support/log.js';
@@ -111,6 +111,7 @@ function makeRunner(options: {
     vaultId: VAULT_ID,
     store,
     sources: PRODUCT_SOURCES,
+    ...(options.executors ? { executors: options.executors } : {}),
     log,
     now: clock.now,
     createId: () => `job-${++seq}`,
@@ -120,10 +121,6 @@ function makeRunner(options: {
     ...(options.limits ? { limits: options.limits } : {}),
     ...(options.retry ? { retry: options.retry } : {}),
   }));
-  for (const [kind, executor] of options.executors ?? []) {
-    runner.registerExecutor(kind, executor);
-  }
-  linkJobChanges(runner, store);
   return { runner, store, records, log, timers: clock.entries, fireTimers: clock.fireAll };
 }
 
@@ -190,9 +187,9 @@ describe('JobRunner', () => {
     holds.release('discovery');
 
     const [doneA, doneB, doneDiscovery] = await Promise.all([
-      waitForJobSettled(runner, batchA.job.id),
-      waitForJobSettled(runner, batchB.job.id),
-      waitForJobSettled(runner, blockedDiscovery.job.id),
+      runner.whenSettled(batchA.job.id),
+      runner.whenSettled(batchB.job.id),
+      runner.whenSettled(blockedDiscovery.job.id),
     ]);
 
     expect(captureOrder.slice(0, 4)).toEqual(expect.arrayContaining(['a-1', 'b-1']));
@@ -222,23 +219,24 @@ describe('JobRunner', () => {
 
     await holds.started('run-1');
     holds.release('run-1');
-    await waitForJobSettled(runner, first.job.id);
+    await runner.whenSettled(first.job.id);
 
     const second = await submitFake(runner, 'k1');
     expect(second.deduplicated).toBe(false);
     expect(second.job.id).not.toBe(first.job.id);
     await holds.started('run-2');
     holds.release('run-2');
-    await waitForJobSettled(runner, second.job.id);
+    await runner.whenSettled(second.job.id);
     expect(runs).toBe(2);
   });
 
-  it('keeps the same standard jobKey deduplication across close and resume for a non-source job kind', async () => {
+  it('keeps the same deduplication key across close and resume for a custom non-source job kind', async () => {
     const log = recordingLog();
     const store = resources.trackStore(memoryJobRecords(PRODUCT_SOURCES, { log, now: () => new Date(T0) })).jobs;
     const holds = heldCaptures();
     let runs = 0;
     const customExecutor = () => fakeExecutor({
+      dedupeKey: (job) => `custom:${job.source.url.toLowerCase()}`,
       async execute(job) {
         runs += 1;
         await holds.hold(`${job.source.id ?? 'x'}-${runs}`);
@@ -261,15 +259,15 @@ describe('JobRunner', () => {
     await second.runner.resume();
     await holds.started('target-2');
 
-    const duplicate = await submitFake(second.runner, 'target', {
+    const duplicate = await submitFake(second.runner, 'target-different-id', {
       kind: 'custom.work',
       type: 'custom',
-      url: 'https://example.test/Target-other',
+      url: 'https://example.test/TARGET',
     });
     expect(duplicate).toMatchObject({ deduplicated: true, job: { id: target.job.id } });
 
     holds.release('target-2');
-    await waitForJobSettled(second.runner, target.job.id);
+    await second.runner.whenSettled(target.job.id);
     expect(runs).toBe(2);
   });
 
@@ -288,7 +286,7 @@ describe('JobRunner', () => {
     });
 
     const permanent = await submitFake(runner, 'permanent');
-    expect(await waitForJobSettled(runner, permanent.job.id)).toMatchObject({
+    expect(await runner.whenSettled(permanent.job.id)).toMatchObject({
       state: 'failed',
       error: { code: 'permanent_error', message: '永久失敗' },
     });
@@ -302,7 +300,7 @@ describe('JobRunner', () => {
     expect(timers.map((t) => t.ms)).toEqual([40_000]);
 
     fireTimers();
-    const final = await waitForJobSettled(runner, retrying.job.id);
+    const final = await runner.whenSettled(retrying.job.id);
     expect(attempts).toBe(3);
     expect(final).toMatchObject({
       state: 'failed',
@@ -331,11 +329,11 @@ describe('JobRunner', () => {
     runner.stop(running.job.id, 'subscription_removed');
     holds.release('running');
 
-    expect(await waitForJobSettled(runner, queued.job.id)).toMatchObject({
+    expect(await runner.whenSettled(queued.job.id)).toMatchObject({
       state: 'completed',
       result: { outcome: 'skipped', skipReason: 'subscription_paused' },
     });
-    expect(await waitForJobSettled(runner, running.job.id)).toMatchObject({
+    expect(await runner.whenSettled(running.job.id)).toMatchObject({
       state: 'completed',
       result: { outcome: 'skipped', skipReason: 'subscription_removed' },
     });
@@ -356,7 +354,7 @@ describe('JobRunner', () => {
     });
 
     const parent = await submitFake(runner, 'p1', { kind: 'fake.parent' });
-    const settled = await waitForJobSettled(runner, parent.job.id);
+    const settled = await runner.whenSettled(parent.job.id);
     expect(settled).toMatchObject({
       state: 'completed',
       result: { outcome: 'partial' },
@@ -375,7 +373,7 @@ describe('JobRunner', () => {
     });
 
     const submitted = await submitFake(runner, 'p-skip', { kind: 'fake.parent' });
-    const settled = await waitForJobSettled(runner, submitted.job.id);
+    const settled = await runner.whenSettled(submitted.job.id);
     expect(settled.state).toBe('completed');
     expect(settled.result).toStrictEqual({ kind: 'skipped', outcome: 'skipped', skipReason: 'deleted' });
   });
@@ -427,7 +425,7 @@ describe('JobRunner', () => {
     });
     await second.runner.resume();
 
-    expect(await waitForJobSettled(second.runner, keepItem.job.id)).toMatchObject({ state: 'completed', result: { outcome: 'created' } });
+    expect(await second.runner.whenSettled(keepItem.job.id)).toMatchObject({ state: 'completed', result: { outcome: 'created' } });
     expect(second.runner.get(skippedParent.job.id)).toMatchObject({ state: 'completed', result: { outcome: 'skipped', skipReason: 'subscription_paused' } });
     expect(second.runner.get(queuedChildId)).toMatchObject({ state: 'completed', result: { outcome: 'skipped', skipReason: 'subscription_paused' } });
     expect(executedAfterResume).toEqual(['keep-me']);
@@ -450,7 +448,7 @@ describe('JobRunner', () => {
 
     const first = await submitFake(runner, 'same-key');
     let settled = false;
-    const settledPromise = waitForJobSettled(runner, first.job.id).then((job) => { settled = true; return job; });
+    const settledPromise = runner.whenSettled(first.job.id).then((job) => { settled = true; return job; });
 
     await gate.started;
     expect(settled).toBe(false);
@@ -467,7 +465,7 @@ describe('JobRunner', () => {
     unsubscribe();
     const next = await submitFake(runner, 'same-key');
     expect(next.deduplicated).toBe(false);
-    await waitForJobSettled(runner, next.job.id);
+    await runner.whenSettled(next.job.id);
     expect(seen).toHaveLength(1);
   });
 
@@ -495,7 +493,7 @@ describe('JobRunner', () => {
     const submitted = await submitFake(runner, 'flaky');
     await eventually(() => expect(runner.get(submitted.job.id).retry?.attempts).toBe(1));
     fireTimers();
-    const failed = await waitForJobSettled(runner, submitted.job.id);
+    const failed = await runner.whenSettled(submitted.job.id);
 
     expect(failed).toMatchObject({ state: 'failed', error: { code: 'network_error', message: '暫時無法連線。（已嘗試 2 次）' } });
     expect(settlements).toEqual([expect.objectContaining({
@@ -536,7 +534,7 @@ describe('JobRunner', () => {
     runner.stop(submitted.job.id, 'subscription_paused');
     holds.release('stop-me');
 
-    expect((await waitForJobSettled(runner, submitted.job.id)).state).toBe('completed');
+    expect((await runner.whenSettled(submitted.job.id)).state).toBe('completed');
     expect(observed).toEqual([true]);
     expect(log.records.filter((record) => record.level === 'error' && record.message === 'Job settle listener failed')).toHaveLength(2);
   });
@@ -617,13 +615,13 @@ describe('JobRunner', () => {
       return (async () => {
         runner.stop(childJobId, 'subscription_paused');
         holds.release('c1');
-        await waitForJobSettled(runner, childJobId);
+        await runner.whenSettled(childJobId);
       })();
     });
 
     const submitted = await submitFake(runner, 'p-fail', { kind: 'fake.parent' });
-    const settled = await waitForJobSettled(runner, submitted.job.id);
-    await waitForJobSettled(runner, childJobId);
+    const settled = await runner.whenSettled(submitted.job.id);
+    await runner.whenSettled(childJobId);
 
     expect(parentSettlements).toEqual(['failed']);
     expect(settled).toMatchObject({ state: 'failed', error: { code: 'parent_failed' } });
@@ -638,6 +636,7 @@ describe('JobRunner', () => {
     const { runner } = makeRunner({
       executors: new Map([['fake.check', fakeExecutor({
         lane: 'discovery',
+        dedupeKey: (job) => `check:${job.source.id ?? job.source.url}`,
         async execute(job, context) {
           await holds.hold(job.id);
           const reason = context.stopReason();
@@ -656,12 +655,12 @@ describe('JobRunner', () => {
 
     await holds.started(first.job.id);
     runner.stop(first.job.id, 'subscription_paused');
-    runner.yieldKey('fake.check:sub-1');
+    runner.yieldKey('check:sub-1');
     holds.release(first.job.id);
     await gate.started;
 
     let firstSettled = false;
-    const firstSettledPromise = waitForJobSettled(runner, first.job.id).then((job) => { firstSettled = true; return job; });
+    const firstSettledPromise = runner.whenSettled(first.job.id).then((job) => { firstSettled = true; return job; });
     await flushMicrotasks();
     expect(firstSettled).toBe(false);
 
@@ -677,6 +676,6 @@ describe('JobRunner', () => {
     expect(await submitFake(runner, 'sub-1', { kind: 'fake.check' })).toMatchObject({ deduplicated: true, job: { id: second.job.id } });
 
     holds.release(second.job.id);
-    await waitForJobSettled(runner, second.job.id);
+    await runner.whenSettled(second.job.id);
   });
 });

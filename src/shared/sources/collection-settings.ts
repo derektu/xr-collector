@@ -5,7 +5,7 @@ import { findUnknownKey, isRecord } from '../lib/records.js';
 import type { ChoiceSettingField, SourceSettingField } from './source-info-types.js';
 import type { SubscriptionSettings } from '../subscriptions/subscription-types.js';
 import type { DocumentStatus } from '../documents/document-types.js';
-import { DOCUMENT_STATUSES, DOCUMENT_STATUS_LABELS, parseDocumentStatus } from '../documents/document-status.js';
+import { parseDocumentStatus } from '../documents/document-status.js';
 
 export const INTERVAL_OPTIONS = [15, 30, 60, 180, 360, 720, 1440] as const;
 export const BACKFILL_DAYS = { min: 1, max: 60 } as const;
@@ -19,14 +19,10 @@ export type RangeSettings = {
   backfillMaxItems: number;
 };
 
-const CREATABLE_DOCUMENT_STATUS: Readonly<Record<DocumentStatus, boolean>> = {
-  published: true,
-  draft: true,
-};
-
-export const DOCUMENT_STATUS_OPTIONS: ReadonlyArray<{ value: DocumentStatus; label: string }> = DOCUMENT_STATUSES
-  .filter((status) => CREATABLE_DOCUMENT_STATUS[status])
-  .map((value) => ({ value, label: DOCUMENT_STATUS_LABELS[value] }));
+export const DOCUMENT_STATUS_OPTIONS: ReadonlyArray<{ value: DocumentStatus; label: string }> = [
+  { value: 'published', label: '正式' },
+  { value: 'draft', label: '草稿' },
+];
 
 export const DOCUMENT_STATUS_FIELD: ChoiceSettingField = {
   input: 'choice', key: 'documentStatus', label: '預設狀態', default: 'published', options: [...DOCUMENT_STATUS_OPTIONS],

@@ -27,6 +27,10 @@ node scripts/dev.mjs stop
 
 回報時點名動到的下列檔案，它們最常跟其他票衝突：`docs/` 的規格、`AGENTS.md`、verify skill、`skills/xr-collector-agent/`、前後端共用的 API 型別。
 
+## 定期健檢
+
+累積約 6 張使用者功能票或發版前，由使用者手動執行 [codebase-checkup skill](../.claude/skills/codebase-checkup/SKILL.md)，不設排程或自動開票。每張功能票合併交付後，自上次 `audit/checkup/<YYYY-MM-DD>` 基準標籤起累積滿 6 張功能票時，於交付報告提一句，由使用者決定是否啟動。
+
 ## commit 之後
 
 1. rebase 到最新的 main，跑 [merge 門檻](project-validation.md#門檻)。只改 Markdown 時依該節例外決定是否執行。

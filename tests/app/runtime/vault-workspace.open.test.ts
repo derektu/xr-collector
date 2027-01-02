@@ -18,7 +18,6 @@ import { JsonSubscriptionStore } from '../../../src/domain/subscriptions/storage
 import type { CapturedTranscript } from '../../../src/domain/sources/youtube/adapter.js';
 import { workspaceWithYouTube, type YouTubeTestSources } from '../../support/youtube-sources.js';
 import { transcriptDocument } from '../../support/youtube-documents.js';
-import { waitForJobSettled } from '../../support/job-harness.js';
 import { eventually } from '../../support/wait.js';
 import { VaultFileWriter } from '../../../src/domain/vault/vault-files.js';
 import { PRODUCT_SOURCES } from '../../support/product-sources.js';
@@ -167,7 +166,7 @@ describe('opening another Vault (A-13)', () => {
       state: 'completed', operation: 'open', vaultPath: b, result: { previousVaultPath: a, interruptedJobs: 1, resumedJobs: 1 },
     });
     expect(jobStore.get(aRunning.job.id)!.state).toBe('completed');
-    expect((await waitForJobSettled(workspace.jobs, bLeft.job.id)).state).toBe('completed');
+    expect((await workspace.jobs.whenSettled(bLeft.job.id)).state).toBe('completed');
     expect(jobStore.get(aLeft.job.id)).toMatchObject({ state: 'interrupted', vaultPath: a });
     expect(await memoryCatalogVault(new VaultFileWriter(b, PRODUCT_SOURCES)).read(`youtube:${IDS[1]}`)).toBeNull();
     expect(await context.selection.read()).toBe(b);
@@ -179,7 +178,7 @@ describe('opening another Vault (A-13)', () => {
     await workspace.operations.openOther(a);
     await workspace.operations.finished();
     expect(workspace.operations.status()).toMatchObject({ state: 'completed', vaultPath: a, result: { resumedJobs: 1 } });
-    expect((await waitForJobSettled(workspace.jobs, aLeft.job.id)).state).toBe('completed');
+    expect((await workspace.jobs.whenSettled(aLeft.job.id)).state).toBe('completed');
     expect(await memoryCatalogVault(new VaultFileWriter(copy, PRODUCT_SOURCES)).read(`youtube:${IDS[1]}`)).toBeNull();
   });
 });

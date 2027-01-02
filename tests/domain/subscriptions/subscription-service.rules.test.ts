@@ -11,7 +11,7 @@ import { CollectorError } from '../../../src/shared/lib/collector-error.js';
 import type { SubscriptionRecord } from '../../../src/shared/subscriptions/subscription-types.js';
 import { memoryCatalogVault, testDocumentService } from '../../support/document-vault-stubs.js';
 import { createFakePlugin, FAKE, FAKE2, FakeSource } from '../../support/fake-source-plugin.js';
-import { TestResources, waitForJobSettled } from '../../support/job-harness.js';
+import { TestResources } from '../../support/job-harness.js';
 import { createdSubscription, createJobManager } from '../../support/job-manager.js';
 import { memoryJobRecords } from '../../support/job-records.js';
 import { recordingLog } from '../../support/log.js';
@@ -123,13 +123,13 @@ async function createWorld(options: {
       await current.stores[type].updateWith(() => new Map([[id, patch]]));
     },
     async subscribe(type: FakeType, id: string, settings?: Record<string, number>): Promise<JobView> {
-      const added = await waitForJobSettled(current.jobs, (await current.services.of(type)!.add(`https://${type}.example/feed/${id}`, settings)).job.id);
+      const added = await current.jobs.whenSettled((await current.services.of(type)!.add(`https://${type}.example/feed/${id}`, settings)).job.id);
       expect(added.result).toMatchObject({ outcome: 'created' });
-      return waitForJobSettled(current.jobs, createdSubscription(added).followUpJobId);
+      return current.jobs.whenSettled(createdSubscription(added).followUpJobId);
     },
     async checkNow(type: FakeType, id: string): Promise<JobView> {
       const [submission] = await current.services.of(type)!.startRun({ trigger: 'manual', subscriptionIds: [id] });
-      return waitForJobSettled(current.jobs, submission!.job.id);
+      return current.jobs.whenSettled(submission!.job.id);
     },
     async crash(): Promise<void> {
       await current.store.flush();
@@ -252,7 +252,7 @@ describe('dispatch and check timestamps', () => {
     const w = await createWorld({ persistentJobs: true });
     const [held, queued] = w.sources.fake.addFeed('f', w.clock.now, [1, 2]);
     w.sources.fake.held.add(held!);
-    const added = await waitForJobSettled(w.jobs, (await w.services.of('fake')!.add('https://fake.example/feed/f')).job.id);
+    const added = await w.jobs.whenSettled((await w.services.of('fake')!.add('https://fake.example/feed/f')).job.id);
     const check = createdSubscription(added).followUpJobId;
     await w.sources.fake.holds.reach([held!]);
     const before = dispatchTimes(await w.record('fake', 'f'));
@@ -261,7 +261,7 @@ describe('dispatch and check timestamps', () => {
     w.sources.fake.held.delete(held!);
     w.advance(10 * MINUTE);
     await w.crash();
-    const resumed = await waitForJobSettled(w.jobs, check);
+    const resumed = await w.jobs.whenSettled(check);
     expect(resumed.result).toMatchObject({ outcome: 'created' });
     expect(resumed.items?.map((item) => item.sourceId)).toEqual([held, queued]);
     expect(dispatchTimes(await w.record('fake', 'f'))).toEqual({ ...before, lastCheckedAt: resumed.finishedAt });
@@ -281,7 +281,7 @@ describe('dispatch and check timestamps', () => {
     expect((await w.record('fake', 'f')).lastCheckedAt).toBe(first.finishedAt);
     w.advance(5 * MINUTE);
     w.sources.fake.release(held!);
-    const second = await waitForJobSettled(w.jobs, accepted!.job.id);
+    const second = await w.jobs.whenSettled(accepted!.job.id);
     expect(second.finishedAt).toBe(w.clock.now.toISOString());
     expect((await w.record('fake', 'f')).lastCheckedAt).toBe(second.finishedAt);
 
@@ -349,13 +349,13 @@ describe('consecutive check failures and auto-pause', () => {
     await w.sources.fake.holds.count(1);
     await w.services.of('fake')!.setEnabled('f', false);
     w.sources.fake.release(added!);
-    const stopped = await waitForJobSettled(w.jobs, accepted!.job.id);
+    const stopped = await w.jobs.whenSettled(accepted!.job.id);
     expect(stopped.state).toBe('completed');
     expect(await w.record('fake', 'f')).toMatchObject({ lastCheckedAt: stopped.finishedAt, checkFailures: { count: 1 } });
 
     w.sources.fake.listFailures.push(gone());
     const resumed = await w.services.of('fake')!.setEnabled('f', true);
-    expect(await waitForJobSettled(w.jobs, resumed.submission!.job.id)).toMatchObject({ state: 'failed' });
+    expect(await w.jobs.whenSettled(resumed.submission!.job.id)).toMatchObject({ state: 'failed' });
     const settled = await w.record('fake', 'f');
     expect(settled.checkFailures).toMatchObject({ count: 1 });
 
@@ -414,7 +414,7 @@ describe('consecutive check failures and auto-pause', () => {
     const resumed = await service.setEnabled('f', true);
     expect(resumed.subscription.checkFailures).toBeNull();
     expect(resumed.subscription.autoPausedAt).toBeNull();
-    const check = await waitForJobSettled(w.jobs, resumed.submission!.job.id);
+    const check = await w.jobs.whenSettled(resumed.submission!.job.id);
     expect(check).toMatchObject({ state: 'completed', scope: { trigger: 'resume' } });
     expect(await w.record('fake', 'f')).toMatchObject({ enabled: true, lastCheckedAt: check.finishedAt });
   });
@@ -437,7 +437,7 @@ describe('SubscriptionServices.startChecks across types', () => {
       { job: { source: { type: 'fake', id: 'f' }, scope: { trigger: 'manual' } } },
       { job: { source: { type: 'fake2', id: 'g' }, scope: { trigger: 'manual' } } },
     ]);
-    await Promise.all(submissions.map(({ job }) => waitForJobSettled(w.jobs, job.id)));
+    await Promise.all(submissions.map(({ job }) => w.jobs.whenSettled(job.id)));
   });
 
   it('refuses a cross-type request containing a paused or missing subscription before any job starts', async () => {

@@ -19,7 +19,6 @@ import {
   listedVideos,
   subscribeYouTube,
   videoId,
-  waitForJobSettled,
   watchUrl,
 } from '../../support/job-harness.js';
 import { createJobManager } from '../../support/job-manager.js';
@@ -102,7 +101,7 @@ describe('JobManager', () => {
     await eventually(() => expect(manager.get(submission.job.id)).toMatchObject({ state: 'running', phase: 'capture' }));
     await source.holds.started(id);
     source.release(id);
-    const job = await waitForJobSettled(manager, submission.job.id);
+    const job = await manager.whenSettled(submission.job.id);
     expect(job).toMatchObject({
       state: 'completed',
       phase: 'index',
@@ -114,14 +113,14 @@ describe('JobManager', () => {
 
     const again = await manager.submitItem('youtube', watchUrl(id));
     expect(again.deduplicated).toBe(false);
-    expect(await waitForJobSettled(manager, again.job.id)).toMatchObject({ result: { outcome: 'existing' } });
+    expect(await manager.whenSettled(again.job.id)).toMatchObject({ result: { outcome: 'existing' } });
     expect(source.captures).toEqual([id]);
   });
 
   it('keeps the saved document and marks the job when the index update fails', async () => {
     const { manager, vault, records } = setup({ failIndex: true, holdCaptures: false });
     const id = videoId(2);
-    const job = await waitForJobSettled(manager, (await manager.submitItem('youtube', watchUrl(id))).job.id);
+    const job = await manager.whenSettled((await manager.submitItem('youtube', watchUrl(id))).job.id);
     expect(job).toMatchObject({
       state: 'completed',
       result: { outcome: 'created', documentId: `youtube:${id}`, indexed: false, indexMessage: expect.any(String) },
@@ -153,7 +152,7 @@ describe('JobManager', () => {
 
     source.holdAllCaptures = false;
     source.releaseAll();
-    const [doneA, doneB] = await Promise.all([waitForJobSettled(manager, a.job.id), waitForJobSettled(manager, b.job.id)]);
+    const [doneA, doneB] = await Promise.all([manager.whenSettled(a.job.id), manager.whenSettled(b.job.id)]);
     expect(doneA).toMatchObject({ state: 'completed', progress: { total: 3, done: 3, created: 3 } });
     expect(doneB).toMatchObject({ state: 'completed', progress: { total: 2, done: 2, created: 2 } });
     expect(source.captures.filter((id) => id === videoId(1, 'a'))).toHaveLength(1);
@@ -195,7 +194,7 @@ describe('JobManager', () => {
     now = 5000;
     expect(recentTargets.get('youtube', 'https://www.youtube.com/@previewed')).toBeUndefined();
     releaseBlocker();
-    expect(await waitForJobSettled(manager, added.job.id)).toMatchObject({
+    expect(await manager.whenSettled(added.job.id)).toMatchObject({
       state: 'completed',
       source: { id: previewed.id, title: '預覽的頻道' },
       result: { subscriptionId: previewed.id },
@@ -214,7 +213,7 @@ describe('JobManager', () => {
   it('hides another Vault from list and get', async () => {
     const records = resources.trackStore(memoryJobRecords(PRODUCT_SOURCES, { log: recordingLog() }));
     const { manager, source } = setup({ records, holdCaptures: false });
-    const done = await waitForJobSettled(manager, (await manager.submitItem('youtube', watchUrl(videoId(1)))).job.id);
+    const done = await manager.whenSettled((await manager.submitItem('youtube', watchUrl(videoId(1)))).job.id);
 
     const other = resources.track(createJobManager({
       log: recordingLog(),
@@ -298,7 +297,7 @@ describe('JobManager', () => {
         });
       },
     });
-    const failed = await waitForJobSettled(manager, (await manager.submitJob({
+    const failed = await manager.whenSettled((await manager.submitJob({
       kind: 'youtube.channel',
       type: 'youtube',
       source: { id: 'UC-retry-delegate', url: 'https://www.youtube.com/channel/UC-retry-delegate/videos', title: '委託重試' },
@@ -312,14 +311,14 @@ describe('JobManager', () => {
     const retried = await manager.retry(failed.id);
     expect(retriedJobId).toBe(failed.id);
     expect(retried.job).toMatchObject({ retryOf: failed.id, scope: { trigger: 'manual' } });
-    await waitForJobSettled(manager, retried.job.id);
+    await manager.whenSettled(retried.job.id);
 
     manager.registerExecutor('youtube.channel', {
       lane: 'discovery',
       classifyFailure: () => 'skip',
       async execute() { throw new CollectorError('capture_failed', '不可重試。'); },
     });
-    const nonRetryable = await waitForJobSettled(manager, (await manager.submitJob({
+    const nonRetryable = await manager.whenSettled((await manager.submitJob({
       kind: 'youtube.channel',
       type: 'youtube',
       source: { id: 'UC-no-retry', url: 'https://www.youtube.com/channel/UC-no-retry/videos', title: '無重試' },
@@ -372,7 +371,7 @@ describe('JobManager persistence and write failures', () => {
     const store = resources.trackStore(await JobStore.open(directory, PRODUCT_SOURCES, activity, recordingLog()));
     const { manager } = setup({ store, holdCaptures: false });
 
-    await waitForJobSettled(manager, (await manager.submitItem('youtube', watchUrl(videoId(1, 'b')))).job.id);
+    await manager.whenSettled((await manager.submitItem('youtube', watchUrl(videoId(1, 'b')))).job.id);
     await store.flush();
     expect(appends).toBe(0);
 
@@ -387,7 +386,7 @@ describe('JobManager persistence and write failures', () => {
     const records = resources.trackStore(await openJobRecords(directory, PRODUCT_SOURCES, { log: recordingLog() }));
     const { manager } = setup({ records, holdCaptures: false });
 
-    const done = await waitForJobSettled(manager, (await manager.submitItem('youtube', watchUrl(videoId(9)))).job.id);
+    const done = await manager.whenSettled((await manager.submitItem('youtube', watchUrl(videoId(9)))).job.id);
     await records.jobs.flush();
     const persisted = JSON.parse(await readFile(path.join(directory, 'jobs.json'), 'utf8')).jobs as Array<Record<string, unknown>>;
     expect(persisted).toHaveLength(1);
@@ -443,7 +442,7 @@ describe('JobManager persistence and write failures', () => {
       const world = setup({ store, holdCaptures: false, ...(options.limits ? { limits: options.limits } : {}) });
       const id = videoId(options.index);
       world.source.captureFailures.set(id, [new CollectorError('no_subtitles', '沒有字幕。')]);
-      const failed = await waitForJobSettled(world.manager, (await world.manager.submitItem('youtube', watchUrl(id))).job.id);
+      const failed = await world.manager.whenSettled((await world.manager.submitItem('youtube', watchUrl(id))).job.id);
       await store.flush();
       const updatedBefore = world.manager.get(failed.id).updatedAt;
       const clearTracking = () => {
@@ -469,7 +468,7 @@ describe('JobManager persistence and write failures', () => {
       expect(again.deduplicated).toBe(true);
       expect(JSON.parse(await readFile(path.join(directory, 'jobs.json'), 'utf8')).jobs.map((job: { id: string }) => job.id)).toEqual([again.job.id]);
       source.release(videoId(1));
-      await waitForJobSettled(manager, again.job.id);
+      await manager.whenSettled(again.job.id);
     });
 
     it('fails a running job whose progress cannot be written, and closing still finishes', async () => {
@@ -482,7 +481,7 @@ describe('JobManager persistence and write failures', () => {
       await store.flush();
       await blockWrites(directory);
       source.release(id);
-      expect(await waitForJobSettled(manager, submission.job.id)).toMatchObject({ state: 'failed', error: { code: 'jobs_write_failed' } });
+      expect(await manager.whenSettled(submission.job.id)).toMatchObject({ state: 'failed', error: { code: 'jobs_write_failed' } });
       await manager.close();
     });
 
@@ -531,7 +530,7 @@ describe('JobManager persistence and write failures', () => {
       const retried = await manager.retry(failed.id);
       expect(retried.deduplicated).toBe(false);
       expect(manager.get(failed.id).retriedBy).toBe(retried.job.id);
-      const settled = await waitForJobSettled(manager, retried.job.id);
+      const settled = await manager.whenSettled(retried.job.id);
       expect(settled).toMatchObject({ state: 'completed', retryOf: failed.id });
       expect(changes.map((entry) => entry.id)).toContain(retried.job.id);
       expect(changes.map((entry) => entry.id)).toContain(failed.id);
@@ -555,7 +554,7 @@ describe('JobManager persistence and write failures', () => {
       const failedRetry = manager.retry(failed.id);
       await failingCommit.started;
       source.release(blockerVideo);
-      await waitForJobSettled(manager, blockerA.job.id);
+      await manager.whenSettled(blockerA.job.id);
       await flushMicrotasks();
 
       expect(source.captures).toHaveLength(capturesBeforeFail);
@@ -576,7 +575,7 @@ describe('JobManager persistence and write failures', () => {
       const committedRetry = manager.retry(failed.id);
       await committing.started;
       source.release(videoId(8));
-      await waitForJobSettled(manager, blockerB.job.id);
+      await manager.whenSettled(blockerB.job.id);
       await flushMicrotasks();
       expect(source.captures.filter((capturedId) => capturedId === retriedVideo)).toHaveLength(1);
 
@@ -584,7 +583,7 @@ describe('JobManager persistence and write failures', () => {
       const submission = await committedRetry;
       await source.holds.started(retriedVideo);
       source.release(retriedVideo);
-      await waitForJobSettled(manager, submission.job.id);
+      await manager.whenSettled(submission.job.id);
 
       const retryEvents = events.filter((entry) => entry.jobId === submission.job.id).map((entry) => entry.eventType);
       expect(retryEvents.slice(0, 3)).toEqual(['job.accepted', 'job.retry_requested', 'job.started']);
@@ -610,7 +609,7 @@ describe('JobManager persistence and write failures', () => {
       expect(changes).toEqual([]);
 
       const retried = await manager.retry(failed.id);
-      expect(await waitForJobSettled(manager, retried.job.id)).toMatchObject({ state: 'completed' });
+      expect(await manager.whenSettled(retried.job.id)).toMatchObject({ state: 'completed' });
     });
 
     it('keeps a staged retry job invisible to close while commit is in flight and discards it cleanly when commit fails', async () => {
@@ -651,7 +650,7 @@ describe('JobManager persistence and write failures', () => {
           });
         },
       });
-      const failed = await waitForJobSettled(manager, (await manager.submitJob({
+      const failed = await manager.whenSettled((await manager.submitJob({
         kind: 'youtube.channel',
         type: 'youtube',
         source: { id: 'UC-close-during-flush', url: 'https://www.youtube.com/channel/UC-close-during-flush/videos', title: '關閉競態' },
@@ -696,7 +695,7 @@ describe('JobManager persistence and write failures', () => {
       expect(events.map((entry) => entry.eventType)).toEqual(['job.retry_requested']);
 
       source.release(id);
-      expect(await waitForJobSettled(manager, active.job.id)).toMatchObject({ state: 'completed' });
+      expect(await manager.whenSettled(active.job.id)).toMatchObject({ state: 'completed' });
     });
 
     it('rejects a concurrent submitItem that joins a staged retry when its commit fails, leaving no phantom job', async () => {
@@ -738,7 +737,7 @@ describe('JobManager persistence and write failures', () => {
       const retried = await secondRetry;
       expect(retried.deduplicated).toBe(false);
       expect(manager.get(failed.id).retriedBy).toBe(retried.job.id);
-      expect(await waitForJobSettled(manager, retried.job.id)).toMatchObject({ state: 'completed', retryOf: failed.id });
+      expect(await manager.whenSettled(retried.job.id)).toMatchObject({ state: 'completed', retryOf: failed.id });
     });
 
     it('preserves dismissedAt when retry runs concurrently with dismiss, and rejects dismiss after retry commits', async () => {
@@ -751,7 +750,7 @@ describe('JobManager persistence and write failures', () => {
       dismissCommit.resolve();
       const dismissed = await dismissing;
       const retried = await retrying;
-      await waitForJobSettled(first.manager, retried.job.id);
+      await first.manager.whenSettled(retried.job.id);
       expect(first.manager.get(first.failed.id)).toMatchObject({
         dismissedAt: dismissed.dismissedAt,
         retriedBy: retried.job.id,
@@ -766,7 +765,7 @@ describe('JobManager persistence and write failures', () => {
       retryCommit.resolve();
       const secondRetried = await secondRetrying;
       await expect(secondDismissing).rejects.toMatchObject({ code: 'job_not_dismissable' });
-      await waitForJobSettled(second.manager, secondRetried.job.id);
+      await second.manager.whenSettled(secondRetried.job.id);
       expect(second.manager.get(second.failed.id)).toMatchObject({
         dismissedAt: null,
         retriedBy: secondRetried.job.id,

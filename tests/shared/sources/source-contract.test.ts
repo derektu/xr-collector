@@ -30,7 +30,6 @@ import { createFakePlugin, FAKE, FAKE2, FAKE_DEFAULTS, FakeSource, type FakeSett
 import { youtubePlugins } from '../../support/youtube-sources.js';
 import { productSourcesWith } from '../../support/product-sources.js';
 import { cleanUp, exportFile, importFile, machine, open, seed, temp, type Machine } from '../../support/exchange-fixtures.js';
-import { waitForJobSettled } from '../../support/job-harness.js';
 import { eventually } from '../../support/wait.js';
 import { VaultFileWriter } from '../../../src/domain/vault/vault-files.js';
 import { timersAfter } from '../../support/timers.js';
@@ -151,9 +150,9 @@ async function world(options: { retry?: { maxAttempts: number; delaysMs: number[
       for (const timer of timers.splice(0)) if (!timer.cancelled) timer.run();
     },
     async subscribe(type: 'fake' | 'fake2', id: string, settings: Partial<FakeSettings> = {}): Promise<JobView> {
-      const added = await waitForJobSettled(current.jobs, (await current.services[type].add(feedUrl(type, id), settings)).job.id);
+      const added = await current.jobs.whenSettled((await current.services[type].add(feedUrl(type, id), settings)).job.id);
       expect(added.result).toMatchObject({ outcome: 'created' });
-      return waitForJobSettled(current.jobs, createdSubscription(added).followUpJobId);
+      return current.jobs.whenSettled(createdSubscription(added).followUpJobId);
     },
     async subscription(type: 'fake' | 'fake2', id: string): Promise<SubscriptionRecord | undefined> {
       return (await current.stores[type].list()).find((record) => record.id === id);
@@ -190,10 +189,10 @@ describe('single items of a type the core does not name (P-T2)', () => {
     const repeated = await w.jobs.submitItem('fake', itemUrl('fake', 'alpha-1'));
     expect(first.job.kind).toBe('fake.item');
     expect(repeated).toMatchObject({ deduplicated: true, job: { id: first.job.id } });
-    expect(await waitForJobSettled(w.jobs, first.job.id)).toMatchObject({ state: 'completed', result: { outcome: 'created', documentId: 'fake:alpha-1' } });
+    expect(await w.jobs.whenSettled(first.job.id)).toMatchObject({ state: 'completed', result: { outcome: 'created', documentId: 'fake:alpha-1' } });
 
     const again = await w.jobs.submitItem('fake', itemUrl('fake', 'alpha-1'));
-    expect(await waitForJobSettled(w.jobs, again.job.id)).toMatchObject({ state: 'completed', result: { outcome: 'existing', documentId: 'fake:alpha-1' } });
+    expect(await w.jobs.whenSettled(again.job.id)).toMatchObject({ state: 'completed', result: { outcome: 'existing', documentId: 'fake:alpha-1' } });
     expect(w.sources.fake.captures).toEqual(['alpha-1']);
 
     const file = path.join(w.root, 'documents/fake/alpha-1.md');
@@ -214,8 +213,8 @@ describe('single items of a type the core does not name (P-T2)', () => {
     const one = await w.jobs.submitItem('fake', itemUrl('fake', 'same-key'));
     const two = await w.jobs.submitItem('fake2', itemUrl('fake2', 'same-key'));
     expect(two.deduplicated).toBe(false);
-    await waitForJobSettled(w.jobs, one.job.id);
-    await waitForJobSettled(w.jobs, two.job.id);
+    await w.jobs.whenSettled(one.job.id);
+    await w.jobs.whenSettled(two.job.id);
     expect((await everyDocument(w.documents)).map((document) => document.id).sort()).toEqual(['fake2:same-key', 'fake:same-key']);
     expect(existsSync(path.join(w.root, 'documents/fake2/same-key.md'))).toBe(true);
     await expect(w.jobs.submitItem('fake', itemUrl('fake2', 'other'))).rejects.toMatchObject({ code: 'invalid_url' });
@@ -250,12 +249,12 @@ describe('subscriptions of a type the core does not name (P-T2)', () => {
     const request = await w.jobs.submitItem('fake', itemUrl('fake', key!));
     await eventually(() => expect(w.jobs.get(request.job.id)).toMatchObject({ state: 'queued', retry: { attempts: 1, maxAttempts: 3 } }));
     w.fire();
-    expect(await waitForJobSettled(w.jobs, request.job.id)).toMatchObject({ state: 'completed', result: { outcome: 'created' }, retry: { attempts: 1 } });
+    expect(await w.jobs.whenSettled(request.job.id)).toMatchObject({ state: 'completed', result: { outcome: 'created' }, retry: { attempts: 1 } });
     expect(w.sources.fake.captures).toEqual([key, key]);
 
     const [other] = w.sources.fake.addFeed('broken', w.clock.now, [1]);
     w.sources.fake.fail(other!, new CollectorError('capture_failed', '擷取失敗。'));
-    const failed = await waitForJobSettled(w.jobs, (await w.jobs.submitItem('fake', itemUrl('fake', other!))).job.id);
+    const failed = await w.jobs.whenSettled((await w.jobs.submitItem('fake', itemUrl('fake', other!))).job.id);
     expect(failed).toMatchObject({ state: 'failed', error: { code: 'capture_failed' } });
     expect(failed.retry).toBeNull();
     await w.close();
@@ -273,15 +272,15 @@ describe('subscriptions of a type the core does not name (P-T2)', () => {
 
     const held = await w.jobs.submitItem('fake', itemUrl('fake', 'waiting-1'));
     const other = await w.jobs.submitItem('fake2', itemUrl('fake2', 'free-1'));
-    expect(await waitForJobSettled(w.jobs, other.job.id)).toMatchObject({ state: 'completed', result: { outcome: 'created' } });
+    expect(await w.jobs.whenSettled(other.job.id)).toMatchObject({ state: 'completed', result: { outcome: 'created' } });
     expect(w.jobs.get(held.job.id).state).toBe('queued');
     expect(w.sources.fake.captures).toEqual(['limited-1']);
     expect(events()).toContain('fake-net.rate_limited');
 
     w.advance(10 * MINUTE);
     w.fire();
-    expect(await waitForJobSettled(w.jobs, limited.job.id)).toMatchObject({ state: 'completed', result: { outcome: 'created' } });
-    expect(await waitForJobSettled(w.jobs, held.job.id)).toMatchObject({ state: 'completed', result: { outcome: 'created' } });
+    expect(await w.jobs.whenSettled(limited.job.id)).toMatchObject({ state: 'completed', result: { outcome: 'created' } });
+    expect(await w.jobs.whenSettled(held.job.id)).toMatchObject({ state: 'completed', result: { outcome: 'created' } });
     expect(events()).toContain('fake-net.cooldown_ended');
     expect(events().some((event) => event.startsWith('fake2-net.'))).toBe(false);
     await w.close();
@@ -296,7 +295,7 @@ describe('subscriptions of a type the core does not name (P-T2)', () => {
     await expect(w.service('fake').startRun({ trigger: 'manual', subscriptionIds: ['rest'] })).rejects.toMatchObject({ code: 'subscription_paused' });
     w.sources.fake.feed('rest').items.unshift({ key: 'rest-back', title: '回來', publishedAt: w.clock.now.toISOString() });
     const resumed = await w.service('fake').setEnabled('rest', true);
-    const check = await waitForJobSettled(w.jobs, resumed.submission!.job.id);
+    const check = await w.jobs.whenSettled(resumed.submission!.job.id);
     expect(check).toMatchObject({ kind: 'fake.feed', scope: { trigger: 'resume' } });
     expect(itemsOf(check)).toEqual([['rest-back', 'created']]);
     await w.close();
@@ -314,7 +313,7 @@ describe('subscriptions of a type the core does not name (P-T2)', () => {
 
     expect(await w.service('fake').remove('leaving', { documents: 'delete' })).toEqual({ documentsKept: 0, documentsDeleted: 1, documentsFailed: 0 });
     w.sources.fake.release('leaving-late');
-    const done = await waitForJobSettled(w.jobs, check!.job.id);
+    const done = await w.jobs.whenSettled(check!.job.id);
     expect(done.items).toEqual([expect.objectContaining({ sourceId: 'leaving-late', skipReason: 'subscription_removed' })]);
     expect(await everyDocument(w.documents)).toEqual([]);
     expect(await w.stores.fake.list()).toEqual([]);
@@ -329,11 +328,11 @@ describe('subscriptions of a type the core does not name (P-T2)', () => {
     await w.subscribe('fake', 'kept');
     await w.documents.delete(`fake:${key}`);
     w.advance(MINUTE);
-    const check = await waitForJobSettled(w.jobs, (await w.service('fake').startRun({ trigger: 'manual', subscriptionIds: ['kept'] }))[0]!.job.id);
+    const check = await w.jobs.whenSettled((await w.service('fake').startRun({ trigger: 'manual', subscriptionIds: ['kept'] }))[0]!.job.id);
     expect(itemsOf(check)).toEqual([]);
     expect(w.sources.fake.captures).toEqual([key]);
 
-    const explicit = await waitForJobSettled(w.jobs, (await w.jobs.submitItem('fake', itemUrl('fake', key!))).job.id);
+    const explicit = await w.jobs.whenSettled((await w.jobs.submitItem('fake', itemUrl('fake', key!))).job.id);
     expect(explicit).toMatchObject({ state: 'completed', result: { outcome: 'created' } });
     expect(await w.documents.read(`fake:${key}`)).toMatchObject({ sourceType: 'fake', sourceId: key });
     await w.close();
@@ -395,7 +394,7 @@ describe('the status of a subscription of a type the core does not name (P-T2)',
     expect(await w.checkStatus('fake', 'other')).toEqual({ state: 'retrying', at: w.jobs.get(limited!.job.id).wait!.until, cause: { reason: 'rate_limited' } });
     w.advance(10 * MINUTE);
     w.fire();
-    await waitForJobSettled(w.jobs, limited!.job.id);
+    await w.jobs.whenSettled(limited!.job.id);
 
     await w.service('fake').setEnabled('status', false);
     expect(await w.checkStatus('fake', 'status')).toEqual({ state: 'paused' });
@@ -538,7 +537,7 @@ describe('failed items of a type the core does not name (N69-T5–T7)', () => {
   const check = async (w: Awaited<ReturnType<typeof world>>, id: string) => {
     w.advance(MINUTE);
     const [submission] = await w.service('fake').startRun({ trigger: 'manual', subscriptionIds: [id] });
-    return waitForJobSettled(w.jobs, submission!.job.id);
+    return w.jobs.whenSettled(submission!.job.id);
   };
   const failuresOf = async (w: Awaited<ReturnType<typeof world>>, id: string) =>
     [...(await w.subscription('fake', id))?.failures ?? []].sort((left, right) => left.key.localeCompare(right.key));
@@ -551,7 +550,7 @@ describe('failed items of a type the core does not name (N69-T5–T7)', () => {
     w.sources.fake.addFeed('busy', w.clock.now, [1, 2, 3]);
     w.sources.fake.held.add('busy-00');
     const subscribed = await w.service('fake').add(feedUrl('fake', 'busy'));
-    const check = createdSubscription(await waitForJobSettled(w.jobs, subscribed.job.id)).followUpJobId;
+    const check = createdSubscription(await w.jobs.whenSettled(subscribed.job.id)).followUpJobId;
     await w.sources.fake.holds.reach(['busy-00']);
     const named = await w.jobs.submitItem('fake', itemUrl('fake', 'single-1'));
     w.sources.fake.fail('gone-1', failure('video_unavailable'));
@@ -590,15 +589,15 @@ describe('failed items of a type the core does not name (N69-T5–T7)', () => {
     const w = await world();
     const failed = async (key: string, code = 'no_subtitles') => {
       w.sources.fake.fail(key, failure(code));
-      return waitForJobSettled(w.jobs, (await w.jobs.submitItem('fake', itemUrl('fake', key))).job.id);
+      return w.jobs.whenSettled((await w.jobs.submitItem('fake', itemUrl('fake', key))).job.id);
     };
     const listed = async () => (await w.jobs.overview()).failed.map((entry) => entry.url);
 
     const retried = await failed('retry-1');
     w.sources.fake.fail('retry-1', failure('no_subtitles'));
-    const again = await waitForJobSettled(w.jobs, (await w.jobs.retry(retried.id)).job.id);
+    const again = await w.jobs.whenSettled((await w.jobs.retry(retried.id)).job.id);
     expect((await w.jobs.overview()).failed.map((entry) => entry.jobId)).toEqual([again.id]);
-    expect(await waitForJobSettled(w.jobs, (await w.jobs.retry(again.id)).job.id)).toMatchObject({ state: 'completed' });
+    expect(await w.jobs.whenSettled((await w.jobs.retry(again.id)).job.id)).toMatchObject({ state: 'completed' });
     expect(await listed()).toEqual([]);
 
     const removed = await failed('remove-1');

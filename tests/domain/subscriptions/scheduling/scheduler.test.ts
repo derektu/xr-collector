@@ -533,6 +533,7 @@ describe('scheduler wired to real SubscriptionService', () => {
     expect([w.scheduledChecks(quarter), w.scheduledChecks(daily), w.scheduledChecks(paused)]).toEqual([1, 0, 0]);
     expect(w.scheduleStore.saves).toEqual([{ enabled: false }, { enabled: true }]);
     expect(w.eventTypes().filter((event) => event === 'schedule.updated')).toHaveLength(2);
+    await expect(w.scheduler.updateSchedule({ enabled: 'yes' } as never)).rejects.toMatchObject({ code: 'invalid_request' });
   });
 
   it('dispatches nothing during system sleep and checks each due subscription once on wake (#97)', async () => {

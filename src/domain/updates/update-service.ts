@@ -1,5 +1,5 @@
 import path from 'node:path';
-import type { DeviceEvent, DeviceEventRecorder } from '../../shared/activity/activity-types.js';
+import type { EventType } from '../../shared/activity/event-catalog.js';
 import { CollectorError } from '../../shared/lib/collector-error.js';
 import type {
   DeviceUpdateStatus, DeviceUpdateStatusBase, UpdateError, UpdateInstallResult, UpdateOffer, UpdateSelection,
@@ -24,7 +24,7 @@ export interface UpdateServiceOptions {
   target: string;
   directory: string;
   now?: () => Date;
-  event?: DeviceEventRecorder;
+  event?: (severity: 'info' | 'warning' | 'error', type: EventType, message: string, code?: string) => void;
   /** Ends the App through its normal quit and hands the downloaded update to the platform installer. */
   restartToInstall: () => void;
 }
@@ -159,11 +159,7 @@ export class UpdateService implements UpdateAccess {
         this.transition(ready
           ? { ...failedBase, phase: 'ready', ready, offer: previousOffer, checkError }
           : { ...failedBase, phase: 'error', error: checkError, offer: previousOffer });
-        this.emitCheckTransition(`failed:${detail}`, {
-          eventType: 'device.update_check_failed',
-          message: detail,
-          errorCode: 'update_source_failed',
-        });
+        this.emitCheckTransition(`failed:${detail}`, 'warning', 'device.update_check_failed', detail, 'update_source_failed');
         return this.status();
       }
       offer = null;
@@ -192,10 +188,7 @@ export class UpdateService implements UpdateAccess {
     this.transition(ready
       ? { ...this.base({ checkedAt, message }), phase: 'ready', ready, offer, checkError: null }
       : { ...this.base({ checkedAt, message }), phase: 'available', offer });
-    this.emitCheckTransition(`available:${offer.version}`, {
-      eventType: 'device.update_available',
-      message: `有新版本 ${offer.version}。`,
-    });
+    this.emitCheckTransition(`available:${offer.version}`, 'info', 'device.update_available', `有新版本 ${offer.version}。`);
     return this.status();
   }
 
@@ -230,7 +223,7 @@ export class UpdateService implements UpdateAccess {
         offer,
         checkError: null,
       });
-      this.options.event?.({ eventType: 'device.update_ready', message: `版本 ${offer.version} 已下載。` });
+      this.options.event?.('info', 'device.update_ready', `版本 ${offer.version} 已下載。`);
     } catch (error) {
       if (abort.signal.aborted) {
         this.transition({
@@ -247,7 +240,7 @@ export class UpdateService implements UpdateAccess {
         error: { code: 'update_download_failed', detail },
         offer,
       });
-      this.options.event?.({ eventType: 'device.update_download_failed', message: detail, errorCode: 'update_download_failed' });
+      this.options.event?.('error', 'device.update_download_failed', detail, 'update_download_failed');
     }
     return this.status();
   }
@@ -264,21 +257,18 @@ export class UpdateService implements UpdateAccess {
     await this.persist((current) => ({ ...current, installing: null }));
     if (result.outcome === 'installed') {
       this.transition({ ...restoredBase, phase: 'idle', lastAttempt: result, message: result.message });
-      this.options.event?.({ eventType: 'device.update_installed', message: result.message });
+      this.options.event?.('info', 'device.update_installed', result.message);
     } else {
       this.transition({ ...restoredBase, phase: 'idle', lastAttempt: result });
-      this.options.event?.({
-        eventType: 'device.update_incomplete',
-        message: result.detail ? `${result.version} 未完成安裝：${result.detail}` : result.message,
-        errorCode: 'update_incomplete',
-      });
+      this.options.event?.('warning', 'device.update_incomplete',
+        result.detail ? `${result.version} 未完成安裝：${result.detail}` : result.message, 'update_incomplete');
     }
   }
 
-  private emitCheckTransition(key: string, event: DeviceEvent): void {
+  private emitCheckTransition(key: string, severity: 'info' | 'warning', type: EventType, message: string, code?: string): void {
     if (this.lastCheckEvent === key) return;
     this.lastCheckEvent = key;
-    this.options.event?.(event);
+    this.options.event?.(severity, type, message, code);
   }
 
   private base(overrides: Partial<DeviceUpdateStatusBase> = {}): DeviceUpdateStatusBase {

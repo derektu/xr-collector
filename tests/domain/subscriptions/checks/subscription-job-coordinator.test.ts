@@ -12,7 +12,7 @@ import { AUTO_PAUSE_AFTER_MS, AUTO_PAUSE_FAILURES } from '../../../../src/shared
 import type { SubscriptionRecord } from '../../../../src/shared/subscriptions/subscription-types.js';
 import { memoryCatalogVault, testDocumentService } from '../../../support/document-vault-stubs.js';
 import { createFakePlugin, FAKE, FAKE_DEFAULTS, FakeSource } from '../../../support/fake-source-plugin.js';
-import { TestResources, waitForJobSettled } from '../../../support/job-harness.js';
+import { TestResources } from '../../../support/job-harness.js';
 import { createdSubscription, createJobManager } from '../../../support/job-manager.js';
 import { memoryJobRecords } from '../../../support/job-records.js';
 import { recordingLog } from '../../../support/log.js';
@@ -144,7 +144,7 @@ describe('SubscriptionJobCoordinator', () => {
     const [key] = world.source.addFeed('f', world.clock.now, [0]);
     world.source.fail(key!, new CollectorError(code, message));
 
-    const check = await waitForJobSettled(manager, (await coordinator.submitCheck(target, 'manual')).job.id);
+    const check = await manager.whenSettled((await coordinator.submitCheck(target, 'manual')).job.id);
     expect(check.items).toEqual([expect.objectContaining({ sourceId: key, state: 'failed' })]);
     expect((await store.get('f'))?.failures).toBeUndefined();
     const types = (await events()).map((event) => event.eventType);
@@ -162,7 +162,7 @@ describe('SubscriptionJobCoordinator', () => {
     world.source.addFeed('f', world.clock.now, [0]);
     world.source.listFailures.push(new CollectorError(code, message));
 
-    const check = await waitForJobSettled(manager, (await coordinator.submitCheck(target, 'manual')).job.id);
+    const check = await manager.whenSettled((await coordinator.submitCheck(target, 'manual')).job.id);
     expect(check).toMatchObject({ state: 'failed', error: { code } });
     expect(await store.get('f')).toMatchObject({ lastCheckedAt: check.finishedAt, checkFailures: null });
   });
@@ -199,7 +199,7 @@ describe('SubscriptionJobCoordinator', () => {
 
     const itemJobId = checkView!.items![0]!.jobId!;
     let itemSettled = false;
-    const itemSettledPromise = waitForJobSettled(manager, itemJobId).then((job) => { itemSettled = true; return job; });
+    const itemSettledPromise = manager.whenSettled(itemJobId).then((job) => { itemSettled = true; return job; });
     await flushMicrotasks();
     expect(itemSettled).toBe(false);
 
@@ -209,7 +209,7 @@ describe('SubscriptionJobCoordinator', () => {
       expect.objectContaining({ key, attempts: 1, errorCode: 'capture_failed', skipped: false, url: null }),
     ]);
 
-    await waitForJobSettled(manager, checkSubmission.job.id);
+    await manager.whenSettled(checkSubmission.job.id);
     const itemEvents = (await events(itemJobId)).reverse().map((event) => event.eventType);
     const itemFailedIndex = itemEvents.indexOf('subscription.item_failed');
     const jobFailedIndex = itemEvents.indexOf('job.failed');
@@ -251,7 +251,7 @@ describe('SubscriptionJobCoordinator', () => {
     world.source.addFeed('f', world.clock.now, []);
 
     const submission = await coordinator.submitCheck(target, 'manual');
-    const settled = waitForJobSettled(manager, submission.job.id);
+    const settled = manager.whenSettled(submission.job.id);
     await writeEntered;
     changes.flush();
 
@@ -271,7 +271,7 @@ describe('SubscriptionJobCoordinator', () => {
 
     release();
     const job = await settled;
-    await waitForJobSettled(manager, resumed.job.id);
+    await manager.whenSettled(resumed.job.id);
     changes.flush();
 
     expect(job.state).toBe('completed');
@@ -289,8 +289,8 @@ describe('SubscriptionJobCoordinator', () => {
     const world = await createWorld({ onAutoPaused });
     const { store, manager, coordinator, events } = await world.boot();
     world.source.addFeed('f', world.clock.now, []);
-    const added = await waitForJobSettled(manager, (await coordinator.submitAdd('https://fake.example/feed/f')).job.id);
-    await waitForJobSettled(manager, createdSubscription(added).followUpJobId);
+    const added = await manager.whenSettled((await coordinator.submitAdd('https://fake.example/feed/f')).job.id);
+    await manager.whenSettled(createdSubscription(added).followUpJobId);
 
     for (let attempt = 1; attempt <= AUTO_PAUSE_FAILURES; attempt += 1) {
       if (attempt === AUTO_PAUSE_FAILURES) {
@@ -299,7 +299,7 @@ describe('SubscriptionJobCoordinator', () => {
       world.source.listFailures.push(new CollectorError('feed_gone', '動態已不存在。'));
       const current = (await store.get('f'))!;
       const [submission] = await coordinator.dispatchChecks([current], 'manual');
-      await waitForJobSettled(manager, submission!.job.id);
+      await manager.whenSettled(submission!.job.id);
     }
 
     expect(await store.get('f')).toMatchObject({
@@ -330,7 +330,7 @@ describe('SubscriptionJobCoordinator', () => {
     await second.store.update('paused', { enabled: false });
     await second.manager.resume();
 
-    expect(await waitForJobSettled(second.manager, activeCheck.job.id)).toMatchObject({ state: 'completed', progress: { created: 1 } });
+    expect(await second.manager.whenSettled(activeCheck.job.id)).toMatchObject({ state: 'completed', progress: { created: 1 } });
     expect(second.manager.get(pausedCheck.job.id)).toMatchObject({
       state: 'completed',
       result: { outcome: 'skipped', skipReason: 'subscription_paused' },
@@ -373,7 +373,7 @@ describe('SubscriptionJobCoordinator', () => {
     });
 
     world.source.release(key!);
-    expect(await waitForJobSettled(manager, checkSubmission.job.id)).toMatchObject({
+    expect(await manager.whenSettled(checkSubmission.job.id)).toMatchObject({
       state: 'completed',
       progress: { total: 1, done: 1, created: 1 },
     });
@@ -394,7 +394,7 @@ describe('SubscriptionJobCoordinator', () => {
     const [key] = world.source.addFeed('f', world.clock.now, [60]);
     world.source.item(key!)!.listedAt = null;
 
-    const check = await waitForJobSettled(manager, (await coordinator.submitCheck(target, 'manual')).job.id);
+    const check = await manager.whenSettled((await coordinator.submitCheck(target, 'manual')).job.id);
     expect(check).toMatchObject({
       state: 'completed',
       items: [expect.objectContaining({ sourceId: key, state: 'completed', outcome: 'skipped', skipReason: 'out_of_range' })],
@@ -410,7 +410,7 @@ describe('SubscriptionJobCoordinator', () => {
     world.source.addFeed('f', world.clock.now, [0]);
     world.source.listFailures.push(new CollectorError('feed_gone', '動態已不存在。'));
 
-    const failed = await waitForJobSettled(manager, (await coordinator.submitCheck(target, 'manual')).job.id);
+    const failed = await manager.whenSettled((await coordinator.submitCheck(target, 'manual')).job.id);
     expect(failed.state).toBe('failed');
     await records.jobs.flush();
     await records.activity.flush();
@@ -443,7 +443,7 @@ describe('SubscriptionJobCoordinator', () => {
     expect(retried.deduplicated).toBe(false);
     expect(manager.get(failed.id).retriedBy).toBe(retried.job.id);
     expect(changes.map((entry) => entry.id)).toEqual(expect.arrayContaining([retried.job.id, failed.id]));
-    expect(await waitForJobSettled(manager, retried.job.id)).toMatchObject({
+    expect(await manager.whenSettled(retried.job.id)).toMatchObject({
       state: 'completed',
       progress: { total: 1, done: 1, created: 1 },
     });
@@ -473,9 +473,9 @@ describe('SubscriptionJobCoordinator', () => {
     world.source.addFeed('f', world.clock.now, [0]);
     world.source.listFailures.push(new CollectorError('feed_gone', '動態已不存在。'));
 
-    const failed = await waitForJobSettled(manager, (await coordinator.submitCheck(target, 'manual')).job.id);
+    const failed = await manager.whenSettled((await coordinator.submitCheck(target, 'manual')).job.id);
     const retried = await manager.retry(failed.id);
-    expect(await waitForJobSettled(manager, retried.job.id)).toMatchObject({
+    expect(await manager.whenSettled(retried.job.id)).toMatchObject({
       state: 'completed',
       progress: { total: 1, done: 1, created: 1 },
     });

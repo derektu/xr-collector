@@ -9,8 +9,6 @@ import type {
   YouTubeSource,
 } from '../../src/domain/sources/youtube/adapter.js';
 import type { YouTubeVideoRef } from '../../src/domain/sources/youtube/url.js';
-import type { Change, NoteChange } from '../../src/shared/api/changes.js';
-import type { JobState, JobView } from '../../src/shared/jobs/job-types.js';
 import { CollectorError } from '../../src/shared/lib/collector-error.js';
 import type { Timers } from '../../src/shared/lib/time.js';
 import type { SubscriptionTarget } from '../../src/shared/sources/source-contract.js';
@@ -282,86 +280,4 @@ export function subscribeYouTube(
     { id, title: options.title ?? `頻道 ${id}`, url: `https://www.youtube.com/channel/${id}/videos` },
     options.settings ? { settings: options.settings } : {},
   );
-}
-
-export interface JobReader {
-  get(id: string): JobView;
-}
-
-export interface JobChangeSource {
-  subscribe(listener: (change: Change) => void): () => void;
-}
-
-/** Lightweight change fan-out wiring `JobStore`'s `noteChange` to `waitForJobSettled` in tests. */
-export class TestJobChanges implements JobChangeSource {
-  private readonly listeners = new Set<(change: Change) => void>();
-
-  constructor(private readonly forward?: NoteChange) {}
-
-  readonly note: NoteChange = (change) => {
-    this.forward?.(change);
-    for (const listener of [...this.listeners]) listener(change);
-  };
-
-  subscribe(listener: (change: Change) => void): () => void {
-    this.listeners.add(listener);
-    return () => { this.listeners.delete(listener); };
-  }
-}
-
-const jobChangesByObject = new WeakMap<object, JobChangeSource>();
-
-/** Associates a test object (such as a `JobStore` or `JobRunner`) with its `JobChangeSource`. */
-export function registerJobChanges(target: object, source: JobChangeSource): void {
-  jobChangesByObject.set(target, source);
-}
-
-/** Copies any registered `JobChangeSource` from `from` (e.g. a `JobStore`) onto `target` (e.g. a `JobManager`). */
-export function linkJobChanges(target: object, from: object): void {
-  const source = jobChangesByObject.get(from);
-  if (source) jobChangesByObject.set(target, source);
-}
-
-function isTerminalJobState(state: JobState): boolean {
-  return state === 'completed' || state === 'failed' || state === 'interrupted';
-}
-
-/**
- * Waits until a job reaches a terminal state (`completed`, `failed`, or `interrupted`). Uses the
- * registered `JobChangeSource` when available (subscribing before reading `jobs.get(id)` so
- * synchronous completions are never missed), and falls back to `eventually` otherwise.
- */
-export function waitForJobSettled(jobs: JobReader, id: string, changes?: JobChangeSource): Promise<JobView> {
-  const source = changes ?? jobChangesByObject.get(jobs);
-  if (!source) {
-    return eventually(() => {
-      const job = jobs.get(id);
-      if (!isTerminalJobState(job.state)) {
-        throw new Error(`Job ${id} has not settled (state: ${job.state})`);
-      }
-      return job;
-    });
-  }
-  return new Promise<JobView>((resolve, reject) => {
-    let settled = false;
-    let unsubscribe: () => void = () => undefined;
-    const check = () => {
-      if (settled) return;
-      try {
-        const job = jobs.get(id);
-        if (!isTerminalJobState(job.state)) return;
-        settled = true;
-        unsubscribe();
-        resolve(job);
-      } catch (error) {
-        settled = true;
-        unsubscribe();
-        reject(error);
-      }
-    };
-    unsubscribe = source.subscribe((change) => {
-      if (change.kind === 'job' && change.id === id) check();
-    });
-    check();
-  });
 }
