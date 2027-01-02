@@ -1,9 +1,11 @@
 // Broken, the extension popup stops tracking connection and submission states, sends the wrong page when
-// the active tab navigates during HTML capture, or leaves the UI stuck with unhandled rejections on storage or tab errors.
+// the active tab navigates during HTML capture, takes in a whole social page with other people's replies instead of its post, or leaves the UI stuck with unhandled rejections on storage or tab errors.
 import { parseHTML } from 'linkedom';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SavedDocument } from '../../../src/shared/documents/document-types.js';
 import { mountPopup, type PopupChrome } from '../../../src/transport/extension/popup.js';
+import type { PageReader } from '../../../src/transport/extension/social/page-reader.js';
+import type { PostReading } from '../../../src/transport/extension/social/post.js';
 import { eventually, flushMicrotasks } from '../../support/wait.js';
 
 const KEY: `xr-extension-${string}` = `xr-extension-${'a'.repeat(64)}`;
@@ -129,7 +131,7 @@ function createHarness(options: HarnessOptions = {}) {
       }),
     },
     scripting: {
-      executeScript: options.executeScript ?? (async <T,>(injection: { target: { tabId: number }; func: () => T }) => {
+      executeScript: options.executeScript ?? (async <T,>(injection: { target: { tabId: number } }) => {
         if (!currentTab || currentTab.id !== injection.target.tabId) return [];
         const url = currentTab.scriptUrl ?? currentTab.url ?? '';
         const title = currentTab.scriptTitle ?? currentTab.title ?? '';
@@ -425,7 +427,7 @@ describe('extension popup same-tab navigation race protection', () => {
     const h = createHarness({
       stored: { connection: CONNECTION_JSON },
       tabsQuery: async () => [{ id: activeTab.id!, url: activeTab.url!, title: activeTab.title! }],
-      executeScript: async <T,>(injection: { target: { tabId: number }; func: () => T }) => {
+      executeScript: async <T,>(injection: { target: { tabId: number } }) => {
         if (!allowRead) throw new Error('cannot access chrome:// page');
         if (injection.target.tabId !== activeTab.id) return [];
         return [{
@@ -596,5 +598,111 @@ describe('extension popup async error handling', () => {
       expect(h.alertText()).toBeNull();
       expect((h.root.querySelector('[data-action="open"]') as HTMLButtonElement).disabled).toBe(false);
     });
+  });
+});
+
+const POST_URL = 'https://x.com/lantern/status/2136990444549046272';
+const SUMMARY = { id: '2136990444549046272', author: '燈籠魚筆記', opening: '第一則', imageCount: 2 };
+const READ: PostReading = {
+  outcome: 'read',
+  post: {
+    platform: 'x', id: SUMMARY.id, url: POST_URL, author: { name: SUMMARY.author, handle: 'lantern' }, publishedAt: null, title: null,
+    parts: [{ text: '第一則' }], quote: null, replyTo: null, complete: false,
+  },
+};
+
+interface SocialTab {
+  url?: string;
+  reader?: Partial<PageReader>;
+  document?: Partial<SavedDocument>;
+}
+
+function socialHarness({ url = POST_URL, reader = {}, document = {} }: SocialTab) {
+  const injectedFiles: string[] = [];
+  vi.stubGlobal('document', { contentType: 'text/html', title: '頁面標題', querySelector: () => null, documentElement: { outerHTML: '<html>整頁</html>' } });
+  vi.stubGlobal('location', { href: url });
+  const harness = createHarness({
+    stored: { connection: CONNECTION_JSON },
+    tab: { id: 42, url },
+    executeScript: async (injection) => {
+      if ('files' in injection) {
+        injectedFiles.push(...injection.files);
+        vi.stubGlobal('xrCollectorPosts', { posts: async () => ({ posts: [SUMMARY], openedId: SUMMARY.id }), read: async () => READ, ...reader });
+        return [];
+      }
+      return [{ result: await (injection.func as (...args: unknown[]) => Promise<never>)(...injection.args ?? []) }];
+    },
+    send: async (address) => {
+      if (String(address).endsWith('/api/extension/check')) return jsonResponse({ appVersion: '0.1.0', vaultReady: true });
+      return jsonResponse({ outcome: 'created', document: sampleDocument(document), indexed: true });
+    },
+  });
+  const submissions = () => harness.requests.filter(({ method }) => method === 'POST').map(({ url: address, body }) => ({ path: new URL(address).pathname, body }));
+  return { ...harness, injectedFiles, submissions };
+}
+
+describe('extension popup on a social site', () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+  it('shows the opened post, sends only what was read of it, and says when the text is incomplete', async () => {
+    const h = socialHarness({ document: { id: 'x:1', contentExtent: 'partial' } });
+    await h.mount();
+    expect(h.state()).toBe('ready');
+    expect(h.root.querySelector('.popup-page')?.textContent).toBe('燈籠魚筆記第一則2 張圖片');
+
+    h.click('[data-status="draft"]');
+    h.click('[data-action="add"]');
+    await h.waitForState('saved');
+    expect(h.submissions()).toEqual([{ path: '/api/posts', body: { ...READ.post, status: 'draft' } }]);
+    expect(h.root.textContent).toContain('內文不完整');
+  });
+
+  it('says so when the page shows no opened post, without offering the whole page', async () => {
+    const h = socialHarness({ url: 'https://www.threads.com/', reader: { posts: async () => ({ posts: [SUMMARY], openedId: null }) } });
+    await h.mount();
+    expect(h.state()).toBe('no_post');
+    expect(h.root.querySelector('[data-action="add"]')).toBeNull();
+  });
+
+  it('sends nothing when the page moves to another post or goes away while being read', async () => {
+    const gone = async () => { throw new Error('The tab was navigated.'); };
+    for (const read of [async () => ({ outcome: 'moved' as const }), async () => ({ outcome: 'unreadable' as const }), gone]) {
+      const h = socialHarness({ reader: { read } });
+      await h.mount();
+      h.click('[data-action="add"]');
+      await h.waitForState('failed');
+      expect(h.submissions()).toEqual([]);
+      expect(h.alertText()).not.toBeNull();
+      h.click('[data-action="retry-add"]');
+      await h.waitForState('ready');
+    }
+  });
+
+  it('stops waiting for the opened post when the page never answers', async () => {
+    const limits: AbortController[] = [];
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => {
+      const limit = new AbortController();
+      limits.push(limit);
+      return limit.signal;
+    });
+    const asked = deferred<void>();
+    const h = socialHarness({ reader: { posts: () => { asked.resolve(); return new Promise(() => undefined); } } });
+    const mounted = h.mount();
+    await asked.promise;
+    expect(h.state()).toBe('checking');
+    for (const limit of limits) limit.abort();
+    await mounted;
+    expect(h.state()).toBe('no_post');
+  });
+
+  it('keeps sending the whole page on other hosts of the same companies and on sites without support', async () => {
+    for (const url of ['https://help.x.com/rules', 'https://www.facebook.com/story']) {
+      const h = socialHarness({ url });
+      await h.mount();
+      h.click('[data-action="add"]');
+      await h.waitForState('saved');
+      expect(h.injectedFiles).toEqual([]);
+      expect(h.submissions()).toEqual([{ path: '/api/pages', body: { url, html: '<html>整頁</html>', title: '頁面標題', status: 'published' } }]);
+    }
   });
 });

@@ -5,6 +5,7 @@
 ## Entry points
 
 - 以 Extension 金鑰或 Agent 金鑰呼叫 `POST /api/posts`。
+- Chrome／Edge 在 X、Threads 的單篇貼文頁開啟擴充功能 popup，見 [瀏覽器擴充功能](browser-extension.md)。
 - 文件頁的來源選單與列表、閱讀頁。
 
 ## Sub-features

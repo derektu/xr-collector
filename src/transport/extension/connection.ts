@@ -4,11 +4,13 @@ import type {
   PageDocumentStatus,
   PageSubmissionRequest,
   PageSubmissionResponse,
+  PostSubmissionRequest,
+  PostSubmissionResponse,
 } from '../../shared/api/api-routes.js';
 import type { ExtensionCheck, ExtensionConnection, ExtensionKeyPrefix } from '../../shared/api/device-types.js';
 import { deadline } from './deadline.js';
 
-export type { DocumentOpenResponse, PageDocumentStatus, PageSubmissionRequest, PageSubmissionResponse };
+export type { DocumentOpenResponse, PageDocumentStatus, PageSubmissionRequest, PageSubmissionResponse, PostSubmissionResponse };
 
 export type CheckResult =
   | { state: 'connected' }
@@ -28,6 +30,7 @@ const CHECK_TIMEOUT_MS = 5000;
 const SUBMIT_TIMEOUT_MS = 30_000;
 const CHECK_PATH: typeof API_ROUTES.extensionCheck.path = '/api/extension/check';
 const SUBMIT_PAGE_PATH: typeof API_ROUTES.submitPage.path = '/api/pages';
+const SUBMIT_POST_PATH: typeof API_ROUTES.submitPost.path = '/api/posts';
 const OPEN_DOCUMENT_PATH: typeof API_ROUTES.openDocument.path = '/api/documents/:id/open';
 const DEFAULT_VAULT_UNAVAILABLE = '知識庫目前無法使用。';
 
@@ -84,15 +87,27 @@ export async function submitPage(
   page: PageSubmissionRequest,
   send: typeof fetch = fetch,
 ): Promise<ApiCallResult<PageSubmissionResponse>> {
-  return callApi<PageSubmissionResponse>(
-    () => send(`${connection.url}${SUBMIT_PAGE_PATH}`, {
+  return submit<PageSubmissionResponse>(connection, SUBMIT_PAGE_PATH, page, '無法加入這個頁面。', send);
+}
+
+export async function submitPost(
+  connection: ExtensionConnection,
+  post: PostSubmissionRequest,
+  send: typeof fetch = fetch,
+): Promise<ApiCallResult<PostSubmissionResponse>> {
+  return submit<PostSubmissionResponse>(connection, SUBMIT_POST_PATH, post, '無法加入這則貼文。', send);
+}
+
+function submit<T>(connection: ExtensionConnection, path: string, content: object, fallbackError: string, send: typeof fetch): Promise<ApiCallResult<T>> {
+  return callApi<T>(
+    () => send(`${connection.url}${path}`, {
       method: 'POST',
       headers: { authorization: `Bearer ${connection.token}`, 'content-type': 'application/json' },
       cache: 'no-store',
-      body: JSON.stringify(page),
+      body: JSON.stringify(content),
       signal: deadline(SUBMIT_TIMEOUT_MS),
     }),
-    '無法加入這個頁面。',
+    fallbackError,
   );
 }
 
