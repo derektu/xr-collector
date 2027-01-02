@@ -13,9 +13,6 @@ declare namespace chrome.tabs {
   function create(createProperties: { url: string }): Promise<Tab>;
 }
 
-declare namespace chrome.scripting {
-  interface InjectionResult<T> {
-    result?: T;
-  }
-  function executeScript<T>(injection: { target: { tabId: number }; func: () => T }): Promise<InjectionResult<T>[]>;
+declare namespace chrome {
+  const scripting: import('./scripting.js').Scripting;
 }

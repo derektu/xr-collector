@@ -346,6 +346,7 @@ Collector 在資料變動時發布變動，每一批有一個 revision，格式�
 
 XR Collector 隨附 Chrome 與 Edge 共用的 Extension（Manifest V3，extension ID 固定為 `idbkhhmpekinoomhidobcjhcfcaihmaf`）。Extension 連到 Agent listener，用自己的 Extension 金鑰；這把金鑰與 Agent 金鑰分開，只能呼叫標明給 Extension 用的 route（`GET /api/extension/check`、`POST /api/pages`、`POST /api/posts`、`POST /api/documents/:id/open`），其他 route 一律回 401 `unauthorized`。
 
+- **收集內容**：一般網頁送出整頁 HTML。在 X 與 Threads 的單篇貼文頁送出那一則貼文，連同同一位作者緊接在前後的幾則與引用，存成「社群貼文」的文件；別人的回覆不收，內文展不開時 `contentExtent` 是 `partial`。這兩個網站的動態牆與個人頁不能收集。
 - **安裝**：App 啟動時把解開的 Extension 放進自己的資料夾，路徑是 `GET /api/device/extension` 的 `folder`（null 表示放不進去，原因見 `device.extension_install_failed` 事件）。使用者在瀏覽器載入這個資料夾：Chrome 在 `chrome://extensions` 開啟右上角「開發人員模式」、按「載入未封裝項目」；Edge 在 `edge://extensions` 開啟左側「開發人員模式」、按「載入解壓縮」。這是系統的隱藏資料夾，選資料夾時貼上路徑：Mac 先按 ⌘⇧G，Windows 貼在「資料夾」欄。
 - **更新**：App 啟動時，資料夾裡的 Extension 檔案與 App 隨附的不同就覆蓋；使用者重開瀏覽器，或在擴充功能頁按該 Extension 的「重新載入」後生效。
 - **連線資料**：`GET /api/device/extension/connection` 回傳 `url`（Agent listener）與 `token`（以 `xr-extension-` 開頭），格式與 AI 助理的連線資料相同。使用者把它貼進 Extension 的連線設定；Agent 不代替使用者貼上，也不把它寫進 Agent 自己的設定。

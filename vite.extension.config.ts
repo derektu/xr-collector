@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { defineConfig, type Plugin } from 'vite';
+import { build, defineConfig, type Plugin } from 'vite';
 
 const root = 'src/transport/extension';
 
@@ -15,10 +15,31 @@ function manifestWithVersion(): Plugin {
   };
 }
 
+function pageScript(): Plugin {
+  return {
+    name: 'xr-collector-extension-page-script',
+    async generateBundle() {
+      const built = await build({
+        configFile: false,
+        logLevel: 'warn',
+        build: {
+          write: false,
+          modulePreload: false,
+          rollupOptions: { input: `${root}/social/page-script.ts`, output: { format: 'iife', entryFileNames: 'social-posts.js' } },
+        },
+      });
+      const outputs = Array.isArray(built) ? built.flatMap(({ output }) => output) : 'output' in built ? built.output : [];
+      for (const file of outputs) {
+        if (file.type === 'chunk') this.emitFile({ type: 'asset', fileName: file.fileName, source: file.code });
+      }
+    },
+  };
+}
+
 export default defineConfig({
   root,
   base: './',
-  plugins: [manifestWithVersion()],
+  plugins: [manifestWithVersion(), pageScript()],
   build: {
     outDir: '../../../dist/extension',
     emptyOutDir: true,

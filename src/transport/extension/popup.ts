@@ -5,21 +5,22 @@ import {
   openDocument,
   parseConnection,
   submitPage,
+  submitPost,
+  type ApiCallResult,
   type PageDocumentStatus,
+  type PageSubmissionResponse,
 } from './connection.js';
+import type { Scripting } from './scripting.js';
+import { postsInTab, readPostInTab, type PostSummary } from './social/index.js';
 
 interface ActivePage {
   tabId: number;
   url: string;
   title: string;
+  post: PostSummary | null;
 }
 
-interface SavedSummary {
-  id: string;
-  title: string;
-  sourceUrl: string | null;
-  status: PageDocumentStatus;
-}
+type SavedSummary = Pick<Extract<PageSubmissionResponse, { outcome: 'created' }>['document'], 'id' | 'title' | 'sourceUrl' | 'status' | 'contentExtent'>;
 
 interface PopupTab {
   id?: number;
@@ -38,9 +39,7 @@ export interface PopupChrome {
     query(queryInfo: { active?: boolean; currentWindow?: boolean }): Promise<PopupTab[]>;
     create(createProperties: { url: string }): Promise<PopupTab>;
   };
-  scripting: {
-    executeScript<T>(injection: { target: { tabId: number }; func: () => T }): Promise<Array<{ result?: T }>>;
-  };
+  scripting: Scripting;
 }
 
 export interface PopupOptions {
@@ -59,13 +58,15 @@ type View =
   | { state: 'storage_error'; message: string }
   | { state: 'not_running' }
   | { state: 'vault_unavailable'; message: string }
-  | { state: 'unsupported'; connection: ExtensionConnection }
+  | { state: 'unsupported' | 'no_post'; connection: ExtensionConnection }
   | { state: 'ready'; connection: ExtensionConnection; page: ActivePage; status: PageDocumentStatus }
   | { state: 'submitting'; connection: ExtensionConnection; page: ActivePage; status: PageDocumentStatus }
   | ({ state: 'saved'; connection: ExtensionConnection; page: ActivePage; document: SavedSummary; opening?: boolean; openError?: string } & SavedIndexState)
   | { state: 'existing'; connection: ExtensionConnection; page: ActivePage; document: SavedSummary; opening?: boolean; openError?: string }
   | { state: 'queued'; connection: ExtensionConnection; page: ActivePage; jobId: string }
   | { state: 'failed'; connection: ExtensionConnection; page: ActivePage; status: PageDocumentStatus; message: string; reloadOnRetry?: true };
+
+type Submission = ApiCallResult<PageSubmissionResponse> | 'moved' | 'unreadable';
 
 const STORAGE_KEY = 'connection';
 const STATUS_STORAGE_KEY = 'documentStatus';
@@ -145,6 +146,26 @@ export function mountPopup(options: PopupOptions): Promise<void> {
     );
   }
 
+  function postCard({ author, opening, imageCount }: PostSummary, draft = false): HTMLElement {
+    return element('div', { className: 'popup-page' },
+      element('div', { className: 'popup-page-title' }, ...draft ? [element('span', { className: 'draft-chip' }, '草稿')] : [], author),
+      ...opening ? [element('p', { className: 'popup-post-text' }, opening)] : [],
+      ...imageCount ? [element('div', { className: 'popup-page-url' }, `${imageCount} 張圖片`)] : [],
+    );
+  }
+
+  function targetCard({ title, url, post }: ActivePage): HTMLElement {
+    return post ? postCard(post) : pageCard(title, url);
+  }
+
+  function documentCard(page: ActivePage, saved: SavedSummary): HTMLElement[] {
+    const draft = saved.status === 'draft';
+    return [
+      page.post ? postCard(page.post, draft) : pageCard(saved.title, saved.sourceUrl || page.url, draft),
+      ...saved.contentExtent === 'partial' ? [element('p', {}, '內文不完整。')] : [],
+    ];
+  }
+
   function statusOption(current: PageDocumentStatus, disabled: boolean, onSelect: (status: PageDocumentStatus) => void): HTMLElement {
     const choices: Array<{ value: PageDocumentStatus; label: string }> = [
       { value: 'published', label: '正式' },
@@ -218,24 +239,30 @@ export function mountPopup(options: PopupOptions): Promise<void> {
           element('p', {}, '無法加入這個頁面。'),
           actions(settingsButton()),
         ];
+      case 'no_post':
+        return [
+          header({ text: '已連線', tone: 'ready' }),
+          element('p', {}, '這一頁找不到貼文。'),
+          actions(settingsButton()),
+        ];
       case 'ready':
         return [
           header({ text: '已連線', tone: 'ready' }),
-          pageCard(view.page.title, view.page.url),
+          targetCard(view.page),
           statusOption(view.status, false, (next) => { void selectStatus(view, next); }),
-          actions(button('add', '加到 XR Collector', () => void submitCurrentPage(view.connection, view.page, view.status), { primary: true }), settingsButton()),
+          actions(button('add', '加到 XR Collector', () => void submitCurrent(view.connection, view.page, view.status), { primary: true }), settingsButton()),
         ];
       case 'submitting':
         return [
           header({ text: '加入中', tone: 'info' }),
-          pageCard(view.page.title, view.page.url),
+          targetCard(view.page),
           statusOption(view.status, true, () => undefined),
           actions(button('add', '加入中…', () => undefined, { primary: true, disabled: true }), settingsButton(true)),
         ];
       case 'saved':
         return [
           header({ text: '已保存', tone: 'ready' }),
-          pageCard(view.document.title, view.document.sourceUrl || view.page.url, view.document.status === 'draft'),
+          ...documentCard(view.page, view.document),
           ...!view.indexed ? [element('p', {}, view.indexMessage)] : [],
           ...view.openError ? [element('p', { className: 'popup-problem', attrs: { role: 'alert' } }, view.openError)] : [],
           actions(
@@ -246,7 +273,7 @@ export function mountPopup(options: PopupOptions): Promise<void> {
       case 'existing':
         return [
           header({ text: '已存在', tone: 'info' }),
-          pageCard(view.document.title, view.document.sourceUrl || view.page.url, view.document.status === 'draft'),
+          ...documentCard(view.page, view.document),
           ...view.openError ? [element('p', { className: 'popup-problem', attrs: { role: 'alert' } }, view.openError)] : [],
           actions(
             button('open', '在 App 開啟', () => void openInApp(view), { primary: true, disabled: Boolean(view.opening) }),
@@ -256,16 +283,16 @@ export function mountPopup(options: PopupOptions): Promise<void> {
       case 'queued':
         return [
           header({ text: '已送出', tone: 'info' }),
-          pageCard(view.page.title, view.page.url),
+          targetCard(view.page),
           actions(settingsButton()),
         ];
       case 'failed':
         return [
           header({ text: '加入失敗', tone: 'error' }),
-          pageCard(view.page.title, view.page.url),
+          targetCard(view.page),
           element('p', { className: 'popup-problem', attrs: { role: 'alert' } }, view.message),
           actions(
-            button('retry-add', '重試', () => void (view.reloadOnRetry ? start() : submitCurrentPage(view.connection, view.page, view.status))),
+            button('retry-add', '重試', () => void (view.reloadOnRetry ? start() : submitCurrent(view.connection, view.page, view.status))),
             settingsButton(),
           ),
         ];
@@ -308,7 +335,7 @@ export function mountPopup(options: PopupOptions): Promise<void> {
     } catch {}
   }
 
-  async function inspectActiveTab(): Promise<ActivePage | null> {
+  async function inspectActiveTab(): Promise<ActivePage | 'no_post' | null> {
     let tab: PopupTab | undefined;
     try {
       [tab] = await chromeApi.tabs.query({ active: true, currentWindow: true });
@@ -332,7 +359,11 @@ export function mountPopup(options: PopupOptions): Promise<void> {
       const info = results[0]?.result;
       if (!info?.supported || !isSupportedPageUrl(info.url)) return null;
       const fallbackTitle = samePageUrl(info.url, tab.url) ? tab.title?.trim() : undefined;
-      return { tabId: tab.id, url: info.url, title: info.title.trim() || fallbackTitle || info.url };
+      const page = { tabId: tab.id, url: info.url, title: info.title.trim() || fallbackTitle || info.url };
+      const found = await postsInTab(chromeApi.scripting, page);
+      if (!found) return { ...page, post: null };
+      const post = found.posts.find(({ id }) => id === found.openedId);
+      return post ? { ...page, post } : 'no_post';
     } catch {
       return null;
     }
@@ -357,6 +388,7 @@ export function mountPopup(options: PopupOptions): Promise<void> {
     if (checked.state !== 'connected') return checked;
     const [page, status] = await Promise.all([inspectActiveTab(), savedStatus()]);
     if (!page) return { state: 'unsupported', connection };
+    if (page === 'no_post') return { state: 'no_post', connection };
     return { state: 'ready', connection, page, status };
   }
 
@@ -388,23 +420,14 @@ export function mountPopup(options: PopupOptions): Promise<void> {
     show(await resolveReadyView(connection));
   }
 
-  async function submitCurrentPage(connection: ExtensionConnection, page: ActivePage, status: PageDocumentStatus): Promise<void> {
+  async function submitCurrent(connection: ExtensionConnection, page: ActivePage, status: PageDocumentStatus): Promise<void> {
     show({ state: 'submitting', connection, page, status });
-    const content = await readTabHtml(page.tabId);
-    if (!content) {
-      show({ state: 'failed', connection, page, status, message: '無法讀取這個頁面的內容。', reloadOnRetry: true });
+    const result = await (page.post ? sendPost(connection, page.tabId, page.post.id, status) : sendPage(connection, page, status));
+    if (result === 'moved' || result === 'unreadable') {
+      const message = result === 'moved' ? '這個分頁已切換到其他頁面。' : '無法讀取這個頁面的內容。';
+      show({ state: 'failed', connection, page, status, message, reloadOnRetry: true });
       return;
     }
-    if (!samePageUrl(content.url, page.url)) {
-      show({ state: 'failed', connection, page, status, message: '這個分頁已切換到其他頁面。', reloadOnRetry: true });
-      return;
-    }
-    const result = await submitPage(connection, {
-      url: page.url,
-      html: content.html,
-      title: content.title.trim() || page.title,
-      status,
-    }, send);
     switch (result.kind) {
       case 'invalid':
         show({ state: 'invalid' });
@@ -437,6 +460,18 @@ export function mountPopup(options: PopupOptions): Promise<void> {
             : { indexed: false, indexMessage: result.data.indexMessage }),
         });
     }
+  }
+
+  async function sendPage(connection: ExtensionConnection, page: ActivePage, status: PageDocumentStatus): Promise<Submission> {
+    const content = await readTabHtml(page.tabId);
+    if (!content) return 'unreadable';
+    if (!samePageUrl(content.url, page.url)) return 'moved';
+    return submitPage(connection, { url: page.url, html: content.html, title: content.title.trim() || page.title, status }, send);
+  }
+
+  async function sendPost(connection: ExtensionConnection, tabId: number, postId: string, status: PageDocumentStatus): Promise<Submission> {
+    const reading = await readPostInTab(chromeApi.scripting, tabId, postId);
+    return reading.outcome === 'read' ? submitPost(connection, { ...reading.post, status }, send) : reading.outcome;
   }
 
   async function openInApp(view: Extract<View, { state: 'saved' | 'existing' }>): Promise<void> {
