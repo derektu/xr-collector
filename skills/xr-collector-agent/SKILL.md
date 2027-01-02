@@ -254,7 +254,7 @@ Content-Type: application/json
 
 - 回應 200，與一般網頁的 `POST /api/pages` 相同：`{"outcome":"created","document":{...},"indexed":true}`；搜尋索引未更新時是 `indexed: false` 並附 `indexMessage`，文件仍已保存。
 - 同一平台的同一個 `id` 是同一份文件（`<platform>:<id>`）：再送一次回 `outcome: "existing"`，內容與狀態都不變。已刪除（垃圾桶或已清除）的貼文再送一次會重新收集。
-- 欄位缺少、型別不對、平台不支援、編號或網址不屬於該平台、網址不是 http(s)，或沒有任何文字、圖片、影片、連結與引用時，回 400 `invalid_request`，訊息只寫出欄位的位置（例如 `parts[1].images[0]`），不保存。超過 8 MB 回 413。
+- 欄位缺少、型別不對、平台不支援、編號或網址不屬於該平台、網址不是 http(s)，或 `parts` 與引用都沒有文字、圖片、影片與連結，引用也沒有網址時，回 400 `invalid_request`，訊息只寫出欄位的位置（例如 `parts[1].images[0]`），不保存。超過 8 MB 回 413。
 - 文件：`type` 是 `Post`，`publisher.name` 是作者名稱，`publisher.id` 是小寫的帳號；標題是 `title`，沒有時取內文第一行（最多 80 字），沒有文字時是「某某的貼文」；`contentExtent` 是 `full`，或 `complete: false` 時的 `partial`。正文的排列見 `bodyMarkdown`：回覆對象的連結、各項內容與它的圖片、影片、連結，最後是引用。
 - 只有網址、沒有貼文內容時不要用這個 API。`POST /api/items` 與 `POST /api/pages` 把這三個網站的網址當成一般網頁處理，文件類型是 `web`。
 
